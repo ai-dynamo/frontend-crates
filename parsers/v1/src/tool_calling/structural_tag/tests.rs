@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+
 use serde_json::{Value, json};
 
 use super::TOOL_NAME_PLACEHOLDER;
@@ -12,6 +17,34 @@ use super::dsml::DsmlToolCallsConfig;
 use super::format::JsonSchemaStyle;
 use super::triggered_tags::TriggeredTagsConfig;
 use crate::tool_calling::{ToolCallConfig, ToolChoice, ToolDefinition};
+
+pub(super) fn run_xgrammar(requests: Vec<Value>) -> Vec<Value> {
+    let expected_count = requests.len();
+    let mut child = Command::new(
+        std::env::var_os("CONFORMANCE_GRAMMAR_PYTHON").unwrap_or_else(|| "python3".into()),
+    )
+    .arg(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../v2/tests/check_structural_tag_xgrammar.py"
+    ))
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::inherit())
+    .spawn()
+    .expect("start XGrammar verifier");
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        stdin
+            .write_all(&serde_json::to_vec(&requests).unwrap())
+            .unwrap();
+    });
+    let output = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    assert!(output.status.success(), "XGrammar verifier failed");
+    let results: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(results.len(), expected_count, "verifier skipped cases");
+    results
+}
 
 fn sample_config() -> TriggeredTagsConfig {
     TriggeredTagsConfig {
@@ -1164,37 +1197,174 @@ fn deepseek_v4_config_builds_tool_calls_block() {
 /// Round-trip every supported parser through the real parser map.
 #[test]
 fn parser_map_structural_tag_smoke() {
+    fn check_json_nodes(format: &Value, parser: &str) -> usize {
+        match format {
+            Value::Object(_) if format["type"] == "json_schema" => {
+                assert_eq!(format["max_whitespace_cnt"], 16, "{parser}: {format}");
+                1
+            }
+            Value::Object(fields) => fields
+                .values()
+                .map(|node| check_json_nodes(node, parser))
+                .sum(),
+            Value::Array(elements) => elements
+                .iter()
+                .map(|node| check_json_nodes(node, parser))
+                .sum(),
+            _ => 0,
+        }
+    }
+
     let map = crate::tool_calling::parsers::get_tool_parser_map();
-    let tools = sample_tools();
-    let names = [
+    let names: std::collections::BTreeSet<_> = [
         "hermes",
+        "qwen25",
         "qwen3_coder",
         "deepseek_v3_2",
         "deepseek_v4",
         "kimi_k2",
         "kimi_k3",
         "inkling",
-    ];
-
+    ]
+    .into_iter()
+    .chain(
+        map.iter()
+            .filter_map(|(&name, cfg)| cfg.structural_tag_builder.as_ref().map(|_| name)),
+    )
+    .collect();
+    let tools = sample_tools();
+    let mut relaxed_tools = tools.clone();
+    relaxed_tools[1].strict = Some(false);
     for name in names {
-        let builder = map
-            .get(name)
-            .unwrap_or_else(|| panic!("'{name}' not in parser map"))
+        let builder = map[name]
             .structural_tag_builder
             .as_ref()
             .unwrap_or_else(|| panic!("'{name}' has no structural_tag_builder"));
-
-        let c = ctx(
-            &ToolChoice::Required,
-            &tools,
-            None,
-            StructuralTagSchemaMode::Auto,
-        );
-        let tag = builder
-            .build_tool_call_format(&c)
-            .unwrap_or_else(|e| panic!("'{name}' failed: {e}"))
-            .unwrap_or_else(|| panic!("'{name}' returned None for Required"));
-
-        assert_eq!(tag["type"], "structural_tag", "'{name}'");
+        for choice in [
+            ToolChoice::Auto,
+            ToolChoice::Required,
+            ToolChoice::Named("add_numbers".into()),
+        ] {
+            for tools in [&tools, &relaxed_tools] {
+                let c = ctx(&choice, tools, None, StructuralTagSchemaMode::Auto);
+                let tag = builder
+                    .build_tool_call_format(&c)
+                    .unwrap_or_else(|e| panic!("'{name}' failed: {e}"))
+                    .unwrap_or_else(|| panic!("'{name}' returned no grammar for {choice:?}"));
+                assert_eq!(tag["type"], "structural_tag", "'{name}'");
+                assert!(
+                    check_json_nodes(&tag, name) > 0,
+                    "'{name}' emitted no JSON schema"
+                );
+            }
+        }
     }
+}
+
+#[test]
+#[ignore = "requires lean CPU XGrammar; uses the shared v2 verifier"]
+fn legacy_tool_argument_whitespace_xgrammar() {
+    let note = format!("left{}right", " ".repeat(32));
+    let tools = [ToolDefinition {
+        name: "record".into(),
+        parameters: Some(json!({
+            "type": "object",
+            "properties": {"details": {
+                "type": "object",
+                "properties": {"note": {"type": "string"}},
+                "required": ["note"],
+                "additionalProperties": false
+            }},
+            "required": ["details"],
+            "additionalProperties": false
+        })),
+        strict: Some(true),
+    }];
+    let request = ctx(
+        &ToolChoice::Required,
+        &tools,
+        Some(false),
+        StructuralTagSchemaMode::Auto,
+    );
+    let map = crate::tool_calling::parsers::get_tool_parser_map();
+    let cases = [
+        (
+            "hermes",
+            "<tool_call>\n{\"name\": \"record\", \"arguments\": {\"details\":{",
+            "}}}\n</tool_call>",
+        ),
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=record>\n<parameter=details>\n{",
+            "}\n</parameter>\n</function>\n</tool_call>",
+        ),
+        (
+            "deepseek_v3_2",
+            "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"record\">\n<｜DSML｜parameter name=\"details\" string=\"false\">{",
+            "}</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+        ),
+        (
+            "deepseek_v4",
+            "<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"record\">\n<｜DSML｜parameter name=\"details\" string=\"false\">{",
+            "}</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>",
+        ),
+        (
+            "glm47",
+            "<tool_call>record<arg_key>details</arg_key><arg_value>{",
+            "}</arg_value></tool_call>",
+        ),
+        (
+            "kimi_k2",
+            "<|tool_calls_section_begin|><|tool_call_begin|>functions.record:0<|tool_call_argument_begin|>{\"details\":{",
+            "}}<|tool_call_end|><|tool_calls_section_end|>",
+        ),
+        (
+            "kimi_k3",
+            "<|open|>tools<|sep|><|open|>call tool=\"record\" index=\"1\"<|sep|><|open|>argument key=\"details\" type=\"object\"<|sep|>{",
+            "}<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>",
+        ),
+        (
+            "inkling",
+            "<|content_invoke_tool_json|>{\"name\":\"record\",\"args\":{\"details\":{",
+            "}}}<|end_message|>",
+        ),
+    ];
+    let mut requests = Vec::new();
+    let mut rejected_prefixes = Vec::new();
+    for (family, prefix, suffix) in cases {
+        let grammar = map[family]
+            .structural_tag_builder
+            .as_ref()
+            .unwrap()
+            .build_tool_call_format(&request)
+            .unwrap()
+            .unwrap();
+        let mut gaps = vec![(family, prefix, format!("\"note\":\"{note}\"{suffix}"))];
+        if family == "inkling" {
+            gaps.push((
+                "inkling-envelope",
+                "<|content_invoke_tool_json|>{",
+                format!("\"name\":\"record\",\"args\":{{\"details\":{{\"note\":\"{note}\"}}}}}}<|end_message|>"),
+            ));
+        }
+        for (label, prefix, suffix) in gaps {
+            let accepted_prefix = format!("{prefix}{}", "\t".repeat(16));
+            rejected_prefixes.push(format!("{accepted_prefix}\t"));
+            requests.extend([
+                json!({"id": format!("{label}/at-limit"), "grammar": grammar, "input": format!("{accepted_prefix}{suffix}")}),
+                json!({"id": format!("{label}/overflow"), "grammar": grammar, "input": format!("{prefix}{}{suffix}", "\t".repeat(4096))}),
+            ]);
+        }
+    }
+    let results = run_xgrammar(requests);
+    let mut failures = Vec::new();
+    for (pair, rejected_prefix) in results.chunks_exact(2).zip(rejected_prefixes) {
+        if pair[0]["complete"] != true {
+            failures.push(format!("valid call was rejected: {}", pair[0]));
+        }
+        if pair[1]["accepted"] != false || pair[1]["rejected_prefix"] != rejected_prefix {
+            failures.push(format!("17th formatting tab was not rejected: {}", pair[1]));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

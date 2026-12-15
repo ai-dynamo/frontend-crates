@@ -13,8 +13,8 @@
 //! whose chat template leaves the opening `<think>` for the model to generate.
 
 use super::format::{
-    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, RegexFormat, SequenceFormat,
-    StructuralTag, TagFormat, TagsWithSeparatorFormat, TriggeredTagsFormat,
+    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, MAX_JSON_WHITESPACE, RegexFormat,
+    SequenceFormat, StructuralTag, TagFormat, TagsWithSeparatorFormat, TriggeredTagsFormat,
 };
 use crate::Tool;
 
@@ -38,6 +38,7 @@ pub fn call_tag(tool: &Tool<'_>) -> TagFormat {
                 Format::JsonSchema(JsonSchemaFormat {
                     json_schema: tool.parameters.clone(),
                     style: JsonSchemaStyle::Json,
+                    max_whitespace_cnt: Some(MAX_JSON_WHITESPACE),
                 }),
             ],
         })),

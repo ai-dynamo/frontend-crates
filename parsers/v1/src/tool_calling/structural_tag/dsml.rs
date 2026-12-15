@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::TOOL_NAME_PLACEHOLDER;
 use super::builder::{ToolCallFormatBuildContext, resolve_tool_schema, resolve_tools_to_include};
 use super::format::{
-    Format, JsonSchemaFormat, JsonSchemaStyle, StructuralTag, TagFormat, TagsWithSeparatorFormat,
-    TriggeredTagsFormat,
+    Format, JsonSchemaFormat, JsonSchemaStyle, MAX_JSON_WHITESPACE, StructuralTag, TagFormat,
+    TagsWithSeparatorFormat, TriggeredTagsFormat,
 };
 
 /// Configuration for the nested DSML tool-call structural tag.
@@ -70,6 +70,7 @@ pub(crate) fn build_dsml_tool_calls(
                 content: Box::new(Format::JsonSchema(JsonSchemaFormat {
                     json_schema: resolve_tool_schema(tool, ctx.strict_schema()),
                     style: JsonSchemaStyle::DeepseekXml,
+                    max_whitespace_cnt: Some(MAX_JSON_WHITESPACE),
                 })),
                 end: config.invoke_end.clone(),
             }

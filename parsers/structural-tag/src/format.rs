@@ -12,6 +12,9 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
+/// Default limit for one formatting gap in a tool-argument JSON grammar.
+pub const MAX_JSON_WHITESPACE: usize = 16;
+
 /// Top-level structural tag wrapper.
 ///
 /// Serializes to `{"type": "structural_tag", "format": ...}`.
@@ -130,6 +133,10 @@ pub struct JsonSchemaFormat {
 
     /// Output style for generated arguments.
     pub style: JsonSchemaStyle,
+
+    /// Maximum consecutive formatting whitespace outside JSON strings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_whitespace_cnt: Option<usize>,
 }
 
 /// `any_tokens` format: match zero or more tokens, excluding specific ones.
@@ -251,10 +258,12 @@ mod tests {
         let format = JsonSchemaFormat {
             json_schema: json!(true),
             style: JsonSchemaStyle::Json,
+            max_whitespace_cnt: None,
         };
 
         let value = serde_json::to_value(&format).unwrap();
         assert_eq!(value["style"], "json");
+        assert!(value.get("max_whitespace_cnt").is_none());
     }
 
     #[test]
@@ -262,10 +271,12 @@ mod tests {
         let format = JsonSchemaFormat {
             json_schema: json!(true),
             style: JsonSchemaStyle::QwenXml,
+            max_whitespace_cnt: Some(16),
         };
 
         let value = serde_json::to_value(&format).unwrap();
         assert_eq!(value["style"], "qwen_xml");
+        assert_eq!(value["max_whitespace_cnt"], 16);
     }
 
     #[test]

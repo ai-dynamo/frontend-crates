@@ -7,14 +7,10 @@ use super::templated_tool_calls::TemplatedToolCallFormat;
 use super::{StructuralTagBuilder, ToolCallGrammar};
 use crate::structural_tag::policy::ResolvedToolCallingPolicy;
 use crate::structural_tag::wire::{
-    Format, JsonSchemaFormat, JsonSchemaStyle, TagFormat, TriggeredTagsFormat,
+    Format, JsonSchemaFormat, JsonSchemaStyle, MAX_JSON_WHITESPACE, TagFormat, TriggeredTagsFormat,
 };
 
 pub(crate) static HARMONY: StructuralTagBuilder = StructuralTagBuilder::new(&HarmonyGrammar);
-
-// A per-gap cap prevents whitespace from consuming the generation budget while
-// allowing ordinary pretty-printed JSON.
-const MAX_JSON_WHITESPACE: usize = 16;
 
 struct HarmonyGrammar;
 

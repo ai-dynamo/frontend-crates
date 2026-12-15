@@ -11,6 +11,7 @@ use dynamo_structural_tag::schema::canonicalize_local_refs;
 use serde_json::{Value, json};
 
 use super::builder::{ToolCallFormatBuildContext, declared_tool_schema, resolve_tools_to_include};
+use super::format::MAX_JSON_WHITESPACE;
 use crate::tool_calling::ToolChoice;
 use crate::tool_calling::xml::resolve_local_schema_ref;
 
@@ -191,7 +192,10 @@ pub(crate) fn build_glm47(ctx: &ToolCallFormatBuildContext<'_>) -> anyhow::Resul
             Ok(json!({
                 "type": "tag",
                 "begin": format!("{TOOL_CALL_BEGIN}{}", tool.name),
-                "content": {"type": "json_schema", "json_schema": schema, "style": "glm_xml"},
+                "content": {
+                    "type": "json_schema", "json_schema": schema, "style": "glm_xml",
+                    "max_whitespace_cnt": MAX_JSON_WHITESPACE,
+                },
                 "end": TOOL_CALL_END,
             }))
         })

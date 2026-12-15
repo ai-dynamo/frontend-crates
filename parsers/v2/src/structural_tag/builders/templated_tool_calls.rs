@@ -7,8 +7,8 @@ use crate::structural_tag::policy::{
     ResolvedToolCallingPolicy, ToolCallingMode, declared_tool_schema, resolve_tool_schema,
 };
 use crate::structural_tag::wire::{
-    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, SequenceFormat, TagFormat,
-    TagsWithSeparatorFormat,
+    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, MAX_JSON_WHITESPACE,
+    SequenceFormat, TagFormat, TagsWithSeparatorFormat,
 };
 use serde_json::Value;
 
@@ -92,7 +92,7 @@ pub(super) struct TemplatedToolCallFormat {
     pub tool_call_separator: &'static str,
     /// XGrammar JSON Schema encoding used for tool arguments.
     pub arguments_style: JsonSchemaStyle,
-    /// Maximum whitespace per gap outside strings in JSON tool arguments.
+    /// Override the shared V2 whitespace limit for JSON tool arguments.
     pub max_argument_whitespace: Option<usize>,
     /// Model reasoning marker excluded from free text when configured.
     pub reasoning_begin: Option<&'static str>,
@@ -153,6 +153,7 @@ impl TemplatedToolCallFormat {
         begin.push_str(self.tool_call_begin_suffix);
 
         let json_schema = resolve_tool_schema(tool, policy.schema_mode);
+        let max_whitespace_cnt = self.max_argument_whitespace.or(Some(MAX_JSON_WHITESPACE));
         if matches!(self.arguments_style, JsonSchemaStyle::QwenXml) {
             use dynamo_structural_tag::format as native;
             let content = if is_closed_empty_object(&json_schema) {
@@ -163,6 +164,7 @@ impl TemplatedToolCallFormat {
                 native::Format::JsonSchema(native::JsonSchemaFormat {
                     json_schema: json_schema.clone(),
                     style: native::JsonSchemaStyle::QwenXml,
+                    max_whitespace_cnt,
                 })
             };
             // Validate the policy-resolved original schema, not the backend's
@@ -182,7 +184,7 @@ impl TemplatedToolCallFormat {
             json_schema,
             style: self.arguments_style,
             any_order: tool_arguments_any_order,
-            max_whitespace_cnt: self.max_argument_whitespace,
+            max_whitespace_cnt,
             excludes: Vec::new(),
         });
 
@@ -424,7 +426,7 @@ mod tests {
                                 "elements": [
                                     {"type": "const_string", "value": "</function>\n</tool_call>"},
                                     {"type": "sequence", "elements": [
-                                        {"type": "json_schema", "json_schema": true, "style": "qwen_xml"},
+                                        {"type": "json_schema", "max_whitespace_cnt": 16, "json_schema": true, "style": "qwen_xml"},
                                         {"type": "const_string", "value": "\n</function>\n</tool_call>"}
                                     ]}
                                 ]
@@ -436,6 +438,7 @@ mod tests {
                             "begin": "<tool_call>\n<function=get_weather>\n",
                             "content": {
                                 "type": "json_schema",
+                                "max_whitespace_cnt": 16,
                                 "json_schema": tools[1].parameters,
                                 "style": "qwen_xml"
                             },

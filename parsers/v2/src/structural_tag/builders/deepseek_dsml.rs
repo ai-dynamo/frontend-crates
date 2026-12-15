@@ -9,8 +9,8 @@ use crate::structural_tag::policy::{
     ResolvedToolCallingPolicy, ToolCallingMode, resolve_tool_schema,
 };
 use crate::structural_tag::wire::{
-    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, SequenceFormat, TagFormat,
-    TagsWithSeparatorFormat,
+    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, MAX_JSON_WHITESPACE,
+    SequenceFormat, TagFormat, TagsWithSeparatorFormat,
 };
 
 pub(crate) static DEEPSEEK_DSML: StructuralTagBuilder =
@@ -91,7 +91,7 @@ impl DeepSeekDsmlFormat {
                     json_schema: resolve_tool_schema(tool, policy.schema_mode),
                     style: self.argument_style(),
                     any_order: tool_arguments_any_order,
-                    max_whitespace_cnt: None,
+                    max_whitespace_cnt: Some(MAX_JSON_WHITESPACE),
                     excludes: Vec::new(),
                 })),
                 end: [self.invoke_end(), "\n"].concat(),
@@ -209,6 +209,7 @@ mod tests {
                             "begin": "<｜DSML｜invoke name=\"get_weather\">\n",
                             "content": {
                                 "type": "json_schema",
+                                "max_whitespace_cnt": 16,
                                 "json_schema": tools[1].parameters,
                                 "style": "deepseek_xml"
                             },
@@ -284,6 +285,7 @@ mod tests {
                                     "begin": "<｜DSML｜invoke name=\"add_numbers\">\n",
                                     "content": {
                                         "type": "json_schema",
+                                        "max_whitespace_cnt": 16,
                                         "json_schema": true,
                                         "style": "deepseek_xml"
                                     },
@@ -294,6 +296,7 @@ mod tests {
                                     "begin": "<｜DSML｜invoke name=\"get_weather\">\n",
                                     "content": {
                                         "type": "json_schema",
+                                        "max_whitespace_cnt": 16,
                                         "json_schema": tools[1].parameters,
                                         "style": "deepseek_xml"
                                     },

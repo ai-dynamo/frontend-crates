@@ -13,8 +13,8 @@ use super::builder::{
     ToolCallFormatBuildContext, declared_tool_schema, resolve_tool_schema, resolve_tools_to_include,
 };
 use super::format::{
-    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, StructuralTag, TagFormat,
-    TriggeredTagsFormat,
+    ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, MAX_JSON_WHITESPACE,
+    StructuralTag, TagFormat, TriggeredTagsFormat,
 };
 
 /// Configuration for `triggered_tags` formats where each tool is a tag.
@@ -104,6 +104,7 @@ pub(crate) fn build_triggered_tags(
                 Format::JsonSchema(JsonSchemaFormat {
                     json_schema: json_schema.clone(),
                     style: config.content_style,
+                    max_whitespace_cnt: Some(MAX_JSON_WHITESPACE),
                 })
             };
 

@@ -120,11 +120,10 @@ fn kimi_request_policy_matrix() {
                             json!(true)
                         }
                     );
+                } else if enforced {
+                    assert_eq!(schemas[0]["json_schema"]["type"], "integer");
                 } else {
-                    assert_eq!(!schemas.is_empty(), enforced);
-                    if enforced {
-                        assert_eq!(schemas[0]["json_schema"]["type"], "integer");
-                    }
+                    assert_eq!(schemas[0]["json_schema"], true);
                 }
             }
         }

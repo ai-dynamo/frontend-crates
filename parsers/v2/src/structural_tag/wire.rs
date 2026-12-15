@@ -7,6 +7,7 @@ use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
+pub(super) use dynamo_structural_tag::format::MAX_JSON_WHITESPACE;
 pub(crate) use dynamo_structural_tag::format::RegexFormat;
 
 #[derive(Debug, Clone)]
@@ -198,7 +199,7 @@ pub(super) fn import_native(
                 native::JsonSchemaStyle::DeepseekXml => JsonSchemaStyle::DeepseekXml,
             },
             any_order,
-            max_whitespace_cnt: None,
+            max_whitespace_cnt: f.max_whitespace_cnt,
             excludes: Vec::new(),
         }),
         native::Format::AnyTokens(f) => Format::AnyTokens(f),

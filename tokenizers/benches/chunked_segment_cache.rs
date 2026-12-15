@@ -129,7 +129,7 @@ fn synthetic_tokenizer() -> (Arc<dyn Tokenizer>, Vec<String>) {
     let specials = FxHashMap::from_iter([(special.clone(), tokens.len() as u32)]);
     let tokenizer = TikTokenTokenizer::from_file(
         path.to_str().unwrap(),
-        fastokens::tiktoken::KIMI_PATTERN,
+        dynamo_tokenizers::tiktoken::KIMI_PATTERN,
         specials,
     )
     .unwrap();

@@ -159,7 +159,7 @@ fn qwen_empty_tool_preserves_other_constraints() {
             .unwrap();
         assert_eq!(
             *qwen_argument_content(qwen_call_tag(&tag)),
-            json!({"type": "json_schema", "json_schema": schema, "style": "qwen_xml", "any_order": true})
+            json!({"type": "json_schema", "max_whitespace_cnt": 16, "json_schema": schema, "style": "qwen_xml", "any_order": true})
         );
     }
 }
@@ -185,7 +185,7 @@ fn qwen_empty_tool_preserves_strict_policy_and_other_formats() {
         let expected = if schema_mode == StructuralTagSchemaMode::Strict {
             json!({"type": "const_string", "value": ""})
         } else {
-            json!({"type": "json_schema", "json_schema": true, "style": "qwen_xml"})
+            json!({"type": "json_schema", "max_whitespace_cnt": 16, "json_schema": true, "style": "qwen_xml"})
         };
         assert_eq!(
             *qwen_argument_content(qwen_call_tag(&tag)),
@@ -204,7 +204,7 @@ fn qwen_empty_tool_preserves_strict_policy_and_other_formats() {
     );
     assert_eq!(
         tag["format"]["content"],
-        json!({"type": "json_schema", "json_schema": tool.parameters, "style": "glm_xml"})
+        json!({"type": "json_schema", "max_whitespace_cnt": 16, "json_schema": tool.parameters, "style": "glm_xml"})
     );
 }
 
