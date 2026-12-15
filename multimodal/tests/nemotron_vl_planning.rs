@@ -140,14 +140,15 @@ fn parsed() -> [Value; 3] {
 }
 
 #[test]
-fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_four_fields() {
+fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_five_fields() {
     let fixture = sizes_fixture();
     let [config, pre, tokenizer] = parsed();
     let spec = resolve("hf", &config, &pre, &tokenizer).unwrap();
     assert_eq!(spec, with_video(&fixture["hf_spec"], video()));
 
-    // What SGLang's processor resolved under `--context-length 16384`: config.json
-    // has no `video_target_num_patches`, and its `video_pruning_rate` is 0.7.
+    // What SGLang resolved under `--context-length 16384`: config.json has no
+    // `video_target_num_patches`, its `video_pruning_rate` is 0.7, and the loader
+    // applies the EXIF orientation.
     let sglang_video = NemotronVlVideoSpec {
         target_num_patches: 0,
         pruning_rate: 0.7,
@@ -159,6 +160,7 @@ fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_four_fields()
         request_budget: NemotronVlBudget::TextAware,
         max_model_len: 16384,
         video: Some(sglang_video.clone()),
+        exif_transpose: true,
         ..spec.clone()
     };
     assert_eq!(sglang, with_video(&fixture["sglang_spec"], sglang_video));
