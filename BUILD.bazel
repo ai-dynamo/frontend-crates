@@ -7,7 +7,18 @@ workspace_crate(path = "protocols", crate_name = "dynamo_protocols")
 
 workspace_crate(path = "decisions", crate_name = "dynamo_decisions", deps = [":protocols"])
 
-workspace_crate(path = "tokenizers", crate_name = "dynamo_tokenizers")
+workspace_crate(
+    path = "tokenizers",
+    crate_name = "dynamo_tokenizers",
+    crate_features = ["baseten", "fastokens", "hf", "parallel"],
+    test_compile_data = {"kimi_chunked_exactness": [
+        "tokenizers/README.md",
+        "tokenizers/src/cache/l1.rs",
+        "tokenizers/src/cache/mod.rs",
+        "tokenizers/src/lib.rs",
+        "tokenizers/src/tiktoken.rs",
+    ]},
+)
 
 workspace_crate(path = "parsers/structural-tag", crate_name = "dynamo_structural_tag")
 

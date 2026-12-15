@@ -16,6 +16,7 @@ def workspace_crate(
         explicit_tests = {},
         test_data = [],
         rustc_flags = [],
+        crate_features = [],
         unit_size = "medium"):
     """Build one Cargo package at `path` as `//:<path with _>` plus its binaries and tests.
 
@@ -23,6 +24,7 @@ def workspace_crate(
     and `tests/<dir>/main.rs`. `explicit_tests` maps each `[[test]]` name in the
     package's Cargo.toml to its path; a pytest keeps the two lists equal.
     `test_data` lists files integration tests read while they run.
+    `crate_features` lists the Cargo features to turn on, usually the package's defaults.
 
     All packages share the root BUILD file, so `path` replaces the Bazel package
     for source globs, Cargo dependency lookup, and CARGO_MANIFEST_DIR.
@@ -53,6 +55,7 @@ def workspace_crate(
         crate_root = path + ("/src/main.rs" if main_only else "/src/lib.rs"),
         srcs = native.glob([path + "/src/**/*.rs"], exclude = [path + "/src/bin/**"]),
         edition = "2024",
+        crate_features = crate_features,
         rustc_flags = rustc_flags,
         aliases = crate_aliases(),
         deps = normal,
@@ -65,6 +68,7 @@ def workspace_crate(
         name = name + "_unit_test",
         size = unit_size,
         crate = ":" + name,
+        crate_features = crate_features,
         rustc_flags = rustc_flags,
         deps = test_deps,
         proc_macro_deps = test_macros,
@@ -109,6 +113,7 @@ def workspace_crate(
             crate_root = source,
             srcs = depset([source] + local + shared).to_list(),
             edition = "2024",
+            crate_features = crate_features,
             deps = [":" + name] + normal + test_deps,
             proc_macro_deps = macros + test_macros,
             aliases = test_aliases,
