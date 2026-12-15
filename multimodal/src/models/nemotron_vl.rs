@@ -41,7 +41,7 @@
 //! Audio and the InternVL tile path (`min_num_patches = 0`) are unsupported.
 
 use crate::engine_fields::EngineField;
-use crate::image::decode::{DecodeLimits, decode_rgb, decode_rgb_on_white};
+use crate::image::decode::{DecodeLimits, decode_rgb_on_white};
 use crate::image::resize::{Filter, Resample, resize_rgb_f32_bicubic, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
@@ -164,6 +164,10 @@ pub struct NemotronVlSpec {
     /// Absent: images only.
     #[serde(default)]
     pub video: Option<NemotronVlVideoSpec>,
+    /// Decode with the EXIF orientation applied before `convert("RGB")`, as a
+    /// loader that transposes before the processor runs.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 impl NemotronVlSpec {
@@ -1227,8 +1231,9 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         capabilities
     }
 
-    /// vLLM's names for the items of the vLLM profile. An image is its flat
-    /// patches, and its tile size and token count as plain ints on the CPU.
+    /// The strict profile's image is its flat patches, and its tile size and
+    /// token count as plain ints on the CPU. The other profiles' items are their
+    /// flat patches alone.
     fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
         use crate::engine_fields::{batched, flat, ints, list, scalar, take_aux};
         match (item.modality, &item.feature.shape[..]) {
@@ -1256,8 +1261,9 @@ impl MmFamilyProcessor for NemotronVlProcessor {
                     batched("video_num_patches", true, scalar(frames)),
                 ])
             }
+            _ if !self.spec.vllm_profile() => Ok(vec![flat("pixel_values", false, item.feature)]),
             _ => Err(MmError::unsupported(
-                "nemotron_vl: only the images and videos of the vLLM profile have engine fields",
+                "nemotron_vl: a video of the strict profile needs float frames",
             )),
         }
     }
@@ -1266,12 +1272,11 @@ impl MmFamilyProcessor for NemotronVlProcessor {
     /// orientation applied, then alpha over white. The other profiles keep the
     /// default decode.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
-        let (rgb, height, width) = if self.spec.vllm_profile() {
-            decode_rgb_on_white(data, limits)?
-        } else {
-            decode_rgb(data, limits)?
-        };
-        Ok(DecodedMedia::Image { rgb, height, width })
+        if self.spec.vllm_profile() {
+            let (rgb, height, width) = decode_rgb_on_white(data, limits)?;
+            return Ok(DecodedMedia::Image { rgb, height, width });
+        }
+        crate::processor::decode_rgb_image(data, limits, self.spec.exif_transpose)
     }
 
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {

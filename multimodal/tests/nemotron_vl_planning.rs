@@ -770,7 +770,7 @@ fn refuses_the_sizing_key() {
         "unknown field `sizing`, expected one of `image_token_id`, `image_start_token_id`, \
          `image_end_token_id`, `patch_size`, `downsample_factor`, `min_num_patches`, \
          `max_num_patches`, `max_model_len`, `image_mean`, `image_std`, `tile_rule`, \
-         `request_budget`, `video`"
+         `request_budget`, `video`, `exif_transpose`"
     );
     // Without `sizing` and the rule fields, a spec is the HF profile.
     let mut bare = fixture["hf_spec"].clone();

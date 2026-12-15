@@ -18,10 +18,12 @@
 use std::borrow::Cow;
 
 use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    decode_rgb_image,
 };
 use crate::{MmError, Result, execution};
 
@@ -65,6 +67,10 @@ pub struct QwenVlSpec {
     /// Video input (Qwen3-VL); `None` serves images only.
     #[serde(default)]
     pub video: Option<QwenVlVideoSpec>,
+    /// Decode with the EXIF orientation applied before `convert("RGB")`, as a
+    /// loader that transposes before the processor runs.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// Video parameters of HF's `Qwen3VLProcessor`: the token ids its prompt
@@ -483,6 +489,10 @@ impl MmFamilyProcessor for QwenVlProcessor {
         crate::engine_fields::grid_patches(item)
     }
 
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {
@@ -769,6 +779,7 @@ mod tests {
             vision_start_token_id: None,
             vision_end_token_id: None,
             video: None,
+            exif_transpose: false,
         }
     }
 
@@ -786,6 +797,7 @@ mod tests {
             vision_start_token_id: None,
             vision_end_token_id: None,
             video: None,
+            exif_transpose: false,
         }
     }
 

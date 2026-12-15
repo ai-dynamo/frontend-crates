@@ -9,6 +9,9 @@
 //! vLLM's model inputs; an engine that reads a name differently maps it (for
 //! example, SGLang's Gemma 4 reads `image_position_ids`).
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
 use crate::processor::{Modality, ProcessedItem, Tensor, TensorData};
 use crate::{MmError, Result};
 
@@ -34,7 +37,7 @@ pub enum FieldLayout {
 #[non_exhaustive]
 pub struct EngineField {
     /// The name that the model reads.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub value: Tensor,
     pub layout: FieldLayout,
     /// The engine keeps the value on the CPU.
@@ -43,7 +46,7 @@ pub struct EngineField {
 
 pub(crate) fn batched(name: &'static str, keep_on_cpu: bool, value: Tensor) -> EngineField {
     EngineField {
-        name,
+        name: name.into(),
         value,
         layout: FieldLayout::Batched,
         keep_on_cpu,
@@ -52,7 +55,7 @@ pub(crate) fn batched(name: &'static str, keep_on_cpu: bool, value: Tensor) -> E
 
 pub(crate) fn flat(name: &'static str, keep_on_cpu: bool, value: Tensor) -> EngineField {
     EngineField {
-        name,
+        name: name.into(),
         value,
         layout: FieldLayout::Flat,
         keep_on_cpu,
@@ -61,11 +64,54 @@ pub(crate) fn flat(name: &'static str, keep_on_cpu: bool, value: Tensor) -> Engi
 
 pub(crate) fn list(name: &'static str, keep_on_cpu: bool, value: Tensor) -> EngineField {
     EngineField {
-        name,
+        name: name.into(),
         value,
         layout: FieldLayout::List,
         keep_on_cpu,
     }
+}
+
+/// The names an engine reads, by engine field: one name renames the field,
+/// several split an int vector into one scalar each, and a field that the map
+/// lacks or maps to no name is dropped. An empty map keeps every field.
+pub type FieldNames = BTreeMap<String, Vec<String>>;
+
+pub fn rename(fields: Vec<EngineField>, names: &FieldNames) -> Result<Vec<EngineField>> {
+    if names.is_empty() {
+        return Ok(fields);
+    }
+    let mut out = Vec::new();
+    for field in fields {
+        match names.get(&*field.name).map(Vec::as_slice) {
+            None | Some([]) => {}
+            Some([name]) => out.push(EngineField {
+                name: name.clone().into(),
+                ..field
+            }),
+            Some(split) => {
+                let values = match &field.value.data {
+                    TensorData::I64(values) if values.len() == split.len() => values,
+                    _ => {
+                        return Err(MmError::invalid_input(format!(
+                            "{} is not an int vector of {} values",
+                            field.name,
+                            split.len()
+                        )));
+                    }
+                };
+                out.extend(split.iter().zip(values).map(|(name, &value)| EngineField {
+                    name: name.clone().into(),
+                    value: Tensor {
+                        shape: Vec::new(),
+                        data: TensorData::I64(vec![value]),
+                    },
+                    layout: FieldLayout::List,
+                    keep_on_cpu: field.keep_on_cpu,
+                }));
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn take_aux(item: &mut ProcessedItem, name: &str) -> Result<Tensor> {

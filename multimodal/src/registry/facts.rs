@@ -199,6 +199,26 @@ impl ProcessorSpec {
         })
     }
 
+    /// The family's decode applies the EXIF orientation, so a router sizes an
+    /// image by its oriented size.
+    pub fn exif_oriented(&self) -> bool {
+        match self {
+            ProcessorSpec::QwenVl(spec) => spec.exif_transpose,
+            ProcessorSpec::DeepseekV41(spec) => spec.exif_transpose,
+            ProcessorSpec::KimiK25(spec) => spec.exif_transpose,
+            ProcessorSpec::NemotronVl(spec) => spec.exif_transpose || spec.vllm_profile(),
+            ProcessorSpec::Glm5NextImage(_)
+            | ProcessorSpec::Gemma4(_)
+            | ProcessorSpec::HyV4Vl(_)
+            | ProcessorSpec::Llava(_)
+            | ProcessorSpec::LlavaNext(_)
+            | ProcessorSpec::Llama4(_)
+            | ProcessorSpec::Phi3V(_)
+            | ProcessorSpec::Step3Vl(_) => true,
+            _ => false,
+        }
+    }
+
     /// The frame rule of the checkpoint's video processor. `Ok(None)` when the
     /// host picks the frames: a Qwen or GLM spec with `pre_sampled`, and Nemotron VL,
     /// whose checkpoint holds no frame rule. `Ok(None)` also for Muse Spark

@@ -10,6 +10,7 @@
 use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_with_transparency};
 use crate::image::try_filled;
+use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
     DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, Modality, ProcessedItem, Tensor,
     TensorData, TextEncoder, TokenLayout,
@@ -19,7 +20,7 @@ use crate::{MmError, Result};
 
 /// Resolved processor params; [`crate::registry::spec_from_model_dir`] fills
 /// them from the checkpoint as `Inkling2Processor` does.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Inkling2Spec {
     /// The placeholder of each image and of every feature position.
@@ -34,6 +35,22 @@ pub struct Inkling2Spec {
     pub patch_height: u32,
     /// `size.width` of the image processor.
     pub patch_width: u32,
+    /// With both set, each value `v` becomes `(v / 255 - mean) / std`, the -1
+    /// padding too.
+    #[serde(default)]
+    pub image_mean: Option<[f32; 3]>,
+    #[serde(default)]
+    pub image_std: Option<[f32; 3]>,
+    #[serde(default)]
+    pub bfloat16: bool,
+    /// Above 1, each patch repeats this many times on an axis after the patch
+    /// axis.
+    #[serde(default = "one")]
+    pub temporal_patch_size: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// ```
@@ -59,14 +76,26 @@ pub struct Inkling2Processor {
 
 impl Inkling2Processor {
     pub fn new(spec: Inkling2Spec) -> Result<Self> {
-        if spec.image_token_id < 0 || spec.content_image_id.is_some_and(|id| id < 0) {
+        if spec.content_image_id.is_some_and(|id| id < 0) {
             return Err(MmError::invalid_input(
-                "inkling2 spec: image_token_id and content_image_id must be nonnegative",
+                "inkling2 spec: content_image_id must be nonnegative",
             ));
         }
-        if spec.patch_height == 0 || spec.patch_width == 0 {
+        if spec.patch_height == 0 || spec.patch_width == 0 || spec.temporal_patch_size == 0 {
             return Err(MmError::invalid_input(
-                "inkling2 spec: patch_height and patch_width must be positive",
+                "inkling2 spec: patch_height, patch_width and temporal_patch_size must be positive",
+            ));
+        }
+        if spec.image_mean.is_some() != spec.image_std.is_some() {
+            return Err(MmError::invalid_input(
+                "inkling2 spec: image_mean and image_std go together",
+            ));
+        }
+        if (spec.image_std.iter().flatten()).any(|std| !std.is_finite() || *std <= 0.0)
+            || (spec.image_mean.iter().flatten()).any(|mean| !mean.is_finite())
+        {
+            return Err(MmError::invalid_input(
+                "inkling2 spec: image_mean must be finite and image_std finite and positive",
             ));
         }
         Ok(Self { spec })
@@ -84,6 +113,28 @@ impl Inkling2Processor {
             width.div_ceil(self.spec.patch_width as usize),
         ))
     }
+}
+
+/// `feature` mapped by `value(channel, v)`, with each run of `cell` values
+/// written `repeat` times.
+fn repeat_cells<T: Copy>(
+    feature: &[f32],
+    cell: usize,
+    repeat: usize,
+    value: impl Fn(usize, f32) -> T,
+) -> Result<Vec<T>> {
+    let mut out = Vec::new();
+    (feature.len().checked_mul(repeat))
+        .and_then(|len| out.try_reserve_exact(len).ok())
+        .ok_or_else(|| MmError::limit_exceeded("inkling2: patch values exceed memory"))?;
+    for values in feature.chunks_exact(cell) {
+        let start = out.len();
+        out.extend(values.iter().enumerate().map(|(i, &v)| value(i % 3, v)));
+        for _ in 1..repeat {
+            out.extend_from_within(start..start + cell);
+        }
+    }
+    Ok(out)
 }
 
 /// vLLM's `_composite_on_checkerboard`: straight alpha over squares of 8
@@ -109,6 +160,11 @@ impl MmFamilyProcessor for Inkling2Processor {
                 "vision_grid_thw",
                 true,
                 take_aux(&mut item, "image_grid_thw")?,
+            ),
+            batched(
+                "vision_original_thw",
+                true,
+                take_aux(&mut item, "vision_original_thw")?,
             ),
             flat("vision_pixels", false, item.feature),
         ])
@@ -183,17 +239,41 @@ impl MmFamilyProcessor for Inkling2Processor {
             }
         }
         let count = rows * cols;
+        let mut shape = vec![count, ph, pw, 3];
+        let repeat = self.spec.temporal_patch_size as usize;
+        if repeat > 1 {
+            shape.insert(1, repeat);
+        }
+        let scale = self.spec.image_mean.zip(self.spec.image_std);
+        let normalize = |c: usize, value: f32| match scale {
+            Some((mean, std)) => (value / 255.0 - mean[c]) / std[c],
+            None => value,
+        };
+        let cell = ph * pw * 3;
+        let data = if self.spec.bfloat16 {
+            TensorData::Bf16(repeat_cells(&feature, cell, repeat, |c, value| {
+                bf16_bits(normalize(c, value))
+            })?)
+        } else if repeat > 1 || scale.is_some() {
+            TensorData::F32(repeat_cells(&feature, cell, repeat, normalize)?)
+        } else {
+            TensorData::F32(feature)
+        };
+        let ints = crate::engine_fields::ints;
         Ok(ProcessedItem {
             modality: Modality::Image,
             feature_token_count: count,
-            feature: Tensor {
-                shape: vec![count, ph, pw, 3],
-                data: TensorData::F32(feature),
-            },
-            aux: vec![(
-                "image_grid_thw".to_string(),
-                crate::engine_fields::ints(vec![1, rows as i64, cols as i64]),
-            )],
+            feature: Tensor { shape, data },
+            aux: vec![
+                (
+                    "image_grid_thw".to_string(),
+                    ints(vec![1, rows as i64, cols as i64]),
+                ),
+                (
+                    "vision_original_thw".to_string(),
+                    ints(vec![1, h as i64, w as i64]),
+                ),
+            ],
             geometry: None,
         })
     }
@@ -242,6 +322,10 @@ mod tests {
             content_image_id: Some(200005),
             patch_height,
             patch_width,
+            image_mean: None,
+            image_std: None,
+            bfloat16: false,
+            temporal_patch_size: 1,
         })
     }
 
@@ -276,19 +360,73 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_negative_image_token_id() {
-        for (image_token_id, content_image_id) in [(-1, None), (200054, Some(-1))] {
+    fn refuses_a_negative_content_image_id() {
+        let spec = Inkling2Spec {
+            content_image_id: Some(-1),
+            ..family(40, 40).unwrap().spec
+        };
+        assert!(matches!(
+            Inkling2Processor::new(spec),
+            Err(MmError::InvalidInput { .. })
+        ));
+    }
+
+    /// As Inkling v1: each std finite and positive, and each mean finite.
+    #[test]
+    fn refuses_a_bad_image_std_or_mean() {
+        for (mean, std) in [
+            (0.5, 0.0),
+            (0.5, -0.5),
+            (0.5, f32::NAN),
+            (0.5, f32::INFINITY),
+            (f32::NAN, 0.5),
+        ] {
             let spec = Inkling2Spec {
-                image_token_id,
-                content_image_id,
-                patch_height: 40,
-                patch_width: 40,
+                image_mean: Some([mean; 3]),
+                image_std: Some([std; 3]),
+                ..family(40, 40).unwrap().spec
             };
-            assert!(matches!(
-                Inkling2Processor::new(spec),
-                Err(MmError::InvalidInput { .. })
-            ));
+            assert!(
+                matches!(
+                    Inkling2Processor::new(spec),
+                    Err(MmError::InvalidInput { .. })
+                ),
+                "{mean} {std}"
+            );
         }
+    }
+
+    /// With `temporal_patch_size` 2, each cell repeats in place after the
+    /// normalize, and the bfloat16 rounding applies to each copy.
+    #[test]
+    fn cells_repeat_on_the_temporal_axis() {
+        let spec = Inkling2Spec {
+            image_mean: Some([0.5; 3]),
+            image_std: Some([0.5; 3]),
+            bfloat16: true,
+            temporal_patch_size: 2,
+            ..family(1, 1).unwrap().spec
+        };
+        let image = DecodedMedia::Image {
+            rgb: vec![0, 255, 0, 255, 0, 255],
+            height: 1,
+            width: 2,
+        };
+        let item = (Inkling2Processor::new(spec).unwrap())
+            .process_item(&image)
+            .unwrap();
+        assert_eq!(item.feature.shape, [2, 2, 1, 1, 3]);
+        let TensorData::Bf16(values) = item.feature.data else {
+            panic!("expected bf16 values");
+        };
+        let (minus_one, one) = (0xBF80u16, 0x3F80u16);
+        assert_eq!(
+            values,
+            [
+                minus_one, one, minus_one, minus_one, one, minus_one, //
+                one, minus_one, one, one, minus_one, one,
+            ]
+        );
     }
 
     /// Only a bare `<|content_image|>` of a request with images takes the
@@ -338,7 +476,7 @@ mod tests {
         assert_eq!(values, cells.map(f32::from));
         assert!(matches!(
             &item.aux[..],
-            [(name, Tensor { data: TensorData::I64(grid), .. })]
+            [(name, Tensor { data: TensorData::I64(grid), .. }), _]
                 if name == "image_grid_thw" && grid == &[1, 1, 2]
         ));
     }

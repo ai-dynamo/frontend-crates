@@ -13,11 +13,12 @@
 
 use crate::engine_fields::EngineField;
 use crate::execution;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize::{self, Filter, Resample};
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, ProcessedItem, Tensor, TensorData,
-    TokenLayout,
+    TokenLayout, decode_rgb_image,
 };
 use crate::{MmError, Result};
 
@@ -42,6 +43,10 @@ pub struct DeepseekV41Spec {
     pub image_token_id: i32,
     #[serde(flatten)]
     pub geometry: DeepseekV41GeometrySpec,
+    /// Decode with the EXIF orientation applied before `convert("RGB")`, as a
+    /// loader that transposes before the processor runs.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// DSV4.1 images: metadata-only planning, and the pixel path of the checkpoint's
@@ -100,6 +105,10 @@ impl DeepseekV41Processor {
 }
 
 impl MmFamilyProcessor for DeepseekV41Processor {
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
     /// Patches, the ViT and LLM grids, and the role of each span position
     /// (start, image, row end, end).
     fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {

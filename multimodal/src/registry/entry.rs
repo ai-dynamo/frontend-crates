@@ -7,6 +7,7 @@
 use super::ProcessorSpec;
 use crate::models::glm5_next::Glm5NextVideoBudget;
 use crate::models::muse_spark::MuseSparkAudioSpec;
+use crate::models::nemotron_vl::{NemotronVlBudget, NemotronVlTileRule};
 use crate::processor::Modality;
 use crate::{MmError, Result};
 
@@ -23,6 +24,9 @@ pub struct ModalityEntry {
     /// The rate the processor takes audio at, so a host resamples to it.
     /// `None` for image and video.
     pub sample_rate: Option<u32>,
+    /// The item's token count depends on the rest of the request, so a host that
+    /// caches items by content keys them by the request or does not cache them.
+    pub count_depends_on_request: bool,
 }
 
 /// How the prompt marks each item before the layout expands it.
@@ -46,18 +50,17 @@ impl ProcessorSpec {
     /// `Err(Unsupported)` otherwise: the spec takes no `modality`, no one id
     /// marks its items (a video id that equals the image id marks no video apart
     /// from the images, and GLM-5.3-Flash's layout reads that id as video), the
-    /// family names no fields for it, or an item's token count depends on the
-    /// request's other items, so a host that caches items gets other counts
-    /// (GLM-5.3-Flash video under the opt-in [`Glm5NextVideoBudget::Split`]).
-    /// Nemotron 3 Nano Omni images under the vLLM profile size by the request
-    /// too, and still have an entry, because vLLM's processor cache also keeps an
-    /// image's item from the request that first processed it.
+    /// family names no fields for it, or the profile has no pixel path for it
+    /// (Nemotron VL images under `closest_patch` with `per_image`).
+    /// [`ModalityEntry::count_depends_on_request`] holds for GLM-5.3-Flash video
+    /// under [`Glm5NextVideoBudget::Split`] and Nemotron images under a shared budget.
     pub fn entry(&self, modality: Modality) -> Result<ModalityEntry> {
         use Modality::{Audio, Image, Video};
         let id = |id| ModalityEntry {
             marker: Marker::Id(id),
             reads_alpha: false,
             sample_rate: None,
+            count_depends_on_request: false,
         };
         let video = |video: i32, image: i32| (video != image).then(|| id(video));
         let image = |marker| (modality == Image).then(|| id(marker));
@@ -73,9 +76,13 @@ impl ProcessorSpec {
                 Image => (spec.planner.video_token_id != Some(spec.planner.image_token_id))
                     .then(|| id(spec.planner.image_token_id)),
                 Video => (spec.planner.video.as_ref())
-                    .filter(|v| v.budget == Glm5NextVideoBudget::PerVideo)
-                    .and(spec.planner.video_token_id)
-                    .and_then(|v| video(v, spec.planner.image_token_id)),
+                    .zip(spec.planner.video_token_id)
+                    .and_then(|(v, id)| {
+                        video(id, spec.planner.image_token_id).map(|entry| ModalityEntry {
+                            count_depends_on_request: v.budget == Glm5NextVideoBudget::Split,
+                            ..entry
+                        })
+                    }),
                 Audio => None,
             },
             ProcessorSpec::KimiK3(spec) => image(spec.image_token_id).map(|entry| ModalityEntry {
@@ -112,13 +119,16 @@ impl ProcessorSpec {
                 Audio => None,
             },
             ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
-            // vLLM's worker fixes the marker, the placeholder and a 40x40 patch.
-            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id).filter(|_| {
-                (spec.image_token_id, spec.patch_height, spec.patch_width) == (200054, 40, 40)
-                    && spec.content_image_id.is_none_or(|id| id == 200005)
-            }),
-            ProcessorSpec::NemotronVl(spec) if spec.vllm_profile() => image(spec.image_token_id),
-            ProcessorSpec::Glm5Next(_) | ProcessorSpec::NemotronVl(_) => None,
+            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id),
+            ProcessorSpec::NemotronVl(spec) => image(spec.image_token_id)
+                .filter(|_| {
+                    spec.vllm_profile() || spec.tile_rule == NemotronVlTileRule::NativeRound
+                })
+                .map(|entry| ModalityEntry {
+                    count_depends_on_request: spec.request_budget != NemotronVlBudget::PerImage,
+                    ..entry
+                }),
+            ProcessorSpec::Glm5Next(_) => None,
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(spec) => (modality == Audio).then(|| ModalityEntry {
                 sample_rate: Some(crate::models::qwen3_asr::SAMPLE_RATE),

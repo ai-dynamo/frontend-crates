@@ -34,6 +34,10 @@ pub struct KimiK25Spec {
     /// Must be null: a fixed token count is not mirrored.
     #[serde(default)]
     pub fixed_output_tokens: Option<u64>,
+    /// Decode with the EXIF orientation applied before `convert("RGB")`, as a
+    /// loader that transposes before the processor runs.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 impl KimiK25Spec {
@@ -61,6 +65,7 @@ impl KimiK25Spec {
 
 pub struct KimiK25Processor {
     image_token_id: i32,
+    exif_transpose: bool,
     navit: Navit,
 }
 
@@ -69,6 +74,7 @@ impl KimiK25Processor {
         Ok(Self {
             navit: spec.navit()?,
             image_token_id: spec.image_token_id,
+            exif_transpose: spec.exif_transpose,
         })
     }
 
@@ -90,6 +96,9 @@ impl MmFamilyProcessor for KimiK25Processor {
     /// `Image.open(...).convert("RGB")`: the native decode with its alpha
     /// dropped, so the forms known to decode otherwise than Pillow are refused.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        if self.exif_transpose {
+            return crate::processor::decode_rgb_image(data, limits, true);
+        }
         let image = decode_native(data, limits)?;
         let rgb = if image.alpha {
             image
@@ -175,6 +184,7 @@ mod tests {
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
             fixed_output_tokens: None,
+            exif_transpose: false,
         }
     }
 
