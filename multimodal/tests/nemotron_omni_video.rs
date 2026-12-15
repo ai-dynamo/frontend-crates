@@ -514,7 +514,7 @@ fn fields_json(fields: Vec<EngineField>) -> Value {
             }
             _ => panic!("{}: the generator records no other dtype", field.name),
         }
-        item.insert(field.name.to_owned(), cell);
+        item.insert(field.name.to_string(), cell);
     }
     Value::Object(item)
 }

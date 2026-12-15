@@ -450,6 +450,7 @@ fn resolve_deepseek_v41(config: &Value, pre: &Value) -> Result<DeepseekV41Spec> 
     Ok(DeepseekV41Spec {
         image_token_id,
         geometry,
+        exif_transpose: false,
     })
 }
 
@@ -1771,6 +1772,10 @@ fn resolve_inkling2(
         content_image_id,
         patch_height,
         patch_width,
+        image_mean: None,
+        image_std: None,
+        bfloat16: false,
+        temporal_patch_size: 1,
     })
 }
 
@@ -2540,6 +2545,7 @@ fn resolve_qwen_vl(config: &Value, knobs: &Map<String, Value>) -> Result<QwenVlS
         vision_start_token_id: optional_token_id(config, "vision_start_token_id")?,
         vision_end_token_id: optional_token_id(config, "vision_end_token_id")?,
         video: None,
+        exif_transpose: false,
     })
 }
 
@@ -2983,6 +2989,7 @@ fn resolve_nemotron_vl(
         max_model_len: knobs.max_model_len,
         image_mean: knobs.norm_mean,
         image_std: knobs.norm_std,
+        exif_transpose: false,
         tile_rule: NemotronVlTileRule::ClosestPatch,
         request_budget: NemotronVlBudget::PerImage,
         // A placeholder that is one token or empty takes another expansion, which
@@ -3103,6 +3110,7 @@ fn resolve_nemotron_nano_omni(
         max_model_len,
         image_mean: geometry.norm_mean,
         image_std: geometry.norm_std,
+        exif_transpose: false,
         tile_rule: NemotronVlTileRule::ClosestPatch,
         request_budget: NemotronVlBudget::Strict,
         video: resolve_nano_omni_video(config),
@@ -5706,7 +5714,7 @@ mod tests {
             format!("{spec:?}"),
             "KimiK25Spec { image_token_id: 163605, patch_size: 14, merge_kernel_size: 2, \
              in_patch_limit: 16384, patch_limit_on_one_side: 512, image_mean: [0.5, 0.5, 0.5], \
-             image_std: [0.5, 0.5, 0.5], fixed_output_tokens: None }"
+             image_std: [0.5, 0.5, 0.5], fixed_output_tokens: None, exif_transpose: false }"
         );
         // save_pretrained nests the file and adds the video-only num_frames_per_chunk.
         let saved = KIMI_K25_PREPROCESSOR.replacen('{', r#"{"num_frames_per_chunk": 4,"#, 1);

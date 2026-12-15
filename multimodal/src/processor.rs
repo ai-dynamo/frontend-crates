@@ -268,6 +268,21 @@ pub trait TextEncoder {
     }
 }
 
+/// PIL's `convert("RGB")`, after `ImageOps.exif_transpose` when `exif_transpose`.
+pub(crate) fn decode_rgb_image(
+    data: &[u8],
+    limits: &crate::image::decode::DecodeLimits,
+    exif_transpose: bool,
+) -> crate::Result<DecodedMedia> {
+    use crate::image::decode::{decode_rgb, decode_rgb_exif_transposed};
+    let (rgb, height, width) = if exif_transpose {
+        decode_rgb_exif_transposed(data, limits)?
+    } else {
+        decode_rgb(data, limits)?
+    };
+    Ok(DecodedMedia::Image { rgb, height, width })
+}
+
 /// The per-model-family hooks: implement in `src/models/<model>.rs` and add a
 /// `family` arm to [`crate::registry::ProcessorSpec`]. All parameters come
 /// from the runtime spec; nothing is hardcoded per model.
@@ -285,8 +300,7 @@ pub trait MmFamilyProcessor: Send + Sync {
         data: &[u8],
         limits: &crate::image::decode::DecodeLimits,
     ) -> crate::Result<DecodedMedia> {
-        let (rgb, height, width) = crate::image::decode::decode_rgb(data, limits)?;
-        Ok(DecodedMedia::Image { rgb, height, width })
+        decode_rgb_image(data, limits, false)
     }
 
     /// Tokens one media item will occupy in the expanded prompt, from

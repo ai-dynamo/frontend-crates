@@ -12,7 +12,6 @@ use std::path::Path;
 use dynamo_multimodal::engine_fields::EngineField;
 use dynamo_multimodal::image::decode::DecodeLimits;
 use dynamo_multimodal::models::glm5_next::{Glm5NextImageSpec, Glm5NextVideoBudget};
-use dynamo_multimodal::models::inkling2::Inkling2Spec;
 use dynamo_multimodal::processor::{
     DecodedMedia, MediaMetadata, Modality, ProcessedItem, Tensor, TensorData,
 };
@@ -109,7 +108,7 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             "gemma-4-31B-it Id(258880): pixel_position_ids Batched i64[2520, 2] weighted sum 330995475, pixel_values Batched f32[2520, 768]",
             "glm-5.3-flash Id(154854): image_grid_thw Batched cpu i64[3] = [1, 8, 10], patches_per_image Batched i64[] = [80], pixel_values Flat f32[80, 1176]",
             "hy4 Id(120120): image_grid_thw Batched cpu i64[3] = [1, 4, 6], image_patch_counts Batched cpu i64[] = [24], pixel_values Flat f32[24, 768]",
-            "inkling-2-mini Id(200054): vision_grid_thw Batched cpu i64[3] = [1, 2, 3], vision_pixels Flat f32[6, 40, 40, 3]",
+            "inkling-2-mini Id(200054): vision_grid_thw Batched cpu i64[3] = [1, 2, 3], vision_original_thw Batched cpu i64[3] = [1, 80, 96], vision_pixels Flat f32[6, 40, 40, 3]",
             "inkling-small Id(-101): num_patches Batched cpu i64[] = [20], pixel_values Flat bf16[20, 2, 40, 40, 3]",
             "kimi-k2.5 Id(163605): grid_thws Batched cpu i64[3] = [1, 6, 8], patches_per_image Batched i64[] = [48], pixel_values Flat f32[48, 3, 14, 14]",
             "kimi-k3 Id(163605): grid_thws Batched cpu i64[3] = [1, 6, 8], patches_per_image Batched i64[] = [48], pixel_values Flat f32[48, 3, 14, 14]",
@@ -118,7 +117,7 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             "llava-v1.6-mistral-7b Id(32000): image_sizes Batched cpu i64[2] = [80, 96], pixel_values Batched f32[3, 3, 336, 336]",
             "mistral-large-4 Id(10): pixel_values Batched f32[3, 84, 112]",
             "nemotron-3-nano-omni Id(18): imgs_sizes List cpu i64[2] = [512, 512], num_tokens_per_image List cpu i64[] = [256], pixel_values_flat Flat bf16[1024, 768]",
-            "nemotron-3.5-super-vl: no entry",
+            "nemotron-3.5-super-vl Id(18): pixel_values Flat bf16[1, 3, 448, 640]",
             "phi-3.5-vision Ordinal(32044): image_sizes Batched cpu i64[2] = [672, 672], pixel_values Batched f32[5, 3, 336, 336]",
             "qwen2-vl Id(900): image_grid_thw Batched cpu i64[3] = [1, 6, 8], patches_per_image Batched i64[] = [48], pixel_values Flat f32[48, 1176]",
             "qwen3-omni Id(151655): image_grid_thw Batched cpu i64[3] = [1, 4, 6], patches_per_image Batched i64[] = [24], pixel_values Flat f32[24, 1536]",
@@ -133,8 +132,8 @@ fn image_entries_mark_and_bind_the_reference_cases() {
 /// spec has no entry for a modality that its processor does not take, nor a
 /// video entry when its video id equals its image id. GLM-5.3-Flash then has
 /// no image entry either, and no video entry under the opt-in `Split` budget.
-/// HY4-VL marks a video with its own id. Inkling 2 has an image entry only at
-/// the marker ids and the 40x40 patch of vLLM's worker.
+/// HY4-VL marks a video with its own id. Only GLM-5.3-Flash video under
+/// `Split` has a token count that depends on the request.
 #[test]
 fn entries_mark_what_the_processor_reads() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -154,14 +153,6 @@ fn entries_mark_what_the_processor_reads() {
     let muse_image = serde_json::from_value(muse_image).unwrap();
     let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/checkpoints.json"));
     let hy4: ProcessorSpec = serde_json::from_value(hy4["spec"].clone()).unwrap();
-    let inkling2 = |image_token_id, patch| {
-        ProcessorSpec::Inkling2(Inkling2Spec {
-            image_token_id,
-            content_image_id: Some(200005),
-            patch_height: patch,
-            patch_width: patch,
-        })
-    };
     let specs = [
         ("qwen3_5", qwen),
         ("qwen3_5 same ids", qwen_same_ids),
@@ -177,8 +168,6 @@ fn entries_mark_what_the_processor_reads() {
             ProcessorSpec::MuseSparkOmni(common::muse_spark_audio_spec()),
         ),
         ("hy4", hy4),
-        ("inkling2 marker ids", inkling2(200005, 40)),
-        ("inkling2 32px", inkling2(200054, 32)),
     ];
     let mut entries = Vec::new();
     for (label, spec) in specs {
@@ -225,24 +214,22 @@ fn entries_mark_what_the_processor_reads() {
     assert_eq!(
         entries,
         [
-            "qwen3_5 Image: ModalityEntry { marker: Id(248056), reads_alpha: false, sample_rate: None }",
-            "qwen3_5 Video: ModalityEntry { marker: Id(248057), reads_alpha: false, sample_rate: None }",
-            "qwen3_5 same ids Image: ModalityEntry { marker: Id(248056), reads_alpha: false, sample_rate: None }",
+            "qwen3_5 Image: ModalityEntry { marker: Id(248056), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "qwen3_5 Video: ModalityEntry { marker: Id(248057), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "qwen3_5 same ids Image: ModalityEntry { marker: Id(248056), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
             "qwen3_5 same ids Video: none",
-            "glm5_next Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None }",
-            "glm5_next Video: ModalityEntry { marker: Id(154855), reads_alpha: false, sample_rate: None }",
-            "glm5_next split Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None }",
-            "glm5_next split Video: none",
+            "glm5_next Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "glm5_next Video: ModalityEntry { marker: Id(154855), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "glm5_next split Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "glm5_next split Video: ModalityEntry { marker: Id(154855), reads_alpha: false, sample_rate: None, count_depends_on_request: true }",
             "glm5_next same ids Image: none",
             "glm5_next same ids Video: none",
-            "muse_spark Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None }",
-            "muse_spark_omni Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None }",
-            "muse_spark_omni Video: ModalityEntry { marker: Id(200091), reads_alpha: false, sample_rate: None }",
-            "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, sample_rate: Some(24000) }",
-            "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None }",
-            "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None }",
-            "inkling2 marker ids Image: none",
-            "inkling2 32px Image: none",
+            "muse_spark Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "muse_spark_omni Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "muse_spark_omni Video: ModalityEntry { marker: Id(200091), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, sample_rate: Some(24000), count_depends_on_request: false }",
+            "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
         ]
     );
 }
@@ -265,7 +252,7 @@ fn describe(fields: &[EngineField]) -> String {
                 _ => unreachable!(),
             };
             let cpu = if field.keep_on_cpu { " cpu" } else { "" };
-            let (name, layout, shape) = (field.name, field.layout, &tensor.shape);
+            let (name, layout, shape) = (&field.name, field.layout, &tensor.shape);
             format!("{name} {layout:?}{cpu} {dtype}{shape:?}{values}")
         })
         .collect();
@@ -359,16 +346,18 @@ fn items_without_a_parity_table_bind() {
     );
 }
 
-/// Nemotron 3 Nano Omni has an image entry under the vLLM profile only. Its
-/// videos have no entry, because the trait's `rewrite_prompt` refuses them.
+/// Nemotron 3 Nano Omni has an image entry only under a profile with a pixel
+/// path, vLLM's and SGLang's, and its images there share a request budget. Its
+/// videos have no entry: vLLM's `rewrite_prompt` refuses them, and SGLang's
+/// writes the image marker for them.
 #[test]
-fn nemotron_omni_entries_follow_the_profile() {
+fn nemotron_omni_image_entries_need_a_pixel_path() {
     let case = common::read_json(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/nemotron_vl_video/sglang_target_1024_wide/case.json"),
     );
     let mut entries = Vec::new();
-    for sizing in ["vllm", "sglang"] {
+    for sizing in ["hf", "vllm", "sglang"] {
         let mut spec = case["spec"].clone();
         spec["sizing"] = sizing.into();
         let spec: ProcessorSpec = serde_json::from_value(common::nemotron_vl_spec(&spec)).unwrap();
@@ -380,9 +369,11 @@ fn nemotron_omni_entries_follow_the_profile() {
     assert_eq!(
         entries,
         [
-            "vllm Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, sample_rate: None })",
+            "hf Image: None",
+            "hf Video: None",
+            "vllm Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, sample_rate: None, count_depends_on_request: true })",
             "vllm Video: None",
-            "sglang Image: None",
+            "sglang Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, sample_rate: None, count_depends_on_request: true })",
             "sglang Video: None",
         ]
     );
@@ -417,7 +408,7 @@ fn qwen3_asr_audio_binds() {
     let fields = family.engine_fields(item).unwrap();
     assert_eq!(
         format!("{entry:?}: {}", describe(&fields)),
-        "ModalityEntry { marker: Id(151676), reads_alpha: false, sample_rate: Some(16000) }: audio_feature_lengths Batched cpu i64[] = [100], feature_attention_mask Batched cpu i64[3000] weighted sum 5050, input_audio_features Batched f32[128, 3000]"
+        "ModalityEntry { marker: Id(151676), reads_alpha: false, sample_rate: Some(16000), count_depends_on_request: false }: audio_feature_lengths Batched cpu i64[] = [100], feature_attention_mask Batched cpu i64[3000] weighted sum 5050, input_audio_features Batched f32[128, 3000]"
     );
 }
 
