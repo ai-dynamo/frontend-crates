@@ -38,6 +38,7 @@ def multimodal_tests():
         "webp_threads": _fixtures("mm_parity/images/lossy_90x70.webp"),
     }
     test_data = {
+        "gemma4_video_golden": _fixtures("gemma4_video/**"),
         "glm5_next_pixels": _fixtures("mm_parity/glm-5.3-flash.json") + parity_images,
         "glm5_next_video_golden": _fixtures("glm5_next_video/**"),
         "inkling2_planning": _fixtures("inkling2/checkpoint.json", "mm_parity/inkling-2-mini.json"),
