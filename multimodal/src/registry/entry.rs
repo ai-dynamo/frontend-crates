@@ -52,8 +52,6 @@ impl ProcessorSpec {
     /// from the images, and GLM-5.3-Flash's layout reads that id as video), the
     /// family names no fields for it, or the profile has no pixel path for it
     /// (Nemotron VL images under `closest_patch` with `per_image`).
-    /// [`ModalityEntry::count_depends_on_request`] holds for GLM-5.3-Flash video
-    /// under [`Glm5NextVideoBudget::Split`] and Nemotron images under a shared budget.
     pub fn entry(&self, modality: Modality) -> Result<ModalityEntry> {
         use Modality::{Audio, Image, Video};
         let id = |id| ModalityEntry {

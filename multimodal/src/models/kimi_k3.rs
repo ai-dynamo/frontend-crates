@@ -25,7 +25,7 @@
 use std::borrow::Cow;
 
 use crate::engine_fields::EngineField;
-use crate::image::decode::{DecodeLimits, decode_native, decode_native_exif_transposed};
+use crate::image::decode::{DecodeLimits, decode_native_image};
 use crate::image::resize::{self, Filter, Resample};
 use crate::models::moonvit::Navit;
 use crate::processor::{
@@ -105,8 +105,7 @@ pub struct KimiK3Spec {
     /// Must be null: a fixed token count is not mirrored.
     #[serde(default)]
     pub fixed_output_tokens: Option<u64>,
-    /// Decode with the EXIF orientation applied before the alpha composite, as a
-    /// loader that transposes before the processor runs.
+    /// Apply the EXIF orientation before the alpha composite.
     #[serde(default)]
     pub exif_transpose: bool,
 }
@@ -235,11 +234,7 @@ impl MmFamilyProcessor for KimiK3Processor {
     }
 
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
-        let image = if self.spec.exif_transpose {
-            decode_native_exif_transposed(data, limits)?
-        } else {
-            decode_native(data, limits)?
-        };
+        let image = decode_native_image(data, limits, self.spec.exif_transpose)?;
         let (height, width) = (image.height, image.width);
         if !image.exact_resize {
             let plan = self.plan(self.navit.side(width)?, self.navit.side(height)?)?;

@@ -91,12 +91,16 @@ pub(crate) fn decode_native(data: &[u8], limits: &DecodeLimits) -> Result<Native
     })
 }
 
-/// [`decode_native`] after `ImageOps.exif_transpose`; `limits` bound the
-/// transposed size.
-pub(crate) fn decode_native_exif_transposed(
+/// [`decode_native`], after `ImageOps.exif_transpose` when `exif_transpose` is
+/// set; `limits` bound the transposed size.
+pub(crate) fn decode_native_image(
     data: &[u8],
     limits: &DecodeLimits,
+    exif_transpose: bool,
 ) -> Result<NativeImage> {
+    if !exif_transpose {
+        return decode_native(data, limits);
+    }
     let orientation = super::exif_orientation(data)?;
     let (height, width) = dimensions(data)?;
     let (height, width) = super::oriented_dimensions(height, width, orientation);

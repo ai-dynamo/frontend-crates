@@ -62,8 +62,7 @@ pub struct MuseSparkSpec {
     pub max_image_tokens: u32,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
-    /// Decode with the EXIF orientation applied before `convert("RGB")`, as a
-    /// loader that transposes before the processor runs.
+    /// Apply the EXIF orientation before `convert("RGB")`.
     #[serde(default)]
     pub exif_transpose: bool,
 }
