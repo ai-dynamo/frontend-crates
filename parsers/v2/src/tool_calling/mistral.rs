@@ -7,12 +7,11 @@
 //! whose `{` belongs to the arguments. v11 may insert `[CALL_ID]ID` after the name.
 //! Parallel calls repeat `[TOOL_CALLS]`; nothing ever closes a call or the block.
 //!
-//! So the block never closes before EOF. Each call ends just past its JSON value,
-//! and the next one starts at the following `[TOOL_CALLS]`. Text between the two,
-//! or after the last call, belongs to the previous arguments slot and is dropped,
-//! as upstream vLLM drops it (vllm-project/vllm#48975). A name that is not a tool
-//! identifier is not a call either, which is how the unsupported pre-v11
-//! `[TOOL_CALLS] [{...}]` array and prose after a bare opener are dropped.
+//! Under Drop, a call ends just past its JSON value. Trailing text is dropped
+//! as in upstream vLLM (vllm-project/vllm#48975). Reject waits for the next
+//! `[TOOL_CALLS]` or EOF so it can validate the entire argument slot.
+//! Only tool identifiers are recognized as names, excluding pre-v11
+//! `[TOOL_CALLS] [{...}]` arrays and prose after a bare opener.
 
 use crate::tool_calling::scan::{
     InvokeBoundary, InvokeBoundaryFactory, InvokeEmitter, JsonStringState, WrappedBlockScanner,
@@ -68,7 +67,7 @@ enum Phase {
     Args,
     /// A JSON object or array body.
     Json,
-    /// A body that is not a JSON value. It runs to the next call or to EOF.
+    /// Scan to the next call or EOF, including any text after a JSON value.
     Raw,
 }
 
@@ -108,7 +107,13 @@ struct CallScan {
 }
 
 impl CallScan {
-    fn step(&mut self, text: &str, flush: bool, after_call: bool) -> Step {
+    fn step(
+        &mut self,
+        text: &str,
+        flush: bool,
+        after_call: bool,
+        malformed: MalformedToolCallPolicy,
+    ) -> Step {
         let initial = if after_call { Phase::Lead } else { Phase::Name };
         let mut phase = *self.phase.get_or_insert(initial);
         let pending = |rest: &str, markers: &[&str]| {
@@ -276,7 +281,10 @@ impl CallScan {
                             if self.closers.pop() != Some(ch) {
                                 phase = Phase::Raw;
                             } else if self.closers.is_empty() {
-                                break Step::Ended(self.at);
+                                if malformed == MalformedToolCallPolicy::Drop {
+                                    break Step::Ended(self.at);
+                                }
+                                phase = Phase::Raw;
                             }
                         }
                         _ => {}
@@ -342,6 +350,7 @@ impl CallScan {
 struct MistralBoundary {
     scan: CallScan,
     reported: usize,
+    malformed: MalformedToolCallPolicy,
 }
 
 impl MistralBoundary {
@@ -358,6 +367,10 @@ impl MistralBoundary {
 }
 
 impl InvokeBoundary for MistralBoundary {
+    fn configure(&mut self, policy: ToolCallPolicy) {
+        self.malformed = policy.malformed;
+    }
+
     fn block_is_invoke(&self) -> bool {
         true
     }
@@ -377,7 +390,10 @@ impl InvokeBoundary for MistralBoundary {
     ) -> Option<usize> {
         // A nonzero index means a call already ended in this block: the block
         // cannot close before EOF, so it is the stream's only one.
-        let end = match self.scan.step(candidate, flush, tool_index > 0) {
+        let end = match self
+            .scan
+            .step(candidate, flush, tool_index > 0, self.malformed)
+        {
             Step::Ended(end) => Some(end),
             Step::Exhausted if flush => self.scan.eof_end(candidate),
             Step::Pending | Step::Exhausted => None,
@@ -399,7 +415,8 @@ impl InvokeBoundary for MistralBoundary {
     }
 
     fn reset(&mut self) {
-        *self = Self::default();
+        self.scan = CallScan::default();
+        self.reported = 0;
     }
 }
 
@@ -435,17 +452,17 @@ impl InvokeEmitter for MistralEmitter {
         tool_index: usize,
     ) -> anyhow::Result<Option<ToolCallDelta>> {
         let mut scan = CallScan::default();
-        scan.step(invoke, true, tool_index > 0);
+        scan.step(invoke, true, tool_index > 0, self.malformed);
         let (name, call_id, body) = scan.parts(invoke);
         if name.is_empty() && body.is_empty() {
             return Ok(None);
         }
-        let body = match first_json_value(body) {
-            Some(value) => value,
-            None if !body.is_empty() && self.malformed == MalformedToolCallPolicy::Reject => {
-                return Ok(None);
+        let body = match self.malformed {
+            MalformedToolCallPolicy::Reject => {
+                serde_json::from_str::<serde::de::IgnoredAny>(body)?;
+                body
             }
-            None => body,
+            MalformedToolCallPolicy::Drop => first_json_value(body).unwrap_or(body),
         };
         let id = if call_id.len() == TOOL_CALL_ID_LEN
             && call_id.chars().all(|ch| ch.is_ascii_alphanumeric())

@@ -661,7 +661,7 @@ impl InvokeEmitter for K2Emitter {
                 .trim_start();
             let valid_end = match self.malformed {
                 MalformedToolCallPolicy::Reject => {
-                    serde_json::from_str::<serde_json::Value>(raw)?;
+                    serde_json::from_str::<serde::de::IgnoredAny>(raw)?;
                     Some(raw.len())
                 }
                 MalformedToolCallPolicy::Drop => json_value_end(raw)

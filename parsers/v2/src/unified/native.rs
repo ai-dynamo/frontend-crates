@@ -1061,15 +1061,21 @@ mod reject_tests {
 
     #[test]
     fn reject_malformed_json_bodies_before_completion() {
+        let kimi = |body: &str| {
+            format!(
+                "<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{body}<|tool_call_end|><|tool_calls_section_end|>"
+            )
+        };
         for (family, input) in [
             (
                 "mistral_4",
                 r#"[TOOL_CALLS]f[ARGS]{"x": [TOOL_CALLS]g[ARGS]{"y": "2"}"#,
             ),
-            (
-                "kimi_k2",
-                r#"<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"city": }<|tool_call_end|><|tool_calls_section_end|>"#,
-            ),
+            ("mistral_4", "[TOOL_CALLS]f[ARGS][TOOL_CALLS]g[ARGS]{}"),
+            ("mistral_4", r#"[TOOL_CALLS]f[ARGS]{"x":1} junk"#),
+            ("kimi_k2", &kimi(r#"{"city": }"#)),
+            ("kimi_k2", &kimi("")),
+            ("kimi_k2", &kimi(r#"{"x":1} junk"#)),
             (
                 "hermes",
                 r#"<tool_call>{"name":"get_weather","arguments":{"city": }}</tool_call>"#,
@@ -1091,6 +1097,23 @@ mod reject_tests {
                 ));
                 let recovered = parser.reset();
                 assert!(!recovered.is_empty() && input.starts_with(&recovered));
+            }
+        }
+
+        let body = r#"{"n": 1e9999}"#;
+        for (family, input) in [
+            ("mistral_4", format!("[TOOL_CALLS]f[ARGS]{body}")),
+            ("kimi_k2", kimi(body)),
+        ] {
+            for width in [1, 3, 7, usize::MAX] {
+                let mut parser = parser(family);
+                let mut out = UnifiedParserOutput::default();
+                feed(parser.as_mut(), &input, width, &mut out).unwrap();
+                out.append(&mut parser.finish().unwrap());
+                assert_eq!(out.tool_arguments_raw()[&0], body);
+                assert!(out.events.iter().any(
+                    |event| matches!(event, UnifiedParserEvent::ToolCall(call) if call.complete)
+                ));
             }
         }
     }

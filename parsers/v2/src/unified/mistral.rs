@@ -377,9 +377,9 @@ mod tests {
                 parser.push(&format!("{prefix}[TOOL_CALLS]{tail}")).unwrap();
                 assert!(parser.has_pending_native_tool_call(), "{tail}");
             }
-            for eos in [false, true] {
+            for (tail, eos) in [("", false), ("", true), ("g[AR", false)] {
                 let mut parser = mistral_unified(&[]);
-                parser.push(&format!("{prefix}[TOOL_CALLS]")).unwrap();
+                parser.push(&format!("{prefix}[TOOL_CALLS]{tail}")).unwrap();
                 assert!(parser.has_pending_native_tool_call());
                 if eos {
                     parser.finish_at_eos().unwrap();
