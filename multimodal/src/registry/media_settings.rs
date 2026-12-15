@@ -116,7 +116,7 @@ impl MediaSettings {
     ///
     /// A modality is `Err` when it is `inexact`, when it patches a file that
     /// the directory lacks or that the resolver does not read, when its spec
-    /// patch does not take effect or changes the processor, when it has
+    /// patch does not take effect or changes the [`ProcessorSpec`] variant, when it has
     /// another stage, another param or a second `select` or `token_pruning`
     /// stage, or when [`build_processor`] refuses its spec or gives a
     /// processor that does not take that modality.
@@ -151,8 +151,8 @@ impl ModalitySettings {
 impl ProcessorSpec {
     /// The spec under `patch`, an RFC 7396 JSON merge patch on the serialized
     /// spec, except that a patch object whose target is null does not merge.
-    /// `InvalidInput` when the patched JSON is no spec or the spec of another
-    /// processor, or when a value of the patch does not appear at its path in
+    /// `InvalidInput` when the patched JSON is no spec or another
+    /// [`ProcessorSpec`] variant, or when a value of the patch does not appear at its path in
     /// the patched spec, as for a key that the spec does not have.
     pub fn merge_patch(self, patch: &Map<String, Value>) -> Result<Self> {
         if patch.is_empty() {
