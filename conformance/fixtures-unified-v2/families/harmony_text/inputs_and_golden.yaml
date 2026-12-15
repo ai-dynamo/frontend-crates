@@ -9079,7 +9079,7 @@ cases:
     - kind: reasoning
       text: '}: checking hé🙂'
   gpt_oss_unfinished_analysis_recipient:
-    description: An unfinished analysis header names a function recipient. Do not expose its incomplete tool-routing payload as reasoning or text.
+    description: An unfinished analysis header names a function recipient. Do not expose its incomplete tool-routing payload as reasoning or text. The turn emits nothing.
     policy:
     - I3
     - I5

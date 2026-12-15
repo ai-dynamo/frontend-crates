@@ -5323,7 +5323,7 @@ _GPT_OSS_RECOVERY_CASES = (
     ("gpt_oss_unfinished_analysis_before_final", "A new assistant message interrupts an unfinished analysis header. Preserve the held reasoning before the final answer.",
      '<|channel|>analysis: first<|end|><|start|>assistant<|channel|>final<|message|>Done.<|return|>',
      [{"kind": "reasoning", "text": ": first"}, {"kind": "text", "text": "Done."}]),
-    ("gpt_oss_unfinished_analysis_recipient", "An unfinished analysis header names a function recipient. Do not expose its incomplete tool-routing payload as reasoning or text.",
+    ("gpt_oss_unfinished_analysis_recipient", "An unfinished analysis header names a function recipient. Do not expose its incomplete tool-routing payload as reasoning or text. The turn emits nothing.",
      '<|channel|>analysis to=functions.lookup {"q":"private"}', []),
     ("gpt_oss_native_opaque_name_handoff", "A complete native assistant call uses the recipient @f, accepted verbatim by baseline direct extraction. Reasoning-to-tool handoff must preserve the entire native name even though its first character is outside an identifier-style recovery regex.",
      '<|start|>assistant<|channel|>commentary to=functions.@f<|message|>{"x":1}<|return|>',
