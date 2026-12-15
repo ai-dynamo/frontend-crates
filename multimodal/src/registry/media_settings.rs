@@ -35,7 +35,7 @@ pub struct ModalitySettings {
     pub config_patches: BTreeMap<String, Value>,
     /// A merge patch on the serialized spec, after the config patches and
     /// before the stages: the knobs that the engine runs and no file holds.
-    /// A patch object merges only into an object that the spec has.
+    /// A patch object at a null value of the spec does nothing.
     pub spec_patch: Map<String, Value>,
     /// The stages that the engine runs and the checkpoint's processor does
     /// not, in media order.
@@ -116,7 +116,7 @@ impl MediaSettings {
     ///
     /// A modality is `Err` when it is `inexact`, when it patches a file that
     /// the directory lacks or that the resolver does not read, when its spec
-    /// patch does not take effect, when it has
+    /// patch does not take effect or changes the processor, when it has
     /// another stage, another param or a second `select` or `token_pruning`
     /// stage, or when [`build_processor`] refuses its spec or gives a
     /// processor that does not take that modality.
@@ -150,10 +150,10 @@ impl ModalitySettings {
 
 impl ProcessorSpec {
     /// The spec under `patch`, an RFC 7396 JSON merge patch on the serialized
-    /// spec, except that a patch object whose target is absent or null does
-    /// not merge. `InvalidInput` when the patched JSON is no spec, or when a
-    /// value of the patch does not appear at its path in the patched spec, as
-    /// for a key that the spec does not have.
+    /// spec, except that a patch object whose target is null does not merge.
+    /// `InvalidInput` when the patched JSON is no spec or the spec of another
+    /// processor, or when a value of the patch does not appear at its path in
+    /// the patched spec, as for a key that the spec does not have.
     pub fn merge_patch(self, patch: &Map<String, Value>) -> Result<Self> {
         if patch.is_empty() {
             return Ok(self);
@@ -166,6 +166,11 @@ impl ProcessorSpec {
             merge_present(spec, patch, "", &mut leaves);
         }
         let spec = Self::try_from(value).map_err(invalid)?;
+        if std::mem::discriminant(&spec) != std::mem::discriminant(&self) {
+            return Err(MmError::invalid_input(
+                "the spec patch changes the processor",
+            ));
+        }
         let served = serde_json::to_value(&spec).map_err(invalid)?;
         for (path, value) in leaves {
             if !same(served.pointer(&path).unwrap_or(&Value::Null), &value) {
@@ -178,8 +183,8 @@ impl ProcessorSpec {
     }
 }
 
-/// RFC 7396 on `target`, except that a patch object whose target is absent or
-/// null does not merge. `leaves` gets the JSON pointer and value of each
+/// RFC 7396 on `target`, except that a patch object whose target is null
+/// does not merge. `leaves` gets the JSON pointer and value of each
 /// patch value that merges whole.
 fn merge_present(
     target: &mut Map<String, Value>,
@@ -193,7 +198,7 @@ fn merge_present(
             (Some(Value::Object(inner)), Value::Object(patch)) => {
                 merge_present(inner, patch, &path, leaves);
             }
-            (None | Some(Value::Null), Value::Object(_)) => {}
+            (Some(Value::Null), Value::Object(_)) => {}
             (_, Value::Null) => {
                 target.remove(key);
                 leaves.push((path, Value::Null));
@@ -210,12 +215,10 @@ fn merge_present(
 /// because a spec holds some numbers as `f32`.
 fn same(served: &Value, patched: &Value) -> bool {
     match (served, patched) {
-        (Value::Number(a), Value::Number(b)) => {
-            a == b
-                || a.as_f64()
-                    .zip(b.as_f64())
-                    .is_some_and(|(a, b)| a as f32 == b as f32)
-        }
+        (Value::Number(a), Value::Number(b)) => a
+            .as_f64()
+            .zip(b.as_f64())
+            .is_some_and(|(a, b)| a as f32 == b as f32),
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
         }
@@ -466,25 +469,48 @@ mod tests {
     }
 
     #[test]
-    fn a_spec_patch_refuses_a_key_that_the_spec_does_not_have() {
-        assert_eq!(
-            refusal(qwen().merge_patch(&patch(json!({"image_size": 448})))),
-            "the spec patch sets /image_size to 448, which the spec does not keep"
-        );
-    }
-
-    #[test]
-    fn a_spec_patch_refuses_a_value_that_does_not_take_effect() {
-        // Past the f32 range, the field holds infinity, which serializes as null.
-        let mean = json!([1e39, 0.5, 0.5]);
-        assert_eq!(
-            refusal(qwen().merge_patch(&patch(json!({"image_mean": mean})))),
-            format!("the spec patch sets /image_mean to {mean}, which the spec does not keep")
-        );
-        assert_eq!(
-            refusal(qwen().merge_patch(&patch(json!({"patch_size": "large"})))),
-            "the spec patch gives no spec"
-        );
+    fn a_spec_patch_refuses_what_the_spec_does_not_keep() {
+        let other = "the spec patch changes the processor";
+        for (spec, value, error) in [
+            (
+                qwen(),
+                json!({"image_size": 448}),
+                "the spec patch sets /image_size to 448, which the spec does not keep",
+            ),
+            (
+                qwen(),
+                json!({"vidoe": {"fps": 2}}),
+                r#"the spec patch sets /vidoe to {"fps":2}, which the spec does not keep"#,
+            ),
+            // Past the f32 range, the field holds infinity, which serializes as null.
+            (
+                qwen(),
+                json!({"image_mean": [1e39, 0.5, 0.5]}),
+                "the spec patch sets /image_mean to [1e+39,0.5,0.5], which the spec does not keep",
+            ),
+            (
+                qwen(),
+                json!({"patch_size": "large"}),
+                "the spec patch gives no spec",
+            ),
+            (qwen(), json!({"family": "phi3_v", "num_crops": 4}), other),
+            (
+                ProcessorSpec::Glm5Next(glm().planner),
+                json!({"image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]}),
+                other,
+            ),
+            (
+                ProcessorSpec::Glm5NextImage(glm()),
+                json!({"image_mean": null, "image_std": null, "resample": null}),
+                other,
+            ),
+        ] {
+            assert_eq!(
+                refusal(spec.merge_patch(&patch(value.clone()))),
+                error,
+                "{value}"
+            );
+        }
     }
 
     #[test]
@@ -507,6 +533,9 @@ mod tests {
             Ok(ProcessorSpec::QwenVl(spec)) => assert!(spec.video.is_none()),
             other => panic!("{other:?}"),
         }
+        let unpatched = serde_json::to_value(qwen()).unwrap();
+        let patched = qwen().merge_patch(&patch(json!({"audio": null}))).unwrap();
+        assert_eq!(serde_json::to_value(patched).unwrap(), unpatched);
     }
 
     #[test]

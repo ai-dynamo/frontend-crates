@@ -52,6 +52,14 @@ fn an_image_patch_reaches_the_layout() {
     );
     assert_eq!(image_tokens(patched(json!({"max_pixels": 65_536}))), Ok(54));
     assert_eq!(
+        image_tokens(
+            settings(json!({"image": {"spec_patch": {"max_pixels": 1_003_520}}}))
+                .specs(&qwen())
+                .image
+        ),
+        Ok(972)
+    );
+    assert_eq!(
         image_tokens(patched(json!({"max_pixels": 65_535}))),
         Err("qwen_vl spec: min_pixels must be positive and no greater than max_pixels".to_owned())
     );
