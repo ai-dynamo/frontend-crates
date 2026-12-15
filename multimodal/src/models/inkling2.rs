@@ -234,6 +234,7 @@ impl MmFamilyProcessor for Inkling2Processor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::qwen_vl::NoTextEncoder;
 
     fn family(patch_height: u32, patch_width: u32) -> Result<Inkling2Processor> {
         Inkling2Processor::new(Inkling2Spec {
@@ -290,21 +291,13 @@ mod tests {
         }
     }
 
-    struct NoText;
-
-    impl TextEncoder for NoText {
-        fn encode(&self, _text: &str) -> Result<Vec<i32>> {
-            unreachable!("the rewrite encodes no text")
-        }
-    }
-
     /// Only a bare `<|content_image|>` of a request with images takes the
     /// placeholder, and only when it is not the placeholder itself.
     #[test]
     fn rewrite_seeds_each_bare_content_image() {
         let square = family(40, 40).unwrap();
         let rewrite = |family: &Inkling2Processor, ids: &[i32], media: &[Modality]| {
-            family.rewrite_prompt(ids, media, &NoText).unwrap()
+            family.rewrite_prompt(ids, media, &NoTextEncoder).unwrap()
         };
         let image = [Modality::Image];
         assert_eq!(

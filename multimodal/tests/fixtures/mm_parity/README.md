@@ -127,17 +127,13 @@ comparison:
   are the libraries of the driver's environment, where `hf` runs.
 - `target` (table): the column whose output the crate must equal, `hf` or a
   framework. `target_reason` says why, when it is not `hf`.
-- `replay` (table): `metadata` when the crate sizes the target's way only
-  from image sizes. The replay decodes each image for its size, then
-  expands the prompt with `layout_from_metadata`; it gives no features.
 - `frameworks` (table): per column, `version`, `source` (the code path run),
   `omits` (fields the framework does not compute) and `versions` (the
   libraries of the environment the column ran in).
 - `versions.pillow` of the target column: the Pillow release whose output the
   crate must equal. The crate follows only the releases in
   `image::PILLOW_VERSIONS`, and `tests/mm_parity.rs` fails on a table whose
-  target ran another release. A `replay: metadata` table gives no pixels, so
-  the test skips it. For `decode.json`, the test reads its `pillow`.
+  target ran another release. For `decode.json`, the test reads its `pillow`.
 - `frameworks` (case): one cell per column but `hf`:
   - `{"=": true}`: equal to the baseline on every recorded field;
   - `{"differs": [fields], <field>: <value>, ...}`: the framework's values of

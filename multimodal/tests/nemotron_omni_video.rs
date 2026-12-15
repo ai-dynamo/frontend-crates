@@ -470,18 +470,11 @@ struct PixelCase {
     texts: HashMap<String, Vec<i32>>,
 }
 
-/// The generator's `noise`: byte `i` is `(((i + seed) * 2654435761) >> 20) & 255`.
-fn noise(len: usize, seed: u64) -> Vec<u8> {
-    (0..len as u64)
-        .map(|i| ((i + seed).wrapping_mul(2_654_435_761) >> 20) as u8)
-        .collect()
-}
-
 /// The clip's frames at its `frame_indices`, which the generator gave vLLM.
 fn frames(clip: &Clip) -> Vec<u8> {
     let [total, height, width] = clip.shape;
     let frame = height * width * 3;
-    let clip_bytes = noise(total * frame, clip.seed);
+    let clip_bytes = common::noise(total * frame, clip.seed);
     (clip.frame_indices.iter())
         .flat_map(|&index| &clip_bytes[index as usize * frame..][..frame])
         .copied()
@@ -517,7 +510,7 @@ fn fields_json(fields: Vec<EngineField>) -> Value {
             TensorData::Bf16(bits) => {
                 let bytes: Vec<u8> = bits.iter().flat_map(|bits| bits.to_le_bytes()).collect();
                 cell["dtype"] = json!("bfloat16");
-                cell["blake3"] = json!(blake3::hash(&bytes).to_hex().to_string());
+                cell["blake3"] = json!(common::digest(&bytes));
             }
             _ => panic!("{}: the generator records no other dtype", field.name),
         }

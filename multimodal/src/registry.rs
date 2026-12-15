@@ -4695,27 +4695,38 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         "max_pixels": bound("max_pixels", "longest_edge", 2048 * 2048),
         "image_mean": knob("image_mean", json!([0.48145466, 0.4578275, 0.40821073])),
         "image_std": knob("image_std", json!([0.26862954, 0.26130258, 0.27577711])),
-        // vLLM builds `HYV4VLVideoProcessor` from the image processor section too.
-        "video": {
-            "video_token_id": id("video_token_id"),
-            "fps": knob("fps", json!(2)),
-            "min_frames": knob("min_frames", json!(4)),
-            "max_frames": knob("max_frames", json!(100)),
-            "timestamp_token_per_frame": knob("timestamp_token_per_frame", json!(4)),
-            "timestamp_token_reserve": knob("timestamp_token_reserve", json!(2000)),
-            "video_max_image_size": knob("video_max_image_size", json!(1024)),
-            "max_pixels": bound("max_pixels", "longest_edge", 33_554_432),
-        },
+    });
+    // vLLM builds `HYV4VLVideoProcessor` from the image processor section too.
+    let video = json!({
+        "video_token_id": id("video_token_id"),
+        "fps": knob("fps", json!(2)),
+        "min_frames": knob("min_frames", json!(4)),
+        "max_frames": knob("max_frames", json!(100)),
+        "timestamp_token_per_frame": knob("timestamp_token_per_frame", json!(4)),
+        "timestamp_token_reserve": knob("timestamp_token_reserve", json!(2000)),
+        "video_max_image_size": knob("video_max_image_size", json!(1024)),
+        "max_pixels": bound("max_pixels", "longest_edge", 33_554_432),
     });
     let mut spec: HyV4VlSpec = serde_json::from_value(fields).map_err(|error| {
         MmError::invalid_input_with_source(
             "hy_v4_vl: config.json (image_token_id, video_token_id) or the image processor \
-             (patch_size, merge_size, size, image_mean, image_std, a video knob) lacks a valid \
-             field",
+             (patch_size, merge_size, size, image_mean, image_std) lacks a valid field",
             error,
         )
     })?;
     spec.resample = default_resampler(knobs);
+    // A video mode that the crate does not run leaves video off and images on. The video
+    // processor defaults a missing mean or std to 0.5, and `num_frames` samples a count.
+    if ["image_mean", "image_std"]
+        .iter()
+        .all(|key| knobs.contains_key(*key))
+        && knobs.get("num_frames").is_none_or(Value::is_null)
+    {
+        spec.video = serde_json::from_value(video).ok();
+        if HyV4VlProcessor::new(spec.clone()).is_err() {
+            spec.video = None;
+        }
+    }
     // The text embedding has `vocab_size` rows: a larger id fails the model. `HYV4VLConfig`
     // fills a missing text_config key from the top level, then from `HYV4Config`.
     let ids = [
@@ -6437,6 +6448,31 @@ mod tests {
         // vLLM resizes LANCZOS as BICUBIC.
         let bicubic = edited(|p| p["image_processor"]["resample"] = json!(3));
         assert_eq!(resolved(&config, &bicubic).unwrap(), spec);
+        // A video mode that the crate does not run leaves video off and images on.
+        let images_only = HyV4VlSpec {
+            video: None,
+            ..spec.clone()
+        };
+        for processor in [
+            edited(|p| p["image_processor"]["fps"] = json!(0)),
+            // vLLM refuses `num_frames` next to an fps, and samples a count without one.
+            edited(|p| p["image_processor"]["num_frames"] = json!(3)),
+            edited(|p| {
+                p["image_processor"]["fps"] = Value::Null;
+                p["image_processor"]["num_frames"] = json!(3);
+            }),
+        ] {
+            assert_eq!(resolved(&config, &processor).unwrap(), images_only);
+        }
+        // The video processor defaults a missing mean or std to 0.5, not to CLIP's values.
+        for key in ["image_mean", "image_std"] {
+            let mut processor = processor.clone();
+            processor["image_processor"]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            assert_eq!(resolved(&config, &processor).unwrap().video, None, "{key}");
+        }
         // The crate reads no video processor.
         for processor in [
             edited(|p| p["video_processor"]["resample"] = json!(0)),

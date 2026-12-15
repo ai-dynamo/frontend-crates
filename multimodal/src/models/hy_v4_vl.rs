@@ -25,7 +25,8 @@ use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_on_white};
 use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{
-    MropeItem, Resampler, bf16_bits, mrope_image_only, normalize_lut, patchify, smart_resize,
+    MropeItem, NoTextEncoder, Resampler, bf16_bits, mrope_image_only, normalize_lut, patchify,
+    smart_resize,
 };
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
@@ -463,18 +464,6 @@ impl HyV4VlProcessor {
     }
 }
 
-/// The encoder behind [`HyV4VlProcessor::layout`], which has none to give:
-/// only a video's expansion needs one.
-struct NoTextEncoder;
-
-impl TextEncoder for NoTextEncoder {
-    fn encode(&self, _text: &str) -> Result<Vec<i32>> {
-        Err(MmError::invalid_input(
-            "hy_v4_vl: video layout needs a text encoder (layout_with_text)",
-        ))
-    }
-}
-
 impl MmFamilyProcessor for HyV4VlProcessor {
     fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
         use crate::engine_fields::{batched, flat, rows, scalar, take_aux};
@@ -643,11 +632,6 @@ impl MmFamilyProcessor for HyV4VlProcessor {
         offsets: &[(u32, u32)],
         items: &[ProcessedItem],
     ) -> Result<PositionOutput> {
-        if offsets.len() != items.len() {
-            return Err(MmError::invalid_input(
-                "hy_v4_vl: offset and item counts differ",
-            ));
-        }
         let ranges: Vec<_> = (offsets.iter())
             .map(|&(start, end)| std::iter::once(start..end.saturating_add(1)).collect())
             .collect();

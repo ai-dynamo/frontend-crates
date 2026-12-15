@@ -79,15 +79,21 @@ struct Checkpoint {
     processor_config: serde_json::Value,
 }
 
+/// `checkpoints.json`: what every case shares.
+#[derive(serde::Deserialize)]
+struct Shared {
+    spec: HyV4VlSpec,
+    checkpoint: Checkpoint,
+    timestamp_ids: HashMap<String, Vec<i32>>,
+}
+
 #[derive(serde::Deserialize)]
 struct Case {
-    checkpoint: Checkpoint,
-    spec: serde_json::Value,
     media: Vec<Media>,
     prompt_ids: Vec<i32>,
     kwargs: serde_json::Map<String, serde_json::Value>,
     loader: serde_json::Value,
-    timestamp_ids: HashMap<String, Vec<i32>>,
+    video_budget: Option<u64>,
     vllm: Outcome,
 }
 
@@ -99,17 +105,6 @@ impl TextEncoder for Recorded {
         (self.0.get(text).cloned())
             .ok_or_else(|| MmError::invalid_input(format!("no recorded ids for {text:?}")))
     }
-}
-
-/// The generator's `noise`: byte `i` is `(((i + seed) * 2654435761) >> 20) & 255`.
-fn noise(len: usize, seed: u64) -> Vec<u8> {
-    (0..len as u64)
-        .map(|i| ((i + seed).wrapping_mul(2_654_435_761) >> 20) as u8)
-        .collect()
-}
-
-fn digest(bytes: &[u8]) -> String {
-    blake3::hash(bytes).to_hex().to_string()
 }
 
 fn aux<'a>(item: &'a ProcessedItem, name: &str) -> &'a TensorData {
@@ -155,6 +150,23 @@ fn where_ids_differ(name: &str, got: &[i32], len: usize) -> String {
     )
 }
 
+/// The spec that `checkpoint` resolves to, with `video_budget`, if any, as the
+/// budget of its `video_processor` section, as `generate.py`'s `model_variant`
+/// writes it.
+fn resolve(checkpoint: &Checkpoint, video_budget: Option<u64>) -> HyV4VlSpec {
+    let mut processor = checkpoint.processor_config.clone();
+    if let Some(budget) = video_budget {
+        let video = &mut processor["video_processor"];
+        video["max_pixels"] = budget.into();
+        video["size"]["longest_edge"] = budget.into();
+    }
+    let resolved = spec_from_hf_configs(&checkpoint.config.to_string(), &processor.to_string());
+    let Ok(ProcessorSpec::HyV4Vl(spec)) = resolved else {
+        panic!("expected the hy_v4_vl spec");
+    };
+    spec
+}
+
 /// The spec under the case's `mm_processor_kwargs`, as vLLM's video processor
 /// takes them. `None` for a key that the crate does not take.
 fn under_request(mut spec: HyV4VlSpec, case: &Case) -> Option<HyV4VlSpec> {
@@ -177,6 +189,7 @@ fn under_request(mut spec: HyV4VlSpec, case: &Case) -> Option<HyV4VlSpec> {
 fn check(
     name: &str,
     case: &Case,
+    text: &Recorded,
     spec: HyV4VlSpec,
     want: Option<&Reference>,
 ) -> Result<(), MmError> {
@@ -193,7 +206,7 @@ fn check(
                 shape: [h, w],
                 seed,
             } => DecodedMedia::Image {
-                rgb: noise(h * w * 3, *seed),
+                rgb: common::noise(h * w * 3, *seed),
                 height: *h,
                 width: *w,
             },
@@ -202,7 +215,7 @@ fn check(
                 seed,
                 fps,
             } => {
-                let source = noise(t * h * w * 3, *seed);
+                let source = common::noise(t * h * w * 3, *seed);
                 let indices = plan_frames(&rule, *t as u64, *fps, None)?;
                 let frame = h * w * 3;
                 let rgb = (indices.iter())
@@ -240,7 +253,7 @@ fn check(
         .flat_map(|v| v.to_le_bytes())
         .collect();
     assert_eq!(
-        digest(&features),
+        common::digest(&features),
         want.pixel_values_videos_blake3,
         "{name}: pixel_values_videos"
     );
@@ -257,8 +270,7 @@ fn check(
         "{name}: video_timestamps"
     );
 
-    let text = Recorded(case.timestamp_ids.clone());
-    let layout = family.layout_with_text(&case.prompt_ids, &items, &text)?;
+    let layout = family.layout_with_text(&case.prompt_ids, &items, text)?;
     let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
     let expanded = token_layout::apply_layout(&case.prompt_ids, &layout, &counts, usize::MAX)?;
     let spans: Vec<Vec<[u32; 2]>> = (items.iter().zip(&expanded.feature_ranges))
@@ -286,7 +298,7 @@ fn check(
         panic!("{name}: expected M-RoPE");
     };
     let mrope: Vec<u8> = positions.iter().flat_map(|v| v.to_le_bytes()).collect();
-    assert_eq!(digest(&mrope), want.mrope_blake3, "{name}: mrope");
+    assert_eq!(common::digest(&mrope), want.mrope_blake3, "{name}: mrope");
     assert_eq!(delta, want.mrope_delta, "{name}: mrope delta");
     Ok(())
 }
@@ -295,6 +307,10 @@ fn check(
 fn video_pipeline_matches_vllm() {
     let root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hy_v4_vl_video");
+    let shared: Shared =
+        serde_json::from_slice(&std::fs::read(root.join("checkpoints.json")).unwrap()).unwrap();
+    assert_eq!(resolve(&shared.checkpoint, None), shared.spec);
+    let text = Recorded(shared.timestamp_ids);
     let mut names: Vec<String> = (std::fs::read_dir(&root).unwrap())
         .map(|entry| entry.unwrap())
         .filter(|entry| entry.file_type().unwrap().is_dir())
@@ -306,26 +322,21 @@ fn video_pipeline_matches_vllm() {
     for name in &names {
         let json = std::fs::read(root.join(name).join("case.json")).unwrap();
         let case: Case = serde_json::from_slice(&json).unwrap();
-        let (config, processor) = (
-            case.checkpoint.config.to_string(),
-            case.checkpoint.processor_config.to_string(),
-        );
-        let want: HyV4VlSpec = serde_json::from_value(case.spec.clone()).unwrap();
-        let Ok(ProcessorSpec::HyV4Vl(spec)) = spec_from_hf_configs(&config, &processor) else {
-            panic!("{name}: expected the hy_v4_vl spec");
-        };
-        assert_eq!(spec, want, "{name}: resolved spec");
-        let Some(spec) = under_request(spec, &case) else {
+        if let Some(budget) = case.video_budget {
+            // vLLM builds the video processor from the image processor's settings.
+            let spec = resolve(&shared.checkpoint, Some(budget));
+            assert_eq!(spec, shared.spec, "{name}: resolved spec");
+        }
+        let Some(spec) = under_request(shared.spec.clone(), &case) else {
             not_taken.push(name.as_str());
             continue;
         };
         match &case.vllm {
-            Outcome::Items(want) => {
-                check(name, &case, spec, Some(want)).unwrap_or_else(|e| panic!("{name}: {e}"))
-            }
+            Outcome::Items(want) => check(name, &case, &text, spec, Some(want))
+                .unwrap_or_else(|e| panic!("{name}: {e}")),
             Outcome::Rejects { rejects } => assert!(
                 matches!(
-                    check(name, &case, spec, None),
+                    check(name, &case, &text, spec, None),
                     Err(MmError::InvalidInput { .. })
                 ),
                 "{name}: vLLM rejects ({rejects}); the crate did not"

@@ -440,32 +440,14 @@ with the host. No SHM transport changes are part of this crate.
 only when the crate runs the whole pipeline for that modality: decode,
 resize, patch, the token count and the named fields below. On
 `Err(Unsupported)`, the host uses its own path. The entry holds the facts that
-a host reads at load, in place of a match on the family:
-
-- `marker`: how the prompt marks each item before the layout expands it.
-  `Marker::Id(id)`: an unexpanded prompt holds `id` once per item.
-  `Marker::Ordinal(id)` (Phi-3-Vision): the prompt holds `-k` for item `k`,
-  and the host writes `id` over each negative id after the layout.
-- `reads_alpha`: the processor reads the alpha channel, so the image it takes
-  keeps it.
-- `sample_rate`: the rate that the processor requires audio at.
-
-`MmFamilyProcessor::engine_fields(item)` names the inputs of one processed
-item as the model reads them. They depend on that item alone, so a host can
-bind and cache each item apart. Each `EngineField` has a name, a tensor, a
-layout and a placement:
-
-- `Batched`: the value of this item. An engine stacks the values when their
-  shapes match, and keeps them as a list when they do not.
-- `Flat`: the rows of this item, which an engine joins on dim 0 with the rows
-  of the other items.
-- `List`: integers that an engine keeps as a list of plain ints and never
-  stacks: a scalar as an int, a vector as a list (Nemotron VL `imgs_sizes`).
-- `keep_on_cpu`: the model reads the value on the CPU.
-
-The names and layouts follow vLLM's model inputs. An engine that reads a name
-differently maps it; for example, SGLang's Gemma 4 reads `image_position_ids`.
-So one host function serves every family that has an entry:
+a host reads at load (`marker`, `reads_alpha`, `sample_rate`), in place of a
+match on the family. `MmFamilyProcessor::engine_fields(item)` names the inputs
+of one processed item as the model reads them, each with a layout (`Batched`,
+`Flat` or `List`) and a placement. They depend on that item alone, so a host
+can bind and cache each item apart. The names and layouts follow vLLM's model
+inputs. An engine that reads a name differently maps it; for example,
+SGLang's Gemma 4 reads `image_position_ids`. So one host function serves every
+family that has an entry:
 
 ```rust
 let spec = spec_from_model_dir(dir)?;
@@ -480,33 +462,11 @@ for item in items {
 }
 ```
 
-A family whose fields have no names yet has no entry. A video id that equals the image id also has no entry,
-because it marks no video apart from the images. GLM-5.3-Flash then has no
-image entry either, because its layout reads that id as video. A host picks a
-video's frames by `frame_rule()` and `plan_frames`. When `frame_rule()` gives
-`Ok(None)`, the spec takes frames that the host picks, so a host without a rule
-of its own does not serve that video through the crate. A video entry covers
-the frames once they are decoded: to decode an encoded video, build with the
-`video-decode` feature, or decode the frames in the host.
-GLM-5.3-Flash video uses the `PerVideo` budget by default: each video gets the
-whole `max_image_tokens`, as the checkpoint's own processor gives it. `Split`
-is an opt-in for SGLang's rule, which divides the budget across a request's
-videos. A video's token count then depends on the request's other videos, so a
-host that caches items would get other counts, and the spec has no video entry.
-The default `fit` stays `Stretch`, SGLang's frame resize, so the default spec
-pairs SGLang's fit with the checkpoint's budget. transformers parity needs
-`fit = pad`, and SGLang parity needs `budget = split`.
-The Inkling entry's marker is the resolved `image_token_id`: -101, SGLang's
-seed after each `<|content_image|>`, unless `config.json` sets another id.
-vLLM's renderer writes `<|content_image|>` alone, so a vLLM host has no
-such marker in its prompt.
-Nemotron 3 Nano Omni images under the vLLM profile also size by the whole
-request, and still have an image entry: vLLM's own processor cache keeps an
-image's item from the request that first processed it (§8). Its videos have
-no entry: the trait's `rewrite_prompt` refuses them, because the rewrite needs
-each video's frames. A host that calls
-`NemotronVlProcessor::rewrite_video_prompt` itself still gets vLLM's frames
-from `process_items`.
+The rustdoc of `ModalityEntry`, `EngineField` and `ProcessorSpec::entry` gives
+each field and the specs without an entry. A video entry covers the decoded
+frames: a host picks them with `frame_rule()` and `plan_frames` (§2.4), and
+when `frame_rule()` gives `Ok(None)`, a host without a rule of its own does
+not serve that video through the crate.
 
 ## 3. Python-parity map
 
@@ -1681,7 +1641,7 @@ names, and a prompt with two placeholders and one image.
 `tests/fixtures/mm_parity/generate.py --family inkling2` writes beside the
 table. `tests/registry_entry.rs` removes the placeholder after each
 `<|content_image|>` of the table's prompts, as the `vllm` column does, and
-checks that `rewrite_prompt` gives the expansion of the template form.
+checks that `rewrite_prompt` gives the template form back.
 
 ## 12. LLaVA-1.5 images
 
@@ -1987,7 +1947,10 @@ The `mm_parity` test replays the 71 cases of
 `tests/fixtures/mm_parity/hy4.json`.
 
 Video (`HyV4VlSpec.video`) follows vLLM 0.35.0 with its default `opencv`
-video loader:
+video loader. The resolver reads it from the image processor section, as vLLM
+does. It leaves video off, and images on, when that section sets
+`num_frames`, lacks `image_mean` or `image_std` (the video processor
+defaults each to 0.5), or holds a video value that the crate refuses.
 
 - **Frames.** `frame_rule()` gives `FrameRule::Midpoints`. The loader keeps
   32 frames on a truncated linspace. When that keeps every frame, the
@@ -1995,7 +1958,8 @@ video loader:
   within `min_frames..=max_frames`, so a clip slower than `fps` repeats a
   frame. A request's `VideoOptions` are the loader's `media_io_kwargs`. A
   request's `fps` and `max_pixels` for the processor replace the spec's
-  values. A clip of more than `max_frames` frames is `InvalidInput`.
+  values. A clip of more than `max_frames` frames is `InvalidInput`, from
+  `plan_frames` when the loader's frames are the final ones.
 - **Frame size.** `adaptive_resize`: the clip's budget is `max_pixels / 1024`
   tokens, less `timestamp_token_reserve` and `timestamp_token_per_frame` per
   frame, and a frame also counts `max(h, w) / 32` newline tokens. Over the

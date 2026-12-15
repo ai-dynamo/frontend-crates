@@ -630,14 +630,14 @@ impl MmFamilyProcessor for QwenVlProcessor {
     }
 }
 
-/// The encoder behind [`QwenVlProcessor::layout`], which has none to give:
-/// only a video's expansion needs one.
-struct NoTextEncoder;
+/// The encoder behind a `layout` that has none to give: only a video's
+/// expansion needs one.
+pub(crate) struct NoTextEncoder;
 
 impl TextEncoder for NoTextEncoder {
     fn encode(&self, _text: &str) -> Result<Vec<i32>> {
         Err(MmError::invalid_input(
-            "qwen_vl: video layout needs a text encoder (layout_with_text)",
+            "video layout needs a text encoder (layout_with_text)",
         ))
     }
 }

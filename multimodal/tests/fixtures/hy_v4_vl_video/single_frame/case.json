@@ -1,106 +1,4 @@
 {
- "checkpoint": {
-  "config": {
-   "model_type": "hy_v4_vl",
-   "image_end_token_id": 120119,
-   "image_newline_token_id": 120121,
-   "image_start_token_id": 120118,
-   "image_token_id": 120120,
-   "video_end_token_id": 120123,
-   "video_start_token_id": 120122,
-   "video_token_id": 120124,
-   "vision_config": {
-    "patch_size": 16,
-    "spatial_merge_size": 2,
-    "temporal_patch_size": 1,
-    "spatial_patch_size": 1,
-    "cat_extra_token": 0
-   }
-  },
-  "processor_config": {
-   "image_processor": {
-    "device": "cpu",
-    "do_convert_rgb": true,
-    "do_normalize": true,
-    "do_rescale": true,
-    "do_resize": true,
-    "image_mean": [0.5, 0.5, 0.5],
-    "image_processor_type": "HYV4VLImageProcessor",
-    "image_std": [0.5, 0.5, 0.5],
-    "max_frames": 1024,
-    "max_pixels": 4194304,
-    "merge_size": 2,
-    "min_frames": 2,
-    "min_pixels": 4096,
-    "patch_size": 16,
-    "resample": 1,
-    "rescale_factor": 0.00392156862745098,
-    "size": {
-     "longest_edge": 4194304,
-     "shortest_edge": 4096
-    },
-    "spatial_patch_size": 1,
-    "temporal_patch_size": 1,
-    "timestamp_token_per_frame": 6,
-    "timestamp_token_reserve": 1000,
-    "video_max_image_size": 1024
-   },
-   "processor_class": "HYV4VLProcessor",
-   "video_processor": {
-    "do_convert_rgb": true,
-    "do_normalize": true,
-    "do_rescale": true,
-    "do_resize": true,
-    "do_sample_frames": false,
-    "fps": 2,
-    "image_mean": [0.5, 0.5, 0.5],
-    "image_std": [0.5, 0.5, 0.5],
-    "max_frames": 1024,
-    "max_pixels": 4194304,
-    "merge_size": 2,
-    "min_frames": 2,
-    "min_pixels": 4096,
-    "patch_size": 16,
-    "resample": 1,
-    "rescale_factor": 0.00392156862745098,
-    "return_metadata": false,
-    "size": {
-     "longest_edge": 4194304,
-     "shortest_edge": 4096
-    },
-    "spatial_patch_size": 1,
-    "temporal_patch_size": 1,
-    "timestamp_token_per_frame": 6,
-    "timestamp_token_reserve": 1000,
-    "video_max_image_size": 1024,
-    "video_processor_type": "HYV4VLVideoProcessor"
-   }
-  }
- },
- "spec": {
-  "family": "hy_v4_vl",
-  "image_token_id": 120120,
-  "image_start_token_id": 120118,
-  "image_end_token_id": 120119,
-  "patch_size": 16,
-  "merge_size": 2,
-  "min_pixels": 4096,
-  "max_pixels": 4194304,
-  "image_mean": [0.5, 0.5, 0.5],
-  "image_std": [0.5, 0.5, 0.5],
-  "video": {
-   "video_token_id": 120124,
-   "fps": 2,
-   "min_frames": 2,
-   "max_frames": 1024,
-   "timestamp_token_per_frame": 6,
-   "timestamp_token_reserve": 1000,
-   "video_max_image_size": 1024,
-   "max_pixels": 4194304
-  }
- },
- "target": "vllm",
- "target_reason": "vLLM 0.35.0 is the only engine that serves Hy4. Its HYV4VLProcessor samples the clip in two steps (the loader's 32 frames, then 2 fps segment midpoints when the loader kept every frame), sizes each frame with adaptive_resize under a budget that reserves timestamp tokens, and writes a '<t seconds>' label and an image start and end around each frame. HF's HYV4VLProcessor keeps every frame, sizes them with its own smart_resize and expands the pad with no labels.",
  "media": [
   {
    "kind": "video",
@@ -112,35 +10,18 @@
  "prompt_ids": [120000, 13251, 120001, 120039, 59785, 287, 62, 4138, 506, 25, 19369, 120025, 120000, 3717, 120001, 120122, 120124, 120123, 46196, 13, 120025, 120000, 611, 10372, 120001, 120029],
  "kwargs": {},
  "loader": {},
- "timestamp_ids": {
-  "<0.0 seconds>": [27, 15, 13, 15, 10253, 29]
- },
  "vllm": {
   "sampled": [[0]],
-  "num_input_ids": 39,
   "video_grids": [[1, 4, 4]],
   "video_spans": [[[23, 28]]],
-  "image_spans": [],
   "pixel_values_videos_blake3": "357bcb07c6911f75a95bce56573c3835cfb430be5ca37789fa1dffbb5e304586",
-  "pixel_values_videos_shape": [16, 768],
   "mrope_blake3": "ecb75f36a77737641b6c38fd949f5f0a128b07f65baa2e19b5f8ec7e20662571",
   "mrope_delta": -3,
-  "loader": [
-   {
-    "frames": [0],
-    "do_sample_frames": true
-   }
-  ],
-  "video_timestamps": [[0.0]],
-  "video_timestamps_dtype": "torch.float32",
-  "timestamp_texts": [["<0.0 seconds>"]],
   "served_bfloat16": {
    "video_timestamps": [[0.0]],
-   "timestamp_texts": [["<0.0 seconds>"]],
    "num_input_ids": 39,
    "input_ids_sha256": "09a12981be8a11c2638931bfeab212ce5bb2483513db19e24857e42a12642a4b"
-  },
-  "input_ids_sha256": "09a12981be8a11c2638931bfeab212ce5bb2483513db19e24857e42a12642a4b"
+  }
  },
  "hf": {
   "sampled": [[0]],
@@ -154,24 +35,5 @@
   "mrope_delta": -3,
   "input_ids_sha256": "cf043c96f983b4b8e1205bad766fabb684c5af119a0bde42871d38ad31859c74"
  },
- "hf_omits": ["video_timestamps", "loader"],
- "vllm_differs": ["input_ids", "video_spans", "mrope_blake3"],
- "provenance": {
-  "generator": "multimodal/tests/fixtures/hy_v4_vl_video/generate.py",
-  "checkpoint": "tencent/Hy4@d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d",
-  "vllm": {
-   "vllm": "0.35.0",
-   "transformers": "5.25.1",
-   "torch": "2.14.0+cu130",
-   "torchvision": "0.29.2+cu132",
-   "pillow": "12.3.0",
-   "numpy": "2.3.5"
-  },
-  "hf": {
-   "transformers": "5.27.0",
-   "torch": "2.14.1+cu130",
-   "torchvision": "0.29.2+cu132",
-   "numpy": "2.3.5"
-  }
- }
+ "vllm_differs": ["input_ids", "video_spans", "mrope_blake3"]
 }
