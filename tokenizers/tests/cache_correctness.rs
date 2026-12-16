@@ -428,11 +428,11 @@ fn growing_chat_turns(n: usize) -> Vec<String> {
 }
 
 #[test]
-fn extend_on_hit_matches_uncached_across_growing_turns() {
+fn extend_matches_uncached_across_growing_turns() {
     // With extend enabled, a growing conversation is encoded turn-by-turn: turn 0 is a
-    // miss, every later turn is a partial hit that also deepens the cache. Each turn's
-    // tokens must stay byte-exact against an uncached encode, on both tokenizer families
-    // (mock-llama-3.1's empty-BPE vocab surfaces any seg_a/seg_b split off-by-one).
+    // miss, every later turn finds the earlier turns' spans and stores its own. Each
+    // turn's tokens must stay byte-exact against an uncached encode, on both tokenizer
+    // families (mock-llama-3.1's empty-BPE vocab surfaces any span split off-by-one).
     let turns = growing_chat_turns(12);
     for setup in SETUPS {
         let (base, specials) = (setup.build)();
@@ -444,7 +444,7 @@ fn extend_on_hit_matches_uncached_across_growing_turns() {
             let turn = (setup.render)(raw_turn);
             let plain = base.encode(&turn).unwrap().token_ids().to_vec();
 
-            // First encode (miss path on turn 0, extend hit-path afterward).
+            // First encode (miss on turn 0, earlier spans from the cache afterward).
             let first = cached.encode(&turn).unwrap().token_ids().to_vec();
             assert_eq!(
                 first, plain,
@@ -501,11 +501,11 @@ fn extend_off_hits_never_insert() {
 }
 
 #[test]
-fn extend_on_partial_hit_adds_exactly_one_entry() {
-    // End-to-end deepest-only invariant at the `CachedTokenizer` level: turn 0 (miss)
-    // populates an entry at every boundary; each later turn is a partial hit that, with
-    // extend on, persists exactly ONE new entry (the suffix's deepest boundary) — never
-    // the intermediate boundaries. Holds on every family.
+fn extend_stores_each_token_of_a_growing_conversation_once() {
+    // With extend on, the cache holds one entry per span of text between special-token
+    // boundaries, not one per prefix. A later turn adds entries for its new spans only
+    // and a repeated turn adds none, so the stored ids never outgrow the ids of the
+    // conversation itself (an entry counts as at least 128 bytes). Holds on every family.
     let turns = growing_chat_turns(6);
     for setup in SETUPS {
         let (base, specials) = (setup.build)();
@@ -513,20 +513,32 @@ fn extend_on_partial_hit_adds_exactly_one_entry() {
             .expect("fixture tokenizer must support prefix caching")
             .with_extend(true);
 
-        // Turn 0: miss path populates the cache at every boundary.
-        let _ = cached.encode(&(setup.render)(&turns[0])).unwrap();
-
-        for (i, raw) in turns.iter().enumerate().skip(1) {
-            let before = cached.cache_stats().entries;
-            let _ = cached.encode(&(setup.render)(raw)).unwrap();
-            let after = cached.cache_stats().entries;
+        let mut entries = Vec::new();
+        for (i, raw) in turns.iter().enumerate() {
+            let turn = (setup.render)(raw);
+            let ids = cached.encode(&turn).unwrap().token_ids().to_vec();
+            let stats = cached.cache_stats();
+            assert!(
+                stats.memory_bytes <= size_of_val(ids.as_slice()) + 128 * stats.entries,
+                "[{}] turn {i}: {} bytes stored for {} ids",
+                setup.name,
+                stats.memory_bytes,
+                ids.len()
+            );
+            let _ = cached.encode(&turn).unwrap();
             assert_eq!(
-                after,
-                before + 1,
-                "[{}] turn {i}: partial-hit extend must add exactly one entry (before {before}, after {after})",
+                cached.cache_stats().entries,
+                stats.entries,
+                "[{}] turn {i}: a repeated turn must add no entry",
                 setup.name
             );
+            entries.push(stats.entries);
         }
+        assert!(
+            entries.is_sorted() && entries[0] < entries[turns.len() - 1],
+            "[{}] later turns must add their spans: {entries:?}",
+            setup.name
+        );
     }
 }
 
@@ -754,6 +766,7 @@ fn segmented_kimi_turns_match_uncached_and_hit() {
     // Turn 1 misses; every later turn re-sends the earlier messages and hits.
     let stats = cached.cache_stats();
     assert_eq!((stats.hits, stats.misses), (11, 1));
-    // One entry per distinct long message: the system prompt plus two per turn.
-    assert_eq!(stats.entries, 1 + 2 * 12);
+    // One entry per distinct long message (the system prompt plus two per turn) and one
+    // per distinct run of short segments between them (the markers and role of each role).
+    assert_eq!(stats.entries, 1 + 2 * 12 + 3);
 }

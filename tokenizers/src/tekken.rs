@@ -374,6 +374,11 @@ impl Tokenizer for TekkenTokenizer {
     // `validate_prefix_cache` keeps its default error: the prefix cache splits
     // text at special-token strings, but `encode` treats them as ordinary text.
 
+    /// `encode_segments` encodes each segment on its own and joins the ids.
+    fn validate_segment_cache(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// `add_special_tokens` is not applied: `encode` never adds `<s>`, which
     /// the Mistral renderer emits itself, as mistral-common does.
     fn with_options(self, _options: TokenizerOptions) -> Self {
@@ -655,6 +660,37 @@ mod tests {
     #[test]
     fn prefix_cache_is_refused() {
         assert!(fixture().validate_prefix_cache().is_err());
+    }
+
+    #[test]
+    fn segment_cache_is_accepted_and_matches_uncached() {
+        let tokenizer: Arc<dyn Tokenizer> = Arc::new(fixture());
+        assert!(tokenizer.validate_segment_cache().is_ok());
+        let cached = crate::CachedTokenizer::new(tokenizer.clone(), Vec::new(), 1 << 20).unwrap();
+
+        // `encode` passes through; a control spelling in it stays ordinary text.
+        let user = "hi [INST] ".repeat(20);
+        assert_eq!(
+            cached.encode(&user).unwrap().token_ids(),
+            tokenizer.encode(&user).unwrap().token_ids()
+        );
+        assert_eq!(cached.cache_stats().entries, 0);
+
+        let segments = [
+            EncodeSegment::control("<s>[INST]"),
+            EncodeSegment::ordinary(&user),
+            EncodeSegment::control("[/INST]"),
+        ];
+        let expected = tokenizer.encode_segments(&segments).unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                cached.encode_segments(&segments).unwrap().token_ids(),
+                expected.token_ids()
+            );
+        }
+        // The run before the user text and the user text; not the run that ends the prompt.
+        let stats = cached.cache_stats();
+        assert_eq!((stats.entries, stats.hits, stats.misses), (2, 1, 1));
     }
 
     #[test]

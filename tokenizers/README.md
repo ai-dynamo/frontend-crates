@@ -137,7 +137,7 @@ let hf = HuggingFaceTokenizer::from_file("/path/to/tokenizer.json")
 let inner: Arc<dyn Tokenizer> = Arc::new(hf);
 
 // The atomic special tokens the model uses as turn delimiters.
-// An empty list disables caching: encode/encode_batch pass straight through.
+// An empty list disables the prefix cache: encode/encode_batch pass straight through.
 let specials = vec!["<|im_start|>".to_string(), "<|im_end|>".to_string()];
 
 let cached = CachedTokenizer::new(inner, specials, 256 * 1024 * 1024)
@@ -176,13 +176,41 @@ is consistent across a special-token boundary for the known Unicode contraction
 case (`'ſ`, U+017F), but its token IDs still differ from tiktoken-rs for that case.
 Segmented encodes are unaffected by the cache gate.
 
+`.with_extend(true)` is the setting for conversations that grow turn by turn. The
+cache then keeps one entry per span of text between boundaries (at least 128 bytes
+each) instead of one entry per prefix. A later turn finds every span an earlier turn
+stored and encodes only what is new, and the stored token ids grow with the length of
+the conversation instead of with its square. A boundary closer than 128 bytes to the
+previous cut is passed over, and the text after the last cut, which grows with the
+conversation, is encoded without an entry. Spans are also cut after added tokens that are not `special: true` where the
+tokenizer reports that as exact (`<tool_call>`, `<think>`).
+
+`encode_segments` caches each segment of at least 128 bytes under its exact text, and
+packs runs of shorter segments into cached groups of at least 512 bytes (the last
+group of a run between two longer segments can be smaller; the last, still growing
+group of a run that ends the prompt is not cached). Where the backend encodes a
+segment that allows special tokens as `encode` does its text, such a segment also
+uses `encode`'s entries, and the prompt's last one, which grows with the
+conversation, is looked up through them only. A tokenizer that cannot take the prefix
+cache but encodes segments independently (tekken, and `ErgoTokenizer` without
+`add_special_tokens`) gets this segment cache alone: `encode` passes through,
+whatever the special-token list.
+
+A special-token list whose members can overlap (`<a>` and `<a><b>`) turns the prefix
+cache off with a warning, unless the tokenizer reports its whole added vocabulary
+(Hugging Face and fastokens tokenizers without `single_word` tokens, whose
+`normalized: true` added tokens, if any, are matched as on the raw text and cannot
+overlap the others) and every token of the list is part of it. The cache then finds
+boundaries with the tokenizer's own leftmost-longest scan.
+
 Entries are admitted and evicted by Moka's W-TinyLFU policy. The byte budget counts
-token-ID payloads, excluding cache metadata and tokenizer objects. Eviction is
+token-ID payloads, at least 128 bytes per entry, excluding cache metadata and
+tokenizer objects. Eviction is
 deferred, so this is not a strict process-memory limit. A private cache lives as
 long as its `CachedTokenizer` instance. Use `.with_observer(...)`
 to push request-level hit/miss events into your metrics. Use
 `.with_token_observer(...)` to receive exact cached and uncached token counts
-after each successful encode while L1 is active. Partial hits report both
+after each successful encode that went through the cache. Partial hits report both
 categories, so consumers can increment `cached_tokens_total` and
 `uncached_tokens_total` counters and derive a token-level reuse ratio.
 

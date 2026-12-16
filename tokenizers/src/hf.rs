@@ -3,6 +3,7 @@
 
 use std::{collections::HashSet, path::Path, sync::OnceLock};
 
+use tokenizers::normalizers::NormalizerWrapper;
 use tokenizers::pre_tokenizers::{PreTokenizerWrapper, metaspace::PrependScheme};
 use tokenizers::tokenizer::{
     AddedToken, AddedVocabulary, PostProcessor as _, Tokenizer as HfTokenizer,
@@ -307,6 +308,17 @@ fn first_word_marker(pre_tokenizer: &PreTokenizerWrapper) -> Option<char> {
     }
 }
 
+impl HuggingFaceTokenizer {
+    /// Whether the normalizer leaves every text as it is (none, or an empty sequence).
+    pub(crate) fn has_inert_normalizer(&self) -> bool {
+        match self.tokenizer.get_normalizer() {
+            None => true,
+            Some(NormalizerWrapper::Sequence(sequence)) => sequence.as_ref().is_empty(),
+            Some(_) => false,
+        }
+    }
+}
+
 impl Tokenizer for HuggingFaceTokenizer {
     fn validate_prefix_cache(&self) -> Result<()> {
         if self.options.add_special_tokens {
@@ -325,15 +337,23 @@ impl Tokenizer for HuggingFaceTokenizer {
     }
 
     fn prefix_split_rules(&self) -> PrefixSplitRules {
-        let mut rules = PrefixSplitRules::default();
-        for token in self.tokenizer.get_added_tokens_decoder().into_values() {
-            if token.rstrip {
-                rules.rstrip.push(token.content.clone());
-            }
-            if token.single_word {
-                rules.single_word.push(token.content);
-            }
-        }
+        let added: Vec<_> = self
+            .tokenizer
+            .get_added_tokens_decoder()
+            .into_values()
+            .collect();
+        let tokens: Vec<_> = added
+            .iter()
+            .map(|token| crate::cache::AddedTokenInfo {
+                content: &token.content,
+                special: token.special,
+                lstrip: token.lstrip,
+                rstrip: token.rstrip,
+                single_word: token.single_word,
+                normalized: token.normalized,
+            })
+            .collect();
+        let mut rules = crate::cache::added_token_rules(&tokens, self.has_inert_normalizer());
         rules.first_word_marker = self
             .tokenizer
             .get_pre_tokenizer()
@@ -647,6 +667,33 @@ mod tests {
                     .validate_prefix_cache()
                     .is_err()
             );
+        }
+    }
+
+    #[test]
+    fn inert_normalizer_is_none_or_an_empty_sequence() {
+        let lowercase = serde_json::json!({"type": "Lowercase"});
+        for (normalizer, inert) in [
+            (serde_json::Value::Null, true),
+            (
+                serde_json::json!({"type": "Sequence", "normalizers": []}),
+                true,
+            ),
+            (lowercase.clone(), false),
+            (
+                serde_json::json!({"type": "Sequence", "normalizers": [lowercase]}),
+                false,
+            ),
+        ] {
+            let hf: HfTokenizer = serde_json::from_value(serde_json::json!({
+                "version": "1.0", "truncation": null, "padding": null, "added_tokens": [],
+                "normalizer": normalizer, "pre_tokenizer": null, "post_processor": null,
+                "decoder": null,
+                "model": {"type": "WordLevel", "vocab": {"<unk>": 0}, "unk_token": "<unk>"}
+            }))
+            .expect("load test tokenizer");
+            let tokenizer = HuggingFaceTokenizer::from_tokenizer(hf);
+            assert_eq!(tokenizer.has_inert_normalizer(), inert);
         }
     }
 

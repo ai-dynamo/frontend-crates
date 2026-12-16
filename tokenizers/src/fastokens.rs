@@ -116,16 +116,20 @@ impl Tokenizer for FastTokenizer {
     // Read the encoder's own entries: its `tokenizer_config.json` merge can keep different
     // flags than the HF decoder's.
     fn prefix_split_rules(&self) -> PrefixSplitRules {
-        let mut rules = PrefixSplitRules::default();
-        for token in self.fast_encoder.added_token_configs() {
-            if token.rstrip {
-                rules.rstrip.push(token.content.clone());
-            }
-            if token.single_word {
-                rules.single_word.push(token.content.clone());
-            }
-        }
-        rules
+        let tokens: Vec<_> = self
+            .fast_encoder
+            .added_token_configs()
+            .iter()
+            .map(|token| crate::cache::AddedTokenInfo {
+                content: &token.content,
+                special: token.special,
+                lstrip: token.lstrip,
+                rstrip: token.rstrip,
+                single_word: token.single_word,
+                normalized: token.normalized,
+            })
+            .collect();
+        crate::cache::added_token_rules(&tokens, self.hf_decoder.has_inert_normalizer())
     }
 
     // `fastokens` runs one pipeline for `encode` and for a segment that allows
@@ -359,6 +363,83 @@ mod tests {
                 hf_ids.token_ids(),
                 "fastokens and HuggingFace must produce identical token IDs for '{text}'"
             );
+        }
+    }
+
+    #[test]
+    fn split_rules_match_hf_and_cut_after_safe_added_tokens() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("tokenizer.json");
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(TOKENIZER_PATH).unwrap()).unwrap();
+        // `<tool>` is not `special: true` and nothing can overlap it; `<a>` occurs in
+        // `<a><b>`; `<pad>` takes the whitespace after it.
+        let added = [
+            ("<s>", true, false),
+            ("<tool>", false, false),
+            ("<a>", false, false),
+            ("<a><b>", false, false),
+            ("<pad>", false, true),
+        ];
+        let mut added_tokens = Vec::new();
+        for (index, (content, special, rstrip)) in added.into_iter().enumerate() {
+            let id = 23 + index;
+            json["model"]["vocab"][content] = id.into();
+            added_tokens.push(serde_json::json!({
+                "id": id, "content": content, "special": special, "single_word": false,
+                "lstrip": false, "rstrip": rstrip, "normalized": false
+            }));
+        }
+        json["added_tokens"] = added_tokens.into();
+        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        let path = path.to_str().unwrap();
+
+        let fast = FastTokenizer::from_file(path).unwrap();
+        let hf = HuggingFaceTokenizer::from_file(path).unwrap();
+        let sorted = |mut rules: PrefixSplitRules| {
+            rules.rstrip.sort();
+            rules.single_word.sort();
+            rules.extra_cut_tokens.sort();
+            if let Some(vocabulary) = rules.match_vocabulary.as_mut() {
+                vocabulary.sort();
+            }
+            rules
+        };
+        let rules = sorted(fast.prefix_split_rules());
+        assert_eq!(rules, sorted(hf.prefix_split_rules()));
+        assert_eq!(rules.extra_cut_tokens, ["<tool>"]);
+        assert_eq!(rules.rstrip, ["<pad>"]);
+        assert_eq!(
+            rules.match_vocabulary.as_deref(),
+            Some(
+                ["<a>", "<a><b>", "<pad>", "<s>", "<tool>"]
+                    .map(String::from)
+                    .as_slice()
+            )
+        );
+
+        let long = "Hello world ".repeat(16);
+        let text = format!("{long}<tool>{long}<a><b>{long}<pad>  {long}<s>Hello");
+        let fast: std::sync::Arc<dyn Tokenizer> = std::sync::Arc::new(fast);
+        let hf: std::sync::Arc<dyn Tokenizer> = std::sync::Arc::new(hf);
+        let expected = hf.encode(&text).unwrap();
+        // One span ends after `<tool>`, the next after `<s>`. Given `<a>` and `<a><b>`
+        // too, which overlap, the cache scans like the tokenizer, and a span also
+        // ends after `<a><b>`.
+        for (given, entries) in [(&["<s>"][..], 2), (&["<s>", "<a>", "<a><b>"], 3)] {
+            for tokenizer in [&fast, &hf] {
+                let given = given.iter().map(|token| token.to_string()).collect();
+                let cached = crate::CachedTokenizer::new(tokenizer.clone(), given, 1 << 20)
+                    .unwrap()
+                    .with_extend(true);
+                for _ in 0..2 {
+                    assert_eq!(
+                        cached.encode(&text).unwrap().token_ids(),
+                        expected.token_ids()
+                    );
+                }
+                assert_eq!(cached.cache_stats().entries, entries);
+            }
         }
     }
 
