@@ -184,6 +184,8 @@ fn entries_mark_what_the_processor_reads() {
     hy4_image_end["image_end_token_id"] = hy4["video"]["video_token_id"].clone();
     let [hy4, hy4_video_start, hy4_image_end] = [hy4, hy4_video_start, hy4_image_end]
         .map(|spec| serde_json::from_value::<ProcessorSpec>(spec).unwrap());
+    let declined = hy4_image_end.entry(Modality::Image).unwrap_err();
+    assert_eq!(declined.to_string(), "this spec has no Image entry");
     let inkling2 = |image_token_id: i32, cell: u32| {
         serde_json::from_value(serde_json::json!({
             "family": "inkling2", "image_token_id": image_token_id,
@@ -207,7 +209,6 @@ fn entries_mark_what_the_processor_reads() {
         ),
         ("hy4", hy4),
         ("hy4 video start pad", hy4_video_start),
-        ("hy4 image end pad", hy4_image_end),
         ("inkling2 marker ids", inkling2(200005, 40)),
         ("inkling2 32px", inkling2(200054, 32)),
     ];
@@ -274,8 +275,6 @@ fn entries_mark_what_the_processor_reads() {
             "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120122), Some(120123)] }",
             "hy4 video start pad Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120118), Some(120119)] }",
             "hy4 video start pad Video: none",
-            "hy4 image end pad Image: none",
-            "hy4 image end pad Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120122), Some(120123)] }",
             "inkling2 marker ids Image: none",
             "inkling2 32px Image: none",
         ]
