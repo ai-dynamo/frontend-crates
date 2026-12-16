@@ -23,7 +23,6 @@ use criterion::{
 };
 use dynamo_tokenizers::traits::{Encoder, Tokenizer};
 use dynamo_tokenizers::{CachedTokenizer, EncodeSegment, Encoding, TikTokenTokenizer};
-use rustc_hash::FxHashMap;
 
 const MESSAGE_SIZES: [(usize, &str); 3] = [
     (64 << 10, "64KiB"),
@@ -125,15 +124,10 @@ fn synthetic_tokenizer() -> (Arc<dyn Tokenizer>, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tiktoken.model");
     std::fs::write(&path, model).unwrap();
-    let special = "<|im_end|>".to_string();
-    let specials = FxHashMap::from_iter([(special.clone(), tokens.len() as u32)]);
-    let tokenizer = TikTokenTokenizer::from_file(
-        path.to_str().unwrap(),
-        fastokens::tiktoken::KIMI_PATTERN,
-        specials,
-    )
-    .unwrap();
-    (Arc::new(tokenizer), vec![special])
+    std::fs::write(dir.path().join("config.json"), r#"{"model_type":"kimi"}"#).unwrap();
+    let tokenizer = TikTokenTokenizer::from_file_auto(path.to_str().unwrap()).unwrap();
+    let specials = tokenizer.special_tokens().to_vec();
+    (Arc::new(tokenizer), specials)
 }
 
 fn load_tokenizer() -> (&'static str, Arc<dyn Tokenizer>, Vec<String>) {
