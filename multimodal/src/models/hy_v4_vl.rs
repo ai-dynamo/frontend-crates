@@ -136,14 +136,16 @@ impl HyV4VlProcessor {
         if let Some(video) = &spec.video
             && (spec.image_start_token_id.is_none()
                 || spec.image_end_token_id.is_none()
+                || [spec.image_start_token_id, spec.image_end_token_id]
+                    .contains(&Some(video.video_token_id))
                 || !(video.fps.is_finite() && video.fps > 0.0)
                 || video.min_frames == 0
                 || video.max_frames == 0
                 || video.max_pixels == 0)
         {
             return Err(MmError::invalid_input(
-                "hy_v4_vl spec: video needs the image start and end ids, and a positive fps, \
-                 min_frames, max_frames and max_pixels",
+                "hy_v4_vl spec: video needs the image start and end ids, a video id apart from \
+                 them, and a positive fps, min_frames, max_frames and max_pixels",
             ));
         }
         let lut = core::array::from_fn(|c| {

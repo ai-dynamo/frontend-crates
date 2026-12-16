@@ -6483,6 +6483,12 @@ mod tests {
                 .remove(key);
             assert_eq!(resolved(&config, &processor).unwrap().video, None, "{key}");
         }
+        // A video id that names an image wrapper would read the wrapper as a video.
+        for id in [120118, 120119] {
+            let mut config = config.clone();
+            config["video_token_id"] = json!(id);
+            assert_eq!(resolved(&config, &processor).unwrap(), images_only, "{id}");
+        }
         // The crate reads no video processor.
         for processor in [
             edited(|p| p["video_processor"]["resample"] = json!(0)),
