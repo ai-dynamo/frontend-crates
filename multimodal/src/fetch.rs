@@ -440,6 +440,7 @@ impl FetchPolicy {
 /// an over-cap payload is [`MmError::LimitExceeded`](crate::MmError::LimitExceeded);
 /// transport failures, timeouts and HTTP 5xx are
 /// [`MmError::Internal`](crate::MmError::Internal).
+/// HTTP 4xx and 5xx failures retain a [`reqwest::Error`] source with the status.
 ///
 /// Build one fetcher and reuse it: the connection pool stays warm, and the
 /// policy it was built with is applied to the request, to every redirect hop
@@ -560,12 +561,13 @@ impl MediaFetcher {
         let status = response.status();
         if !status.is_success() {
             let message = format!("media url returned HTTP {status}");
-            // A 3xx here is a redirect reqwest declined to follow (a target it
-            // cannot request); like a 4xx it is about the URL, not our server.
-            return Err(if status.is_client_error() || status.is_redirection() {
-                crate::MmError::invalid_input(message)
-            } else {
-                crate::MmError::internal(message)
+            return Err(match response.error_for_status_ref() {
+                Err(source) if status.is_client_error() => {
+                    crate::MmError::invalid_input_with_source(message, source)
+                }
+                Err(source) => crate::MmError::internal_with_source(message, source),
+                Ok(_) if status.is_redirection() => crate::MmError::invalid_input(message),
+                Ok(_) => crate::MmError::internal(message),
             });
         }
         let cap = self.policy.max_bytes;
@@ -1188,6 +1190,7 @@ mod fetcher_tests {
     async fn fetches_over_http_and_maps_failures() {
         let (addr, _) = serve(|path| match path {
             "/ok" => ok(b"payload"),
+            "/forbidden" => status("403 Forbidden"),
             "/missing" => status("404 Not Found"),
             "/boom" => status("500 Internal Server Error"),
             "/empty" => ok(b""),
@@ -1197,10 +1200,18 @@ mod fetcher_tests {
         let f = internal();
         let get = |p: &str| format!("http://{addr}{p}");
         assert_eq!(f.fetch(get("/ok")).await.unwrap(), b"payload");
-        let r = f.fetch(get("/missing")).await;
-        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "404: {r:?}");
-        let r = f.fetch(get("/boom")).await;
-        assert!(matches!(r, Err(MmError::Internal { .. })), "500: {r:?}");
+        for (path, status) in [("/forbidden", 403), ("/missing", 404), ("/boom", 500)] {
+            let error = f.fetch(get(path)).await.unwrap_err();
+            if status < 500 {
+                assert!(matches!(error, MmError::InvalidInput { .. }), "{error:?}");
+            } else {
+                assert!(matches!(error, MmError::Internal { .. }), "{error:?}");
+            }
+            let source = std::error::Error::source(&error)
+                .and_then(|source| source.downcast_ref::<reqwest::Error>())
+                .expect("HTTP status error must remain in the source chain");
+            assert_eq!(source.status().map(|status| status.as_u16()), Some(status));
+        }
         let r = f.fetch(get("/empty")).await;
         assert!(
             matches!(r, Err(MmError::InvalidInput { .. })),
