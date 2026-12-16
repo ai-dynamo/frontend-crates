@@ -461,6 +461,36 @@ fn each_video_plans_alone_and_needs_its_fps() {
     ));
 }
 
+/// vLLM's processor cache can pass fewer videos than the prompt holds, but
+/// not more: a video without a slot is refused before its frames resize.
+#[test]
+fn process_items_refuses_a_video_without_a_slot() {
+    let processor = inline_processor(video(2, true, 0.0));
+    let clip = DecodedMedia::Video {
+        rgb: vec![0; 16 * 3],
+        height: 1,
+        width: 1,
+        frame_indices: (0..16).collect(),
+        fps: 30.0,
+    };
+    let clip = std::slice::from_ref(&clip);
+    let Err(MmError::InvalidInput { message, .. }) = processor.process_items(&ids("hi"), clip)
+    else {
+        panic!("a video without a slot must be invalid");
+    };
+    assert_eq!(
+        message,
+        "nemotron_vl: prompt has 0 placeholder(s) but 1 media item(s)"
+    );
+    assert_eq!(
+        processor
+            .process_items(&[MARKER, MARKER], clip)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
 #[test]
 fn strict_budget_refuses_video_without_a_frame_target() {
     let refused = NemotronVlVideoSpec {

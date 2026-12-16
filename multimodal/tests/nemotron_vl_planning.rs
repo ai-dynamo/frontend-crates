@@ -717,16 +717,15 @@ fn rejects_invalid_specs_sizes_and_buffers() {
     }
 
     let family = processor_from_spec(&spec.to_string()).unwrap();
-    // The layout checks the placeholder count.
+    // SGLang checks the placeholder count before it sizes anything.
     let image = DecodedMedia::Image {
         rgb: vec![0; 64 * 64 * 3],
         height: 64,
         width: 64,
     };
     for input_ids in [&[IMAGE, IMAGE][..], &[TEXT]] {
-        let items = family.process_items(input_ids, std::slice::from_ref(&image));
         assert!(matches!(
-            family.layout(input_ids, &items.unwrap()),
+            family.process_items(input_ids, std::slice::from_ref(&image)),
             Err(MmError::InvalidInput { .. })
         ));
     }
