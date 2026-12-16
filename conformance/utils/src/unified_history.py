@@ -3081,6 +3081,18 @@ def _set_capture_snapshot(history: History, capture_id: str, target: dict, previ
                 inheritance_changes[key] = key in suppressed
         if inheritance_changes:
             capture["inheritance_changes"] = inheritance_changes
+    else:
+        # An explicit null inherited_from must not sit behind an earlier explicit
+        # False flag: the native publisher lets that flag win and labels the
+        # record as inherited. Restate suppression so both readers agree.
+        state = copy.deepcopy(cursor.state)
+        history._apply_capture(state, capture_id)
+        stale = {key: True for key, override in document_overrides.items()
+                 if "inherited_from" in override.get("capture_provenance", {})
+                 and override["capture_provenance"]["inherited_from"] is None
+                 and state[key].get("_suppress_inherited_from") is False}
+        if stale:
+            capture["inheritance_changes"] = {**capture.get("inheritance_changes", {}), **stale}
     cursor.advance(capture_id)
 
 
@@ -3179,9 +3191,10 @@ def _add_bound_legacy_cases(
     records: dict,
     additions: list[str],
 ) -> bool:
-    """Add only new, request-bound rows to a legacy checkpoint without rewriting old rows."""
+    """Add new request-bound rows without rewriting a checkpoint's prior evidence."""
     capture = history.captures[capture_id]
-    if capture["provenance"]["status"] != "legacy":
+    provenance_status = capture["provenance"]["status"]
+    if provenance_status not in {"legacy", "captured"}:
         return False
     if any(history.family.cases[case_id]["lifecycle"] != "active" for case_id in additions):
         return False
@@ -3193,6 +3206,7 @@ def _add_bound_legacy_cases(
             len(stimulus.keys() & {"ref", "inline"}) != 1
             or not isinstance(stimulus.get("semantic_sha256"), str)
             or not stimulus["semantic_sha256"]
+            or (provenance_status == "captured" and origin is None)
             or (origin is not None and origin.get("crate_version") != provenance_release_version(capture["runtime_version"]))
         ):
             return False

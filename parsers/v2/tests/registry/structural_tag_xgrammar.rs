@@ -1240,6 +1240,81 @@ fn escaped_local_ref_xml_xgrammar() {
 
 #[test]
 #[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn beam_dictionary_tool_parameter_with_inherited_definitions() {
+    let builder = structural_tag_builder_for_family("beam").unwrap();
+    let dictionary = json!({"type": "object"});
+    let annotated = json!({"type": "object", "description": "Event payload"});
+    let closed = json!({"type": "object", "additionalProperties": false});
+    let empty_defs = ("$defs", json!({}));
+    let legacy_defs = ("definitions", json!({"Other": {"type": "string"}}));
+    let mut requests = Vec::new();
+    let mut expected = Vec::new();
+    for (case, definitions, payload_schema, allows_keys) in [
+        ("no-defs", None, &dictionary, true),
+        ("empty-defs", Some(&empty_defs), &dictionary, true),
+        ("description", Some(&empty_defs), &annotated, true),
+        ("legacy-defs", Some(&legacy_defs), &dictionary, true),
+        ("closed", Some(&empty_defs), &closed, false),
+    ] {
+        let mut parameters = json!({
+            "type": "object",
+            "properties": {
+                "automation_id": {"type": "string"},
+                "payload": payload_schema,
+                "request_id": {"type": "string"}
+            },
+            "required": ["automation_id", "request_id"],
+            "additionalProperties": false
+        });
+        if let Some((key, value)) = definitions {
+            parameters[*key] = value.clone();
+        }
+        let tool = Tool {
+            name: "record".into(),
+            description: None,
+            strict: None,
+            parameters,
+        };
+        let grammar = builder
+            .build(&StructuralTagContext {
+                tools: std::slice::from_ref(&tool),
+                tool_choice: StructuralTagToolChoice::Auto,
+                parallel_tool_calls: Some(false),
+                schema_mode: StructuralTagSchemaMode::Strict,
+                structured_output_schema: None,
+                starts_in_reasoning: false,
+            })
+            .unwrap()
+            .unwrap();
+        for (sample, body, accepted) in [
+            ("omitted", None, true),
+            ("empty", Some("{}"), true),
+            (
+                "populated",
+                Some(r#"{"city":"Paris","options":{"days":2}}"#),
+                allows_keys,
+            ),
+            ("array", Some("[]"), false),
+        ] {
+            let payload = body
+                .map(|body| format!("<rfl:parameter name=\"payload\">\n{body}\n</rfl:parameter>\n"))
+                .unwrap_or_default();
+            let input = format!(
+                "<|channel|>analysis<|message|>record<|end|><|start|>assistant to=record<|channel|>analysis <|constrain|>xml<|message|>\n\
+                 <rfl:parameter name=\"automation_id\">\na\n</rfl:parameter>\n{payload}\
+                 <rfl:parameter name=\"request_id\">\nr\n</rfl:parameter><|call|>"
+            );
+            let id = format!("beam/tool-map/{case}/{sample}");
+            requests.push(json!({"id": id, "grammar": grammar, "input": input}));
+            expected.push((id, accepted, accepted));
+        }
+    }
+    check_cases(&run_xgrammar(requests), &expected);
+}
+
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+#[cfg(feature = "harmony")]
 fn harmony_trigger_exclusions_xgrammar() {
     // The engine owns Harmony's <|call|> stop token, so it is intentionally
     // absent from the grammar terminals. These checks qualify the grammar;
@@ -1349,6 +1424,7 @@ fn harmony_trigger_exclusions_xgrammar() {
 
 #[test]
 #[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+#[cfg(feature = "harmony")]
 fn harmony_structured_output_bounds_whitespace_xgrammar() {
     let flat = json!({"type":"object", "additionalProperties":false,
         "required":["giftWrap", "shipping"], "properties":{
@@ -1456,6 +1532,7 @@ fn harmony_structured_output_bounds_whitespace_xgrammar() {
 
 #[test]
 #[ignore = "requires lean Python verifier, see tests/check_structural_tag_xgrammar.py"]
+#[cfg(feature = "harmony")]
 fn harmony_auto_with_response_schema_bounds_tool_argument_whitespace_xgrammar() {
     let tools = [Tool {
         name: "record".into(),

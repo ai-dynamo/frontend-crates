@@ -246,19 +246,18 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::{
-        HuggingFaceTokenizer, Tokenizer as TokenizerWrapper, traits::Tokenizer as TokenizerTrait,
-    };
+    use crate::{Tokenizer as TokenizerWrapper, traits::Tokenizer as TokenizerTrait};
 
     const TOKENIZER_PATH: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/data/minimal-bpe/tokenizer.json"
     );
 
+    #[cfg(feature = "hf")]
     #[test]
     fn encode_matches_hugging_face() {
         let baseten = BasetenTokenizer::from_file(TOKENIZER_PATH).unwrap();
-        let hf = HuggingFaceTokenizer::from_file(TOKENIZER_PATH).unwrap();
+        let hf = crate::HuggingFaceTokenizer::from_file(TOKENIZER_PATH).unwrap();
 
         for text in ["Hello, world!", "Hello", " world", "He llo"] {
             let baseten_ids = baseten.encode(text).unwrap();

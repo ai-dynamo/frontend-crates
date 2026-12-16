@@ -175,7 +175,8 @@ def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
     ("missing", 1, True), ("test-build", 101, False),
     ("managed-grammar", 0, True), ("grammar-setup", 23, False), ("grammar-deps", 23, False),
     ("actions", 0, True), ("actions-sudo", 100, True), ("local-sudo", 0, True), ("false-actions", 0, True),
-    ("multimodal", 0, False),
+    ("multimodal", 0, False), ("multimodal-tests-fail", 24, False), ("multimodal-features-fail", 25, False),
+    ("parser-minimal-image", 1, True),
 ])
 def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, code, started):
     root = Path(__file__).resolve().parents[3]
@@ -218,6 +219,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         if tool == "cargo":
             if args[:1] == ["metadata"]:
                 print(json.dumps({{"workspace_root": "/", "packages": []}}))
+            if fault == "parser-minimal-image" and args[:1] == ["tree"] and "dynamo-parsers-v2" in args:
+                print("image v0.25.8")
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
             if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
@@ -237,6 +240,10 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                             receipt["family"] = family
                         suffix = f".{{family}}" if family is not None else ""
                         (directory / f"{{suite}}{{suffix}}.json").write_text(json.dumps(receipt))
+            if fault == "multimodal-tests-fail" and "package(dynamo-multimodal)" in args and "--no-run" not in args:
+                sys.exit(24)
+            if fault == "multimodal-features-fail" and args[:2] == ["test", "-p"] and "--all-features" in args:
+                sys.exit(25)
             if ((fault == "before-tests" and args[0] == "fmt")
                     or (fault in {{"during-tests", "during-tests-missing"}} and args[0] == "nextest")
                     or (fault == "after-tests" and args[0] == "publish")):
@@ -258,10 +265,11 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     elif fault == "false-actions":
         environment["GITHUB_ACTIONS"] = "false"
     for _ in range(2 if fault == "managed-grammar" else 1):
-        mode = ["multimodal"] if fault == "multimodal" else []
+        mode = ["multimodal"] if fault.startswith("multimodal") else []
         result = subprocess.run([str(root / "ci/rust.sh"), *mode], capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
-    assert ("Capture verification" in (tmp_path / "summary").read_text()) == started
+    summary = (tmp_path / "summary").read_text()
+    assert ("Capture verification" in summary) == started
     outputs = tmp_path / "outputs"
     assert outputs.exists() == started
     trace = list(map(json.loads, (tmp_path / "trace").read_text().splitlines()))
@@ -277,6 +285,12 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         assert "Missing executed comparison" not in result.stdout
     if fault in {"missing", "during-tests-missing"}:
         assert "::error::" in result.stdout
+    if fault == "parser-minimal-image":
+        assert "image v0.25.8" in result.stdout.splitlines()
+        assert any(line.startswith("| Parser minimal dependency graph |") and line.endswith("| 1 |")
+                   for line in summary.splitlines())
+        last_cargo = next(item["args"] for item in reversed(trace) if item["tool"] == "cargo")
+        assert last_cargo[:1] == ["tree"] and "dynamo-parsers-v2" in last_cargo
     sudo = [item["args"] for item in trace if item["tool"] == "sudo"]
     expected_sudo = [["apt-get", "update"], ["apt-get", "install", "-y", "--no-install-recommends", "libvpx9"]]
     assert sudo == (expected_sudo if fault == "actions" else expected_sudo[:1] if fault == "actions-sudo" else [])
@@ -285,6 +299,10 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         assert [item["args"] for item in cargo] == [
             ["machete"], ["deny", "--all-features", "check", "bans", "licenses"],
             ["metadata", "--no-deps", "--format-version", "1", "--locked"], ["fmt", "--all", "--", "--check"],
+            ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
+            ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal", "--target", "all",
+             "--prefix", "none", "--format", "{p}"],
+            ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
             ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
             ["nextest", "run", "--workspace", "--all-targets", "--locked"],
@@ -298,6 +316,10 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
              "--prefix", "none", "--format", "{p}"],
             ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
              "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
+            ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--all-targets", "--locked"],
+            ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--doc", "--locked"],
+            ["tree", "--locked", "-p", "dynamo-parsers-v2", "--no-default-features", "-e", "normal", "--target", "all",
+             "--prefix", "none", "--format", "{p}"],
             ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
             ["test", "--workspace", "--doc", "--locked"], ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
@@ -306,10 +328,16 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         optimized = next(item for item in cargo if "unified_parity" in item["args"])
         assert optimized["optimized"] == "1"
         assert len({item["golden_root"] for item in cargo[4:]}) == 1
-    if fault == "multimodal":
-        assert [item["args"] for item in trace] == [
-            ["machete", "multimodal"], ["fmt", "-p", "dynamo-multimodal", "--", "--check"],
-            ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"],
+    if fault.startswith("multimodal"):
+        args = [item["args"] for item in trace]
+        tests = ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"]
+        assert args[:3] == [["machete", "multimodal"], ["fmt", "-p", "dynamo-multimodal", "--", "--check"],
+                            [*tests, "--no-run"]]
+        # The default-feature suite races the doctest/all-feature lane, but
+        # must run exactly once and be joined even when the other lane fails.
+        assert args.count(tests) == 1
+        args.remove(tests)
+        multimodal_args = [
             ["test", "--workspace", "--doc", "--locked"],
             ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
             ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch", "--locked", "fetch::"],
@@ -321,3 +349,9 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "-p", "dynamo-multimodal", "--dry-run", "--locked"],
         ]
+        if fault == "multimodal-features-fail":
+            assert args[3:] == multimodal_args[:2]
+        elif fault == "multimodal-tests-fail":
+            assert args[3:] == multimodal_args[:-2]
+        else:
+            assert args[3:] == multimodal_args

@@ -26,9 +26,9 @@ use crate::tool_calling::traits::{Tool, ToolCallDelta};
 use crate::tool_calling::v1core::{ToolDefinition, type_raw_arguments};
 use crate::unified::{GuidedRouted, ScannerUnified, UnifiedParser};
 
-const REASONING_START: &str = "<|think:start|>";
-const REASONING_END: &str = "<|think:end|>";
-const CALL_START: &str = "<|tool_call:start|>";
+pub(super) const REASONING_START: &str = "<|think:start|>";
+pub(super) const REASONING_END: &str = "<|think:end|>";
+pub(super) const CALL_START: &str = "<|tool_call:start|>";
 const CALL_END: &str = "<|tool_call:end|>";
 const ARG_START: &str = "<|tool_arg:start|>";
 const ARG_VALUE: &str = "<|tool_arg:value|>";

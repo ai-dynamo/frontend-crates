@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.5](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.4...dynamo-parsers-v2-v0.11.5) - 2026-12-16
+
+### Features
+
+- *(parsers-v2)* Gate harmony parser behind default feature ([#824](https://github.com/ai-dynamo/frontend-crates/pull/824))
+
+## [0.11.4](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.3...dynamo-parsers-v2-v0.11.4) - 2026-12-15
+
+### Features
+
+- *(parsers-v2)* Add a JSON answer framing that keeps markers inside its strings ([#780](https://github.com/ai-dynamo/frontend-crates/pull/780))
+
+## [0.11.3](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.2...dynamo-parsers-v2-v0.11.3) - 2026-12-14
+
+### Bug fixes
+
+- *(parsers-v2)* Add deepseekv41 alias to unified registry ([#778](https://github.com/ai-dynamo/frontend-crates/pull/778))
+
+## [0.11.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.1...dynamo-parsers-v2-v0.11.2) - 2026-12-12
+
+### Bug fixes
+
+- *(parsers)* Pair MiniMax M3 closing tags both ways and drop malformed calls ([#805](https://github.com/ai-dynamo/frontend-crates/pull/805))
+
+## [0.11.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.0...dynamo-parsers-v2-v0.11.1) - 2026-12-11
+
+### Bug fixes
+
+- *(beam)* Keep bare object parameters open when copying definitions ([#817](https://github.com/ai-dynamo/frontend-crates/pull/817))
+
 ## [0.10.23](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.10.22...dynamo-parsers-v2-v0.10.23) - 2026-12-11
 
 ### Documentation
