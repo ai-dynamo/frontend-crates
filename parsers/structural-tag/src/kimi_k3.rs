@@ -685,7 +685,6 @@ const CONSTRAINING_VALIDATION_KEYWORDS: &[&str] = &[
     "format",
 ];
 
-// Whether a `$ref` sibling keyword restricts which instances the schema accepts.
 fn is_constraining_sibling(key: &str) -> bool {
     if matches!(key, "$defs" | "definitions") {
         return false;
@@ -912,7 +911,6 @@ fn resolve_local_refs_inner(
                 if constraining.is_empty() {
                     return Some(Value::Object(merged));
                 }
-                // Constraining siblings still need `allOf` intersection semantics.
                 return Some(serde_json::json!({
                     "allOf": [Value::Object(merged), Value::Object(constraining)]
                 }));
