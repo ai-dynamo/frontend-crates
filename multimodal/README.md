@@ -1976,7 +1976,9 @@ Video (`HyV4VlSpec.video`) follows vLLM 0.35.0 with its default `opencv`
 video loader. The resolver reads it from the image processor section, as vLLM
 does. It leaves video off, and images on, when that section sets
 `num_frames`, lacks `image_mean` or `image_std` (the video processor
-defaults each to 0.5), or holds a video value that the crate refuses.
+defaults each to 0.5), or holds a video value that the crate refuses. It
+also leaves video off when the image id is the video start or end id,
+because the image layout would count that wrapper as an image.
 
 - **Frames.** `frame_rule()` gives `FrameRule::Midpoints`. The loader keeps
   32 frames on a truncated linspace, or every frame for a request

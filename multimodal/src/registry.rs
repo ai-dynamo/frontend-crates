@@ -4821,7 +4821,11 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         && knobs.get("num_frames").is_none_or(Value::is_null)
     {
         spec.video = serde_json::from_value(video).ok();
-        if HyV4VlProcessor::new(spec.clone()).is_err() {
+        // An image id that names a video wrapper would read the wrapper as an image.
+        let wrapper = ["video_start_token_id", "video_end_token_id"]
+            .into_iter()
+            .any(|key| id(key).as_i64() == Some(spec.image_token_id.into()));
+        if wrapper || HyV4VlProcessor::new(spec.clone()).is_err() {
             spec.video = None;
         }
     }
@@ -6576,6 +6580,21 @@ mod tests {
             let mut config = config.clone();
             config["video_token_id"] = json!(id);
             assert_eq!(resolved(&config, &processor).unwrap(), images_only, "{id}");
+        }
+        // An image id that names a video wrapper would read the wrapper as an image.
+        for (key, id) in [
+            ("image_token_id", 120122),
+            ("image_token_id", 120123),
+            ("video_start_token_id", 120120),
+            ("video_end_token_id", 120120),
+        ] {
+            let mut config = config.clone();
+            config[key] = json!(id);
+            let expected = HyV4VlSpec {
+                image_token_id: id,
+                ..images_only.clone()
+            };
+            assert_eq!(resolved(&config, &processor).unwrap(), expected, "{key}");
         }
         // The crate reads no video processor.
         for processor in [
