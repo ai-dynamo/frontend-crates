@@ -33,6 +33,13 @@
 //! Nothing is linked at build time and no decoder ships in this crate. Without
 //! a decoder for the stream, decoding returns [`MmError::Unsupported`].
 //!
+//! A host decides which codecs it accepts and which decoder may run in its
+//! [`VideoDecodeLimits`]: [`VideoDecodeLimits::codecs`] refuses the others
+//! from the container alone, and [`VideoDecodeLimits::backend`] keeps a
+//! decode on the CPU ([`VideoBackend::Cpu`], which never loads the NVIDIA
+//! driver) or on NVDEC. The defaults accept every codec and pick the decoder
+//! as above.
+//!
 //! 64-bit Linux only: the driver and libvpx structures are transcribed for
 //! the 64-bit (LP64) layout, and their layout checks fail the build on 32-bit
 //! Linux. On other operating systems decoding returns
@@ -100,6 +107,9 @@ pub enum VideoCodec {
 }
 
 impl VideoCodec {
+    /// Every codec, for listing a [`VideoCodecs`] set.
+    const EVERY: [Self; 5] = [Self::Vp8, Self::Vp9, Self::Av1, Self::H264, Self::Hevc];
+
     fn name(self) -> &'static str {
         match self {
             Self::Vp8 => "VP8",
@@ -109,6 +119,84 @@ impl VideoCodec {
             Self::Hevc => "HEVC",
         }
     }
+
+    /// The codec's bit in a [`VideoCodecs`] set.
+    const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// A set of [`VideoCodec`]s: the codecs a host accepts
+/// ([`VideoDecodeLimits::codecs`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct VideoCodecs(u8);
+
+impl VideoCodecs {
+    /// Every codec this crate decodes, and any it decodes later.
+    pub const ALL: Self = Self(u8::MAX);
+
+    /// Only `codecs`: `VideoCodecs::only(&[VideoCodec::Vp8, VideoCodec::Vp9])`.
+    /// An empty list accepts no video.
+    pub const fn only(codecs: &[VideoCodec]) -> Self {
+        let mut bits = 0;
+        let mut i = 0;
+        while i < codecs.len() {
+            bits |= codecs[i].bit();
+            i += 1;
+        }
+        Self(bits)
+    }
+
+    /// Whether the set holds `codec`.
+    pub const fn contains(self, codec: VideoCodec) -> bool {
+        self.0 & codec.bit() != 0
+    }
+
+    /// The names of the codecs in the set, for an error message.
+    fn names(self) -> String {
+        let names: Vec<&str> = VideoCodec::EVERY
+            .into_iter()
+            .filter(|codec| self.contains(*codec))
+            .map(VideoCodec::name)
+            .collect();
+        if names.is_empty() {
+            "none".into()
+        } else {
+            names.join(", ")
+        }
+    }
+}
+
+impl Default for VideoCodecs {
+    /// [`Self::ALL`].
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+impl std::fmt::Debug for VideoCodecs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "VideoCodecs({})", self.names())
+    }
+}
+
+/// Which decoder a decode may use ([`VideoDecodeLimits::backend`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VideoBackend {
+    /// NVDEC when it can decode the stream; libvpx for VP8, and for VP9 when
+    /// NVDEC cannot (see the module documentation). Loads the NVIDIA driver
+    /// libraries and creates a CUDA context on GPU 0 when they are present,
+    /// for every codec but VP8.
+    #[default]
+    Auto,
+    /// libvpx on the CPU only, so VP8 and VP9 only: any other codec is
+    /// [`MmError::Unsupported`]. Never loads `libcuda` or `libnvcuvid` and
+    /// never creates a CUDA context, whatever GPU the process can see.
+    Cpu,
+    /// NVDEC only: a stream it cannot decode (VP8, no driver, a GPU without
+    /// the codec) is [`MmError::Unsupported`], never decoded on the CPU.
+    Hardware,
 }
 
 /// What [`probe`] learns from the container, without decoding.
@@ -142,7 +230,8 @@ pub struct VideoInfo {
     pub frame_count: u64,
 }
 
-/// Bounds checked before anything large is allocated.
+/// What a host lets a decode take in and use: bounds checked before anything
+/// large is allocated, the codecs accepted and the decoder that may run.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct VideoDecodeLimits {
@@ -166,19 +255,43 @@ pub struct VideoDecodeLimits {
     /// size; at the cap of 2^23 samples, about 590 MB to probe and 710 MB to
     /// decode on the CPU. This is outside `max_output_bytes`.
     pub max_input_bytes: usize,
+    /// The codecs accepted. A video in any other codec is refused with
+    /// [`MmError::Unsupported`], naming its codec and the ones accepted, as
+    /// soon as the container says what it holds: by [`Video::open`], and by
+    /// every decode before a decoder is created or a driver library loaded.
+    /// [`probe`] is not bound by it, so a host can still report what it
+    /// refuses.
+    pub codecs: VideoCodecs,
+    /// The decoder that may run; see [`VideoBackend`].
+    pub backend: VideoBackend,
 }
 
 impl Default for VideoDecodeLimits {
     /// 8192 x 8192 frames, 512 MiB of output (the decoded-frame budget
-    /// `ai-dynamo/dynamo` uses for video) and a 512 MiB WebM / Matroska file.
+    /// `ai-dynamo/dynamo` uses for video) and a 512 MiB WebM / Matroska file;
+    /// every codec, on [`VideoBackend::Auto`].
     fn default() -> Self {
         Self {
             max_width: 8192,
             max_height: 8192,
             max_output_bytes: 512 << 20,
             max_input_bytes: 512 << 20,
+            codecs: VideoCodecs::ALL,
+            backend: VideoBackend::Auto,
         }
     }
+}
+
+/// Refuse a video whose codec `limits` does not accept.
+fn check_codec(codec: VideoCodec, limits: &VideoDecodeLimits) -> Result<()> {
+    if limits.codecs.contains(codec) {
+        return Ok(());
+    }
+    Err(MmError::unsupported(format!(
+        "{} video is not accepted: the codecs accepted are {}",
+        codec.name(),
+        limits.codecs.names()
+    )))
 }
 
 /// How frames are sized for a model: from the clip's frame size and the
@@ -321,8 +434,9 @@ pub fn probe_from(source: &dyn ByteSource) -> Result<VideoInfo> {
 /// `decode`; [`probe`] followed by [`decode_frames`] reads the container
 /// twice (for WebM / Matroska, every packet twice).
 ///
-/// `limits.max_input_bytes` applies when the video is opened; the frame-size
-/// and output limits apply to each decode.
+/// `limits.max_input_bytes` and `limits.codecs` apply when the video is
+/// opened; `limits.codecs` again, the frame-size and output limits and
+/// `limits.backend` apply to each decode.
 pub struct Video<'a> {
     track: Track<'a>,
 }
@@ -333,13 +447,14 @@ impl<'a> Video<'a> {
     /// as [`decode_frames_from`] before decoding: an unreadable container, or
     /// a source that ends before its declared length, is
     /// [`MmError::InvalidInput`]; a source whose reads fail
-    /// [`MmError::Internal`]; a codec the crate does not handle
-    /// [`MmError::Unsupported`]; a WebM / Matroska file over
-    /// `limits.max_input_bytes` [`MmError::LimitExceeded`].
+    /// [`MmError::Internal`]; a codec the crate does not handle, or one
+    /// `limits.codecs` leaves out, [`MmError::Unsupported`]; a WebM /
+    /// Matroska file over `limits.max_input_bytes`
+    /// [`MmError::LimitExceeded`].
     pub fn open(source: &'a dyn ByteSource, limits: &VideoDecodeLimits) -> Result<Self> {
-        Ok(Self {
-            track: demux_with(source, limits.max_input_bytes)?,
-        })
+        let track = demux_with(source, limits.max_input_bytes)?;
+        check_codec(track.codec, limits)?;
+        Ok(Self { track })
     }
 
     /// What [`probe`] reports.
@@ -366,7 +481,8 @@ impl<'a> Video<'a> {
         conversion: RgbConversion,
     ) -> Result<VideoFrames> {
         check_indices(indices)?;
-        decode_indices(&self.track, indices, fit, limits, conversion, decode_track)
+        let backend = backend_of(limits);
+        decode_indices(&self.track, indices, fit, limits, conversion, backend)
     }
 
     /// [`decode_sampled`] of this video.
@@ -376,7 +492,7 @@ impl<'a> Video<'a> {
         limits: &VideoDecodeLimits,
     ) -> Result<VideoFrames> {
         check_count(num_frames)?;
-        decode_count(&self.track, num_frames, limits, decode_track)
+        decode_count(&self.track, num_frames, limits, backend_of(limits))
     }
 }
 
@@ -399,9 +515,11 @@ pub enum RgbConversion {
 /// each resized to the size `fit` gives, if any. An index may repeat; the
 /// list must not decrease, since frames are kept as they are decoded.
 ///
-/// Errors: [`MmError::Unsupported`] for a stream neither NVDEC (no driver, or
-/// a GPU without the codec) nor, for VP8 and VP9, libvpx (not installed) can
-/// decode here, and for anything other than 8-bit 4:2:0 in a supported colour
+/// Errors: [`MmError::Unsupported`] for a codec `limits.codecs` leaves out,
+/// for a stream neither NVDEC (no driver, or a GPU without the codec) nor,
+/// for VP8 and VP9, libvpx (not installed) can decode here, or the one
+/// decoder `limits.backend` allows cannot, and for anything other than 8-bit
+/// 4:2:0 in a supported colour
 /// matrix; [`MmError::LimitExceeded`] when a source or resized frame, or the
 /// output, exceeds `limits`; [`MmError::InvalidInput`] for an unreadable
 /// container or bitstream, no indices, an index past the last frame or out of
@@ -427,7 +545,7 @@ pub fn decode_frames_from(
     fit: Option<&dyn Fit>,
     limits: &VideoDecodeLimits,
 ) -> Result<VideoFrames> {
-    decode_frames_with(source, indices, fit, limits, decode_track)
+    decode_frames_with(source, indices, fit, limits, backend_of(limits))
 }
 
 /// Decode `bytes` and keep `num_frames` frames spread evenly over the clip,
@@ -450,7 +568,7 @@ pub fn decode_sampled_from(
     num_frames: u64,
     limits: &VideoDecodeLimits,
 ) -> Result<VideoFrames> {
-    decode_sampled_with(source, num_frames, limits, decode_track)
+    decode_sampled_with(source, num_frames, limits, backend_of(limits))
 }
 
 /// A decoder: decodes a track and feeds its displayed frames to the sampler.
@@ -493,6 +611,35 @@ fn decode_track(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
     Err(MmError::unsupported(
         "video decoding is only built on Linux",
     ))
+}
+
+/// The decoder `limits.backend` allows.
+#[cfg(target_os = "linux")]
+fn backend_of(limits: &VideoDecodeLimits) -> Backend {
+    match limits.backend {
+        VideoBackend::Auto => decode_track,
+        VideoBackend::Cpu => cpu_only,
+        VideoBackend::Hardware => nvdec::decode,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn backend_of(_: &VideoDecodeLimits) -> Backend {
+    decode_track
+}
+
+/// libvpx, and nothing else: a codec it does not decode is refused here,
+/// before libvpx is loaded, and no path from here reaches `nvdec::decode`,
+/// the only caller of the NVIDIA driver.
+#[cfg(target_os = "linux")]
+fn cpu_only(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()> {
+    if !matches!(track.codec, VideoCodec::Vp8 | VideoCodec::Vp9) {
+        return Err(MmError::unsupported(format!(
+            "{} is not decoded on the CPU, and this decode may not use NVDEC",
+            track.codec.name()
+        )));
+    }
+    vpx::decode(track, sampler)
 }
 
 fn decode_sampled_with(
@@ -595,6 +742,8 @@ fn decode_demuxed(
     conversion: RgbConversion,
     backend: Backend,
 ) -> Result<VideoFrames> {
+    // From the container alone, before any decoder or driver is touched.
+    check_codec(track.codec, limits)?;
     // Refused once here rather than by each decoder in turn.
     track.vp9_colour.get()?;
     let info = track.info();
@@ -2071,6 +2220,51 @@ mod tests {
         assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
     }
 
+    /// The codecs `ai-dynamo/dynamo`'s frontend accepts.
+    fn vp8_and_vp9() -> VideoDecodeLimits {
+        VideoDecodeLimits {
+            codecs: VideoCodecs::only(&[VideoCodec::Vp8, VideoCodec::Vp9]),
+            ..VideoDecodeLimits::default()
+        }
+    }
+
+    #[test]
+    fn a_codec_the_host_leaves_out_is_refused_when_the_video_is_opened() {
+        let limits = vp8_and_vp9();
+        for name in ["h264.mp4", "hevc.mp4", "av1.mp4"] {
+            let bytes = fixture(name);
+            // `probe` still says what the file holds.
+            let codec = probe(&bytes).unwrap().codec;
+            let err = Video::open(&bytes, &limits).map(drop).unwrap_err();
+            assert!(
+                matches!(err, MmError::Unsupported { .. }),
+                "{name}: {err:?}"
+            );
+            let text = err.to_string();
+            assert!(
+                text.contains(codec.name()) && text.contains("VP8, VP9"),
+                "{name}: {text}"
+            );
+        }
+        for name in ["vp8.webm", "vp9.webm", "vp9.mp4"] {
+            let bytes = fixture(name);
+            assert_eq!(Video::open(&bytes, &limits).unwrap().info().frame_count, 10);
+        }
+        // The default accepts every codec; an empty set none.
+        let all = VideoDecodeLimits::default().codecs;
+        assert_eq!(all, VideoCodecs::ALL);
+        assert!(VideoCodec::EVERY.into_iter().all(|c| all.contains(c)));
+        let none = VideoDecodeLimits {
+            codecs: VideoCodecs::only(&[]),
+            ..limits
+        };
+        let err = Video::open(&fixture("vp9.webm"), &none)
+            .map(drop)
+            .unwrap_err();
+        assert!(err.to_string().ends_with("accepted are none"), "{err}");
+        assert_eq!(format!("{:?}", limits.codecs), "VideoCodecs(VP8, VP9)");
+    }
+
     fn nv12_pixel(y: u8, u: u8, v: u8, matrix: Matrix, full_range: bool) -> Vec<u8> {
         let mut out = Vec::new();
         Nv12 {
@@ -2973,6 +3167,35 @@ mod tests {
         }
 
         #[test]
+        fn a_refused_codec_reaches_no_decoder() {
+            let limits = vp8_and_vp9();
+            for name in ["h264.mp4", "hevc.mp4", "av1.mp4"] {
+                RUNS.with(|r| r.set((0, 0)));
+                let bytes = fixture(name);
+                let r = decode_frames_with(&bytes.as_slice(), &[0], None, &limits, on_no_gpu);
+                assert!(
+                    matches!(r, Err(MmError::Unsupported { .. })),
+                    "{name}: {r:?}"
+                );
+                assert_eq!(RUNS.with(Cell::get), (0, 0), "{name}");
+                // A video opened under wider limits is still refused by a
+                // decode under these, before the decoder they name is asked.
+                let video = Video::open(&bytes, &VideoDecodeLimits::default()).unwrap();
+                let text = video.decode(&[0], None, &limits).unwrap_err().to_string();
+                assert!(text.contains("is not accepted"), "{name}: {text}");
+            }
+            // An accepted codec goes on to the decoder.
+            let (gpu, cpu, _) = {
+                RUNS.with(|r| r.set((0, 0)));
+                let bytes = fixture("vp9.webm");
+                let r = decode_frames_with(&bytes.as_slice(), &[0], None, &limits, on_no_gpu);
+                let (gpu, cpu) = RUNS.with(Cell::get);
+                (gpu, cpu, r)
+            };
+            assert_eq!((gpu, cpu), (1, 1));
+        }
+
+        #[test]
         fn only_unsupported_vp8_and_vp9_move_to_the_cpu() {
             for name in ["vp8.webm", "vp9.webm", "vp9.mp4"] {
                 let (gpu, cpu, err) = decode(on_no_gpu, name);
@@ -3427,6 +3650,60 @@ mod tests {
                     };
                     let _ = vpx::decode(&track, &mut sampler);
                 }
+            }
+        }
+
+        #[test]
+        fn the_host_chooses_the_decoder() {
+            let on = |backend| VideoDecodeLimits {
+                backend,
+                ..VideoDecodeLimits::default()
+            };
+            // CPU only: libvpx's frames for VP8 and VP9, by every entry point.
+            let limits = on(VideoBackend::Cpu);
+            for name in ["vp8.webm", "vp9.webm", "vp9.mp4"] {
+                let bytes = fixture(name);
+                let want = cpu(name, 10).unwrap();
+                let sampled = decode_sampled(&bytes, 10, &limits).unwrap();
+                assert!(sampled.rgb() == want.rgb(), "{name}");
+                let all: Vec<u64> = (0..10).collect();
+                let named = decode_frames(&bytes, &all, None, &limits).unwrap();
+                assert!(named.rgb() == want.rgb(), "{name}");
+                let video = Video::open(&bytes, &limits).unwrap();
+                let opened = video.decode(&all, None, &limits).unwrap();
+                assert!(opened.rgb() == want.rgb(), "{name}");
+                let opened = video.decode_sampled(10, &limits).unwrap();
+                assert!(opened.rgb() == want.rgb(), "{name}");
+            }
+            // Nothing else decodes there, with or without a GPU.
+            for name in ["h264.mp4", "hevc.mp4", "av1.mp4"] {
+                let r = decode_sampled(&fixture(name), 1, &limits);
+                assert!(
+                    matches!(r, Err(MmError::Unsupported { .. })),
+                    "{name}: {r:?}"
+                );
+                let text = r.unwrap_err().to_string();
+                assert!(text.contains("not decoded on the CPU"), "{name}: {text}");
+            }
+            // Hardware only: VP8, which NVDEC is not used for, is not moved
+            // to the CPU.
+            let r = decode_sampled(&fixture("vp8.webm"), 1, &on(VideoBackend::Hardware));
+            assert!(matches!(r, Err(MmError::Unsupported { .. })), "{r:?}");
+            assert!(r.unwrap_err().to_string().contains("NVDEC"));
+        }
+
+        #[test]
+        #[ignore = "needs an NVIDIA GPU and driver (NVDEC)"]
+        fn hardware_only_decodes_on_nvdec() {
+            let limits = VideoDecodeLimits {
+                backend: VideoBackend::Hardware,
+                ..VideoDecodeLimits::default()
+            };
+            for name in ["h264.mp4", "hevc.mp4", "av1.mp4", "vp9.webm"] {
+                let bytes = fixture(name);
+                let hardware = decode_sampled(&bytes, 10, &limits).unwrap();
+                let nvdec = on(nvdec::decode, name, 10).unwrap();
+                assert!(hardware.rgb() == nvdec.rgb(), "{name}");
             }
         }
 
