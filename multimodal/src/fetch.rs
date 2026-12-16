@@ -484,6 +484,20 @@ impl FetchPolicy {
     }
 }
 
+/// The first bytes of an `http(s)` resource, from
+/// [`MediaFetcher::fetch_prefix`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FetchedPrefix {
+    /// The resource from its first byte on: never more than the length asked
+    /// for, and the whole resource when it is shorter.
+    pub bytes: Vec<u8>,
+    /// `true` when the server honored the range (HTTP 206). `false` when it
+    /// ignored the `Range` header and began to send the whole resource (any
+    /// other 2xx); the read still stopped at the length asked for.
+    pub partial: bool,
+}
+
 /// Fetches untrusted `http`, `https` and `data:` media URLs under a
 /// [`FetchPolicy`].
 ///
@@ -501,8 +515,9 @@ impl FetchPolicy {
 /// check that gives an early, clear refusal resolves the name once more than the
 /// connection does.
 ///
-/// Call [`fetch`](Self::fetch) from a Tokio runtime: it is async, and decodes
-/// `data:` URLs on Tokio's blocking pool.
+/// Call [`fetch`](Self::fetch) and [`fetch_prefix`](Self::fetch_prefix) from a
+/// Tokio runtime: they are async, and `fetch` decodes `data:` URLs on Tokio's
+/// blocking pool.
 #[derive(Clone, Debug)]
 pub struct MediaFetcher {
     policy: FetchPolicy,
@@ -573,12 +588,86 @@ impl MediaFetcher {
     /// `http(s)` bodies are streamed and stop at `max_bytes`. An empty payload
     /// is an error. The whole fetch is bounded by `timeout`.
     pub async fn fetch(&self, src: String) -> crate::Result<Vec<u8>> {
-        match self.policy.timeout {
-            Some(limit) => tokio::time::timeout(limit, self.fetch_inner(src))
-                .await
-                .map_err(|_| crate::MmError::internal("media fetch timed out"))?,
-            None => self.fetch_inner(src).await,
+        within(self.policy.timeout, self.fetch_inner(src)).await
+    }
+
+    /// Fetch at most the first `len` bytes of an `http(s)` URL, for a caller
+    /// that needs only the start of a resource, such as an image header.
+    ///
+    /// The request carries `Range: bytes=0-{len - 1}` and runs under the same
+    /// policy as [`fetch`](Self::fetch): URL check, DNS pre-flight, redirect
+    /// revalidation and DNS filter. [`FetchedPrefix::partial`] tells whether
+    /// the server honored the range. If it did not, or sent more than it was
+    /// asked for, the read stops at `len` bytes and the rest of the body is
+    /// not downloaded. The policy's `max_bytes` bounds `len` too.
+    ///
+    /// `timeout` replaces the policy's timeout for this call, pre-flight
+    /// included; `None` keeps the policy's.
+    ///
+    /// # Errors
+    ///
+    /// As [`fetch`](Self::fetch), with the same [`FetchFailure`] causes. Also
+    /// [`MmError::InvalidInput`](crate::MmError::InvalidInput) for a `data:`
+    /// URL (its payload is already with the caller: decode it with `fetch`),
+    /// for a `len` of 0, and for a 206 whose `Content-Range` does not start at
+    /// byte 0.
+    pub async fn fetch_prefix(
+        &self,
+        src: &str,
+        len: usize,
+        timeout: Option<Duration>,
+    ) -> crate::Result<FetchedPrefix> {
+        let limit = timeout.or(self.policy.timeout);
+        within(limit, self.fetch_prefix_inner(src, len, timeout)).await
+    }
+
+    async fn fetch_prefix_inner(
+        &self,
+        src: &str,
+        len: usize,
+        timeout: Option<Duration>,
+    ) -> crate::Result<FetchedPrefix> {
+        let Source::Url(url) = Source::read(src)? else {
+            return Err(crate::MmError::invalid_input(
+                "a prefix fetch takes an http(s) URL, not a data: URL",
+            ));
+        };
+        if len == 0 {
+            return Err(crate::MmError::invalid_input(
+                "a prefix fetch must ask for at least one byte",
+            ));
         }
+        let cap = self.policy.max_bytes;
+        let len = len.min(usize::try_from(cap).unwrap_or(usize::MAX));
+        if len == 0 {
+            return Err(over_cap(cap));
+        }
+        self.admit(&url).await?;
+        let mut request = self
+            .client
+            .get(url)
+            .header(reqwest::header::RANGE, format!("bytes=0-{}", len - 1));
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        let mut response = send(request).await?;
+        let partial = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+        if partial && !starts_at_byte_zero(&response) {
+            return Err(crate::MmError::invalid_input(
+                "media url returned a range that does not start at byte 0",
+            ));
+        }
+        let mut bytes = Vec::with_capacity(reserve(response.content_length(), len as u64));
+        while bytes.len() < len
+            && let Some(chunk) = response.chunk().await.map_err(map_reqwest)?
+        {
+            let room = len - bytes.len();
+            bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        }
+        if bytes.is_empty() {
+            return Err(empty_body());
+        }
+        Ok(FetchedPrefix { bytes, partial })
     }
 
     async fn fetch_inner(&self, src: String) -> crate::Result<Vec<u8>> {
@@ -593,44 +682,29 @@ impl MediaFetcher {
             }
             Source::Url(url) => url,
         };
+        self.admit(&url).await?;
+        self.download(url).await
+    }
+
+    /// The checks before a request is sent to `url`.
+    async fn admit(&self, url: &url::Url) -> crate::Result<()> {
         // Behind a proxy the proxy resolves the destination; a local lookup
         // would refuse hosts only it can resolve.
         if self.policy.proxy.is_some() {
-            self.policy.check(&url)?;
+            Ok(self.policy.check(url)?)
         } else {
-            self.preflight(&url).await?;
+            self.preflight(url).await
         }
-        self.download(&url).await
     }
 
-    async fn download(&self, url: &url::Url) -> crate::Result<Vec<u8>> {
-        let mut response = self
-            .client
-            .get(url.clone())
-            .send()
-            .await
-            .map_err(map_reqwest)?;
-        let status = response.status();
-        if !status.is_success() {
-            let message = format!("media url returned HTTP {status}");
-            let cause = FetchFailure::HttpStatus(status.as_u16());
-            // A 3xx here is a redirect reqwest declined to follow (a target it
-            // cannot request); like a 4xx it is about the URL, not our server.
-            return Err(if status.is_client_error() || status.is_redirection() {
-                crate::MmError::invalid_input_with_source(message, cause)
-            } else {
-                crate::MmError::internal_with_source(message, cause)
-            });
-        }
+    async fn download(&self, url: url::Url) -> crate::Result<Vec<u8>> {
+        let mut response = send(self.client.get(url)).await?;
         let cap = self.policy.max_bytes;
         let declared = response.content_length();
         if declared.is_some_and(|n| n > cap) {
             return Err(over_cap(cap));
         }
-        // The declared length is the server's claim, already within the cap but
-        // not trusted with a large up-front allocation.
-        let reserve = declared.unwrap_or(0).min(MAX_INITIAL_RESERVE);
-        let mut body = Vec::with_capacity(usize::try_from(reserve).unwrap_or(0));
+        let mut body = Vec::with_capacity(reserve(declared, cap));
         while let Some(chunk) = response.chunk().await.map_err(map_reqwest)? {
             if (body.len() as u64).saturating_add(chunk.len() as u64) > cap {
                 return Err(over_cap(cap));
@@ -638,12 +712,68 @@ impl MediaFetcher {
             body.extend_from_slice(&chunk);
         }
         if body.is_empty() {
-            return Err(crate::MmError::invalid_input(
-                "media url returned an empty body",
-            ));
+            return Err(empty_body());
         }
         Ok(body)
     }
+}
+
+/// Run `work` within `limit`, if there is one.
+async fn within<T>(
+    limit: Option<Duration>,
+    work: impl Future<Output = crate::Result<T>>,
+) -> crate::Result<T> {
+    match limit {
+        Some(limit) => tokio::time::timeout(limit, work)
+            .await
+            .map_err(|_| crate::MmError::internal("media fetch timed out"))?,
+        None => work.await,
+    }
+}
+
+/// Send `request` and return its response when the status is a 2xx.
+async fn send(request: reqwest::RequestBuilder) -> crate::Result<reqwest::Response> {
+    let response = request.send().await.map_err(map_reqwest)?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let message = format!("media url returned HTTP {status}");
+    let cause = FetchFailure::HttpStatus(status.as_u16());
+    // A 3xx here is a redirect reqwest declined to follow (a target it
+    // cannot request); like a 4xx it is about the URL, not our server.
+    Err(if status.is_client_error() || status.is_redirection() {
+        crate::MmError::invalid_input_with_source(message, cause)
+    } else {
+        crate::MmError::internal_with_source(message, cause)
+    })
+}
+
+/// The buffer to reserve for a body the server declares as `declared` bytes
+/// and the caller reads at most `wanted` bytes of. The declared length is the
+/// server's claim and is not trusted with a large up-front allocation.
+fn reserve(declared: Option<u64>, wanted: u64) -> usize {
+    let bytes = declared.unwrap_or(0).min(wanted).min(MAX_INITIAL_RESERVE);
+    usize::try_from(bytes).unwrap_or(0)
+}
+
+/// Whether a 206 response starts at the first byte of the resource. A
+/// response with no `Content-Range` passes: the header is required, but a
+/// server that leaves it out most likely sent the range it was asked for.
+fn starts_at_byte_zero(response: &reqwest::Response) -> bool {
+    let Some(range) = response.headers().get(reqwest::header::CONTENT_RANGE) else {
+        return true;
+    };
+    range.to_str().is_ok_and(|range| {
+        let range = range.trim().to_ascii_lowercase();
+        range
+            .strip_prefix("bytes")
+            .is_some_and(|span| span.trim_start().starts_with("0-"))
+    })
+}
+
+fn empty_body() -> crate::MmError {
+    crate::MmError::invalid_input("media url returned an empty body")
 }
 
 /// Decode a base64 `data:` URL whose payload is at most `limit` bytes.
@@ -960,18 +1090,100 @@ mod fetcher_tests {
         mut socket: impl AsyncRead + AsyncWrite + Unpin,
         handler: Arc<impl Fn(&str) -> Vec<u8>>,
     ) {
+        let Some(request) = read_request(&mut socket).await else {
+            return;
+        };
+        let _ = socket.write_all(&handler(path_of(&request))).await;
+        let _ = socket.shutdown().await;
+    }
+
+    /// The head of one HTTP request.
+    async fn read_request(socket: &mut (impl AsyncRead + Unpin)) -> Option<String> {
         let mut request = Vec::new();
         let mut buf = [0u8; 1024];
         while !request.windows(4).any(|w| w == b"\r\n\r\n") {
             match socket.read(&mut buf).await {
-                Ok(0) | Err(_) => return,
+                Ok(0) | Err(_) => return None,
                 Ok(n) => request.extend_from_slice(&buf[..n]),
             }
         }
-        let line = String::from_utf8_lossy(&request);
-        let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
-        let _ = socket.write_all(&handler(&path)).await;
-        let _ = socket.shutdown().await;
+        Some(String::from_utf8_lossy(&request).into_owned())
+    }
+
+    fn path_of(request: &str) -> &str {
+        request.split_whitespace().nth(1).unwrap_or("/")
+    }
+
+    /// The last byte a request's `Range: bytes=0-N` header asks for.
+    fn range_end(request: &str) -> Option<usize> {
+        let (_, range) = request
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("range"))?;
+        range.trim().strip_prefix("bytes=0-")?.parse().ok()
+    }
+
+    /// Serve `resource` the way an origin with range support does: a 206 with
+    /// the bytes a `Range: bytes=0-N` request asks for, else all of it.
+    fn ranged(resource: &[u8], request: &str) -> Vec<u8> {
+        let Some(end) = range_end(request) else {
+            return ok(resource);
+        };
+        let end = end.min(resource.len() - 1);
+        let content_range = format!("0-{end}/{}", resource.len());
+        partial_content(&resource[..=end], Some(&content_range))
+    }
+
+    fn partial_content(body: &[u8], content_range: Option<&str>) -> Vec<u8> {
+        let content_range = content_range
+            .map(|range| format!("Content-Range: bytes {range}\r\n"))
+            .unwrap_or_default();
+        let mut r = format!(
+            "HTTP/1.1 206 Partial Content\r\n{content_range}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        r.extend_from_slice(body);
+        r
+    }
+
+    /// An origin for the prefix tests. It records the `Range` end of each
+    /// request and serves `resource` at these paths: `/ranged` honors the
+    /// range, `/hop` redirects there, `/whole` ignores the range, `/too-much`
+    /// answers 206 with the whole resource, `/elsewhere` answers with another
+    /// range, `/bare` leaves out `Content-Range`, `/unsatisfiable` is a 416.
+    async fn serve_prefixes(resource: Vec<u8>) -> (SocketAddr, Arc<Mutex<Vec<Option<usize>>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&asked);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let Some(request) = read_request(&mut socket).await else {
+                    continue;
+                };
+                record.lock().unwrap().push(range_end(&request));
+                let total = resource.len();
+                let end = range_end(&request).unwrap_or(0).min(total - 1);
+                let response = match path_of(&request) {
+                    "/ranged" => ranged(&resource, &request),
+                    "/hop" => redirect("/ranged"),
+                    "/whole" => ok(&resource),
+                    "/too-much" => {
+                        partial_content(&resource, Some(&format!("0-{}/{total}", total - 1)))
+                    }
+                    "/elsewhere" => {
+                        partial_content(&resource[8..16], Some(&format!("8-15/{total}")))
+                    }
+                    "/bare" => partial_content(&resource[..=end], None),
+                    "/unsatisfiable" => status("416 Range Not Satisfiable"),
+                    _ => status("404 Not Found"),
+                };
+                let _ = socket.write_all(&response).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        (addr, asked)
     }
 
     fn ok(body: &[u8]) -> Vec<u8> {
@@ -1481,6 +1693,184 @@ mod fetcher_tests {
             "failed early after {waited:?}"
         );
         assert!(waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    #[tokio::test]
+    async fn a_prefix_fetch_reads_the_range_it_asks_for() {
+        let resource: Vec<u8> = (0..=255u8).cycle().take(10_000).collect();
+        let (addr, asked) = serve_prefixes(resource.clone()).await;
+        let f = internal();
+        let get = |p: &str| format!("http://{addr}{p}");
+
+        let got = f.fetch_prefix(&get("/ranged"), 4096, None).await.unwrap();
+        assert!(got.partial);
+        assert_eq!(got.bytes, resource[..4096]);
+        // A resource shorter than the prefix comes whole.
+        let got = f.fetch_prefix(&get("/ranged"), 65536, None).await.unwrap();
+        assert!(got.partial);
+        assert_eq!(got.bytes, resource);
+        // The range goes to the redirect target too.
+        let got = f.fetch_prefix(&get("/hop"), 16, None).await.unwrap();
+        assert!(got.partial);
+        assert_eq!(got.bytes, resource[..16]);
+        // A 206 without `Content-Range` is taken as the range asked for.
+        let got = f.fetch_prefix(&get("/bare"), 16, None).await.unwrap();
+        assert!(got.partial);
+        assert_eq!(got.bytes, resource[..16]);
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [Some(4095), Some(65535), Some(15), Some(15), Some(15)]
+        );
+
+        // The policy's download cap bounds the prefix.
+        let capped = fetcher(FetchPolicy {
+            max_bytes: 8,
+            ..FetchPolicy::with_internal_access(true)
+        });
+        let got = capped.fetch_prefix(&get("/ranged"), 4096, None).await;
+        assert_eq!(got.unwrap().bytes, resource[..8]);
+        assert_eq!(asked.lock().unwrap().last(), Some(&Some(7)));
+    }
+
+    #[tokio::test]
+    async fn a_prefix_fetch_never_keeps_more_than_it_asked_for() {
+        let resource: Vec<u8> = (0..=255u8).cycle().take(10_000).collect();
+        let (addr, _) = serve_prefixes(resource.clone()).await;
+        let f = internal();
+        let get = |p: &str| format!("http://{addr}{p}");
+
+        // The server ignores the range: the caller is told, and still gets
+        // the first bytes and no more.
+        let got = f.fetch_prefix(&get("/whole"), 4096, None).await.unwrap();
+        assert!(!got.partial);
+        assert_eq!(got.bytes, resource[..4096]);
+        // A 206 that sends more than the range is cut at the same place.
+        let got = f.fetch_prefix(&get("/too-much"), 4096, None).await.unwrap();
+        assert!(got.partial);
+        assert_eq!(got.bytes, resource[..4096]);
+        // A 206 for another range is not the start of the resource.
+        let r = f.fetch_prefix(&get("/elsewhere"), 4096, None).await;
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+        assert_eq!(cause(&r), None);
+    }
+
+    #[tokio::test]
+    async fn a_prefix_fetch_stops_reading_a_body_that_never_ends() {
+        // This server ignores the range and streams until the client hangs
+        // up, so the call returns only if it stops reading at the prefix.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            read_request(&mut socket).await.unwrap();
+            let head = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
+            socket.write_all(head).await.unwrap();
+            let mut sent = 0_u64;
+            while socket.write_all(&[7u8; 4096]).await.is_ok() {
+                sent += 4096;
+            }
+            sent
+        });
+        let f = fetcher(FetchPolicy {
+            timeout: Some(Duration::from_secs(10)),
+            ..FetchPolicy::with_internal_access(true)
+        });
+        let src = format!("http://{addr}/endless");
+        let got = f.fetch_prefix(&src, 4096, None).await.unwrap();
+        assert!(!got.partial);
+        assert_eq!(got.bytes, vec![7u8; 4096]);
+        // The connection is closed, not drained: the server's writes fail.
+        let sent = tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the server is still streaming")
+            .unwrap();
+        assert!(sent < 64 << 20, "{sent} bytes were streamed");
+    }
+
+    #[tokio::test]
+    async fn a_prefix_fetch_fails_as_a_fetch_does() {
+        let (addr, asked) = serve_prefixes(vec![7u8; 64]).await;
+        let get = |p: &str| format!("http://{addr}{p}");
+        let f = internal();
+        for (path, code) in [("/missing", 404), ("/unsatisfiable", 416)] {
+            let r = f.fetch_prefix(&get(path), 16, None).await;
+            assert_eq!(
+                cause(&r),
+                Some(FetchFailure::HttpStatus(code)),
+                "{path}: {r:?}"
+            );
+            assert!(
+                matches!(r, Err(MmError::InvalidInput { .. })),
+                "{path}: {r:?}"
+            );
+        }
+        let requests = asked.lock().unwrap().len();
+
+        // Not a ranged request: a data: URL, no bytes, a malformed URL.
+        for (src, len) in [
+            ("data:image/png;base64,dGVzdA==".to_string(), 16),
+            (get("/ranged"), 0),
+            ("not a url".to_string(), 16),
+        ] {
+            let r = f.fetch_prefix(&src, len, None).await;
+            assert!(
+                matches!(r, Err(MmError::InvalidInput { .. })),
+                "{src}: {r:?}"
+            );
+            assert_eq!(cause(&r), None, "{src}: {r:?}");
+        }
+        // The policy refuses the URL, and a redirect target, as for `fetch`.
+        let strict = fetcher(FetchPolicy::default());
+        let r = strict.fetch_prefix(&get("/ranged"), 16, None).await;
+        assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused), "{r:?}");
+        let (origin, _) = serve(|_| redirect("http://elsewhere.example/x")).await;
+        let guarded = fetcher(FetchPolicy {
+            allowed_media_domains: Some(["127.0.0.1".to_string()].into()),
+            ..FetchPolicy::with_internal_access(true)
+        });
+        let r = guarded
+            .fetch_prefix(&format!("http://{origin}/out"), 16, None)
+            .await;
+        assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused), "{r:?}");
+        assert_eq!(asked.lock().unwrap().len(), requests);
+    }
+
+    #[tokio::test]
+    async fn a_prefix_fetch_timeout_replaces_the_policy_timeout() {
+        // This server answers each request after 300 ms.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    if let Some(request) = read_request(&mut socket).await {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        let _ = socket.write_all(&ranged(&[7u8; 64], &request)).await;
+                    }
+                });
+            }
+        });
+        let src = format!("http://{addr}/slow");
+        let patient = internal();
+        assert_eq!(patient.policy().timeout, Some(Duration::from_secs(30)));
+        let r = patient
+            .fetch_prefix(&src, 16, Some(Duration::from_millis(50)))
+            .await;
+        assert!(matches!(r, Err(MmError::Internal { .. })), "{r:?}");
+        let r = patient.fetch_prefix(&src, 16, None).await;
+        assert_eq!(r.unwrap().bytes.len(), 16);
+
+        // A longer per-call timeout outlasts a short policy timeout.
+        let hasty = fetcher(FetchPolicy {
+            timeout: Some(Duration::from_millis(50)),
+            ..FetchPolicy::with_internal_access(true)
+        });
+        let r = hasty.fetch_prefix(&src, 16, None).await;
+        assert!(matches!(r, Err(MmError::Internal { .. })), "{r:?}");
+        let r = hasty
+            .fetch_prefix(&src, 16, Some(Duration::from_secs(10)))
+            .await;
+        assert_eq!(r.unwrap().bytes.len(), 16);
     }
 
     #[tokio::test]
