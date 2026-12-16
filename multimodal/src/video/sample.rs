@@ -208,9 +208,11 @@ impl FrameRule {
     /// transformers refuses `fps` next to a `num_frames`. The linspace rule
     /// takes a request `num_frames` in place of its own and a request `fps` as
     /// its rate.
-    /// [`Midpoints`] takes the options as its loader does vLLM's
-    /// `media_io_kwargs`: `fps` sets `loader_fps`, `num_frames` replaces
-    /// `loader_frames`, and `max_frames` lowers `loader_frames` and `max_frames`.
+    /// [`Midpoints`] takes `fps` and `num_frames` as its loader takes vLLM's
+    /// `media_io_kwargs`: `fps` sets `loader_fps`, and `num_frames` replaces
+    /// `loader_frames`. vLLM's loader ignores a `max_frames` there, so a host
+    /// that follows vLLM leaves it out of the options and sets `max_frames`
+    /// only as its own frame cap, which lowers `loader_frames` and `max_frames`.
     /// Under [`VideoOptions::all_frames`], both drop the loader's own count.
     pub fn limit(&self, options: &VideoOptions, request_fps: RequestFps) -> Result<Self> {
         self.validate()?;
@@ -1000,6 +1002,8 @@ mod tests {
         assert_eq!(sent("{}").len(), 32);
         assert_eq!(sent(r#"{"num_frames": -1, "fps": 15}"#).len(), 45);
         assert_eq!(sent(r#"{"fps": 15}"#).len(), 32);
+        // A `max_frames` is the host's own cap, which vLLM's loader does not read.
+        assert_eq!(sent(r#"{"fps": 15, "max_frames": 8}"#).len(), 8);
     }
 
     #[test]

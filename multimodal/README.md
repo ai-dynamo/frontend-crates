@@ -1983,7 +1983,9 @@ defaults each to 0.5), or holds a video value that the crate refuses.
   `num_frames` of `-1`. When that keeps every frame, the
   processor keeps the midpoints of `trunc(duration * fps)` equal segments,
   within `min_frames..=max_frames`, so a clip slower than `fps` repeats a
-  frame. A request's `VideoOptions` are the loader's `media_io_kwargs`. A
+  frame. A request's `VideoOptions` are the loader's `media_io_kwargs`
+  less `max_frames`: vLLM's loader ignores that key, so a host that follows
+  vLLM leaves it out and sets `max_frames` only as its own frame cap. A
   request's `fps` and `max_pixels` for the processor replace the spec's
   values. A clip of more than `max_frames` frames is `InvalidInput`, from
   `plan_frames` when the loader's frames are the final ones.
