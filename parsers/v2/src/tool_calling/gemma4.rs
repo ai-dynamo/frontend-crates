@@ -52,6 +52,7 @@ use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolPars
 pub(crate) const TOOL_CALL_START: &str = "<|tool_call>";
 pub(crate) const TOOL_CALL_END: &str = "<tool_call|>";
 const CALL_PREFIX: &str = "call:";
+const MALFORMED_CALL_PREFIX: &str = "<tool_call:";
 const STRING_DELIM: &str = "<|\"|>";
 
 #[cfg(any(test, feature = "test-utils"))]
@@ -109,12 +110,18 @@ impl Gemma4InvokeProgress {
     }
 
     fn end(&mut self, text: &str, flush: bool) -> Option<usize> {
-        if self.invalid || !text.starts_with(CALL_PREFIX) {
+        let malformed = text.starts_with(MALFORMED_CALL_PREFIX);
+        if self.invalid || (!malformed && !text.starts_with(CALL_PREFIX)) {
             self.invalid = true;
             return None;
         }
         if self.body_end.is_none() {
-            self.cursor = self.cursor.max(CALL_PREFIX.len());
+            let prefix = if malformed {
+                MALFORMED_CALL_PREFIX
+            } else {
+                CALL_PREFIX
+            };
+            self.cursor = self.cursor.max(prefix.len());
             while self.cursor < text.len() {
                 let rest = &text[self.cursor..];
                 let ch = rest.chars().next()?;
@@ -161,6 +168,9 @@ impl Gemma4InvokeProgress {
             }
         }
         let body_end = self.body_end?;
+        if malformed {
+            return Some(body_end + 1);
+        }
         let after = &text[body_end + 1..];
         if after.starts_with(TOOL_CALL_END) {
             let mut end = body_end + 1 + TOOL_CALL_END.len();
@@ -255,6 +265,26 @@ impl InvokeBoundary for Gemma4InvokeBoundary {
 
     fn opens(&self, text: &str, at: usize) -> bool {
         opens_bare_call(text, at, &self.opener_header)
+    }
+
+    fn bare_invoke_start(&self, text: &str) -> Option<usize> {
+        text.match_indices(MALFORMED_CALL_PREFIX)
+            .find_map(|(at, _)| {
+                let header = &text[at + MALFORMED_CALL_PREFIX.len()..];
+                (malformed_header(header) == Some(true)).then_some(at)
+            })
+    }
+
+    fn bare_invoke_holdback(&self, text: &str) -> usize {
+        if let Some(at) = text.rfind(MALFORMED_CALL_PREFIX)
+            && malformed_header(&text[at + MALFORMED_CALL_PREFIX.len()..]).is_none()
+        {
+            return text.len() - at;
+        }
+        (1..MALFORMED_CALL_PREFIX.len())
+            .rev()
+            .find(|&len| text.ends_with(&MALFORMED_CALL_PREFIX[..len]))
+            .unwrap_or_default()
     }
 
     fn guided_native_body_start(&self, text: &str, at: usize) -> Option<usize> {
@@ -587,6 +617,16 @@ impl Gemma4InvokeBoundary {
     }
 }
 
+fn malformed_header(header: &str) -> Option<bool> {
+    const MAX_TOOL_NAME_LEN: usize = 64;
+    for (at, byte) in header.bytes().take(MAX_TOOL_NAME_LEN + 1).enumerate() {
+        if !is_call_name_char(char::from(byte)) {
+            return Some(at > 0 && byte == b'{');
+        }
+    }
+    (header.len() > MAX_TOOL_NAME_LEN).then_some(false)
+}
+
 fn gemma4_invoke_boundary() -> Box<dyn InvokeBoundary> {
     Box::new(Gemma4InvokeBoundary::default())
 }
@@ -860,11 +900,34 @@ pub(crate) struct Gemma4InvokeEmitter {
 }
 
 impl InvokeEmitter for Gemma4InvokeEmitter {
+    fn suppress_standalone_text(&self, text: &str, flush: bool) -> bool {
+        self.tools.iter().any(|tool| {
+            let matches = match text.strip_prefix(&tool.name) {
+                Some(suffix) if flush => suffix == "{}",
+                Some(suffix) => "{}".starts_with(suffix),
+                None => !flush && tool.name.starts_with(text),
+            };
+            matches
+                && tool.parameters.as_ref().is_some_and(|schema| {
+                    schema["type"] == "object"
+                        && schema["properties"]
+                            .as_object()
+                            .is_some_and(|properties| properties.is_empty())
+                        && schema.get("required").is_none_or(|required| {
+                            required.as_array().is_some_and(|fields| fields.is_empty())
+                        })
+                })
+        })
+    }
+
     fn parse_invoke(
         &mut self,
         invoke: &str,
         tool_index: usize,
     ) -> anyhow::Result<Option<ToolCallDelta>> {
+        if invoke.starts_with(MALFORMED_CALL_PREFIX) {
+            return Ok(None);
+        }
         // The scanner already delimited this invoke, so type it directly rather
         // than re-scanning: re-discovering bounds is what truncates a value at an
         // embedded `<tool_call|>` (`I7`), and the span scanner also refuses a call

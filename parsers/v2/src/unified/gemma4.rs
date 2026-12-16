@@ -898,6 +898,61 @@ mod tests {
     }
 
     #[test]
+    fn malformed_tool_markup_is_suppressed_without_dispatch_at_every_split() {
+        let mut tools = weather_tools();
+        tools.push(Tool {
+            name: "transition_to_booking".into(),
+            description: None,
+            parameters: serde_json::json!({"type": "object", "properties": {}, "required": []}),
+            strict: None,
+        });
+        for (input, expected) in [
+            (
+                r#"One moment. <tool_call:get_weather{city:<|"|>Café call:get_weather{}<tool_call|><|"|>} Still here."#,
+                vec![text("One moment.  Still here.")],
+            ),
+            (
+                r#"<tool_call:get_weather{}<|tool_call>call:get_weather{city:<|"|>Paris<|"|>}<tool_call|>"#,
+                vec![call("get_weather", serde_json::json!({"city": "Paris"}))],
+            ),
+            (
+                r#"One moment. <tool_call:get_weather{city:<|"|>Café"#,
+                vec![text("One moment. ")],
+            ),
+            ("Use <tool_call: here.", vec![text("Use <tool_call: here.")]),
+            ("transition_to_booking{}", vec![]),
+            (
+                "transition_to_booking{} is an example.",
+                vec![text("transition_to_booking{} is an example.")],
+            ),
+            (
+                "Example: transition_to_booking{}",
+                vec![text("Example: transition_to_booking{}")],
+            ),
+            ("get_weather{}", vec![text("get_weather{}")]),
+            ("unknown{}", vec![text("unknown{}")]),
+            ("transition_to_book", vec![text("transition_to_book")]),
+        ] {
+            let chunks: Vec<_> = input
+                .char_indices()
+                .map(|(at, ch)| &input[at..at + ch.len_utf8()])
+                .collect();
+            assert_eq!(events(&tools, &chunks), expected, "{input}");
+            for split in input
+                .char_indices()
+                .map(|(index, _)| index)
+                .chain([input.len()])
+            {
+                assert_eq!(
+                    events(&tools, &[&input[..split], &input[split..]]),
+                    expected,
+                    "{input}, split={split}",
+                );
+            }
+        }
+    }
+
+    #[test]
     fn malformed_wrapper_recovery_is_chunk_invariant() {
         let cases = [
             (
