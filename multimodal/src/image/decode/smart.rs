@@ -141,6 +141,18 @@ mod tests {
     }
 
     #[test]
+    fn on_white_ignores_the_edges() {
+        let image = image::RgbaImage::from_raw(2, 1, vec![200, 200, 200, 255, 20, 20, 20, 128]);
+        let mut encoded = Cursor::new(Vec::new());
+        (DynamicImage::ImageRgba8(image.unwrap()))
+            .write_to(&mut encoded, ImageFormat::Png)
+            .unwrap();
+        let (rgb, h, w) =
+            super::super::decode_rgb_on_white(encoded.get_ref(), &DecodeLimits::default()).unwrap();
+        assert_eq!((h, w, rgb), (1, 2, vec![200, 200, 200, 137, 137, 137]));
+    }
+
+    #[test]
     fn transparent_gif_preserves_first_frame_offsets_and_expands_the_canvas() {
         let mut encoded = Vec::new();
         {

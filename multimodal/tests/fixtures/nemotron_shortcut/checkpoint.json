@@ -1,0 +1,85 @@
+{
+ "_comment": "Trimmed from a Nemotron Shortcut checkpoint: processor_config.json as shipped; config.json and tokenizer.json keep only the keys the resolver reads.",
+ "checkpoint": {
+  "config.json": {
+   "architectures": [
+    "Nemotron4ForConditionalGeneration"
+   ],
+   "model_type": "nemotron4",
+   "image_token_id": 18,
+   "video_temporal_patch_size": 2,
+   "vision_config": {
+    "model_type": "pixtral",
+    "patch_size": 14
+   },
+   "spatial_merge_size": 2
+  },
+  "processor_config.json": {
+   "auto_map": {
+    "AutoProcessor": "processing_nemotron4.Nemotron4Processor"
+   },
+   "image_break_token": "<nemo:img_break>",
+   "image_end_token": "<nemo:/img>",
+   "image_processor": {
+    "auto_map": {
+     "AutoImageProcessor": {
+      "pil": "image_processing_pil_nemotron4.Nemotron4ImageProcessorPil",
+      "torchvision": "image_processing_nemotron4.Nemotron4ImageProcessor"
+     }
+    },
+    "do_convert_rgb": true,
+    "do_normalize": true,
+    "do_rescale": true,
+    "do_resize": true,
+    "image_mean": [
+     0.48145466,
+     0.4578275,
+     0.40821073
+    ],
+    "image_processor_type": "Nemotron4ImageProcessor",
+    "image_std": [
+     0.26862954,
+     0.26130258,
+     0.27577711
+    ],
+    "patch_size": {
+     "height": 28,
+     "width": 28
+    },
+    "resample": 4,
+    "rescale_factor": 0.00392156862745098,
+    "size": {
+     "longest_edge": 2048
+    }
+   },
+   "image_token": "<nemo:img>",
+   "patch_size": 14,
+   "processor_class": "Nemotron4Processor",
+   "spatial_merge_size": 2,
+   "video_temporal_patch_size": 2
+  },
+  "tokenizer.json": {
+   "added_tokens": [
+    {
+     "id": 18,
+     "content": "<nemo:img>"
+    },
+    {
+     "id": 19,
+     "content": "<nemo:/img>"
+    },
+    {
+     "id": 20,
+     "content": "<nemo:img_break>"
+    },
+    {
+     "id": 30,
+     "content": "<nemo:video>"
+    }
+   ],
+   "model": {
+    "type": "BPE"
+   }
+  }
+ }
+}

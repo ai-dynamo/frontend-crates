@@ -21,6 +21,7 @@ pub mod llava;
 pub mod llava_next;
 pub mod moonvit;
 pub mod muse_spark;
+pub mod nemotron_shortcut;
 pub mod nemotron_vl;
 pub mod phi3v;
 pub mod pixtral;
