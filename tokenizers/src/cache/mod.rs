@@ -1231,7 +1231,7 @@ mod tests {
         Arc::new(
             crate::TikTokenTokenizer::from_file(
                 path.to_str().unwrap(),
-                fastokens::tiktoken::KIMI_PATTERN,
+                crate::tiktoken::KIMI_PATTERN,
                 specials,
             )
             .unwrap(),
