@@ -57,6 +57,13 @@
 //! frames it cuts; one that a player would have to seek within (rows that go
 //! back, repeat or skip media, or a rate other than 1) is refused.
 //!
+//! A caller that picks frames by time rather than by count reads, from an
+//! open [`Video`] and without decoding, the time of every shown frame
+//! ([`Video::frame_times`], in the order of the frame indices), the frame
+//! rate the container declares ([`VideoInfo::declared_fps`]) and how long the
+//! video track itself lasts ([`VideoInfo::video_duration`]), and turns the
+//! times it picks into frame indices.
+//!
 //! Decoding blocks the calling thread. Frames depend on earlier frames, so a
 //! sampled frame is decoded from the last keyframe before it; groups of
 //! pictures that hold no sampled frame are skipped, never read or decoded
@@ -213,10 +220,33 @@ pub struct VideoInfo {
     /// timestamp; 0 when the video starts at once. Frame timestamps are
     /// player times, so the first is `start_time`.
     pub start_time: f64,
-    /// Seconds the shown frames last, from `start_time`.
+    /// Seconds the video lasts, from `start_time`. For MP4, how long the
+    /// shown frames last (the edit list's window, else the frames' own
+    /// times). For WebM / Matroska, the Segment's `Duration` when it ends
+    /// after the last frame starts, so it also covers an audio track that
+    /// outlasts the video; else [`Self::video_duration`].
     pub duration: f64,
-    /// Frames per second, from the frame count and duration.
+    /// Seconds from the first shown frame to the end of the last one, by the
+    /// video track's own packets. MP4: the same as [`Self::duration`]. WebM /
+    /// Matroska: the latest end of a shown frame, by its `BlockDuration` or
+    /// the track's `DefaultDuration`, when one ends after the last frame
+    /// starts; else the last frame is taken to last as long as the average
+    /// gap between frames. The Segment's `Duration` is not used.
+    pub video_duration: f64,
+    /// Frames per second, from the frame count and [`Self::duration`].
     pub fps: f64,
+    /// The frame rate the container declares for the track, if it declares
+    /// one: for WebM / Matroska, one frame per `DefaultDuration`; for MP4, the
+    /// media timescale over the sample duration, when `stts` gives every
+    /// sample the same one (a single run, or a single run and then one last
+    /// sample). `None` otherwise (a variable-rate or fragmented MP4, a
+    /// Matroska track without `DefaultDuration`).
+    ///
+    /// These are the cases in which FFmpeg's demuxers set a stream's
+    /// `r_frame_rate` themselves (the Matroska one only between 5 and 1000
+    /// fps); elsewhere FFmpeg estimates the rate from the timestamps, which
+    /// is not reproduced here.
+    pub declared_fps: Option<f64>,
     /// torchcodec's `average_fps`: packets over the span from the earliest
     /// packet time to the latest packet end, in the container's time units.
     /// MP4 reports [`Self::fps`], which differs from torchcodec for variable
@@ -373,6 +403,10 @@ struct Track<'a> {
     height: u32,
     start_time: f64,
     duration: f64,
+    /// [`VideoInfo::video_duration`].
+    video_duration: f64,
+    /// [`VideoInfo::declared_fps`].
+    declared_fps: Option<f64>,
     /// The codec configuration record: `avcC` (H.264), `hvcC` (HEVC) or `av1C`
     /// (AV1), from the MP4 sample entry or Matroska `CodecPrivate`.
     config: Option<Vec<u8>>,
@@ -412,11 +446,31 @@ impl Track<'_> {
             height: self.height,
             start_time: self.start_time,
             duration: self.duration,
+            video_duration: self.video_duration,
             fps,
+            declared_fps: self.declared_fps,
             average_fps: self.average_fps.unwrap_or(fps),
             frame_count,
         }
     }
+
+    /// The player time of each shown frame, in display order: the order the
+    /// decoders count shown frames in (`seek::Order`).
+    fn shown_times(&self) -> Vec<f64> {
+        let mut times: Vec<f64> = (self.packets.iter().filter(|p| p.shown))
+            .map(|p| p.pts)
+            .collect();
+        if reorders(self.codec) {
+            times.sort_by(f64::total_cmp);
+        }
+        times
+    }
+}
+
+/// Whether the codec's frames can display in another order than they decode
+/// in (H.264 and HEVC B-frames). The others display in decode order.
+fn reorders(codec: VideoCodec) -> bool {
+    matches!(codec, VideoCodec::H264 | VideoCodec::Hevc)
 }
 
 /// Read the container and describe its first video track.
@@ -460,6 +514,20 @@ impl<'a> Video<'a> {
     /// What [`probe`] reports.
     pub fn info(&self) -> VideoInfo {
         self.track.info()
+    }
+
+    /// The presentation time of every shown frame, in seconds, in display
+    /// order: entry `i` is the time of frame index `i` as [`Self::decode`]
+    /// takes it, and the timestamp that decode returns for it, so the list
+    /// has [`VideoInfo::frame_count`] entries. Read from the container;
+    /// nothing is decoded.
+    ///
+    /// These are player times: the first is [`VideoInfo::start_time`].
+    /// Subtract it for times from the first frame. A caller that picks
+    /// frames by time finds each wanted time in this list and passes the
+    /// positions to `decode`.
+    pub fn frame_times(&self) -> Vec<f64> {
+        self.track.shown_times()
     }
 
     /// [`decode_frames`] of this video.
@@ -1212,6 +1280,9 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
         height: video.height,
         start_time: video.start_time,
         duration: video.duration,
+        // An MP4's duration is already its video track's: the shown frames'.
+        video_duration: video.duration,
+        declared_fps: video.declared_fps,
         config: match codec {
             VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Av1 => video.config,
             _ => None,
@@ -1283,6 +1354,7 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
     let timestamp_scale = file.info().timestamp_scale().get();
     let scale = timestamp_scale as f64 / 1e9;
     let default_duration = entry.default_duration().map(|ns| ns.get() as f64 / 1e9);
+    let declared_fps = entry.default_duration().map(|ns| 1e9 / ns.get() as f64);
     let declared = file.info().duration().map(|d| d * scale);
 
     let mut packets = Vec::new();
@@ -1362,12 +1434,10 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
     let last = shown.iter().copied().fold(first, f64::max) - first;
     // The segment duration and block end times are measured from the segment
     // start; the duration is measured from the first shown frame.
-    let duration = matroska_duration(
-        declared.map(|d| d - first),
-        last_end.map(|end| end - first),
-        last,
-        shown.len(),
-    );
+    let last_end = last_end.map(|end| end - first);
+    let duration = matroska_duration(declared.map(|d| d - first), last_end, last, shown.len());
+    // The same without the segment duration, which also covers other tracks.
+    let video_duration = matroska_duration(None, last_end, last, shown.len());
     let average_fps = packet_rate(packets.len(), first_ts, end_ts, timestamp_scale);
     Ok(Track {
         codec,
@@ -1375,6 +1445,8 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         height,
         start_time: first,
         duration,
+        video_duration,
+        declared_fps,
         config,
         inband_parameter_sets: matches!(codec, VideoCodec::H264 | VideoCodec::Hevc),
         packets,
@@ -2095,6 +2167,119 @@ mod tests {
         assert_eq!(info.start_time, 5.0);
         assert!((info.duration - 1.0).abs() < 0.05, "{}", info.duration);
         assert!((info.fps - 10.0).abs() < 0.5, "{}", info.fps);
+    }
+
+    #[test]
+    fn frame_times_are_the_times_of_the_frame_indices() {
+        let limits = VideoDecodeLimits::default();
+        let open = |name: &str| {
+            let bytes = fixture(name);
+            let video = Video::open(&bytes, &limits).unwrap();
+            (video.info(), video.frame_times())
+        };
+        // Ten frames at 10 fps. H.264 and HEVC decode in another order than
+        // they display in; the times are in display order.
+        for name in [
+            "vp8.webm", "vp9.webm", "vp9.mp4", "av1.mp4", "h264.mp4", "hevc.mp4",
+        ] {
+            let (info, times) = open(name);
+            assert_eq!(times.len() as u64, info.frame_count, "{name}");
+            for (i, t) in times.iter().enumerate() {
+                assert!((t - i as f64 * 0.1).abs() < 1e-9, "{name}: {times:?}");
+            }
+        }
+        // Player times: the first is the start time, and only shown frames
+        // have one (an edit list cuts 15 of cut.mp4's 120, and
+        // vp9_invisible.webm hides its third frame, at 0.2 s).
+        for (name, start, count) in [
+            ("vp9_offset.webm", 5.0, 10),
+            ("delay.mp4", 1.5, 40),
+            ("cut.mp4", 0.0, 105),
+            ("gop_h264.mp4", 0.0, 40),
+            ("gop_hevc.mp4", 0.0, 40),
+            ("vp9_invisible.webm", 0.0, 9),
+        ] {
+            let (info, times) = open(name);
+            assert_eq!((times[0], info.start_time), (start, start), "{name}");
+            assert_eq!((times.len(), info.frame_count), (count, count as u64));
+            assert!(times.windows(2).all(|w| w[0] < w[1]), "{name}: {times:?}");
+        }
+        let (_, times) = open("vp9_invisible.webm");
+        assert!((times[2] - 0.3).abs() < 1e-9, "{times:?}");
+    }
+
+    /// The decoders count shown frames with `seek::Order`; the times must be
+    /// in that order whatever the codec.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn frame_times_are_in_the_order_the_decoders_count_frames_in() {
+        for name in [
+            "h264.mp4",
+            "hevc.mp4",
+            "gop_h264.mp4",
+            "gop_h264_open.mp4",
+            "gop_hevc.mp4",
+            "gop_hev1.mp4",
+            "gop_frag.mp4",
+            "gop_av1.mp4",
+            "gop_vp8.webm",
+            "cut.mp4",
+            "delay.mp4",
+            "vp9_altref.webm",
+            "vp9_invisible.webm",
+        ] {
+            let bytes = fixture(name);
+            let track = demux(&bytes).unwrap();
+            let order = seek::Order::new(&track);
+            let mut want = vec![f64::NAN; track.info().frame_count as usize];
+            for (packet, shown) in track.packets.iter().zip(&order.shown) {
+                if let Some(index) = shown {
+                    want[*index as usize] = packet.pts;
+                }
+            }
+            assert_eq!(track.shown_times(), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_container_declares_a_rate_and_the_video_track_has_its_own_duration() {
+        // 10 fps: one `stts` run in MP4, `DefaultDuration` in WebM.
+        for name in [
+            "vp8.webm", "vp9.webm", "vp9.mp4", "av1.mp4", "h264.mp4", "hevc.mp4",
+        ] {
+            let info = probe(&fixture(name)).unwrap();
+            assert_eq!(info.declared_fps, Some(10.0), "{name}");
+            assert!((info.video_duration - 1.0).abs() < 1e-9, "{name}");
+        }
+        // A fragmented MP4 has no `stts` run to declare one.
+        assert_eq!(probe(&fixture("gop_frag.mp4")).unwrap().declared_fps, None);
+        // An MP4's duration is its video track's, edit list or not; so is a
+        // WebM's whose segment duration ends with the video, or is absent.
+        for name in [
+            "delay.mp4",
+            "cut.mp4",
+            "gop_frag.mp4",
+            "vp9_offset.webm",
+            "vp9_duration_after.webm",
+            "vp9_duration_switch.webm",
+            "vp9_duration_same_time.webm",
+        ] {
+            let info = probe(&fixture(name)).unwrap();
+            assert_eq!(info.video_duration, info.duration, "{name}");
+        }
+        // Audio that outlasts the video (a fixture of `ai-dynamo/dynamo`):
+        // six frames 0.5 s apart from 0 s, in a segment of 5.008 s. The
+        // existing fields keep the segment's length; the new one is the
+        // video's.
+        let info = probe(&fixture("dynamo/webm_audio_outlasts_video_6.webm")).unwrap();
+        assert_eq!(info.frame_count, 6);
+        assert!((info.duration - 5.008).abs() < 1e-9, "{}", info.duration);
+        assert!((info.fps - 6.0 / 5.008).abs() < 1e-9, "{}", info.fps);
+        assert_eq!((info.video_duration, info.declared_fps), (3.0, Some(2.0)));
+        // A first frame at 5 s (also Dynamo's): the video lasts 3 s from it.
+        let info = probe(&fixture("dynamo/webm_nonzero_start_6.webm")).unwrap();
+        assert_eq!((info.start_time, info.video_duration), (5.0, 3.0));
+        assert_eq!((info.duration, info.declared_fps), (3.0, Some(2.0)));
     }
 
     /// Ten frames from 0 s to the latest frame end (see generate.py).
@@ -3399,6 +3584,31 @@ mod tests {
             assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
             // A video in memory opens the same way.
             assert_eq!(Video::open(&webm, &limits).unwrap().info(), video.info());
+        }
+
+        #[test]
+        fn decoded_timestamps_are_the_frame_times() {
+            let limits = VideoDecodeLimits::default();
+            for name in [
+                "vp8.webm",
+                "vp9.mp4",
+                "vp9_offset.webm",
+                "vp9_altref.webm",
+                "vp9_invisible.webm",
+                "gop_vp9.mp4",
+            ] {
+                let bytes = fixture(name);
+                let source = bytes.as_slice();
+                let video = Video::open(&source, &limits).unwrap();
+                let times = video.frame_times();
+                let all: Vec<u64> = (0..times.len() as u64).collect();
+                let frames =
+                    decode_indices(&video.track, &all, None, &limits, RgbConversion::Float, {
+                        vpx::decode
+                    })
+                    .unwrap();
+                assert_eq!(frames.timestamps(), times, "{name}");
+            }
         }
 
         #[test]

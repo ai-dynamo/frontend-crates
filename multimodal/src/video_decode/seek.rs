@@ -35,7 +35,7 @@
 use std::collections::HashMap;
 
 use super::{
-    START_CODE, Track, VideoCodec, bitstream_prefix, vp8_keyframe_size, vp9_frames,
+    START_CODE, Track, VideoCodec, bitstream_prefix, reorders, vp8_keyframe_size, vp9_frames,
     vp9_keyframe_colour,
 };
 use crate::{MmError, Result};
@@ -93,10 +93,6 @@ pub(super) struct Run {
     /// In-band parameter sets of the packets before `start`, as Annex B, to
     /// hand the decoder before the run's first packet.
     pub parameter_sets: Vec<u8>,
-}
-
-fn reorders(codec: VideoCodec) -> bool {
-    matches!(codec, VideoCodec::H264 | VideoCodec::Hevc)
 }
 
 #[cfg(test)]
