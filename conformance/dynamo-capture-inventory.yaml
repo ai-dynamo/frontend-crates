@@ -1278,3 +1278,13 @@ targets:
   git_commit: c52bb42f783d10139f131b7917a93369c012b289
   reasoning_version: 13.1.1
   reasoning_source_sha256: c128e25197d3adf91e702b4d37215b9a7c72c3f5c6faf3903fe4d42dca314637
+- implementation: dynamo_v2
+  version: 0.11.5
+  source_kind: crate
+  crate: dynamo-parsers-v2
+  checksum: 7557a3a8799607c6fd53bca8e79ce511ae6444ff6435c328ba293fa0daf6c708
+  yanked: false
+  published_at: '2026-12-16T01:39:42.677504Z'
+  git_commit: 59e27e873c31797f0e368e69c9e6c0af064201ed
+  reasoning_version: 13.1.1
+  reasoning_source_sha256: 4a4cfe515feb30ae753925fa3b3bc9f96ee23431406d96b69fb0d6cefa3d1b86
