@@ -422,6 +422,20 @@ def test_phase_support_preserves_batch_final_projection_and_unknown_kind_rejecti
         validate_events([{"kind": "unknown"}])
 
 
+def test_abandoned_tool_call_is_valid_in_parser_capture_events():
+    abandoned = {"kind": "tool_call_abandoned", "tool_index": 0}
+    record = {"chunks": [{"expected": [abandoned]}], "assembled": []}
+    assert execution_outcome(record, "stream") == ("executed", None)
+    with pytest.raises(ValueError, match="invalid kind"):
+        validate_events([abandoned])
+
+
+@pytest.mark.parametrize("tool_index", [None, -1, True, "0"])
+def test_abandoned_tool_call_rejects_invalid_indices(tool_index):
+    with pytest.raises(ValueError, match="non-negative integer tool index"):
+        validate_events([{"kind": "tool_call_abandoned", "tool_index": tool_index}], allow_abandoned=True)
+
+
 @pytest.mark.parametrize("corruption", [None, "duplicate", "missing", "version", "case", "status"])
 def test_global_accounting_rejects_incomplete_or_misidentified_members(tmp_path, corruption):
     inventory = tmp_path / "inventory.yaml"

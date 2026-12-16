@@ -135,3 +135,55 @@ process.stdout.write(context.window.audit.outputBlock(input.block, 'gpt_oss', co
     plain = unescape(re.sub(r"<[^>]*>", "", rendered))
     for event in block["events"]:
         assert event["text"] in plain
+
+@pytest.mark.parametrize("load_colorizer", [False, True])
+@pytest.mark.parametrize("admitted", ["", '<tag>&🙂'])
+def test_admitted_token_input_shows_exact_ids_pieces_and_protocol(load_colorizer, admitted):
+    script = r"""
+const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+if (input.load_colorizer) {
+  context.self = context.window;
+  vm.runInContext(fs.readFileSync(process.argv[1].replace('conformance_view.js', 'colorize.js'), 'utf8'), context);
+}
+const marker = 'function buildGrammarHtml(m) {';
+vm.runInContext(source.replace(marker,
+  'window.audit = {buildGrammarHtml, buildChartHtml, buildConfigHtml};' + marker), context);
+context.window.__formatConformanceValue = value => JSON.stringify(value, (key, item) => typeof item === 'bigint' ? String(item) : item, 2);
+const protocol = {interaction_open:0n,interaction_close:1n,reasoning_open:2n,reasoning_close:3n,tool_call_open:4n,tool_call_close:5n,eos:6n};
+const chunks = [
+  {delta_text:'',token_ids:[0n,20n],admitted_pieces:[null,'']},
+  {delta_text:input.admitted,token_ids:[6n],admitted_pieces:[input.admitted]},
+  {delta_text:'',token_ids:[4294967295n],admitted_pieces:[null]},
+];
+const tip = {init:{model_context:{kind:'ergo',input_mode:'admitted_pieces',protocol,parse_tool_calls:true}},
+  input:{kind:'chunks',family:'ergo',text:input.admitted,chunks},
+  candidates:[{key:'golden',block:{events:[]}}]};
+const cell = {kind:'cell',sub:'ergo-test',case_id:'UNIFIED.ergo-test',family:'ergo',tooltip:tip};
+const tab = {rows:[{family:'ergo',cells:{'ergo-test':cell}}]};
+const model = context.window.__conformanceCaseTooltip(tab,{sub:'ergo-test'});
+const colorizer = context.window.__markupColorize;
+const colors = colorizer ? colorizer.newLinkCtx() : null;
+if (colorizer) {
+  colorizer.colorizeLinked(input.admitted,'ergo',{},colors);
+  colorizer.sealLinkCtx(colors);
+}
+console.log(JSON.stringify({chart:context.window.audit.buildChartHtml(tip,colors),
+  grammar:context.window.audit.buildGrammarHtml(model),
+  config:context.window.audit.buildConfigHtml(tip.init)}));
+"""
+    output = json.loads(_run_view_javascript(script, {"load_colorizer": load_colorizer, "admitted": admitted}))
+    for key in ["chart", "grammar"]:
+        rendered = output[key]
+        plain = unescape(re.sub(r"<[^>]*>", "", rendered))
+        assert plain.count("token_ids=[") == 3
+        assert 'token_ids=[0, 20]' in plain
+        assert 'token_ids=[4294967295]' in plain
+        assert 'admitted_pieces=[null, ""]' in plain
+        assert admitted in plain
+        assert "empty input" not in plain
+        assert '<tag>' not in rendered  # admitted text is escaped, never inserted as HTML
+    assert output["grammar"].count('title="chunk boundary"') == 2
+    assert 'class="gr-na"' not in output["grammar"]
+    config = unescape(re.sub(r"<[^>]*>", "", output["config"]))
+    assert 'model_context=' in config
+    assert 'admitted_pieces' in config and 'interaction_open' in config and 'parse_tool_calls' in config

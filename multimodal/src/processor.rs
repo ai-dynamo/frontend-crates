@@ -128,6 +128,14 @@ pub enum Geometry {
         grid: [u32; 3],
         timestamps: Vec<f64>,
     },
+    /// A video whose prompt labels each group of frames: the placeholder
+    /// count of each group as the prompt holds it, and the timestamp, in
+    /// seconds, of each frame. With token pruning, the engine moves the
+    /// counts between groups after it prunes the features.
+    FrameGroups {
+        tokens: Vec<u32>,
+        timestamps: Vec<f64>,
+    },
 }
 
 /// One processed media item and the metadata needed for prompt preparation.
@@ -179,12 +187,13 @@ pub struct TokenLayout {
     pub segments: Vec<Segment>,
 }
 
-/// Modalities a family accepts.
+/// Modalities a family accepts, and whether it makes the model's input tensors.
 #[derive(Clone, Copy, Debug)]
 pub struct Capabilities {
     image: bool,
     video: bool,
     audio: bool,
+    tensors: bool,
 }
 
 impl Capabilities {
@@ -193,7 +202,23 @@ impl Capabilities {
             image,
             video,
             audio,
+            tensors: true,
         }
+    }
+
+    pub const fn counts_only(self) -> Self {
+        Self {
+            tensors: false,
+            ..self
+        }
+    }
+
+    /// True when [`MmFamilyProcessor::process_items`] makes the model's input
+    /// tensors (resized, normalized and patchified pixels, or audio features).
+    /// False: token counts and layout only, and `process_items` returns
+    /// `Unsupported` for any media item.
+    pub const fn tensors(&self) -> bool {
+        self.tensors
     }
 
     pub const fn supports(&self, modality: Modality) -> bool {
@@ -221,10 +246,21 @@ pub enum PositionOutput {
     MRope { positions: Vec<i64>, delta: i64 },
 }
 
-/// Token ids for literal text a layout inserts, such as video timestamps.
+/// Token ids for literal text, without special tokens added: text a layout
+/// inserts, such as video timestamps, or the spans of a rewritten prompt. A
+/// control token in the text, such as `<|media_begin|>`, encodes to its id.
 /// The host supplies its tokenizer; a family never tokenizes on its own.
 pub trait TextEncoder {
     fn encode(&self, text: &str) -> crate::Result<Vec<i32>>;
+
+    /// The text of `ids`, special tokens kept. Only a family that rewrites the
+    /// prompt text calls it ([`MmFamilyProcessor::rewrite_prompt`]).
+    fn decode(&self, ids: &[i32]) -> crate::Result<String> {
+        let _ = ids;
+        Err(crate::MmError::unsupported(
+            "this text encoder cannot decode",
+        ))
+    }
 }
 
 /// The per-model-family hooks: implement in `src/models/<model>.rs` and add a
@@ -274,10 +310,36 @@ pub trait MmFamilyProcessor: Send + Sync {
         ))
     }
 
+    /// [`Self::layout_from_metadata`] for families whose expansion contains
+    /// text, such as an image's size, which `text` encodes. Hosts call this one.
+    fn layout_from_metadata_with_text(
+        &self,
+        input_ids: &[i32],
+        media: &[MediaMetadata],
+        text: &dyn TextEncoder,
+    ) -> crate::Result<TokenLayout> {
+        let _ = text;
+        self.layout_from_metadata(input_ids, media)
+    }
+
     /// Preprocess one decoded media item — the model's HF processor
     /// equivalent (resize/tile/normalize/patchify) — into tensors plus the
     /// geometry `layout`/`positions` will need.
     fn process_item(&self, media: &DecodedMedia) -> crate::Result<ProcessedItem>;
+
+    /// The prompt ids to expand, when the family's processor rewrites the prompt
+    /// text before it splices media; `None` keeps `input_ids`. `modalities` are
+    /// the request's items. A host calls this first and passes the result to
+    /// every later call.
+    fn rewrite_prompt(
+        &self,
+        input_ids: &[i32],
+        modalities: &[Modality],
+        text: &dyn TextEncoder,
+    ) -> crate::Result<Option<Vec<i32>>> {
+        let _ = (input_ids, modalities, text);
+        Ok(None)
+    }
 
     /// Preprocess every media item of one request, in prompt order, given the
     /// unexpanded prompt. A family whose geometry depends on the whole request

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in qwen3-omni.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+["llm-multimodal"]
+# llm-mm-harness/src/main.rs loads tokenizer.json; the checkpoint ships vocab.json and merges.txt.
+"n/a" = "The llm-multimodal harness reads `tokenizer.json`, which the Qwen3-Omni checkpoint does not have, so no case runs."

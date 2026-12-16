@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OpenPI Conformance</title>
+  <link rel="icon" href="data:,">
+  <style>__CONFORMANCE_CSS__</style>
+  <style>__VIEWER_CSS__</style>
+  <style>__OPENPI_CSS__</style>
+  <script>__THEME_JS__</script>
+</head>
+<body>
+  <main id="viewer" class="openpi-report">
+    <div class="openpi-heading">
+      <h1>OpenPI Conformance</h1>
+      <span class="tabs-right">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch between light and dark" title="Switch between light and dark"></button>
+        <button id="reset" type="button" class="cmp-reset" title="Clear all selections and reload defaults">Reset</button>
+      </span>
+    </div>
+    <p id="source" class="generated"></p>
+    <p id="failure" class="load-status" role="alert" hidden>Some replay checks failed. See the test output for details.</p>
+    <section class="comparison-toolbar" aria-label="Filter cases">
+      <div class="focus-control">
+        <span class="control-label">Comparison</span>
+        <div class="segmented" id="counts" role="group" aria-label="Filter by comparison"></div>
+      </div>
+      <div class="comparison-filter-row">
+        <input id="search" data-case-search type="search" placeholder="Search by case ID or description" aria-label="Search cases">
+        <label><span class="control-label">Case family</span> <select id="family" class="cmp-reset"><option value="">All families</option></select></label>
+        <label class="checkbox-option"><input id="differences" type="checkbox"> Differences only</label>
+      </div>
+    </section>
+    <div class="openpi-pagination">
+      <output id="range" aria-live="polite"></output>
+      <div class="openpi-page-controls">
+        <button id="previous" class="cmp-reset" type="button">Previous</button>
+        <label><span class="control-label">Page</span> <select id="page" class="cmp-reset"></select></label>
+        <button id="next" class="cmp-reset" type="button">Next</button>
+      </div>
+    </div>
+    <div class="comparison-matrix-scroll openpi-table">
+      <table>
+        <thead><tr><th scope="col">Case</th><th scope="col">Comparison</th><th scope="col">vLLM-Omni</th><th scope="col">Rust</th></tr></thead>
+        <tbody id="cases"></tbody>
+      </table>
+    </div>
+  </main>
+  <script type="application/json" id="report">__OPENPI_DATA__</script>
+  <script type="module">__OPENPI_JS__</script>
+</body>
+</html>

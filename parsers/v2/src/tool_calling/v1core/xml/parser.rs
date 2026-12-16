@@ -37,6 +37,60 @@ fn build_block_pattern(start: &str, end: &str, strict: bool) -> String {
     }
 }
 
+/// Locate a MiniMax delimiter outside parameter payloads. Parameter values are
+/// literal text up to `</parameter>`, including XML-looking invoke/wrapper tags.
+pub(crate) fn minimax_delimiter(text: &str, delimiter: &str) -> Option<usize> {
+    let mut cursor = 0;
+    loop {
+        let rest = &text[cursor..];
+        let end = rest.find(delimiter)?;
+        let Some(parameter) = rest.find("<parameter name=") else {
+            return Some(cursor + end);
+        };
+        if end < parameter {
+            return Some(cursor + end);
+        }
+        let value = parameter + rest[parameter..].find('>')? + 1;
+        cursor += value + rest[value..].find("</parameter>")? + "</parameter>".len();
+    }
+}
+
+/// Wrapper classification starts outside an invoke; prose parameters cannot own a wrapper.
+pub(crate) fn minimax_wrapper_start(text: &str) -> Option<usize> {
+    let mut cursor = 0;
+    let mut in_invoke = false;
+    while cursor < text.len() {
+        let tail = &text[cursor..];
+        if tail.starts_with("<minimax:tool_call>") {
+            return Some(cursor);
+        }
+        if in_invoke && tail.starts_with("<parameter name=") {
+            let value = tail.find('>')? + 1;
+            cursor += value + tail[value..].find("</parameter>")? + "</parameter>".len();
+            continue;
+        }
+        if tail.starts_with("<invoke name=") {
+            in_invoke = true;
+        }
+        if tail.starts_with("</invoke>") {
+            in_invoke = false;
+        }
+        cursor += tail.chars().next()?.len_utf8();
+    }
+    None
+}
+
+fn xml_delimiter(text: &str, delimiter: &str, config: &XmlParserConfig) -> Option<usize> {
+    if config.tool_call_start_token == "<minimax:tool_call>" {
+        if delimiter == config.tool_call_start_token {
+            return minimax_wrapper_start(text);
+        }
+        minimax_delimiter(text, delimiter)
+    } else {
+        text.find(delimiter)
+    }
+}
+
 /// Strip surrounding quotes from a string if present
 fn strip_quotes(s: &str) -> &str {
     let trimmed = s.trim();
@@ -129,7 +183,7 @@ fn extract_tool_calls(
 
     while cursor < text.len() {
         // Find next tool call start.
-        if let Some(start_pos) = text[cursor..].find(start_token.as_str()) {
+        if let Some(start_pos) = xml_delimiter(&text[cursor..], start_token, config) {
             let abs_start = cursor + start_pos;
             let gap = &text[cursor..abs_start];
             if let Some((prefix, mut recovered_calls)) =
@@ -148,7 +202,7 @@ fn extract_tool_calls(
             // itself is skipped when the cursor advances past `abs_end`.
 
             // Find the corresponding end token.
-            if let Some(end_pos) = text[abs_start..].find(end_token.as_str()) {
+            if let Some(end_pos) = xml_delimiter(&text[abs_start..], end_token, config) {
                 let abs_end = abs_start + end_pos + end_token.len();
                 let block = &text[abs_start..abs_end];
 
@@ -310,11 +364,37 @@ fn parse_tool_call_block(
 
     let mut results = Vec::new();
 
-    // Find all function blocks.
-    for func_cap in function_regex.captures_iter(block) {
-        let function_name_raw = func_cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+    // MiniMax parameter payloads may contain function delimiters as literal
+    // text. Other XML dialects retain their existing recovery grammar.
+    let minimax = config.tool_call_start_token == "<minimax:tool_call>";
+    let mut functions = Vec::new();
+    if minimax {
+        let mut cursor = 0;
+        while let Some(start) = block[cursor..].find(config.function_start_token.as_str()) {
+            let header = cursor + start + config.function_start_token.len();
+            let Some(header_end) = block[header..].find('>') else {
+                break;
+            };
+            let body = header + header_end + 1;
+            let Some(end) = minimax_delimiter(&block[body..], &config.function_end_token) else {
+                break;
+            };
+            functions.push((&block[header..body - 1], &block[body..body + end], true));
+            cursor = body + end + config.function_end_token.len();
+        }
+    } else {
+        for capture in function_regex.captures_iter(block) {
+            functions.push((
+                capture.get(1).map(|m| m.as_str()).unwrap_or(""),
+                capture.get(2).map(|m| m.as_str()).unwrap_or(""),
+                capture
+                    .get(0)
+                    .is_some_and(|m| m.as_str().contains(config.function_end_token.as_str())),
+            ));
+        }
+    }
+    for (function_name_raw, function_body, function_terminated) in functions {
         let function_name = strip_quotes(function_name_raw);
-        let function_body = func_cap.get(2).map(|m| m.as_str()).unwrap_or("");
 
         if function_name.is_empty() {
             continue;
@@ -330,9 +410,6 @@ fn parse_tool_call_block(
         // argument. A value bounded by *any* close marker — `</parameter>`,
         // `</function>` (function terminated), or `</tool_call>` — is complete and
         // still recovered.
-        let function_terminated = func_cap
-            .get(0)
-            .is_some_and(|m| m.as_str().contains(config.function_end_token.as_str()));
         if !function_terminated
             && let Some(open_idx) = function_body.rfind(config.parameter_start_token.as_str())
         {
@@ -358,6 +435,15 @@ fn parse_tool_call_block(
             if !param_name.is_empty() {
                 let parsed_value =
                     convert_param_value(param_value, param_name, &param_config, function_name);
+                // Keep the existing schema/null coercion, but string results
+                // are not XML-decoded. Trimming matches MiniMax's documented
+                // reference parser (`docs/tool_calling_guide.md`).
+                let parsed_value =
+                    if minimax && matches!(parsed_value, ParsedValue::Json(Value::String(_))) {
+                        Value::String(param_value.trim().to_string()).into()
+                    } else {
+                        parsed_value
+                    };
                 parameters.insert(param_name.to_string(), parsed_value);
             }
         }
@@ -417,7 +503,7 @@ pub fn parse_qwen_invoke(
         let raw = raw.strip_suffix('\n').unwrap_or(raw);
         parameters.insert(
             key.into(),
-            convert_prepared_param_value(raw.to_owned(), key, &config, name),
+            convert_prepared_param_value(raw.to_owned(), key, &config, name, &[]),
         );
     }
     Ok(Some(ToolCallResponse {
@@ -428,6 +514,28 @@ pub fn parse_qwen_invoke(
             arguments: serde_json::to_string(&parameters)?,
         },
     }))
+}
+
+/// Type one call whose name and raw `(key, value)` arguments a family scanner
+/// already split. Values are literal text, typed by the tool schema exactly as
+/// Qwen parameter values are, except that a boolean-typed value spelled as one of
+/// `extra_true` (case-insensitive) is also `true`. Returns the arguments as a JSON
+/// object string; later duplicates of a key replace earlier ones.
+pub fn type_raw_arguments(
+    name: &str,
+    arguments: &[(&str, &str)],
+    tools: &[ToolDefinition],
+    extra_true: &[&str],
+) -> anyhow::Result<String> {
+    let config = get_arguments_config(name, Some(tools));
+    let mut parameters: HashMap<String, ParsedValue> = HashMap::new();
+    for (key, raw) in arguments {
+        parameters.insert(
+            (*key).into(),
+            convert_prepared_param_value((*raw).to_owned(), key, &config, name, extra_true),
+        );
+    }
+    Ok(serde_json::to_string(&parameters)?)
 }
 
 /// Extract argument configuration for a function from the tool definitions.
@@ -587,6 +695,7 @@ fn convert_param_value(
         param_name,
         param_config,
         func_name,
+        &[],
     )
 }
 
@@ -595,6 +704,7 @@ fn convert_prepared_param_value(
     param_name: &str,
     param_config: &HashMap<String, SchemaCoercion>,
     func_name: &str,
+    extra_true: &[&str],
 ) -> ParsedValue {
     if param_value.trim().eq_ignore_ascii_case("null") {
         if param_config.get(param_name).is_some_and(|schema| {
@@ -709,10 +819,14 @@ fn convert_prepared_param_value(
                 .unwrap_or_else(|| Value::String(param_value).into())
         }
 
-        // Boolean types: Only "true" or "false" (case-insensitive) are valid.
-        // Any other value defaults to false with a warning.
+        // Boolean types: Only "true" or "false" (case-insensitive) are valid,
+        // plus the caller's `extra_true` spellings. Any other value defaults to
+        // false with a warning.
         "boolean" | "bool" | "binary" => {
             let lower_val = param_value.trim().to_lowercase();
+            if extra_true.iter().any(|alias| lower_val == *alias) {
+                return Value::Bool(true).into();
+            }
             if lower_val != "true" && lower_val != "false" {
                 tracing::warn!(
                     "Parsed value '{}' of parameter '{}' is not a boolean (`true` or `false`) in tool '{}', degenerating to false.",
@@ -1307,6 +1421,7 @@ mod integral_number_tests {
 #[cfg(test)]
 mod schema_composition_tests {
     use super::*;
+    use crate::tool_calling::arguments::schema::scope::RefScope;
     use serde_json::json;
 
     fn one_param(name: &str, schema: Value) -> HashMap<String, SchemaCoercion> {
@@ -1618,8 +1733,9 @@ mod schema_composition_tests {
         let root = repeated_reference_dag();
         let negated = json!({"$ref": "#/$defs/l0_0"});
         let mut remaining = 4096usize;
+        let scope = RefScope::new(&root);
         let types = exact_schema_types(
-            &root,
+            &scope,
             &negated,
             0,
             &mut remaining,
@@ -1633,7 +1749,7 @@ mod schema_composition_tests {
 
         let mut remaining = 32usize;
         let exhausted = exact_schema_types(
-            &root,
+            &scope,
             &negated,
             0,
             &mut remaining,

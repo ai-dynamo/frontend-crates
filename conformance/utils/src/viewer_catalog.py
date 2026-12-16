@@ -8,14 +8,12 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
-import io
 import json
 import os
 import re
 import shlex
 import sys
 import subprocess
-import tarfile
 import tempfile
 import threading
 from datetime import datetime
@@ -27,6 +25,7 @@ from typing import Any
 
 import yaml
 import yaml_fast  # noqa: F401
+from packaging.version import Version
 import capture_sources
 import dynamo_version
 import unified_history
@@ -44,8 +43,17 @@ from impls import (
     BATCH_SOURCE_IMPL,
     BATCH_SOURCE_BLOCKERS,
     UNIFIED_DISPLAY,
+    V1_UNAVAILABLE_FAMILIES,
 )
-from fixture_disposition import TOOLCALLING_CASE_ALIASES
+from null_cases import NULL_DESCRIPTIONS, MIXED_CASE_FAMILIES
+from numeric_cases import (
+    NUMERIC_DESCRIPTIONS,
+    NUMERIC_DISPLAY_LABELS,
+    NUMERIC_VARIANTS,
+    numeric_group,
+    applicable as numeric_applicable,
+)
+from schema_cases import schema_fold
 
 IMPL_LANGUAGE = {spec.key: spec.language for spec in IMPL_SPECS}
 
@@ -114,67 +122,6 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _safe_member_name(name: str) -> None:
-    path = PurePosixPath(name)
-    if not name or name.startswith("/") or "\\" in name or any(part in ("", ".", "..") for part in name.split("/")):
-        raise ValueError(f"unsafe archive member path: {name!r}")
-    if path.is_absolute():
-        raise ValueError(f"absolute archive member path: {name!r}")
-
-
-def _archive_inventory(path: Path, root: Path = ROOT) -> list[dict[str, Any]]:
-    seen: set[str] = set()
-    members: list[dict[str, Any]] = []
-    with tarfile.open(fileobj=io.BytesIO(path.read_bytes()), mode="r:gz") as archive:
-        for member in archive:
-            _safe_member_name(member.name.rstrip("/") if member.isdir() else member.name)
-            if member.name in seen:
-                raise ValueError(f"duplicate member {member.name!r} in {path.relative_to(root)}")
-            seen.add(member.name)
-            if member.isfile():
-                kind = "file"
-            elif member.isdir():
-                kind = "directory"
-            else:
-                raise ValueError(f"unsupported tar member type {member.type!r} in {path.relative_to(root)}")
-            members.append({"path": member.name, "kind": kind, "size": member.size})
-    return members
-
-
-def _archive_records(
-    manifest: dict[str, Any], root: Path = ROOT, fixtures: Path | None = None
-) -> list[dict[str, Any]]:
-    fixtures = fixtures or root / "conformance/fixtures"
-    records: list[dict[str, Any]] = []
-    for entry in sorted(manifest.get("shards", []), key=lambda row: row["path"]):
-        rel = entry["path"]
-        if entry.get("format") == "unified-history":
-            continue
-        path = (fixtures / rel).resolve()
-        if not path.is_relative_to(fixtures.resolve()) or not path.is_file():
-            raise FileNotFoundError(f"missing or escaped active fixture archive: {rel}")
-        data = path.read_bytes()
-        digest = _sha256(data)
-        if digest != entry["sha256"] or len(data) != entry["size"]:
-            raise ValueError(f"fixture archive does not match manifest: {rel}")
-        records.append(
-            {
-                "path": (Path("conformance/fixtures") / rel).as_posix(),
-                "sha256": digest,
-                "size": len(data),
-                "members": _archive_inventory(path, fixtures),
-            }
-        )
-        records[-1]["families"] = sorted(
-            {
-                PurePosixPath(member["path"]).parent.name
-                for member in records[-1]["members"]
-                if member["kind"] == "file" and member["path"].endswith(".yaml")
-            }
-        )
-    return records
-
-
 def _unified_records(root: Path = ROOT, unified: Path | None = None, *, store=None, inventory=None, document_index=None) -> list[dict[str, Any]]:
     unified = unified or root / "conformance/fixtures-unified-v2"
     records: list[dict[str, Any]] = []
@@ -210,6 +157,16 @@ def _unified_records(root: Path = ROOT, unified: Path | None = None, *, store=No
             **({"receipts": receipts} if receipts is not None else {}),
         })
     return records
+
+
+def _selectable_v1_history(item: dict[str, Any]) -> bool:
+    if item["implementation"] not in {"dynamo_v1", "dynamo_v1_jail"}:
+        return True
+    if item.get("kind") == "history" and Version(item["version"]) >= Version("11.0.0"):
+        return False
+    if not item.get("archive"):
+        return True
+    return not Version(item["version"]).is_prerelease
 
 
 def _dynamo_v2_display_producer(root: Path) -> dict[str, str]:
@@ -357,6 +314,10 @@ def _source_metadata(root: Path = ROOT) -> dict[str, Any]:
                     for (key, version), reason in BATCH_SOURCE_BLOCKERS.items()
                     if key == implementation
                 },
+                # Declared unavailable in v1: Latest has no file and the cell is synthesized.
+                "no_parser_families": sorted(V1_UNAVAILABLE_FAMILIES)
+                if implementation in ("dynamo_v1", "dynamo_v1_jail")
+                else [],
             }
             for implementation in sorted(
                 {*UNIFIED_BATCH_IMPLS, *(spec.key for spec in IMPL_SPECS)}
@@ -544,6 +505,9 @@ def _index_unified_families(store: unified_history.Store, candidates: list[dict]
             eligible = [available for checkpoint, available in checkpoints if checkpoint <= version]
             if not eligible or eligible[-1]:
                 families.append(family)
+        families, candidate["has_captured_results"] = _archive_v1_families(
+            candidate, families, candidate["has_captured_results"]
+        )
         candidate["capture_families"] = families
         if candidate["implementation"] == "dynamo_v2":
             candidate["native_unified_families"] = [
@@ -580,16 +544,27 @@ def _native_catalog_document_index(unified_root: Path, *, generation=None, worke
         raise ValueError("Unified sources changed during native catalog generation")
     if generation is not None:
         generation.track_sources(unified_root, identities)
-    snapshots = {}
+    snapshots, native_latest = {}, {}
     for row in result["snapshots"]:
         row = dict(row)
         identity = (row.pop("family"), row.pop("implementation"))
+        if row["version"] == normalized_yaml.NATIVE_LATEST_LABEL:
+            native_latest[identity[0]] = row
+            continue
         row["runtime_version"] = row["version"]
         row["version"] = unified_history._capture_release_sort_key(row["version"])
         snapshots.setdefault(identity, []).append(row)
     for rows in snapshots.values():
         rows.sort(key=lambda row: row["version"])
-    return result["inventory"], result["documents"], {"families": result["families"], "snapshots": snapshots}
+    return result["inventory"], result["documents"], {
+        "families": result["families"], "snapshots": snapshots, "native_latest": native_latest}
+
+
+def _archive_v1_families(candidate: dict, families: list[str], has_captured_results: bool) -> tuple[list[str], bool]:
+    archived_families = candidate.get("capture_families", [])
+    if candidate["implementation"] in {"dynamo_v1", "dynamo_v1_jail"} and archived_families:
+        return archived_families, True
+    return families, has_captured_results
 
 
 def _catalog_document_index(unified_root: Path, *, generation=None) -> tuple[list[dict], dict[str, dict], dict]:
@@ -599,14 +574,16 @@ def _catalog_document_index(unified_root: Path, *, generation=None) -> tuple[lis
     documents = {}
     families = {}
     snapshots = {}
+    native_latest = {}
 
     def collect(name: str, data: bytes, _archive: dict | None) -> None:
         document = yaml.safe_load(data)
         if not isinstance(document, dict):
             raise ValueError(f"Unified source must contain a mapping: {name}")
+        is_native = Path(name).name == normalized_yaml.NATIVE_LATEST
         source_schema = document.get("schema_version")
-        if source_schema == normalized_yaml.SCHEMA:
-            if "family" in document:
+        if is_native or source_schema == normalized_yaml.SCHEMA:
+            if not is_native and "family" in document:
                 document = normalized_yaml.expand_family(document)
             else:
                 authored_path = unified_root / Path(name).parent / "inputs_and_golden.yaml"
@@ -619,6 +596,9 @@ def _catalog_document_index(unified_root: Path, *, generation=None) -> tuple[lis
                                         if item.get("lifecycle", "active") != "retired"]
             families[parts[1]] = indexed["active_cases"]
         elif parts[0] == "families" and len(parts) == 3:
+            if is_native:
+                native_latest[parts[1]] = _record_snapshot_metadata({
+                    case: record["value"] for case, record in document["records"].items()})
             match = unified_history.CAPTURE_DIRECTORY_RE.fullmatch(Path(parts[2]).stem)
             if match:
                 implementation = match["implementation"]
@@ -648,7 +628,7 @@ def _catalog_document_index(unified_root: Path, *, generation=None) -> tuple[lis
         for row in rows:
             row.update(_snapshot_code_summary(row.pop("codes"), families[family]))
         rows.sort(key=lambda row: row["version"])
-    return inventory, documents, {"families": families, "snapshots": snapshots}
+    return inventory, documents, {"families": families, "snapshots": snapshots, "native_latest": native_latest}
 
 
 def _record_snapshot_metadata(records: dict) -> dict:
@@ -690,9 +670,7 @@ def _history_dataset_sources(root: Path, unified: list[dict], metadata: dict, so
         resources = _unified_records(dataset_root, store_root, inventory=inventory, document_index=documents)
         for resource in resources:
             resource.update(dataset=identity, dataset_root=prefix)
-            # Families absent from latest still need their original request and GOLDEN.
-            if resource["kind"] != "inputs-and-golden" or resource["path"] not in selected:
-                selected[resource["path"]] = resource
+        capture_sources.merge_retained_unified(selected, resources)
         # Native indexing uses the same pre-envelope conversion cache as final
         # assembly, resolving each dataset against its own authored evidence.
         for (family, implementation), rows in indexed["snapshots"].items():
@@ -700,7 +678,7 @@ def _history_dataset_sources(root: Path, unified: list[dict], metadata: dict, so
                 snapshots[family, implementation, row["version"]] = row
         result.append({**dataset, "resources": resources, "checkpoints": [
             {"family": family, "implementation": implementation,
-             "version": row["runtime_version"], "fragment": row["fragment"], "capture": row["capture"]}
+             "version": row["runtime_version"], "fragment": row["fragment"], "capture_fragment": row["capture_fragment"]}
             for (family, implementation), rows in indexed["snapshots"].items() for row in rows]})
     metadata["snapshots"] = {}
     for (family, implementation, _version), row in snapshots.items():
@@ -744,6 +722,12 @@ def _index_snapshot_families(candidates: list[dict], metadata: dict, *,
     for candidate in candidates:
         if candidate["mode"] != "unified":
             continue
+        if candidate["version"] == normalized_yaml.NATIVE_LATEST_LABEL:
+            native_latest = metadata["native_latest"]
+            families = sorted(native_latest)
+            candidate.update(capture_families=families, native_unified_families=families,
+                             has_captured_results=any(row["has_results"] for row in native_latest.values()))
+            continue
         version = unified_history._capture_release_sort_key(candidate["version"])
         implementation = candidate["implementation"]
         has_captured_results = False
@@ -770,50 +754,18 @@ def _index_snapshot_families(candidates: list[dict], metadata: dict, *,
                                and selected["record_count"] and not selected["route_recorded"])
             if selected["native"] or implicit_native:
                 native_families.append(family)
+        families, has_captured_results = _archive_v1_families(
+            candidate, families, has_captured_results
+        )
         candidate["has_captured_results"] = has_captured_results
         candidate["capture_families"] = families
         if implementation == "dynamo_v2":
             candidate["native_unified_families"] = native_families
 
 
-def historical_catalog_fingerprint(catalog: dict) -> str:
-    """Pin complete retained descriptors independently of the catalog self-revision."""
-    historical = {
-        "archives": catalog["sources"]["archives"],
-        "candidates": [candidate for candidate in catalog["sources"]["candidates"]
-                       if candidate["mode"] != "unified"],
-    }
-    return _sha256(json.dumps(historical, sort_keys=True, separators=(",", ":")).encode())
-
-
-def retained_archive_catalog(root: Path, manifest: dict) -> dict:
-    """Bind historical descriptors to retained pins without opening archive bytes."""
-    catalog = json.loads((root / "conformance/viewer-catalog.json").read_text())
-    content = {key: value for key, value in catalog.items() if key != "revision"}
-    if catalog.get("revision") != _sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode()):
-        raise ValueError("retained archive catalog revision is invalid")
-    if manifest.get("historical_catalog_sha256") != historical_catalog_fingerprint(catalog):
-        raise ValueError("retained historical catalog differs from manifest fingerprint; refresh historical catalog explicitly")
-    pins = [entry for entry in manifest.get("shards", []) if entry.get("format") != "unified-history"]
-    expected = {"conformance/fixtures/" + entry["path"]: (entry["sha256"], entry["size"]) for entry in pins}
-    if len(expected) != len(pins):
-        raise ValueError("retained archive manifest has duplicate pins")
-    archives = catalog["sources"]["archives"]
-    actual = {entry["path"]: (entry["sha256"], entry["size"]) for entry in archives}
-    if len(actual) != len(archives) or actual != expected:
-        raise ValueError("retained archive descriptors differ from manifest pins; refresh historical catalog explicitly")
-    for candidate in catalog["sources"]["candidates"]:
-        if candidate["mode"] != "unified" and any(path not in actual for path in candidate["sources"]):
-            raise ValueError("retained candidate refers to an unpinned archive")
-    return catalog
-
-
-
-
 def build_catalog(
     root: Path = ROOT,
     *,
-    fixtures: Path | None = None,
     unified: Path | None = None,
     manifest: Path | None = None,
     generation: CatalogGeneration | None = None,
@@ -823,8 +775,8 @@ def build_catalog(
 ) -> dict[str, Any]:
     root = Path(root).resolve()
     if (
-        capture_sources.is_current(root)
-        and fixtures is None
+        not (root / "conformance/capture-generation.json").is_file()
+        and capture_sources.is_current(root)
         and unified is None
         and manifest is None
     ):
@@ -851,12 +803,6 @@ def build_catalog(
         ),
         None,
     )
-    retained = retained_archive_catalog(root, manifest) if unified_only else None
-    archives = (
-        copy.deepcopy(retained["sources"]["archives"])
-        if retained is not None
-        else _archive_records(manifest, root, fixtures)
-    )
     unified_root = unified or root / "conformance/fixtures-unified-v2"
     inventory, document_index, snapshot_metadata = _catalog_document_index(
         unified_root, generation=generation
@@ -873,7 +819,7 @@ def build_catalog(
         None,
     )
     snapshot_format = bool(
-        first_history
+        snapshot_metadata.get("native_latest") or first_history
         and document_index[first_history["path"]].get("schema_version") == 2
     )
     store = None
@@ -896,9 +842,14 @@ def build_catalog(
     )
     if datasets:
         snapshot_format = True
+    generation_path = root / "conformance/capture-generation.json"
+    generation = json.loads(generation_path.read_bytes()) if generation_path.is_file() else None
+    current_sources = {row["source"] for row in generation["current"]} if generation else set()
     candidates = []
     for item in unified:
         if item["implementation"]:
+            if item["path"] not in current_sources and not _selectable_v1_history(item):
+                continue
             policy = source_metadata["unified_capture_policy"].get(
                 item["implementation"], {}
             )
@@ -912,9 +863,8 @@ def build_catalog(
                     "language": policy.get("language"),
                     "capture_mode": policy.get("mode"),
                     "producer": policy.get("producer"),
-                    "source_blocker": policy.get("source_blockers", {}).get(
-                        item["version"]
-                    ),
+                    "source_blocker": None if item.get("archive") and item["implementation"] in {"dynamo_v1", "dynamo_v1_jail"} else policy.get("source_blockers", {}).get(item["version"]),
+                    "capture_families": [item["family"]] if item.get("archive") or item["implementation"] in {"dynamo_v1", "dynamo_v1_jail"} else [],
                 }
             )
     unique_candidates = {}
@@ -929,10 +879,14 @@ def build_catalog(
                 **candidate,
                 "id": "@".join(identity),
                 "sources": [],
+                "capture_families": [],
             }
         unique_candidates[identity]["sources"].append(
             candidate.get("archive", candidate.get("source"))
         )
+        unique_candidates[identity]["capture_families"].extend(candidate["capture_families"])
+    for candidate in unique_candidates.values():
+        candidate["capture_families"] = sorted(set(candidate["capture_families"]))
     if unified:
         if snapshot_format:
             _index_snapshot_families(
@@ -959,7 +913,7 @@ def build_catalog(
         "schema": 1,
         "snapshot": manifest.get("snapshot"),
         "sources": {
-            "archives": archives,
+            "archives": [],
             "unified": unified,
             "unified_history": unified_shard,
             "candidates": list(unique_candidates.values()),
@@ -986,7 +940,7 @@ def unified_projection(catalog: dict) -> dict:
     legacy_candidate_identities = {}
     for candidate in catalog["sources"].get("candidates", []):
         mode = candidate["mode"]
-        if mode not in {"batch", "stream", "batch-on-stream", "unified"}:
+        if candidate["version"] == normalized_yaml.NATIVE_LATEST_LABEL or mode not in {"batch", "stream", "batch-on-stream", "unified"}:
             continue
         implementation = candidate["implementation"]
         version = candidate["version"]
@@ -1082,7 +1036,7 @@ def catalog_generation(root: Path = ROOT, *, read_only: bool = False):
 
 
 def refresh_catalog(root: Path = ROOT, *, destination: Path | None = None, check: bool = False,
-                    fixtures: Path | None = None, unified: Path | None = None,
+                    unified: Path | None = None,
                     manifest: Path | None = None, generation: CatalogGeneration | None = None,
                     unified_only: bool = False, include_history: bool = False,
                     history_source: Path | None = None) -> bool:
@@ -1090,14 +1044,14 @@ def refresh_catalog(root: Path = ROOT, *, destination: Path | None = None, check
     root = Path(root).resolve()
     if generation is None:
         with catalog_generation(root, read_only=check) as generation:
-            return refresh_catalog(root, destination=destination, check=check, fixtures=fixtures,
+            return refresh_catalog(root, destination=destination, check=check,
                                    unified=unified, manifest=manifest, generation=generation, unified_only=unified_only,
                                    include_history=include_history, history_source=history_source)
     if not generation.active or generation.root != root or generation.owner != threading.get_ident():
         raise ValueError("catalog generation lease is inactive or belongs to another root/thread")
     if generation.read_only and not check:
         raise ValueError("catalog updates require a writer lease")
-    catalog = build_catalog(root, fixtures=fixtures, unified=unified, manifest=manifest, generation=generation, unified_only=unified_only,
+    catalog = build_catalog(root, unified=unified, manifest=manifest, generation=generation, unified_only=unified_only,
                             include_history=include_history, history_source=history_source)
     destination = destination or root / "conformance/viewer-catalog.json"
     documents = {
@@ -1131,7 +1085,7 @@ def refresh_catalog(root: Path = ROOT, *, destination: Path | None = None, check
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="checkout containing metadata and fixture resources")
-    parser.add_argument("--unified-only", action="store_true", help="reuse unchanged manifest-bound historical archive descriptors without opening archives")
+    parser.add_argument("--unified-only", action="store_true", help="generate the Unified catalog")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="fail if the generated catalog is stale")
     mode.add_argument("--output", type=Path, help="write catalog to this path (default: generated catalog)")

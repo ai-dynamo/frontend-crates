@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalArguments, sameValue, isMapping, mappingEntries, getField, hasField, setField, deleteField, mergeMappings, compareText, parseJson } from './values.js';
 
+export const NATIVE_LATEST = 'main';
+
 export const captureStatusLabels = {pass: 'Matches GOLDEN', documented: 'Documented differences', diverge: 'Different than GOLDEN',
   error: 'Parser errors', leak: 'Markup leaks', missing: 'Missing captures', unsupported: 'Unsupported cases',
   blocked: 'Blocked sources', expected: 'Expected errors', uncompared: 'GOLDEN unavailable'};
@@ -129,7 +131,7 @@ export function validateCaseCell(cell, column) {
   return [cell];
 }
 
-export function validateCaseColumns(tab, authored, sharedTools = []) {
+export function validateCaseColumns(tab, authored, sharedTools = [], rowFamilies = null) {
   const expected = new Map();
   for (const cases of authored.values()) for (const [scenario, input] of cases) {
     const prior = expected.get(scenario);
@@ -153,7 +155,7 @@ export function validateCaseColumns(tab, authored, sharedTools = []) {
   }
   const families = new Set();
   for (const row of tab.rows) {
-    if (families.has(row.family) || !authored.has(row.family)) throw new Error('duplicate or extra family row');
+    if (families.has(row.family) || !authored.has(row.family) || (rowFamilies && !rowFamilies.has(row.family))) throw new Error('duplicate or extra family row');
     families.add(row.family);
     if (Object.keys(row.cells).length !== columns.size) throw new Error(`${row.family}: incomplete case cells`);
     const cases = authored.get(row.family);
@@ -177,8 +179,10 @@ export function validateCaseColumns(tab, authored, sharedTools = []) {
       const oracle = oracles[0].block?.events;
       const init = {starting_state:'None',tool_output_mode:'Native',named_tool:null,...Object.fromEntries(mappingEntries(input.request.init))};
       const chunks = (cell.tooltip?.input?.chunks || []).map(chunk => getField(chunk, 'delta_text', ''));
+      const tokenMetadata = chunk => Object.fromEntries(mappingEntries(chunk).filter(([key]) => ['token_ids', 'admitted_pieces'].includes(key)));
       if (!sameValue(cell.tooltip?.init, init) || cell.tooltip?.finish_reason !== (input.request.finish_reason || 'stop')
-          || !sameValue(chunks, input.request.chunks.map(chunk => getField(chunk, 'delta_text', '')))) {
+          || !sameValue(chunks, input.request.chunks.map(chunk => getField(chunk, 'delta_text', '')))
+          || !sameValue((cell.tooltip?.input?.chunks || []).map(tokenMetadata), input.request.chunks.map(tokenMetadata))) {
         throw new Error(`${row.family}/${scenario}: column must retain its one authored request configuration`);
       }
       if (cell.tooltip?.input?.text !== input.request.input || !sameValue(oracle, input.golden)) {
@@ -186,7 +190,7 @@ export function validateCaseColumns(tab, authored, sharedTools = []) {
       }
     }
   }
-  if (families.size !== authored.size) throw new Error('every authored family needs exactly one row');
+  if (families.size !== (rowFamilies?.size ?? authored.size)) throw new Error('every selected family needs exactly one row');
   return tab;
 }
 
@@ -227,8 +231,71 @@ export function sortCandidates(items) {
     .sort((a, b) => compareText(parserName(a), parserName(b)));
 }
 
-// The source descriptor carries implementation + data mode independently of
-// display parse_mode (the v1 jail uses stream data but displays batch parsing).
+const isV1Capture = source => ['dynamo_v1', 'dynamo_v1_jail'].includes(source.implementation);
+
+export function familyCaptureSource(source, family) {
+  if (!source.family_versions) return source;
+  const version = source.family_versions[family];
+  if (!version) return null;
+  const { family_versions, release_choice, ...capture } = source;
+  return { ...capture, version, capture_families: [family] };
+}
+
+function nativeLatestSource(catalog, sources) {
+  const current = catalog.capture_generation?.current?.filter(row => row.implementation === 'dynamo_v2');
+  if (!current?.length) return null;
+  const captures = sources.filter(source => source.implementation === 'dynamo_v2');
+  if (!captures.length) return null;
+  const family_versions = Object.fromEntries(current.map(row => [row.family, row.version]));
+  const version = Object.values(family_versions).sort((a, b) => compareVersions(b, a))[0];
+  const latest = captures.find(source => source.version === version) || captures[0];
+  // Main already indexes every current native snapshot as one canonical source.
+  // Preserve its identity so history does not offer a second copy of main.
+  if (version === NATIVE_LATEST) return latest;
+  // Latest is family-local: adding a new parser release must not relabel a
+  // different family's unchanged current evidence as that release.
+  return { ...latest, id: 'dynamo_v2@unified@Latest', version, release_choice: 'Latest', family_versions,
+    capture_families: Object.keys(family_versions), native_unified_families: current.filter(row => captures.some(source =>
+      source.version === row.version && source.native_unified_families?.includes(row.family))).map(row => row.family) };
+}
+
+function v1ReleaseSources(catalog, sources) {
+  const current = catalog.capture_generation?.current;
+  if (!current) return sources;
+  const result = sources.filter(source => !isV1Capture(source));
+  for (const implementation of ['dynamo_v1', 'dynamo_v1_jail']) {
+    const captures = sources.filter(source => source.implementation === implementation);
+    if (!captures.length) continue;
+    const groups = new Map();
+    const add = (choice, family, version, available = true) => {
+      if (!groups.has(choice)) groups.set(choice, new Map());
+      const candidates = groups.get(choice);
+      const prior = candidates.get(family);
+      if (!prior || (available && !prior.available)
+          || (available === prior.available && compareVersions(version, prior.version) > 0)) {
+        candidates.set(family, { version, available });
+      }
+    };
+    const sourceBlockers = catalog.metadata.unified_capture_policy?.[implementation]?.source_blockers;
+    for (const row of current.filter(row => row.implementation === implementation)) add('Latest', row.family, row.version);
+    for (const source of captures) {
+      const major = Number(source.version.split('.')[0]);
+      if (major >= 11 || /[-a-z]/i.test(source.version)) continue;
+      // Archived blockers remain readable so their recorded outcomes can be shown.
+      const available = !sourceBlockers?.[source.version] && !source.source_blocker && source.has_captured_results !== false;
+      for (const family of source.capture_families || []) add(`${major}.x`, family, source.version, available);
+    }
+    for (const [release_choice, candidates] of groups) {
+      const family_versions = Object.fromEntries([...candidates].map(([family, capture]) => [family, capture.version]));
+      const version = Object.values(family_versions).sort((a, b) => compareVersions(b, a))[0];
+      result.push({ ...captures[0], id: `${implementation}@unified@${release_choice}`, version,
+        release_choice, family_versions, capture_families: Object.keys(family_versions), source_blocker: null, has_captured_results: true });
+    }
+  }
+  return result;
+}
+
+// Data mode stays independent of display parse_mode: the v1 jail displays batch parsing.
 export function tabCandidates(catalog, tab, { golden = false } = {}) {
   const metadata = catalog.metadata;
   const mode = tab.mode;
@@ -238,7 +305,7 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
   const raw = catalog.sources.candidates.filter((item) => item.mode === mode || (tab.id === 'tab-toolcalling-batch' && item.mode === 'batch-on-stream'));
   const unique = new Map();
   for (const source of raw) {
-    if (typeof source.version !== 'string' || !unifiedCaptureVersionPattern.test(source.version)) throw new Error(`invalid capture version: ${source.version}`);
+    if (!(source.implementation === 'dynamo_v2' && source.version === NATIVE_LATEST) && (typeof source.version !== 'string' || !unifiedCaptureVersionPattern.test(source.version))) throw new Error(`invalid capture version: ${source.version}`);
     const version = policy.fold_patch_suffix ? source.version.replace(/\.patch\d+$/, '') : source.version;
     const identity = `${source.implementation}@${source.mode}@${version}`;
     if (!unique.has(identity)) unique.set(identity, { ...source, id: identity, version });
@@ -247,15 +314,20 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
   const compare = mode === 'unified' ? compareVersions : compareLegacyVersions;
   const latest = (implementation, dataMode = mode) => recordedSources.filter((item) => item.implementation === implementation && item.mode === dataMode).sort((a, b) => compare(b.version, a.version))[0];
   // Only the public Unified selector narrows family-local current evidence.
-  const sources = mode === 'unified' && catalog.capture_generation?.mode === 'latest'
+  const selectedSources = mode === 'unified' && catalog.capture_generation?.mode === 'latest'
     ? recordedSources.filter(source => source.id === latest(source.implementation, source.mode).id)
     : recordedSources;
+  const sources = v1ReleaseSources(catalog, selectedSources);
   const control = (source, key, label, bucket = 'C') => ({
     source,
     control: { key, implementation: source.implementation, impl: source.engine || metadata.unified_capture_policy?.[source.implementation]?.engine || metadata.implementations.find((item) => item.key === source.implementation)?.engine || source.implementation,
       label, label_html: mode === 'unified' ? label : candidateLabelHtml(label), default_bucket: bucket,
-      version: source.version, parse_mode: mode === 'unified' ? (source.capture_mode || metadata.unified_capture_policy?.[source.implementation]?.mode || 'stream') : /\([^)]*stream/.test(label) ? 'stream' : /\([^)]*batch/.test(label) ? 'batch' : null,
+      version: source.version === NATIVE_LATEST ? null : source.version, parse_mode: mode === 'unified' ? (source.capture_mode || metadata.unified_capture_policy?.[source.implementation]?.mode || 'stream') : /\([^)]*stream/.test(label) ? 'stream' : /\([^)]*batch/.test(label) ? 'batch' : null,
       language: source.language || metadata.unified_capture_policy?.[source.implementation]?.language || null,
+      release_choice: source.version === NATIVE_LATEST ? 'Latest' : source.release_choice,
+      identities: source.family_versions ? raw.filter(item => item.implementation === source.implementation
+        && (source.release_choice === 'Latest' ? Object.values(source.family_versions).includes(item.version) : item.version.split('.')[0] === source.release_choice.split('.')[0]))
+        .map(item => `${item.implementation}@${item.version}`) : [],
       capture_families: source.capture_families,
       native_unified_families: source.native_unified_families,
       has_captured_results: source.has_captured_results,
@@ -264,10 +336,11 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
   const oracle = (parseMode, bucket) => ({ source: { implementation: 'golden', mode: parseMode, version: null, id: `golden@${parseMode}` },
     control: { key: 'golden', impl: 'golden', label: 'GOLDEN (oracle)', label_html: 'GOLDEN (oracle)', default_bucket: bucket, version: null, parse_mode: parseMode } });
   if (mode === 'unified') {
-    const reference = latest(policy.reference);
+    const reference = (policy.reference === 'dynamo_v2' && nativeLatestSource(catalog, recordedSources)) || latest(policy.reference);
     if (!reference) throw new Error('Unified reference history missing');
     const implementationOrder = [...new Set([...policy.implementation_order, ...sources.map(item => item.implementation)])];
     const labelFor = source => {
+      if (source.version === NATIVE_LATEST) return `main (${metadata.dynamo_v2_producer.crate_version})`;
       const capture = metadata.unified_capture_policy?.[source.implementation] || {};
       const producer = metadata.implementations.find(item => item.key === capture.producer);
       const engine = capture.engine || source.engine;
@@ -276,15 +349,16 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
         : source.implementation === 'dynamo_v1_jail' ? 'batch + jail-buffer'
         : capture.mode === 'batch' ? 'batch'
           : policy.capture_contracts?.[source.implementation]?.label || 'stream';
-      return `${producerLabel} ${source.version} (${flavor})`;
+      return `${producerLabel} ${source.release_choice || source.version} (${flavor})`;
     };
     const makeControl = (source, key, bucket = 'C') => control(source, key, labelFor(source), bucket);
     const result = [makeControl(reference, 'dynamo', 'A'), oracle('unified', policy.golden_bucket)];
     for (const implementation of implementationOrder) {
-      const versions = sources.filter((item) => item.implementation === implementation && item.id !== reference.id)
+      const versions = sources.filter((item) => item.implementation === implementation && item.id !== reference.id
+        && !(catalog.capture_generation?.mode === 'latest' && reference.family_versions && implementation === policy.reference))
         .sort((a, b) => compare(b.version, a.version));
       for (const source of versions) {
-        const identity = `${implementation}@${source.version}`;
+        const identity = `${implementation}@${source.release_choice || source.version}`;
         const key = implementation === policy.reference ? `dynamo@${source.version}`
           : policy.historical_control_aliases[identity] || identity;
         result.push(makeControl(source, key));
@@ -296,6 +370,7 @@ export function tabCandidates(catalog, tab, { golden = false } = {}) {
 }
 
 export function sourceCapturesFamily(source, family, { nativeOnly = true } = {}) {
+  if (source.family_versions && source.implementation !== 'dynamo_v2') return true;
   if (nativeOnly && source.implementation === 'dynamo_v2' && source.mode === 'unified') {
     if (!Array.isArray(source.native_unified_families)) throw new Error('Dynamo v2 capture lacks version-specific UnifiedParser eligibility');
     if (!source.native_unified_families.includes(family)) return false;
@@ -304,7 +379,8 @@ export function sourceCapturesFamily(source, family, { nativeOnly = true } = {})
 }
 
 export function unifiedDisplayFamilyPredicate(catalog, descriptors = []) {
-  const current = (catalog.sources.candidates || descriptors.map(item => item.source))
+  const sources = catalog.sources.candidates || descriptors.map(item => item.source);
+  const current = nativeLatestSource(catalog, sources) || sources
     .filter(source => source.implementation === 'dynamo_v2' && (!source.mode || source.mode === 'unified'))
     .sort((left, right) => compareVersions(right.version, left.version))[0];
   // Current native eligibility bounds the table's families. Historical Combined
@@ -434,6 +510,12 @@ export function provenanceReleaseVersion(version) {
 export function compareVersions(left, right) {
   for (const value of [left, right]) {
     if (String(value).includes('+')) throw new Error(`invalid capture version: ${value}`);
+  }
+  if (left === NATIVE_LATEST || right === NATIVE_LATEST) {
+    if (left === right) return 0;
+    const release = left === NATIVE_LATEST ? right : left;
+    compareVersions(release, release);
+    return left === NATIVE_LATEST ? 1 : -1;
   }
   if ([left, right].some((value) => !String(value).includes('-') && /\.patch\d+$/.test(value))) return compareLegacyVersions(left, right);
   const key = (value) => {

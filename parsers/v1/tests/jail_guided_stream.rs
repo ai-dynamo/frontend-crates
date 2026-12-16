@@ -30,6 +30,7 @@ fn chunk(content: &str) -> Annotated<CreateChatCompletionStreamResponse> {
         },
         finish_reason: None,
         logprobs: None,
+        token_ids: None,
     };
     Annotated {
         data: Some(CreateChatCompletionStreamResponse {

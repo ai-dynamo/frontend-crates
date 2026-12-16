@@ -11,6 +11,20 @@ class NumericLiteral(str):
     """Native numeric token, distinct from a quoted string argument."""
 
 
+
+def json_with_numeric_literals(value):
+    if isinstance(value, NumericLiteral):
+        return str(value)
+    if isinstance(value, dict):
+        return "{" + ",".join(
+            json.dumps(key, ensure_ascii=False) + ":" + json_with_numeric_literals(item)
+            for key, item in value.items()
+        ) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(json_with_numeric_literals(item) for item in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
 class _JsonNumberToken(str):
     """Valid JSON number whose exponent is outside Decimal's supported range."""
 
@@ -75,7 +89,9 @@ _STRING_FALLBACK_LABELS = {label for _, label, _, _, expected in NUMERIC_VARIANT
 _NUMERIC_GROUPS = {label: "7-14.string" if label in _STRING_FALLBACK_LABELS
                   else label.split(".", 1)[0] for _, label, *_ in NUMERIC_VARIANTS}
 SCHEMA_DIRECTED_FAMILIES = {"qwen3", "qwen3_coder", "minimax_m2", "glm47", "minimax_m3"}
-NUMERIC_SCHEMA_DIRECTED_FAMILIES = SCHEMA_DIRECTED_FAMILIES | {"beam", "nemotron_v3"}
+# Solar Open2 types literal values with the Qwen converter, not the supplier's first-type rule, so it keeps the
+# integer/string union (like Qwen3) rather than narrowing it.
+NUMERIC_SCHEMA_DIRECTED_FAMILIES = SCHEMA_DIRECTED_FAMILIES | {"beam", "nemotron_v3", "solar_open2"}
 
 
 def numeric_group(label):

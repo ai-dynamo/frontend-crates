@@ -13,15 +13,16 @@ pub(crate) mod schema;
 pub(crate) use schema::MAX_SCHEMA_DEPTH;
 #[cfg(test)]
 pub(crate) use schema::MAX_SCHEMA_WORK;
-pub(crate) use schema::SchemaFacts;
 #[cfg(test)]
 pub(crate) use schema::schema_type_match;
+pub(crate) use schema::{NativeText, SchemaFacts};
 pub(crate) use schema::{schema_has_type, schema_permits_null};
 
 #[derive(Debug)]
 pub(crate) enum ParsedValue {
     Json(Value),
     RawNumber(Box<RawValue>),
+    #[cfg_attr(not(feature = "harmony"), allow(dead_code))]
     RawJson(Box<RawValue>),
     Array(Vec<ParsedValue>),
     Object(ParsedObject),
@@ -195,8 +196,8 @@ pub(crate) fn raw_number_literal(value: &str) -> Option<ParsedValue> {
         .map(ParsedValue::RawNumber)
 }
 
-/// Validate segmented input without retaining a second copy of a consumed prefix.
-/// IgnoredAny uses serde_json's iterative value skipper, as RawValue does.
+// IgnoredAny uses the same iterative skipper as RawValue and avoids copying the prefix.
+#[cfg(feature = "harmony")]
 pub(crate) fn valid_json_reader(reader: impl std::io::Read) -> bool {
     let mut decoder = serde_json::Deserializer::from_reader(reader);
     serde::Deserialize::deserialize(&mut decoder)
@@ -205,6 +206,7 @@ pub(crate) fn valid_json_reader(reader: impl std::io::Read) -> bool {
         .is_ok()
 }
 
+#[cfg(feature = "harmony")]
 pub(crate) fn raw_json_literal(value: &str) -> Option<ParsedValue> {
     RawValue::from_string(value.to_string())
         .ok()
@@ -669,7 +671,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "harmony"))]
 mod segmented_validation_tests {
     use super::*;
     use std::io::Read;

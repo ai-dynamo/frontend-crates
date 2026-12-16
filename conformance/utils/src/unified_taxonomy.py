@@ -28,6 +28,11 @@ from schema_cases import ARGUMENT_SECTIONS, CONFORMANCE_CASES, SCHEMA_GROUPS, XM
 from numeric_cases import NUMERIC_VARIANTS, OVERFLOW_SIBLING_VARIANTS
 
 UNIFIED_TAX = {
+    "ergo_control_identity_vs_literal": ("ergo", "control_identity_vs_literal"),
+    "ergo_admitted_stop_prefix": ("ergo", "admitted_stop_prefix"),
+    "ergo_control_releases_prior_reasoning": ("ergo", "control_releases_prior_reasoning"),
+    "ergo_disabled_tool_parsing": ("ergo", "disabled_tool_parsing"),
+    "ergo_admitted_replacement_character": ("ergo", "admitted_replacement_character"),
     "inch_mark_before_reasoning_closer": (40, "inch_mark_before_reasoning_closer"),
     "decade_apostrophe_before_reasoning_closer": (40, "decade_apostrophe_before_reasoning_closer"),
     "decade_apostrophe_before_reasoning_closer_mixed_quotes": (40, "decade_apostrophe_before_reasoning_closer_mixed_quotes"),
@@ -52,6 +57,8 @@ UNIFIED_TAX = {
     "default_reasoning_without_opener": (10, "6"),
     "default_reasoning_tool_without_closer": (12, "5"),
     "structured_response_after_reasoning": (36, "1"),
+    "structured_response_reasoning_closer_in_string_after_reasoning": (36, "2"),
+    "structured_response_reasoning_closer_in_string": (36, "3"),
     'harmony_guided_json_gt_in_argument_bare_opener': ("gpt_oss", "1"),
     'harmony_guided_json_gt_in_argument_named_bare_opener': ("gpt_oss", "2"),
     'harmony_guided_json_narrated_prefix_inside_reasoning': ("gpt_oss", "3"),
@@ -205,6 +212,13 @@ UNIFIED_TAX = {
     "kimi_k3_typed_response_argument_literal": ("kimi", "25"),
     "kimi_k3_direct_typed_response_recovery": ("kimi", "26"),
     "kimi_k3_direct_json_response_recovery": ("kimi", "27"),
+    "kimi_k3_repeated_think_to_response_handoff": ("kimi", "28"),
+    "kimi_k3_orphan_response_reasoning_markers": ("kimi", "29"),
+    "kimi_k3_reasoning_recovery_orphan_response_markers": ("kimi", "30"),
+    "kimi_k3_short_reasoning_close": ("kimi", "31"),
+    "kimi_k3_repeated_think_to_response_handoff_split_markers": ("kimi", "32"),
+    "kimi_k3_short_reasoning_close_split_before_gt": ("kimi", "33"),
+    "kimi_k3_abandoned_argument_then_retry": ("kimi", "34"),
     **{scenario: ("mistral", str(index)) for index, scenario in enumerate([
         "mistral_text_after_call_dropped", "mistral_reasoning_after_call_dropped",
         "mistral_call_inside_reasoning_ends_thought", "mistral_brace_fallback_calls",
@@ -226,6 +240,15 @@ UNIFIED_TAX = {
         "mistral_escaped_call_in_unclosed_string",
         "mistral_closed_string_marker_before_recovery",
     ], 1)},
+    **{scenario: ("solar", str(index)) for index, scenario in enumerate([
+        "solar_open2_reasoning_then_call_template_framing", "solar_open2_parallel_calls_newline_framing",
+        "solar_open2_low_effort_response", "solar_open2_schema_typed_values",
+        "solar_open2_value_newlines_and_markers", "solar_open2_markers_split_across_chunks",
+        "solar_open2_framing_newlines_with_prose", "solar_open2_unclosed_second_call_dropped",
+        "solar_open2_argument_without_value_marker_then_call", "solar_open2_name_whitespace_trimmed",
+        "solar_open2_call_inside_default_thought", "solar_open2_unknown_tool_untyped_values",
+        "solar_open2_boolean_aliases", "solar_open2_unknown_tool_null_value",
+    ], 1)},
     # Group 30 — Guided decoding: baseline and argument fidelity.
     "guided_json_named_tool": (30, "1"), "guided_json_required_tool": (30, "2"),
     "guided_json_two_calls": (30, "3"),
@@ -244,6 +267,16 @@ UNIFIED_TAX = {
     "guided_json_native_markup_only": (32, "5"),
     "guided_native_after_prefilled_reasoning_required": ("minimax_m3", "1"),
     "guided_native_after_prefilled_reasoning_named": ("minimax_m3", "2"),
+    "minimax_m3_bare_invoke_reasoning_close_after_call": ("minimax_m3", "3"),
+    # Only MiniMax M3 repeats the parameter name in its closing tag.
+    "m3_closer_camel_case_closes_snake_case_opener": ("minimax_m3", "4"),
+    "m3_closer_snake_case_closes_camel_case_opener": ("minimax_m3", "5"),
+    "m3_closer_declared_spelling_names_the_argument": ("minimax_m3", "6"),
+    "m3_closer_camel_case_string_then_second_call": ("minimax_m3", "7"),
+    "m3_closer_camel_case_string_in_object": ("minimax_m3", "8"),
+    "m3_closer_unknown_top_level_closer_alone": ("minimax_m3", "9"),
+    "m3_closer_unknown_nested_closer_alone": ("minimax_m3", "10"),
+    "m3_closer_unknown_nested_closer_then_valid_call": ("minimax_m3", "11"),
     # Generated crossings (`_guided_product` in gen_unified_golden.py): payload
     # shape x surrounding grammar. The 31-12 through 31-20 rows are the quadrant that had ZERO
     # cases — markup present AND no call recoverable — where both the P2 recovery
@@ -297,6 +330,9 @@ UNIFIED_TAX = {
     "gemma4_guided_json_visible_call_prose_before_reasoning": ("gemma", "1"),
     "gemma4_guided_json_malformed_call_prefix_before_reasoning": ("gemma", "2"),
     "glm47_parameterless_call_shape_inside_argument": ("glm5", "1"),
+    "glm47_duplicate_argument_key_progress": ("glm5", "3"),
+    "glm47_missing_middle_argument_value_progress": ("glm5", "4"),
+    "glm47_ambiguous_outer_close_holdback": ("glm5", "5"),
 
     'guided_json_noncall_before_native_array_before_payload': (35, "8"),
     'guided_json_native_parameter_string_before_payload': (35, "9"),
@@ -626,15 +662,18 @@ def legacy_case_label(scenario):
 
 
 GROUP_DESCRIPTION_PREFIXES = {
+    "ergo": ("ergo_",),
     "v1_split": ("v1_split_",),
     "kimi": ("kimi_k3_",),
     "gemma": ("gemma4_",),
     "glm5": ("glm47_",),
     "mistral": ("mistral_",),
+    "solar": ("solar_open2_",),
     "deepseek": ("deepseek_v41_",),
     "muse": ("muse_",),
     "dsml": ("dsml_",),
     "gpt_oss": ("gpt_oss_",),
+    "minimax_m3": ("m3_",),
 }
 
 

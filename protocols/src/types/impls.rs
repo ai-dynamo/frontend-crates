@@ -11,11 +11,11 @@ use super::{
     ChatCompletionRequestAssistantMessageContent, ChatCompletionRequestMessage,
     ChatCompletionRequestMessageContentPartAudio, ChatCompletionRequestMessageContentPartAudioUrl,
     ChatCompletionRequestMessageContentPartImage, ChatCompletionRequestMessageContentPartText,
-    ChatCompletionRequestMessageContentPartVideo, ChatCompletionRequestSystemMessage,
-    ChatCompletionRequestSystemMessageContent, ChatCompletionRequestToolMessage,
-    ChatCompletionRequestToolMessageContent, ChatCompletionRequestToolMessageContentPart,
-    ChatCompletionRequestUserMessageContentPart, ChatCompletionToolChoiceOption,
-    ChatCompletionToolType, FunctionName, ImageUrl, VideoUrl,
+    ChatCompletionRequestMessageContentPartVideo, ChatCompletionRequestRootMessage,
+    ChatCompletionRequestSystemMessage, ChatCompletionRequestSystemMessageContent,
+    ChatCompletionRequestToolMessage, ChatCompletionRequestToolMessageContent,
+    ChatCompletionRequestToolMessageContentPart, ChatCompletionRequestUserMessageContentPart,
+    ChatCompletionToolChoiceOption, ChatCompletionToolType, FunctionName, ImageUrl, VideoUrl,
 };
 
 use crate::error::OpenAIError;
@@ -127,6 +127,12 @@ impl From<async_openai::types::chat::ChatCompletionRequestSystemMessage>
 impl From<ChatCompletionRequestSystemMessage> for ChatCompletionRequestMessage {
     fn from(value: ChatCompletionRequestSystemMessage) -> Self {
         Self::System(value)
+    }
+}
+
+impl From<ChatCompletionRequestRootMessage> for ChatCompletionRequestMessage {
+    fn from(value: ChatCompletionRequestRootMessage) -> Self {
+        Self::Root(value)
     }
 }
 

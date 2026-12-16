@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use anyhow::{Context, Result};
 use serde_json::Value as JsonValue;
 
-use crate::python::PyJsonFormatter;
+use crate::python::json_dumps;
 
 /// Special tokens for DeepSeek prompt formatting.
 pub mod tokens {
@@ -130,26 +130,11 @@ pub(crate) enum NormalizeNonText {
     LeaveUntouched,
 }
 
-// Serialize a JSON value to match Python's `json.dumps(ensure_ascii=False)` spacing
-// and float spelling. We use a custom `Formatter` so escape sequences inside strings
-// can't confuse state tracking.
-pub(crate) fn to_json(value: &JsonValue) -> String {
-    use serde::Serialize;
-
-    // Serializing a JsonValue into Vec<u8> is infallible; the output is always UTF-8.
-    let mut buf = Vec::with_capacity(64);
-    let mut ser = serde_json::Serializer::with_formatter(&mut buf, PyJsonFormatter::default());
-    value
-        .serialize(&mut ser)
-        .expect("JsonValue serialization to Vec<u8> is infallible");
-    String::from_utf8(buf).expect("serde_json output is always valid UTF-8")
-}
-
 pub(crate) fn render_tools(template: &str, tools: &[JsonValue]) -> String {
     let tools_json: Vec<String> = tools
         .iter()
         .filter_map(|tool| tool.get("function"))
-        .map(to_json)
+        .map(json_dumps)
         .collect();
 
     // Always do the tool_schemas last because they are user controlled.
@@ -198,7 +183,7 @@ pub(crate) fn extract_visible_text(content: &JsonValue) -> String {
                 None
             })
             .collect::<String>(),
-        _ => to_json(content),
+        _ => json_dumps(content),
     }
 }
 
@@ -242,7 +227,7 @@ pub(crate) fn encode_arguments_to_dsml(tool_call: &JsonValue) -> Result<String> 
         let value_str = if let Some(vs) = value.as_str() {
             vs.to_string()
         } else {
-            to_json(value)
+            json_dumps(value)
         };
         params.push(format!(
             "<{}parameter name=\"{}\" string=\"{}\">{}</{}parameter>",
@@ -512,23 +497,14 @@ pub(crate) fn resolve_thinking_mode(
     args: Option<&std::collections::HashMap<String, serde_json::Value>>,
     default_mode: ThinkingMode,
 ) -> ThinkingMode {
-    if let Some(enabled) = crate::thinking_bool_from_args(args) {
-        return if enabled {
-            ThinkingMode::Thinking
-        } else {
-            ThinkingMode::Chat
-        };
+    if crate::thinking::template_mode_reasoning_enabled(
+        args,
+        default_mode == ThinkingMode::Thinking,
+    ) {
+        ThinkingMode::Thinking
+    } else {
+        ThinkingMode::Chat
     }
-    if let Some(args) = args
-        && let Some(mode) = args.get("thinking_mode").and_then(|v| v.as_str())
-    {
-        match mode {
-            "chat" => return ThinkingMode::Chat,
-            "thinking" => return ThinkingMode::Thinking,
-            _ => {}
-        }
-    }
-    default_mode
 }
 
 pub(crate) fn inject_tools_and_response_format(
@@ -596,9 +572,9 @@ pub(crate) fn inject_tools_and_response_format(
 mod tests {
 
     #[test]
-    fn to_json_writes_python_floats() {
+    fn json_dumps_writes_python_floats() {
         let value = serde_json::json!({"a": 0.000001, "b": [1e16, 3]});
-        assert_eq!(to_json(&value), r#"{"a": 1e-06, "b": [1e+16, 3]}"#);
+        assert_eq!(json_dumps(&value), r#"{"a": 1e-06, "b": [1e+16, 3]}"#);
     }
 
     use super::*;

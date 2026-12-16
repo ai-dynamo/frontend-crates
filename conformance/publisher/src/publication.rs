@@ -339,7 +339,6 @@ fn metadata_sources(root: &Path, catalog: &Value) -> Result<BTreeMap<String, Str
             "parser_families",
             "conformance/utils/src/parser_families.yaml",
         ),
-        ("legacy_taxonomy", "conformance/case-taxonomy.yaml"),
         (
             "unified_taxonomy",
             "conformance/utils/src/unified_taxonomy.py",
@@ -347,10 +346,6 @@ fn metadata_sources(root: &Path, catalog: &Value) -> Result<BTreeMap<String, Str
         ("implementations", "conformance/utils/src/impls.py"),
         ("peer_versions", "conformance/utils/src/pyproject.stub.toml"),
         ("parser_config", "parsers/v1/src/tool_calling/config.rs"),
-        (
-            "divergence_notes",
-            "conformance/toolcalling/known-divergences.yaml",
-        ),
         (
             "unified_authoring",
             "conformance/utils/src/gen_unified_golden.py",
@@ -650,18 +645,12 @@ fn validate_catalog(catalog: &Value) -> Result<()> {
                         "authored source identity mismatch"
                     );
                 } else {
-                    let stem = file
-                        .strip_suffix(".yaml")
-                        .context("unknown family source extension")?;
-                    let (implementation, version) = stem
-                        .split_once('-')
-                        .context("invalid capture source identity")?;
-                    crate::history::Release::parse(version)?;
+                    let (implementation, version, kind) = source::capture_identity(file)?;
                     ensure!(
                         implementation
                             .bytes()
                             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-                            && resource["kind"] == "history"
+                            && resource["kind"] == kind
                             && resource["implementation"] == implementation
                             && resource["version"] == version,
                         "capture source identity mismatch"

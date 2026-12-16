@@ -2,24 +2,28 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "dynamo-parsers-v2"
-version = "0.10.9"
+version = "0.11.5"
 edition.workspace = true
 license = "Apache-2.0"
 description = "Token-incremental tool-call streaming parsers for Dynamo"
-# This workspace test reads the shared schema corpus outside this crate.
-exclude = ["tests/glm47_schema_conformance.rs"]
+# The GLM matrix test includes shared workspace inputs outside this crate.
+exclude = ["tests/glm47/**"]
+default-run = "dynamo-parsers-v2"
 
 [features]
+default = ["harmony"]
+harmony = ["dep:openai-harmony"]
 test-utils = []
+quote-aware-default = []
 arbitrary-precision = ["serde_json/arbitrary_precision"]
 
 [dependencies]
 sha2 = "0.10"
 dynamo-structural-tag.workspace = true
-openai-harmony = { workspace = true }
+openai-harmony = { workspace = true, optional = true }
 anyhow = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true, features = ["raw_value"] }
+serde_json = { workspace = true, features = ["raw_value", "preserve_order"] }
 serde_yaml = "0.9"
 regex = { workspace = true }
 tracing = { workspace = true }
@@ -29,3 +33,36 @@ percent-encoding = { workspace = true }
 [dev-dependencies]
 tempfile.workspace = true
 tracing-subscriber = { workspace = true }
+
+[[test]]
+name = "structural_tag_xgrammar"
+path = "tests/registry/structural_tag_xgrammar.rs"
+
+[[test]]
+name = "harmony_continuation_allocations"
+required-features = ["harmony"]
+path = "tests/gpt_oss/harmony_continuation_allocations.rs"
+
+[[test]]
+name = "native_text_allocations"
+path = "tests/shared/native_text_allocations.rs"
+
+[[test]]
+name = "gemma4_native_recovery"
+path = "tests/gemma4/gemma4_native_recovery.rs"
+
+[[test]]
+name = "vendor_registry"
+path = "tests/registry/vendor_registry.rs"
+
+[[test]]
+name = "blank_tool_turn_vendor"
+path = "tests/registry/blank_tool_turn_vendor.rs"
+
+[[test]]
+name = "vendor_parser_example"
+path = "tests/registry/vendor_parser_example.rs"
+
+[[test]]
+name = "kimi_structural_tag"
+path = "tests/shared/kimi_structural_tag.rs"

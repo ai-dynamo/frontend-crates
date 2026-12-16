@@ -9,7 +9,7 @@ use super::{StructuralTagBuilder, ToolCallGrammar, triggered_calls_format};
 use crate::structural_tag::policy::{
     ResolvedToolCallingPolicy, ToolCallingMode, declared_tool_schema, resolve_tool_schema,
 };
-use crate::structural_tag::wire::{self, Format, OrFormat};
+use crate::structural_tag::wire::{self, Format};
 
 pub(crate) const KIMI_K2: StructuralTagBuilder = StructuralTagBuilder::new(&KimiK2);
 pub(crate) const KIMI_K3: StructuralTagBuilder = StructuralTagBuilder::new(&KimiK3);
@@ -189,22 +189,13 @@ impl ToolCallGrammar for KimiK3 {
         Ok(wire::import_native(tag.format, any_order))
     }
 
-    fn build_auto_with_structured_output(
-        &self,
-        policy: &ResolvedToolCallingPolicy<'_>,
-        schema: &Value,
-        any_order: bool,
-    ) -> anyhow::Result<Format> {
-        // Import the response separately so argument ordering never weakens the final response schema.
+    fn build_structured_output(&self, schema: &Value) -> Format {
+        // Wrap the schema in K3's native response envelope and import with
+        // `any_order = false` so tool-argument ordering never weakens it.
         let response = kimi_k3::response(native::Format::JsonSchema(native::JsonSchemaFormat {
             json_schema: schema.clone(),
             style: native::JsonSchemaStyle::Json,
         }));
-        Ok(Format::Or(OrFormat {
-            elements: vec![
-                self.build_tool_calls_only(policy, any_order)?,
-                wire::import_native(response, false),
-            ],
-        }))
+        wire::import_native(response, false)
     }
 }

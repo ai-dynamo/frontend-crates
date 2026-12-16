@@ -7,12 +7,15 @@ use anyhow::{Ok, Result};
 use minijinja::Environment;
 
 use super::PromptContextMixin;
+use super::kimi_k3::KimiVersion;
 
 mod context;
+mod effort;
 mod formatters;
 mod minimax_m2;
 mod oai;
 mod tokcfg;
+mod tool_result_order;
 
 use super::{OAIPromptFormatter, PromptFormatter};
 pub use oai::may_be_fix_tool_schema;
@@ -62,31 +65,8 @@ pub fn kimi_k3_formatter_for(
     display_name_lower: &str,
     exclude_tools_when_tool_choice_none: bool,
 ) -> Option<PromptFormatter> {
-    if !is_kimi_k3(model_type_lower, display_name_lower) {
-        return None;
-    }
-
-    // Configuration is authoritative; only infer the version from the display
-    // name when the model card does not provide a model type.
-    let is_k31 = match model_type_lower.as_deref() {
-        Some(model_type) => model_type == "kimi_k31",
-        None => [
-            "kimi-k3.1",
-            "kimi_k3.1",
-            "kimik3.1",
-            "kimi-k31",
-            "kimi_k31",
-            "kimik31",
-        ]
-        .iter()
-        .any(|needle| display_name_lower.contains(needle)),
-    };
-    let formatter = if is_k31 {
-        super::kimi_k3::KimiK3Formatter::new_k31(exclude_tools_when_tool_choice_none)
-    } else {
-        super::kimi_k3::KimiK3Formatter::new(exclude_tools_when_tool_choice_none)
-    };
-
+    let formatter = KimiVersion::detect(model_type_lower.as_deref(), display_name_lower)?
+        .formatter(exclude_tools_when_tool_choice_none);
     tracing::info!(
         model_type = ?model_type_lower,
         display_name = %display_name_lower,
@@ -95,14 +75,60 @@ pub fn kimi_k3_formatter_for(
     Some(PromptFormatter::OAI(Arc::new(formatter)))
 }
 
-fn is_kimi_k3(model_type_lower: &Option<String>, display_name_lower: &str) -> bool {
-    match model_type_lower.as_deref() {
-        Some("kimi_k3" | "kimi_k31") => true,
-        Some(_) => false,
-        None => ["kimi-k3", "kimi_k3", "kimik3"]
+impl KimiVersion {
+    /// Match lowercased identifiers. A configured model type takes precedence over aliases.
+    pub fn detect(model_type: Option<&str>, name: &str) -> Option<Self> {
+        match model_type {
+            Some("kimi_k3") => Some(Self::K3),
+            Some("kimi_k31") => Some(Self::K31),
+            Some(_) => None,
+            None if [
+                "kimi-k3.1",
+                "kimi_k3.1",
+                "kimik3.1",
+                "kimi-k31",
+                "kimi_k31",
+                "kimik31",
+            ]
             .iter()
-            .any(|needle| display_name_lower.contains(needle)),
+            .any(|needle| name.contains(needle)) =>
+            {
+                Some(Self::K31)
+            }
+            None if ["kimi-k3", "kimi_k3", "kimik3"]
+                .iter()
+                .any(|needle| name.contains(needle)) =>
+            {
+                Some(Self::K3)
+            }
+            None => None,
+        }
     }
+}
+
+/// If the model is Qwen4 (`model_type: qwen4_moe`), return its native formatter. The
+/// checkpoint ships no Jinja chat template at its root; its reference encoder must keep
+/// special-vs-ordinary segment boundaries until tokenization.
+///
+/// Selection is by the `config.json` model type only. The previous generation
+/// (`qwen4_exp`) ships a Jinja template and keeps using it.
+///
+/// Like Kimi K3, Qwen4 is not selected by [`native_formatter_for`]: the caller states here
+/// whether `tool_choice: "none"` drops the tools from the prompt.
+pub fn qwen4_formatter_for(
+    model_type_lower: &Option<String>,
+    exclude_tools_when_tool_choice_none: bool,
+) -> Option<PromptFormatter> {
+    if model_type_lower.as_deref() != Some("qwen4_moe") {
+        return None;
+    }
+    tracing::info!(
+        model_type = ?model_type_lower,
+        "Detected Qwen4 model, using native Rust formatter",
+    );
+    Some(PromptFormatter::OAI(Arc::new(
+        super::qwen4::Qwen4Formatter::new(exclude_tools_when_tool_choice_none),
+    )))
 }
 
 /// Select a native formatter for model families that do not ship a usable HF
@@ -116,6 +142,12 @@ pub fn native_formatter_for(
     model_type_lower: &Option<String>,
     display_name_lower: &str,
 ) -> Option<PromptFormatter> {
+    // Ergo has no HF chat template and needs native CONTROL-token framing.
+    // Select by the checkpoint's model_type so served-name aliases cannot
+    // change which prompt protocol is used.
+    if model_type_lower.as_deref() == Some("ergo") {
+        return Some(PromptFormatter::OAI(Arc::new(super::ergo::ErgoFormatter)));
+    }
     if model_type_lower.as_deref() == Some("inkling_mm_model") {
         tracing::info!(
             model_type = ?model_type_lower,
@@ -212,6 +244,14 @@ struct JinjaEnvironment {
     env: Environment<'static>,
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+enum DeveloperFallback {
+    #[default]
+    Preserve,
+    RewriteInPlace,
+    Consolidate,
+}
+
 /// Which message-shape restrictions one chat template enforces, probed once at
 /// load. Each rewrite in `normalize_system_messages` is gated on its own flag:
 /// the restrictions are independent, so a template that rejects a non-leading
@@ -219,8 +259,9 @@ struct JinjaEnvironment {
 /// separate instead of being reshaped for a rule it does not have.
 #[derive(Debug, Default, Clone, Copy)]
 struct SystemNormalization {
-    /// Template accepts `system` but rejects the equivalent `developer` turn.
-    fallback_developer: bool,
+    /// How to retain instructions the selected template omits or rejects.
+    fallback_developer: DeveloperFallback,
+    fallback_developer_in_history: DeveloperFallback,
     /// Template raises on a `system` turn that is not first.
     demote_nonleading_system: bool,
     /// Template raises on two adjacent `user` turns.
@@ -228,8 +269,29 @@ struct SystemNormalization {
 }
 
 impl SystemNormalization {
+    /// A developer rewritten in place becomes a non-leading `system` turn; when
+    /// this template demotes those to `user`, consolidate into the leading turn.
+    fn keep_rewritten_developers_as_system(&mut self) {
+        if self.demote_nonleading_system {
+            for fallback in [
+                &mut self.fallback_developer,
+                &mut self.fallback_developer_in_history,
+            ] {
+                if matches!(fallback, DeveloperFallback::RewriteInPlace) {
+                    *fallback = DeveloperFallback::Consolidate;
+                }
+            }
+        }
+    }
+
     fn is_required(&self) -> bool {
-        self.fallback_developer || self.demote_nonleading_system || self.coalesce_consecutive_users
+        !matches!(self.fallback_developer, DeveloperFallback::Preserve)
+            || !matches!(
+                self.fallback_developer_in_history,
+                DeveloperFallback::Preserve
+            )
+            || self.demote_nonleading_system
+            || self.coalesce_consecutive_users
     }
 }
 
@@ -242,6 +304,8 @@ impl SystemNormalization {
 /// - Context mixins for template customization
 #[derive(Debug)]
 struct HfTokenizerConfigJsonFormatter {
+    default_effort_template: Option<effort::EffortTemplate>,
+    tool_use_effort_template: Option<effort::EffortTemplate>,
     env: Environment<'static>,
     config: ChatTemplate,
     /// The model's control-token spellings. They are shielded in request text
@@ -249,6 +313,9 @@ struct HfTokenizerConfigJsonFormatter {
     /// [`ChatTemplate::with_request_control_tokens_as_text`] turns that off
     /// for a template without Harmony framing.
     control_markers: oai::ControlMarkers,
+    /// Marker rules for explicit reasoning in a template that skips inline
+    /// `<think>` parsing. All other template-readable markers stay visible.
+    explicit_reasoning_control_markers: Option<oai::ControlMarkers>,
     mixins: Arc<ContextMixins>,
     supports_add_generation_prompt: bool,
     /// How message content is shaped for the template. `Auto` uses
@@ -268,6 +335,10 @@ struct HfTokenizerConfigJsonFormatter {
     /// A capable default must not opt an older tool-use variant into native tools.
     default_template_handles_native_tools: bool,
     tool_use_template_handles_native_tools: bool,
+    /// Per selected template variant: true when the template puts each run of
+    /// tool results into call order (GLM-5.3-Flash), so media must follow it.
+    default_template_sorts_tool_results: bool,
+    tool_use_template_sorts_tool_results: bool,
     /// True if the `default` template natively references `reasoning_content`.
     /// When true and rendering through `default`, skip injection — the template
     /// handles it. Tracked separately for `default` and `tool_use` because HF
@@ -287,6 +358,10 @@ struct HfTokenizerConfigJsonFormatter {
     default_template_requires_reasoning_string: bool,
     /// See `default_template_requires_reasoning_string` for rationale.
     tool_use_template_requires_reasoning_string: bool,
+    /// Whether each variant keeps inline `<think>` spellings in content when
+    /// `reasoning_content` supplies the reasoning separately.
+    default_preserves_think_literals_with_reasoning: bool,
+    tool_use_preserves_think_literals_with_reasoning: bool,
     /// Per-family placeholder template for image content parts when flattening
     /// mixed text+image content arrays into a single string (`preserve_arrays`
     /// = false path). `{n}` in the template is substituted with the 1-based
@@ -411,24 +486,45 @@ fn is_deepseek_v4_name(name_lower: &str) -> bool {
 
 #[cfg(test)]
 mod detection_tests {
-    use super::{is_deepseek_v3_2_non_exp, is_deepseek_v4, is_deepseek_v4_name, is_kimi_k3};
+    use super::{KimiVersion, is_deepseek_v3_2_non_exp, is_deepseek_v4, is_deepseek_v4_name};
 
     #[test]
     fn kimi_k3_detection_prefers_config_model_type() {
-        for model_type in ["kimi_k3", "kimi_k31"] {
-            assert!(is_kimi_k3(&Some(model_type.to_string()), "served-name"));
-            assert!(
-                super::kimi_k3_formatter_for(&Some(model_type.to_string()), "served-name", false)
-                    .is_some()
+        assert_eq!(
+            KimiVersion::detect(Some("kimi_k3"), "kimi-k3.1"),
+            Some(KimiVersion::K3)
+        );
+        assert_eq!(
+            KimiVersion::detect(Some("kimi_k31"), "served-name"),
+            Some(KimiVersion::K31)
+        );
+        assert_eq!(
+            KimiVersion::detect(Some("kimi_k2"), "moonshot-kimi-k3"),
+            None
+        );
+        assert_eq!(
+            KimiVersion::detect(None, "moonshot-kimi-k3"),
+            Some(KimiVersion::K3)
+        );
+        assert_eq!(
+            KimiVersion::detect(None, "kimi_k3-instruct"),
+            Some(KimiVersion::K3)
+        );
+        for name in [
+            "kimi-k3.1-pro",
+            "kimi_k3.1",
+            "kimik3.1",
+            "kimi-k31",
+            "kimi_k31",
+            "kimik31",
+        ] {
+            assert_eq!(
+                KimiVersion::detect(None, name),
+                Some(KimiVersion::K31),
+                "{name}"
             );
         }
-        assert!(!is_kimi_k3(
-            &Some("kimi_k2".to_string()),
-            "moonshot-kimi-k3"
-        ));
-        assert!(is_kimi_k3(&None, "moonshot-kimi-k3"));
-        assert!(is_kimi_k3(&None, "kimi_k3-instruct"));
-        assert!(!is_kimi_k3(&None, "kimi-k2.5"));
+        assert_eq!(KimiVersion::detect(None, "kimi-k2.5"), None);
     }
 
     #[test]

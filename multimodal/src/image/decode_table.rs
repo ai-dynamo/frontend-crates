@@ -55,7 +55,7 @@ fn pixels(key: &str, pixels: &[u8], height: usize, width: usize) -> Value {
 /// source decodes to RGBA only with a `transparency` entry.
 fn exact_resize(mode: &str, alpha: bool) -> bool {
     match mode {
-        "P" | "1" | "CMYK" => false,
+        "P" | "1" | "I;16" | "CMYK" => false,
         "L" => !alpha,
         _ => true,
     }

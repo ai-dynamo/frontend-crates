@@ -4,9 +4,11 @@
 //! DeepSeek V4 native prompt formatting
 //!
 //! Native Rust port of DeepSeek V4's chat encoding (encoding_dsv4.py).
+//! V4.1 reuses this encoder; `Encoding` holds the rules where the two differ.
 //!
 //! Reference: DeepSeek-V4-Pro/encoding/encoding_dsv4.py
 
+use crate::python::json_dumps;
 use crate::{GenerationState, RenderedPrompt};
 use anyhow::{Context, Result};
 use serde_json::Value as JsonValue;
@@ -16,7 +18,7 @@ use super::common::{
     NormalizeNonText, REASONING_EFFORT_HIGH, REASONING_EFFORT_MAX, RESPONSE_FORMAT_TEMPLATE,
     TOOL_CALLS_BLOCK_NAME, TOOLS_TEMPLATE, drop_thinking_messages, encode_arguments_to_dsml,
     find_last_user_index, merge_tool_messages, normalize_message_contents, reasoning_text,
-    render_tools, sort_tool_results_by_call_order, task_token, to_json,
+    render_tools, sort_tool_results_by_call_order, task_token,
 };
 pub use super::common::{ReasoningEffort, ThinkingMode, tokens};
 
@@ -32,6 +34,81 @@ pub(super) enum Encoding {
 impl Encoding {
     fn is_v41(self) -> bool {
         matches!(self, Self::V41 { .. })
+    }
+
+    /// In V4.1, mid-conversation system messages count as user turns. As in the reference
+    /// encoder, user messages containing only tool results do not start a new turn.
+    fn find_last_user_index(self, messages: &[JsonValue]) -> Option<usize> {
+        if !self.is_v41() {
+            return find_last_user_index(messages);
+        }
+        messages.iter().enumerate().rposition(|(index, message)| {
+            let role = message.get("role").and_then(JsonValue::as_str);
+            if !(role == Some("user") || (role == Some("system") && index > 0)) {
+                return false;
+            }
+            match message.get("content_blocks").and_then(JsonValue::as_array) {
+                Some(blocks) if !blocks.is_empty() => blocks.iter().any(|block| {
+                    matches!(
+                        block.get("type").and_then(JsonValue::as_str),
+                        Some("text" | "image" | "image_url")
+                    )
+                }),
+                _ => true,
+            }
+        })
+    }
+
+    fn drop_thinking_messages(self, mut messages: Vec<JsonValue>) -> Vec<JsonValue> {
+        if !self.is_v41() {
+            return drop_thinking_messages(messages);
+        }
+        if let Some(last_user) = self.find_last_user_index(&messages) {
+            for message in &mut messages[..last_user] {
+                if message.get("role").and_then(JsonValue::as_str) == Some("assistant") {
+                    message.as_object_mut().unwrap().remove("reasoning_content");
+                }
+            }
+        }
+        messages
+    }
+
+    fn encode_arguments(self, tool_call: &JsonValue) -> Result<String> {
+        if !self.is_v41() {
+            return encode_arguments_to_dsml(tool_call);
+        }
+        let original = tool_call
+            .get("arguments")
+            .context("Missing tool arguments")?;
+        let mut arguments = original.clone();
+        for _ in 0..2 {
+            let Some(text) = arguments.as_str() else {
+                break;
+            };
+            let Ok(decoded) = serde_json::from_str(text) else {
+                break;
+            };
+            arguments = decoded;
+        }
+        if !arguments.is_object() {
+            arguments = serde_json::json!({"arguments": original});
+        }
+        let parameters = arguments
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| {
+                let content = value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| json_dumps(value));
+                format!(
+                    "<｜DSML｜ parameter name=\"{name}\" string=\"{}\">{content}</｜DSML｜ parameter>",
+                    value.is_string()
+                )
+            })
+            .collect::<Vec<_>>();
+        Ok(parameters.join("\n"))
     }
 
     fn tag(self, v4: &'static str, v41: &'static str) -> &'static str {
@@ -106,7 +183,7 @@ fn render_message(
             if let Some(response_format) = msg.get("response_format") {
                 prompt.push_str("\n\n");
                 prompt.push_str(
-                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &to_json(response_format)),
+                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &json_dumps(response_format)),
                 );
             }
         }
@@ -132,7 +209,7 @@ fn render_message(
             if let Some(response_format) = msg.get("response_format") {
                 prompt.push_str("\n\n");
                 prompt.push_str(
-                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &to_json(response_format)),
+                    &RESPONSE_FORMAT_TEMPLATE.replace("{schema}", &json_dumps(response_format)),
                 );
             }
         }
@@ -221,11 +298,7 @@ fn render_message(
                         .get("name")
                         .and_then(|n| n.as_str())
                         .context("Missing tool call name")?;
-                    let arguments = if encoding.is_v41() {
-                        super::v41::encode_arguments(fn_obj)?
-                    } else {
-                        encode_arguments_to_dsml(fn_obj)?
-                    };
+                    let arguments = encoding.encode_arguments(fn_obj)?;
                     write!(
                         prompt,
                         "<{}{} name=\"{}\">\n{}\n</{}{}>",
@@ -333,7 +406,7 @@ fn render_tool_result_content(prompt: &mut String, content: &JsonValue) -> Resul
             }
         }
         JsonValue::Null => {}
-        _ => prompt.push_str(&to_json(content)),
+        _ => prompt.push_str(&json_dumps(content)),
     }
     Ok(())
 }
@@ -408,18 +481,10 @@ pub(super) fn encode_owned_messages(
     let effective_drop_thinking = drop_thinking && !has_tools;
 
     if thinking_mode == ThinkingMode::Thinking && effective_drop_thinking {
-        full = if encoding.is_v41() {
-            super::v41::drop_thinking_messages(full)
-        } else {
-            drop_thinking_messages(full)
-        };
+        full = encoding.drop_thinking_messages(full);
     }
 
-    let last_user_idx = if encoding.is_v41() {
-        super::v41::find_last_user_index(&full)
-    } else {
-        find_last_user_index(&full)
-    };
+    let last_user_idx = encoding.find_last_user_index(&full);
     for idx in 0..full.len() {
         state = render_message(
             &mut prompt,
@@ -432,7 +497,9 @@ pub(super) fn encode_owned_messages(
         )?;
     }
 
-    Ok(RenderedPrompt::text(prompt).with_generation_state(state))
+    Ok(RenderedPrompt::text(prompt)
+        .with_generation_state(state)
+        .with_applied_thinking(Some(thinking_mode == ThinkingMode::Thinking)))
 }
 
 /// DeepSeek V4 Prompt Formatter
@@ -507,8 +574,13 @@ impl crate::OAIPromptFormatter for DeepSeekV4Formatter {
             .map(|value| serde_json::to_value(value).context("serialize reasoning_effort"))
             .transpose()?
             .or_else(|| args.and_then(|args| args.get("reasoning_effort").cloned()));
+        let emit_default = crate::emit_default_thinking_effort(args)?;
         let (disable_thinking, reasoning_effort) =
-            Self::resolve_reasoning_effort(effort_value.as_ref());
+            if !emit_default && effort_value.as_ref().is_none_or(JsonValue::is_null) {
+                (false, None)
+            } else {
+                Self::resolve_reasoning_effort(effort_value.as_ref())
+            };
         let mut thinking_mode = super::common::resolve_thinking_mode(args, self.thinking_mode);
         if disable_thinking {
             thinking_mode = ThinkingMode::Chat;
@@ -729,20 +801,15 @@ mod tests {
         );
     }
 
-    /// Bug: `to_json` tracks in-string state via `prev_char != '\\'` which
-    /// mis-handles consecutive backslashes. A value containing `\\` (one literal
-    /// backslash in JSON) makes the helper think the closing `"` is escaped,
-    /// so it stops inserting Python-compatible spaces after subsequent `:`/`,`.
-    ///
     /// Python `json.dumps({"path": "\\", "count": 5}, ensure_ascii=False)`
     /// emits `{"path": "\\", "count": 5}` — space after every `:` and `,`.
     #[test]
-    fn test_to_json_preserves_spacing_past_escaped_backslash() {
+    fn test_json_dumps_preserves_spacing_past_escaped_backslash() {
         let v = json!({"path": "\\", "count": 5});
-        let got = to_json(&v);
+        let got = json_dumps(&v);
         assert_eq!(
             got, r#"{"path": "\\", "count": 5}"#,
-            "to_json must match Python's json.dumps formatting past an escaped backslash"
+            "json_dumps must match Python's json.dumps formatting past an escaped backslash"
         );
     }
 
@@ -1116,7 +1183,9 @@ mod tests {
             .with_chat_template_args(args);
 
             let formatter = DeepSeekV4Formatter::new_thinking();
-            let out = formatter.render(&req).unwrap();
+            let prompt = formatter.render_prompt(&req).unwrap();
+            let out = prompt.as_str();
+            assert_eq!(prompt.applied_thinking(), Some(true));
 
             assert!(out.starts_with(tokens::BOS));
             assert!(
@@ -1163,6 +1232,10 @@ mod tests {
         assert_eq!(
             out,
             "<｜begin▁of▁sentence｜><｜User｜>hi<｜Assistant｜></think>"
+        );
+        assert_eq!(
+            formatter.render_prompt(&req).unwrap().applied_thinking(),
+            Some(false)
         );
     }
 

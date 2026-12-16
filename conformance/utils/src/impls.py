@@ -121,6 +121,11 @@ UNIFIED_MARKER_FAMILIES = {
 }
 
 
+# These families have no supported v1 Latest pipeline. Keep this policy out of
+# parser_families.yaml, whose bytes are part of the frozen v2 adapter digest.
+V1_UNAVAILABLE_FAMILIES: frozenset[str] = frozenset({"beam", "mistral_4", "muse_glimmer", "muse_spark", "solar_open2"})
+
+
 def unified_grammar_family(family: str) -> str:
     return _REGISTRY["unified"].get(family, {}).get("grammar", family)
 
@@ -140,6 +145,18 @@ DYNAMO_JAIL_UNIFIED_PIPELINES = {**DYNAMO_UNIFIED_PIPELINES, **_unified_pipeline
 VLLM_TOKENIZER_MARKERS = {family: row["vllm_tokenizer_markers"]
                           for family, row in _REGISTRY["unified"].items()
                           if "vllm_tokenizer_markers" in row}
+
+def vllm_unified_pipelines(version: str):
+    if version.startswith("0.34."):
+        return {**VLLM_UNIFIED_PIPELINES, **_unified_pipelines("vllm_python_034"),
+                "deepseek_v41": ("deepseek_v41", "deepseek_v41")}
+    return VLLM_UNIFIED_PIPELINES
+
+
+def vllm_tokenizer_markers(family: str):
+    row = _REGISTRY["unified"][family]
+    return row.get("vllm_034_tokenizer_markers", ()) if "vllm_tokenizer_markers" not in row else row["vllm_tokenizer_markers"]
+
 
 def batch_capture_label(implementation: str, version: str) -> str:
     source = next(spec for spec in IMPL_SPECS if spec.key == BATCH_SOURCE_IMPL[implementation])

@@ -86,9 +86,6 @@ EXIF = (
     "transformers' load_image applies the EXIF orientation"
 )
 CRATE = {
-    "gray16_40x30.png": {
-        "known_gap": "Dynamo rejects 16-bit samples, which PIL's convert('RGB') clips"
-    },
     "exif_orientation6_64x48.jpg": {"known_gap": EXIF},
     "rgba_raw_exif6_56x48.png": {"known_gap": EXIF},
     FEWER_PLACEHOLDERS[0]: {

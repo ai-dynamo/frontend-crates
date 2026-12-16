@@ -1,9 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(feature = "baseten")]
 pub mod basetenkenizer;
 pub mod cache;
+pub mod ergo;
+#[cfg(feature = "fastokens")]
 pub mod fastokens;
+#[cfg(feature = "hf")]
 pub mod hf;
 pub mod tekken;
 pub mod tiktoken;
@@ -19,12 +23,16 @@ use std::{fs::File, io::BufReader, ops::Deref, path::Path};
 use anyhow::Context as _;
 pub use anyhow::{Error, Result};
 
+#[cfg(feature = "baseten")]
 pub use basetenkenizer::BasetenTokenizer;
 pub use cache::{
-    CacheTokenUsage, CacheTokenUsageFn, CachedTokenizer, L1CacheStats, SharedTokenizerCache,
-    SharedTokenizerCacheStats,
+    CacheTokenUsage, CacheTokenUsageFn, CachedTokenizer, L1CacheStats, OrdinaryChunking,
+    SharedTokenizerCache, SharedTokenizerCacheStats,
 };
+pub use ergo::{ErgoControlProtocol, ErgoTokenizer};
+#[cfg(feature = "fastokens")]
 pub use fastokens::{FastTikTokenTokenizer, FastTokenizer};
+#[cfg(feature = "hf")]
 pub use hf::HuggingFaceTokenizer;
 pub use tekken::TekkenTokenizer;
 pub use tiktoken::TikTokenTokenizer;
@@ -67,10 +75,15 @@ impl<'a> EncodeSegment<'a> {
 /// request text become a control token. Refusing the encode keeps that
 /// property independent of the vocabulary.
 pub(crate) fn reject_control_ids_in_ordinary_segment(
-    ids: &[TokenIdType],
+    ids: &[impl Copy + Into<TokenIdType>],
     control_ids: &std::collections::HashSet<TokenIdType>,
 ) -> Result<()> {
-    if let Some(id) = ids.iter().find(|id| control_ids.contains(id)) {
+    if let Some(id) = ids
+        .iter()
+        .copied()
+        .map(Into::into)
+        .find(|id| control_ids.contains(id))
+    {
         return Err(Error::msg(format!(
             "ordinary segment encoded to control-token id {id}; this tokenizer cannot keep request text out of the control vocabulary"
         )));
@@ -88,22 +101,36 @@ pub enum TokenizerType {
 /// character offsets in the original text
 pub type Offsets = (usize, usize);
 
-/// Contains the results of tokenizing text: token IDs, string tokens, and their spans
+/// The result of tokenizing text: its token ids.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Encoding {
-    /// Hugging Face
-    Hf(Box<tokenizers::tokenizer::Encoding>),
-    /// Sentence Piece
+    /// Token IDs from any backend.
     Sp(Vec<TokenIdType>),
 }
 
 impl Encoding {
     pub fn token_ids(&self) -> &[u32] {
         match self {
-            Encoding::Hf(inner) => inner.get_ids(),
             Encoding::Sp(inner) => inner,
         }
     }
+
+    /// Take ownership of the encoder's token IDs without copying them.
+    pub fn into_token_ids(self) -> Vec<TokenIdType> {
+        match self {
+            Self::Sp(ids) => ids,
+        }
+    }
+}
+
+#[test]
+fn into_token_ids_reuses_the_encoder_buffer() {
+    let ids = vec![1, 2, 3];
+    let buffer = ids.as_ptr();
+    let taken = Encoding::Sp(ids).into_token_ids();
+    assert_eq!(taken, [1, 2, 3]);
+    assert_eq!(taken.as_ptr(), buffer);
 }
 
 impl Hash for Encoding {
@@ -117,7 +144,9 @@ pub mod traits {
 
     pub trait Encoder: Send + Sync {
         fn encode(&self, input: &str) -> Result<Encoding>;
-        fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>>;
+        fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
+            inputs.iter().map(|input| self.encode(input)).collect()
+        }
 
         /// Encode Kimi K3-style renderer segments while preserving trusted
         /// control-token and untrusted content boundaries.
@@ -127,9 +156,11 @@ pub mod traits {
         /// tool, or attribute content from becoming structural when it happens
         /// to resemble a control token.
         ///
-        /// The Baseten and TikToken backends preserve legacy tiktoken behavior
-        /// by splitting each segment into chunks of at most 400,000 characters
-        /// and splitting whitespace/non-whitespace runs at 25,000 characters.
+        /// The Baseten backend, and the TikToken backend for a Kimi checkpoint,
+        /// preserve legacy tiktoken behavior by splitting each segment into chunks
+        /// of at most 400,000 characters and splitting whitespace/non-whitespace
+        /// runs at 25,000 characters. For a Qwen4 checkpoint, TikToken applies only
+        /// the run split, and applies it in [`Encoder::encode`] as well.
         /// Baseten encodes independent chunks through the Rayon thread pool,
         /// then concatenates them in input order, and applies tokenizer
         /// post-processing once after all segment IDs have been joined.
@@ -267,6 +298,15 @@ pub mod traits {
             ))
         }
 
+        /// Rule under which the prefix cache may encode long ordinary segments
+        /// (`allow_special == false`) in separately cached chunks; see
+        /// [`crate::cache::OrdinaryChunking`]. Implementations return one only when their
+        /// [`Encoder::encode_segments`] of ordinary text is exactly the rule's. The
+        /// default, `None`, caches such segments whole.
+        fn ordinary_segment_chunking(&self) -> Option<crate::cache::OrdinaryChunking> {
+            None
+        }
+
         /// Apply construction-time [`TokenizerOptions`].
         ///
         /// The default implementation ignores the options — correct for
@@ -365,6 +405,108 @@ pub fn file_json_field<T: serde::de::DeserializeOwned>(
     })
 }
 
+/// Merge special tokens from the optional tokenizer_config.json before constructing a backend.
+/// For existing entries keep the ID and take the flags from the config.
+#[cfg(any(feature = "hf", feature = "baseten"))]
+pub fn merge_special_tokens_from_config(config: &mut serde_json::Value, model_dir: &Path) {
+    use serde_json::Value;
+
+    const FLAGS: [&str; 4] = ["single_word", "lstrip", "rstrip", "normalized"];
+
+    let cfg_path = model_dir.join("tokenizer_config.json");
+    let Ok(raw) = std::fs::read_to_string(&cfg_path) else {
+        return;
+    };
+    let cfg: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::debug!(
+                target: "tokenizer",
+                path = %cfg_path.display(),
+                error = %e,
+                "tokenizer_config.json parse failed; skipping special-token merge"
+            );
+            return;
+        }
+    };
+    let Some(decoder) = cfg.get("added_tokens_decoder").and_then(Value::as_object) else {
+        return;
+    };
+    let Some(root) = config.as_object_mut() else {
+        return;
+    };
+    let Some(added_tokens) = root
+        .entry("added_tokens")
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+    else {
+        return;
+    };
+
+    let mut promoted: Vec<&str> = Vec::new();
+    for (id, spec) in decoder {
+        let Ok(id) = id.parse::<u32>() else {
+            continue;
+        };
+        let Some(spec) = spec.as_object() else {
+            continue;
+        };
+        if spec.get("special").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let Some(content) = spec
+            .get("content")
+            .and_then(Value::as_str)
+            .filter(|content| !content.is_empty())
+        else {
+            continue;
+        };
+        let mut token = serde_json::Map::from_iter([
+            ("content".to_string(), Value::from(content)),
+            ("special".to_string(), Value::Bool(true)),
+        ]);
+        for flag in FLAGS {
+            let value = spec.get(flag).and_then(Value::as_bool).unwrap_or(false);
+            token.insert(flag.to_string(), Value::Bool(value));
+        }
+
+        let existing = added_tokens
+            .iter_mut()
+            .find(|token| token.get("content").and_then(Value::as_str) == Some(content));
+        match existing.and_then(Value::as_object_mut) {
+            Some(existing) => {
+                let unchanged = token
+                    .iter()
+                    .all(|(key, value)| existing.get(key).unwrap_or(&Value::Bool(false)) == value);
+                if unchanged {
+                    continue;
+                }
+                existing.extend(token);
+            }
+            None => {
+                token.insert("id".to_string(), Value::from(id));
+                added_tokens.push(Value::Object(token));
+            }
+        }
+        promoted.push(content);
+    }
+
+    if !promoted.is_empty() {
+        // Warn (not debug) when the merge actually promotes anything —
+        // intentionally loud so accidental promotion of a previously-
+        // non-special token shows up immediately in worker logs. Lists
+        // the literal token strings so debugging doesn't require a
+        // second pass through `added_tokens_decoder`.
+        tracing::warn!(
+            target: "tokenizer",
+            path = %cfg_path.display(),
+            added = promoted.len(),
+            promoted = ?promoted,
+            "merged additional special tokens from tokenizer_config.json"
+        );
+    }
+}
+
 pub fn log_json_err(filename: &str, json: &str, err: &serde_json::Error) {
     const ERROR_PREFIX: &str = ">>     ";
 
@@ -426,7 +568,7 @@ pub struct TokenizerOptions {
     /// `encode_segments` calls.
     /// Defaults to `false`, the historical behavior.
     ///
-    /// Applicable to Hugging Face and Baseten tokenizers.
+    /// Applicable to Hugging Face, Baseten, and Ergo tokenizers.
     pub add_special_tokens: bool,
 }
 
@@ -484,9 +626,11 @@ where
 /// The file extension is used to determine the tokenizer type.
 /// Supported file types are:
 /// - `tekken.json` / `tekken_*.json`: Mistral Tekken tokenizer
-/// - json: HuggingFace tokenizer
+/// - `tokenizer.model` with an Ergo checkpoint declaration: native SentencePiece
+/// - json: Hugging Face tokenizer (requires the `hf` feature)
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
-///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31)
+///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31,
+///   qwen4_moe)
 pub fn create_tokenizer_from_file(file_path: &str) -> Result<Arc<dyn traits::Tokenizer>> {
     create_tokenizer_from_file_with_options(file_path, Default::default())
 }
@@ -495,9 +639,11 @@ pub fn create_tokenizer_from_file(file_path: &str) -> Result<Arc<dyn traits::Tok
 /// The file extension is used to determine the tokenizer type.
 /// Supported file types are:
 /// - `tekken.json` / `tekken_*.json`: Mistral Tekken tokenizer
-/// - json: HuggingFace tokenizer
+/// - `tokenizer.model` with an Ergo checkpoint declaration: native SentencePiece
+/// - json: Hugging Face tokenizer (requires the `hf` feature)
 /// - model, tiktoken: tiktoken BPE tokenizer (requires `config.json` with a supported
-///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31)
+///   `model_type` in the same directory; currently: kimi, kimi_k2, kimi_k25, kimi_k3, kimi_k31,
+///   qwen4_moe)
 pub fn create_tokenizer_from_file_with_options(
     file_path: &str,
     options: TokenizerOptions,
@@ -505,6 +651,15 @@ pub fn create_tokenizer_from_file_with_options(
     use traits::Tokenizer as _;
 
     let path = Path::new(file_path);
+    if path
+        .file_name()
+        .is_some_and(|name| name == "tokenizer.model")
+        && ErgoTokenizer::declared_in(path.parent().unwrap_or_else(|| Path::new(".")))?
+    {
+        return Ok(Arc::new(
+            ErgoTokenizer::from_file(file_path)?.with_options(options),
+        ));
+    }
     if TekkenTokenizer::is_tekken_file(path) {
         let tokenizer = TekkenTokenizer::from_file(file_path)?.with_options(options);
         return Ok(Arc::new(tokenizer));
@@ -516,10 +671,15 @@ pub fn create_tokenizer_from_file_with_options(
         .ok_or_else(|| Error::msg("Failed to read file extension".to_string()))?;
 
     match extension {
+        #[cfg(feature = "hf")]
         "json" => {
             let tokenizer = HuggingFaceTokenizer::from_file(file_path)?.with_options(options);
             Ok(Arc::new(tokenizer))
         }
+        #[cfg(not(feature = "hf"))]
+        "json" => Err(Error::msg(
+            "Hugging Face tokenizer support requires the `hf` feature",
+        )),
         "model" | "tiktoken" => {
             let tokenizer = TikTokenTokenizer::from_file_auto(file_path)?.with_options(options);
             Ok(Arc::new(tokenizer))
@@ -528,6 +688,15 @@ pub fn create_tokenizer_from_file_with_options(
             "Unsupported tokenizer file type: .{extension}"
         ))),
     }
+}
+
+#[cfg(all(test, not(feature = "hf")))]
+#[test]
+fn hf_factory_requires_feature() {
+    let error = create_tokenizer_from_file("tokenizer.json")
+        .err()
+        .expect("HF support is disabled");
+    assert!(error.to_string().contains("`hf` feature"));
 }
 
 // With incremental detokenization, we need to consider the final context tokens when handling the initial decode tokens.
@@ -715,6 +884,7 @@ mod decode_stream_unicode_tests {
 
     impl super::traits::Tokenizer for RewritingTokenizer {}
 
+    #[cfg(feature = "hf")]
     #[test]
     fn prompt_suffix_preserves_decode_inputs_and_output() {
         let tokenizer: Arc<dyn super::traits::Tokenizer> = Arc::new(

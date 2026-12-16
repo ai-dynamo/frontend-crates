@@ -4,21 +4,35 @@
 //! Qwen3-VL video golden replay: each stage must hash as the fixtures
 //! `tests/fixtures/qwen3_vl_video/generate.py` records from HF's
 //! `Qwen3VLProcessor` (with Qwen3-VL-2B-Instruct's tokenizer) and
-//! `Qwen3VLModel.get_rope_index`. A resized video's frames are pinned on
-//! their own, so a mismatch names the stage.
+//! `Qwen3VLModel.get_rope_index`. The Qwen3.5, `qwen4_exp` and `qwen4_moe`
+//! cases resolve their spec with `spec_from_model_dir` and record that
+//! checkpoint's own processor and model class. `qwen4_moe` takes `Qwen4ExpModel`:
+//! transformers has no `qwen4_moe` model class. A resized video's frames are
+//! pinned on their own, so a mismatch names the stage.
 
 use std::collections::HashMap;
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::image::resize;
-use dynamo_multimodal::models::qwen_vl::QwenVlSpec;
+use dynamo_multimodal::models::qwen_vl::{QwenVlMedia, QwenVlProcessor, QwenVlSpec};
 use dynamo_multimodal::processor::{
     DecodedMedia, Modality, PositionOutput, ProcessedItem, TensorData, TextEncoder,
 };
-use dynamo_multimodal::registry::processor_from_spec;
+use dynamo_multimodal::registry::{ProcessorSpec, build_processor, spec_from_model_dir};
 use dynamo_multimodal::token_layout;
 
-const CASES: [&str; 4] = ["downscale_6f", "odd_3f", "tps3", "video_image_video"];
+const CASES: [&str; 10] = [
+    "downscale_6f",
+    "odd_3f",
+    "tps3",
+    "video_image_video",
+    "qwen3_5_video",
+    "qwen3_5_image_video",
+    "qwen4_exp_video",
+    "qwen4_exp_image_video",
+    "qwen4_moe_video",
+    "qwen4_moe_image_video",
+];
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -38,7 +52,8 @@ enum Media {
 
 #[derive(serde::Deserialize)]
 struct Case {
-    spec: serde_json::Value,
+    spec: Option<QwenVlSpec>,
+    model_dir: Option<String>,
     media: Vec<Media>,
     prompt_ids: Vec<i32>,
     timestamp_ids: HashMap<String, Vec<i32>>,
@@ -91,8 +106,15 @@ fn video_pipeline_matches_golden_fixtures() {
     for name in CASES {
         let json = std::fs::read(root.join(name).join("case.json")).unwrap();
         let case: Case = serde_json::from_slice(&json).unwrap();
-        let family = processor_from_spec(&case.spec.to_string()).unwrap();
-        let spec: QwenVlSpec = serde_json::from_value(case.spec.clone()).unwrap();
+        let spec = match (case.spec, &case.model_dir) {
+            (Some(spec), None) => spec,
+            (None, Some(dir)) => match spec_from_model_dir(&root.join(dir)).unwrap() {
+                ProcessorSpec::QwenVl(spec) => spec,
+                _ => panic!("{name}: expected a Qwen spec"),
+            },
+            _ => panic!("{name}: needs one of spec and model_dir"),
+        };
+        let family = build_processor(ProcessorSpec::QwenVl(spec.clone())).unwrap();
         let sizing = &spec.video.as_ref().unwrap().processor;
 
         let mut items = Vec::new();
@@ -150,13 +172,54 @@ fn video_pipeline_matches_golden_fixtures() {
             "{name}: pixel_values_videos"
         );
 
+        let text = Recorded(case.timestamp_ids);
         let layout = family
-            .layout_with_text(&case.prompt_ids, &items, &Recorded(case.timestamp_ids))
+            .layout_with_text(&case.prompt_ids, &items, &text)
             .unwrap();
         let counts: Vec<usize> = items.iter().map(|item| item.feature_token_count).collect();
         let expanded = token_layout::apply_layout(&case.prompt_ids, &layout, &counts, usize::MAX)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(expanded.input_ids, case.input_ids, "{name}: input_ids");
+
+        let metadata: Vec<QwenVlMedia<'_>> = (case.media.iter())
+            .map(|media| match media {
+                Media::Image { shape: [h, w], .. } => QwenVlMedia::Image {
+                    width: *w as u32,
+                    height: *h as u32,
+                },
+                Media::Video {
+                    shape: [_, h, w],
+                    frame_indices,
+                    fps,
+                    ..
+                } => QwenVlMedia::Video {
+                    width: *w as u32,
+                    height: *h as u32,
+                    frame_indices,
+                    fps: *fps,
+                },
+            })
+            .collect();
+        let pixel_free = QwenVlProcessor::new(spec)
+            .unwrap()
+            .video_layout(&case.prompt_ids, &metadata, &text)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let from_metadata =
+            token_layout::apply_layout(&case.prompt_ids, &pixel_free, &counts, usize::MAX)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(
+            (
+                &from_metadata.input_ids,
+                &from_metadata.offsets,
+                &from_metadata.feature_ranges
+            ),
+            (
+                &expanded.input_ids,
+                &expanded.offsets,
+                &expanded.feature_ranges
+            ),
+            "{name}: video_layout"
+        );
 
         let PositionOutput::MRope { positions, delta } = family
             .positions_with_features(

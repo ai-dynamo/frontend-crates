@@ -3,6 +3,7 @@
 
 //! Native model grammars, independent of parser generation and request policy.
 //! Callers select tools and resolve schema enforcement before building formats.
+pub mod ergo;
 pub mod format;
 pub mod kimi_k2;
 pub mod kimi_k3;

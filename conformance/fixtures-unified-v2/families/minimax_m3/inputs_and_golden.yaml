@@ -395,6 +395,23 @@ tools:
           type:
           - integer
           - string
+  tools_51d6dcfd07ccb5f2:
+  - name: f
+    parameters:
+      type: object
+      properties:
+        a:
+          type: string
+      required:
+      - a
+  - name: g
+    parameters:
+      type: object
+      properties:
+        b:
+          type: string
+      required:
+      - b
   tools_fbb97c1a6a0aceda:
   - name: schema_probe
     parameters:
@@ -512,6 +529,32 @@ tools:
           anyOf:
           - type: string
           - type: 'null'
+  tools_e5d5bfbe14d723de:
+  - name: run
+    parameters:
+      type: object
+      properties:
+        timeout_ms:
+          type: integer
+        workdir:
+          type: string
+        work_dir:
+          type: string
+        payload:
+          type: object
+        cfg:
+          type: object
+          properties:
+            work_dir:
+              type: string
+            time_out:
+              type: integer
+  - name: camel
+    parameters:
+      type: object
+      properties:
+        timeoutMs:
+          type: integer
   tools_944c6af93200d6d4:
   - name: schema_probe
     parameters:
@@ -739,6 +782,31 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_66a922ef94c2db73:
+  - name: f
+    parameters:
+      type: object
+      properties:
+        x:
+          type: string
+      required:
+      - x
+  - name: g
+    parameters:
+      type: object
+      properties:
+        x:
+          type: string
+      required:
+      - x
+  - name: h
+    parameters:
+      type: object
+      properties:
+        x:
+          type: string
+      required:
+      - x
   tools_3b245127a58a1723:
   - name: schema_probe
     parameters:
@@ -1980,13 +2048,13 @@ requests:
     - 6
     finish_step: true
   024915a56ad6504e423badc855eecc99d2f965631cd7975e95facf6d65faa582:
-    input: 'f''" OR x -- ''
-
-      </mm:think>"Answer"'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: 'f''" OR x -- ''
+
+      </mm:think>"Answer"'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 33
@@ -2651,11 +2719,11 @@ requests:
     - 12
     finish_step: true
   1bbced39e70894f372066dea13e78ad29bb4c1e62f7250502f492515bd103e57:
-    input: Let me think, the year is 80s'</mm:think>Yes
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, the year is 80s'</mm:think>Yes
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 44
@@ -2779,21 +2847,21 @@ requests:
     - 6
     finish_step: true
   2275b6770ddfdc5f236d99d5d91cf85eec65c7f08e0db6522f96147deadc1387:
-    input: Let me think, the marker </mm:think> is a special marker
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, the marker </mm:think> is a special marker
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 56
     finish_step: true
   2376457ac5c02c68fe14144e1d6298499a97a50de347774ea58ed21f5238457a:
-    input: '`pytest -x</mm:think>Run `pytest`'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '`pytest -x</mm:think>Run `pytest`'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 33
@@ -2830,6 +2898,13 @@ requests:
     - 1
     - 12
     finish_step: true
+  26b0a7a7a5edb997c67b7aa45cd257ab846c48c232b996b397fae0e958af6d22:
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    input: Plan. ]<]minimax[>[<invoke name="lookup">]<]minimax[>[<q>literal </mm:think> suffix]<]minimax[>[</q>]<]minimax[>[</invoke></mm:think>Answer
+    tools: tools_81b3b17af2bd185e
   26d644d7f617f9818561b3b6d854773d0583a1c8de63661dc7c02405e5b7d32a:
     input: <mm:think>just thinking, no answer</mm:think>
     tools: tools_cbf47ccf5fd2ef00
@@ -3008,6 +3083,14 @@ requests:
     - 11
     - 17
     finish_step: true
+  2e24c1ff2809ff88ec658e64b27e56824697a5c987cb7982040e2731b24ab902:
+    finish_reason: tool_calls
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="f">]<]minimax[>[<a>1]<]minimax[>[</a>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="g">]<]minimax[>[<b>2]<]minimax[>[</b>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_51d6dcfd07ccb5f2
+    chunk_sizes:
+    - 187
+    - 83
+    - 0
   2fd89b5b8b7a5a342c2b1ee8b663acc321faa55d2e8e160ada2594862a779838:
     input: The answer is 42, no tools needed.
     tools: tools_cbf47ccf5fd2ef00
@@ -3275,11 +3358,11 @@ requests:
     - 12
     finish_step: true
   37054c355017099c2680098a28e40094bf19cbbb4b3270946028d257bc65b4c5:
-    input: The special "</mm:think>" marker is used to delineate parser paths
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: The special "</mm:think>" marker is used to delineate parser paths
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 66
@@ -3364,15 +3447,18 @@ requests:
     - 1
     - 12
     finish_step: true
+  3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<timeout_ms>1]<]minimax[>[</timeout>]<]minimax[>[<workdir>/tmp]<]minimax[>[</workdir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   3e439687bee8df6322ccc98b2d06fdb6106152e45c90c2d6099be2b84f9705f7:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<value>4.2e1]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_d1fedfe44119e682
   3f803fe372bea13ddde0b2d119c2d42962a8f697d91b6daa20a4588d11707157:
-    input: Let me think, the reference is 80s' music</mm:think>'Yes'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, the reference is 80s' music</mm:think>'Yes'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 57
@@ -4123,6 +4209,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  59007af4cfa534eee753f8cdeca1add763013a7e8f9b3f0704a1e00c57c795ca:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="camel">]<]minimax[>[<timeout_ms>1]<]minimax[>[</timeoutMs>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   5a48dbcffe3d959d53b5252d6884cf667750bbcd0b460e77185a3f4ac7a517f6:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>bad]<]minimax[>[</invoke>]<]minimax[>[</tool_call>]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_cbf47ccf5fd2ef00
@@ -4395,12 +4484,21 @@ requests:
     - 1
     - 12
     finish_step: true
+  64b089617e81de305a8c0fadef8896d5c6be1d690fb449f8878f03fc9b0079b6:
+    finish_reason: tool_calls
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="f">]<]minimax[>[<x>1]<]minimax[>[</x>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="g">]<]minimax[>[<x>2]<]minimax[>[</x>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="h">]<]minimax[>[<x>3]<]minimax[>[</x>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_66a922ef94c2db73
+    chunk_sizes:
+    - 0
+    - 187
+    - 218
+    - 0
   66ee03df14ffd850bb723fc9a36d0637ce05d4004a0cf30886660404147b4dcd:
-    input: '''90s</mm:think>''Answer'''
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '''90s</mm:think>''Answer'''
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 23
@@ -5087,6 +5185,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  7cc39a6b3d33d6f6f2adff2f02ac078e748df648a38949964b18d2e1c9051013:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<work_dir>/tmp]<]minimax[>[</workDir>]<]minimax[>[</invoke>]<]minimax[>[<invoke name="run">]<]minimax[>[<work_dir>/var]<]minimax[>[</work_dir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   7d19f6006ac302d4391db74705b274f84580c4c185fee78efb992f4864593a89:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="a.b">]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_f8e968b4be37d9da
@@ -5110,11 +5211,11 @@ requests:
     - 11
     - 57
   7dc8c95ac086c37f0b2a2d3db4ca27eaa7fa701f6290c4f5ee59697858a6d01e:
-    input: Let me think, "The marker </mm:think> is a special marker"
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, "The marker </mm:think> is a special marker"
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 58
@@ -5271,15 +5372,18 @@ requests:
     - 3
     finish_step: true
   811b807de0e19c7e2dcf1c76d83ac0fb2fcf05fbac7d0a2ec4a5546b66bb466a:
-    input: Let me think, the TV size is 40"</mm:think>Yes
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, the TV size is 40"</mm:think>Yes
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 46
     finish_step: true
+  86504750db38e95c5cd22418ba0324814e0a574d2e97d2d79f014ea8b2e08992:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<payload>]<]minimax[>[<broken>1]<]minimax[>[</wrong>raw-text-not-xml]<]minimax[>[</payload>]<]minimax[>[</invoke>]<]minimax[>[<invoke name="run">]<]minimax[>[<workdir>/tmp]<]minimax[>[</workdir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   87311a137122b445e6c874c3e2621262c074b58298527628f497e33e71005519:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>null]<]minimax[>[</city>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_f3cbb76569c2b8fd
@@ -5321,12 +5425,18 @@ requests:
   8937b49c563bde9dd31beeab5f4f2970fcb74d97fa19c8bc039b2b9f4535125a:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="echo">]<]minimax[>[<city>Paris]<]minimax[>[</city>]<]minimax[>[<value>-1E+400]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_81ef407beab6fe3e
+  89ebb0345d2574c7580c4c310760d2623cea35777ce2758ada17b66e99ed2472:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<cfg>]<]minimax[>[<work_dir>/tmp]<]minimax[>[</workDir>]<]minimax[>[</cfg>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
+  8a021f3a5c4c19b082c4b0273fbcb207415e2a2c81108b6398f109afdcb52929:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<payload>]<]minimax[>[<broken>1]<]minimax[>[</wrong>raw-text-not-xml]<]minimax[>[</payload>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   8cc743eef02c13fc9fbc7970c60d51ca735baa6294e5fcb9cef2346c80c35f89:
-    input: '`name</mm:think>`Answer`'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '`name</mm:think>`Answer`'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 24
@@ -5623,11 +5733,11 @@ requests:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<value>9007199254740993.0]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_5392949268685c6b
   9864170d31d3dfcb51eabe65b222c93d1241d0786b72d67072b32bc6d593d6b2:
-    input: The literal "]<]minimax[>[<tool_call>" marker is part of the explanation. ]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<cmd>Paris]<]minimax[>[</cmd>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>
     init:
       starting_state: Response
       tool_output_mode: Native
       named_tool: null
+    input: The literal "]<]minimax[>[<tool_call>" marker is part of the explanation. ]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<cmd>Paris]<]minimax[>[</cmd>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>
     tools: tools_ac03f4607c61c9ce
     chunk_sizes:
     - 74
@@ -5693,12 +5803,34 @@ requests:
     - 12
     - 56
     finish_step: true
-  9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a:
-    input: Let me think, this SQL fragment is '1'='1</mm:think>'Yes'
+  99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59:
+    input: Plan.</mm:think>{"note":"</mm:think>"}
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - Plan.</mm:think>[]
+        - 'Plan.</mm:think>{"note":'
+        - Plan.</mm:think>{"note":1}
+        - Plan.</mm:think>{}
+        - Plan.</mm:think>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
+  9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a:
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    input: Let me think, this SQL fragment is '1'='1</mm:think>'Yes'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 57
@@ -5922,6 +6054,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  a09a756eddb7e2937b9c2a5b34b91fe820e4aa6fc9fc6c3f7cbb9cdc7c7f3f94:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<timeout_ms>10800000]<]minimax[>[</timeoutMs>]<]minimax[>[<workdir>/tmp]<]minimax[>[</workdir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   a10f2d04405732454de9699f32745cded9ca9ce25e1411d541ac3bbfc1df588f:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="schema_probe">]<]minimax[>[<value>{"x":1}]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_a59dec8969ac978b
@@ -6184,6 +6319,28 @@ requests:
     - 1
     - 12
     finish_step: true
+  ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab:
+    input: '{"note":"</mm:think>"}'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - '[]'
+        - '{"note":'
+        - '{"note":1}'
+        - '{}'
+        - '{"note":"x","analysis":"leaked"}'
+    tools: tools_9db8284c68087826
   afc0233c34e044aafac1333d4fc5de4904f1a520e27260c637570153af591558:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="log">]<]minimax[>[<note><mm:think>reconsider</mm:think>]<]minimax[>[</note>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_cbf47ccf5fd2ef00
@@ -7243,11 +7400,11 @@ requests:
     - 2
     finish_step: true
   cdf8e749ead29ac11454a018e566078ded51ca475d5aaca9c4862bcf7db3a266:
-    input: Let me think, I should run this command "grep -v '</mm:think>' ..."
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, I should run this command "grep -v '</mm:think>' ..."
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 67
@@ -8043,11 +8200,11 @@ requests:
     - 1
     finish_step: true
   de56cf79c5e4d1c2e5ae74ea253dbc8a7521209757aaf06e24db0965b6fab54c:
-    input: '''</mm:think>''</mm:think>Answer'
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '''</mm:think>''</mm:think>Answer'
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 30
@@ -8275,6 +8432,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  e5008ad577ffc08e6e4bc390b234961eaee1f4cf0756a561b6e450b63fb4744a:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="run">]<]minimax[>[<timeoutMs>1]<]minimax[>[</timeout_ms>]<]minimax[>[<workdir>/tmp]<]minimax[>[</workdir>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_e5d5bfbe14d723de
   e50913ba517c886ab3777a8e9830e2d2f8714d3c28ae546cf798299c8a7c6cfb:
     input: '<mm:think>a</mm:think>Here you go: ]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_cbf47ccf5fd2ef00
@@ -8308,11 +8468,11 @@ requests:
     - 12
     finish_step: true
   e63eeeadc493f06872bb4eb69d606a065650133a43fad37d6858a7a2ca11905b:
-    input: Let me think, I should run this command "grep -v '</mm:think>
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, I should run this command "grep -v '</mm:think>
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 61
@@ -8376,11 +8536,11 @@ requests:
     - 12
     finish_step: true
   e83172d551ade696d1dcfa780e1d1366d31c3f88811a6061ecefbdaa2cffcbd0:
-    input: Let me think, I should try `pytest -x</mm:think>Run pytest
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, I should try `pytest -x</mm:think>Run pytest
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 58
@@ -8619,16 +8779,16 @@ requests:
     - 17
     finish_step: true
   f09ca89d41ddccdce529fd83f0377e1ead363d6eac887df488dfcd74b117db1c:
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
     input: '`load_config`''s check is fine, but `open(''/tmp/x'')` is not.
 
       </mm:think>
 
 
       I''ve found the bug in `app.py`.'
-    init:
-      starting_state: Reasoning
-      tool_output_mode: Native
-      named_tool: null
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 104
@@ -8637,11 +8797,11 @@ requests:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="capture_payload">]<]minimax[>[<metrics>["temperature","humidity"]]<]minimax[>[</metrics>]<]minimax[>[<count>5]<]minimax[>[</count>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_7f03b4392817a770
   f25d9ec0992384399d8500e43c9bf89dd6a8c966244afb8986130bcd23d00dbc:
-    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="write_file">]<]minimax[>[<content><think></think>answer]<]minimax[>[</content>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     init:
       starting_state: Response
       tool_output_mode: Native
       named_tool: null
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="write_file">]<]minimax[>[<content><think></think>answer]<]minimax[>[</content>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_14bcb316cd445c47
     chunk_sizes:
     - 176
@@ -8747,11 +8907,11 @@ requests:
     - 12
     finish_step: true
   f91becea97aa998c55c226e1a125081af1248bb34eb24679c0c3f74d657d6c0b:
-    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="write_file">]<]minimax[>[<path>/tmp/literal.txt]<]minimax[>[</path>]<]minimax[>[<content><think></think>answer]<]minimax[>[</content>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     init:
       starting_state: Response
       tool_output_mode: Native
       named_tool: null
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="write_file">]<]minimax[>[<path>/tmp/literal.txt]<]minimax[>[</path>]<]minimax[>[<content><think></think>answer]<]minimax[>[</content>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_a7861137bdb03589
     chunk_sizes:
     - 231
@@ -8832,11 +8992,11 @@ requests:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="record">]<]minimax[>[<value>["é \\\" </atem:parameter>"]]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_c2d1dcfbaa42ae9d
   fbbbc65f66e9d53ed77a4c7e61eedf4efc7bc67409e93ab3916ac639611d89ac:
-    input: '`name`''s path.</mm:think>''Answer'''
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: '`name`''s path.</mm:think>''Answer'''
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 33
@@ -8871,11 +9031,11 @@ requests:
     - 12
     finish_step: true
   fc45982d6d04969cfa67d0f25a10a57a059dfaa1036503e46381808b8ff0e810:
-    input: 27"</mm:think>"Answer"
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: 27"</mm:think>"Answer"
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 22
@@ -8949,11 +9109,11 @@ requests:
     - 12
     finish_step: true
   ff4f4b8799e7a73cd16afcdea3bed6d93ea6f39190f873be7536540235501d72:
-    input: Let me think, user is asking if </mm:think> is special</mm:think>Yes
     init:
       starting_state: Reasoning
       tool_output_mode: Native
       named_tool: null
+    input: Let me think, user is asking if </mm:think> is special</mm:think>Yes
     tools: tools_9db8284c68087826
     chunk_sizes:
     - 68
@@ -11129,7 +11289,7 @@ cases:
     - kind: tool_call
       name: schema_probe
       arguments:
-        value: '42'
+        value: 42
   schema_union_anyof_array_reverse_string:
     scenario: schema_union_anyOf_array_reverse_string
     policy:
@@ -12396,7 +12556,7 @@ cases:
     policy:
     - P8
     - I5
-    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_tool_only
     request: de4ff590d7de3dab82726506bc6a378c15780319a3044c191f9ff959b64053d7
     golden:
@@ -12416,7 +12576,7 @@ cases:
     policy:
     - P8
     - I6
-    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_between_calls_single_chunk
     request: ceb17b015fed73f758cb17300d0d86fe45a8d016874883823cef09fdb34123c5
     golden:
@@ -12466,7 +12626,7 @@ cases:
     policy:
     - P8
     - I2
-    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 emits no framing text; every other family keeps it.'
+    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.'
     display_id: UNIFIED.11-blank_framing_after_reasoning
     request: 8d40727d63ea4545d5594ed626afb71ce7bfb3958c42e4209ae62e0133c7ca21
     golden:
@@ -12489,7 +12649,7 @@ cases:
     policy:
     - P8
     - I1
-    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; every other family keeps it before the call.'
+    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.'
     display_id: UNIFIED.8-blank_framing_prose_after_call
     request: 8cd3d2a2c23e905a5be2aa16178434a783d02a048b01dcb6b9db1517ac258c0e
     golden:
@@ -12954,6 +13114,46 @@ cases:
     - kind: tool_call
       name: f
       arguments: {}
+  adjacent_calls_partial_header:
+    policy:
+    - I2
+    - I3
+    - I5
+    - I7
+    description: 'Adjacent calls: a delta closes one call and ends inside the next call header'
+    display_id: UNIFIED.2-adjacent_calls_partial_header
+    request: 2e24c1ff2809ff88ec658e64b27e56824697a5c987cb7982040e2731b24ab902
+    golden:
+    - kind: tool_call
+      name: f
+      arguments:
+        a: '1'
+    - kind: tool_call
+      name: g
+      arguments:
+        b: '2'
+  three_calls_partial_header:
+    policy:
+    - I2
+    - I3
+    - I5
+    - I7
+    description: 'Three adjacent calls: retain the middle call after a partial next header'
+    display_id: UNIFIED.2-three_calls_partial_header
+    request: 64b089617e81de305a8c0fadef8896d5c6be1d690fb449f8878f03fc9b0079b6
+    golden:
+    - kind: tool_call
+      name: f
+      arguments:
+        x: '1'
+    - kind: tool_call
+      name: g
+      arguments:
+        x: '2'
+    - kind: tool_call
+      name: h
+      arguments:
+        x: '3'
   UNIFIED.40-native_quoted_reasoning_closer_default:
     scenario: native_quoted_reasoning_closer_default
     policy:
@@ -12998,84 +13198,6 @@ cases:
         city: Paris
     - kind: text
       text: '".'
-  inch_mark_before_reasoning_closer:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
-    display_id: UNIFIED.40-inch_mark_before_reasoning_closer
-    request: 811b807de0e19c7e2dcf1c76d83ac0fb2fcf05fbac7d0a2ec4a5546b66bb466a
-    golden:
-    - kind: reasoning
-      text: Let me think, the TV size is 40"
-    - kind: text
-      text: 'Yes'
-  decade_apostrophe_before_reasoning_closer:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
-    display_id: UNIFIED.40-decade_apostrophe_before_reasoning_closer
-    request: 1bbced39e70894f372066dea13e78ad29bb4c1e62f7250502f492515bd103e57
-    golden:
-    - kind: reasoning
-      text: Let me think, the year is 80s'
-    - kind: text
-      text: 'Yes'
-  decade_apostrophe_before_reasoning_closer_mixed_quotes:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
-    display_id: UNIFIED.40-decade_apostrophe_before_reasoning_closer_mixed_quotes
-    request: 3f803fe372bea13ddde0b2d119c2d42962a8f697d91b6daa20a4588d11707157
-    golden:
-    - kind: reasoning
-      text: Let me think, the reference is 80s' music
-    - kind: text
-      text: '''Yes'''
-  native_unquoted_reasoning_closer_in_sentence_then_closer:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the first the native reasoning closer could be a literal mention in the question; only the second closer would end reasoning, leaving text=Yes.'
-    display_id: UNIFIED.40-native_unquoted_reasoning_closer_in_sentence_then_closer
-    request: ff4f4b8799e7a73cd16afcdea3bed6d93ea6f39190f873be7536540235501d72
-    golden:
-    - kind: reasoning
-      text: 'Let me think, user is asking if '
-    - kind: text
-      text: ' is specialYes'
-  native_unquoted_reasoning_closer_in_sentence:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: even without quotation marks, the wording mentions the marker as a subject. A reader could expect the whole sentence to remain reasoning.'
-    display_id: UNIFIED.40-native_unquoted_reasoning_closer_in_sentence
-    request: 2275b6770ddfdc5f236d99d5d91cf85eec65c7f08e0db6522f96147deadc1387
-    golden:
-    - kind: reasoning
-      text: 'Let me think, the marker '
-    - kind: text
-      text: ' is a special marker'
-  native_reasoning_closer_in_quoted_sentence:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the whole quotation discusses the marker. A reader could expect the complete quoted sentence to remain reasoning.'
-    display_id: UNIFIED.40-native_reasoning_closer_in_quoted_sentence
-    request: 7dc8c95ac086c37f0b2a2d3db4ca27eaa7fa701f6290c4f5ee59697858a6d01e
-    golden:
-    - kind: reasoning
-      text: 'Let me think, "The marker '
-    - kind: text
-      text: ' is a special marker"'
   closed_command_quote_before_reasoning_closer:
     policy:
     - I2
@@ -13089,82 +13211,19 @@ cases:
       text: Let me think, I should run this command "grep -v '
     - kind: text
       text: ''' ..."'
-  unclosed_command_quote_before_reasoning_closer:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the unfinished grep command may be quoting a literal the native reasoning closer search pattern. A reader could retain the entire unfinished command in reasoning through EOF.'
-    display_id: UNIFIED.40-unclosed_command_quote_before_reasoning_closer
-    request: e63eeeadc493f06872bb4eb69d606a065650133a43fad37d6858a7a2ca11905b
-    golden:
-    - kind: reasoning
-      text: Let me think, I should run this command "grep -v '
-  unclosed_command_backtick_before_reasoning_closer:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: this could be an unfinished code snippet containing a literal the native reasoning closer. The unfinished backtick does not by itself establish which boundary was intended.'
-    display_id: UNIFIED.40-unclosed_command_backtick_before_reasoning_closer
-    request: e83172d551ade696d1dcfa780e1d1366d31c3f88811a6061ecefbdaa2cffcbd0
-    golden:
-    - kind: reasoning
-      text: Let me think, I should try `pytest -x
-    - kind: text
-      text: Run pytest
-  sql_fragment_before_reasoning_closer:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: a reader treating the fragment as quoted SQL data could keep the native reasoning closer inside reasoning. The incomplete SQL and quotation make intent uncertain.'
-    display_id: UNIFIED.40-sql_fragment_before_reasoning_closer
-    request: 9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a
-    golden:
-    - kind: reasoning
-      text: Let me think, this SQL fragment is '1'='1
-    - kind: text
-      text: '''Yes'''
-  quoted_name_possessive_inline_closer:
+  decade_apostrophe_before_reasoning_closer:
     policy:
     - I2
     - I5
     - P6
     description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
-    display_id: UNIFIED.40-quoted_name_possessive_inline_closer
-    request: fbbbc65f66e9d53ed77a4c7e61eedf4efc7bc67409e93ab3916ac639611d89ac
+    display_id: UNIFIED.40-decade_apostrophe_before_reasoning_closer
+    request: 1bbced39e70894f372066dea13e78ad29bb4c1e62f7250502f492515bd103e57
     golden:
     - kind: reasoning
-      text: '`name`''s path.'
+      text: Let me think, the year is 80s'
     - kind: text
-      text: '''Answer'''
-  inch_mark_before_reasoning_closer_quoted_answer:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
-    display_id: UNIFIED.40-inch_mark_before_reasoning_closer_quoted_answer
-    request: fc45982d6d04969cfa67d0f25a10a57a059dfaa1036503e46381808b8ff0e810
-    golden:
-    - kind: reasoning
-      text: 27"
-    - kind: text
-      text: '"Answer"'
-  unclosed_backtick_before_reasoning_closer:
-    policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the backtick that closes after the marker could make the native reasoning closer literal code within reasoning.'
-    display_id: UNIFIED.40-unclosed_backtick_before_reasoning_closer
-    request: 8cc743eef02c13fc9fbc7970c60d51ca735baa6294e5fcb9cef2346c80c35f89
-    golden:
-    - kind: reasoning
-      text: '`name'
-    - kind: text
-      text: '`Answer`'
+      text: 'Yes'
   decade_apostrophe_before_reasoning_closer_leading_apostrophe:
     policy:
     - I2
@@ -13178,19 +13237,45 @@ cases:
       text: '''90s'
     - kind: text
       text: '''Answer'''
-  unclosed_command_backtick_before_reasoning_closer_later_backticks:
+  decade_apostrophe_before_reasoning_closer_mixed_quotes:
     policy:
     - I2
     - I5
     - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the later backtick could close a code span containing the native reasoning closer, keeping that marker in reasoning.'
-    display_id: UNIFIED.40-unclosed_command_backtick_before_reasoning_closer_later_backticks
-    request: 2376457ac5c02c68fe14144e1d6298499a97a50de347774ea58ed21f5238457a
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
+    display_id: UNIFIED.40-decade_apostrophe_before_reasoning_closer_mixed_quotes
+    request: 3f803fe372bea13ddde0b2d119c2d42962a8f697d91b6daa20a4588d11707157
     golden:
     - kind: reasoning
-      text: '`pytest -x'
+      text: Let me think, the reference is 80s' music
     - kind: text
-      text: Run `pytest`
+      text: '''Yes'''
+  inch_mark_before_reasoning_closer:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
+    display_id: UNIFIED.40-inch_mark_before_reasoning_closer
+    request: 811b807de0e19c7e2dcf1c76d83ac0fb2fcf05fbac7d0a2ec4a5546b66bb466a
+    golden:
+    - kind: reasoning
+      text: Let me think, the TV size is 40"
+    - kind: text
+      text: 'Yes'
+  inch_mark_before_reasoning_closer_quoted_answer:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
+    display_id: UNIFIED.40-inch_mark_before_reasoning_closer_quoted_answer
+    request: fc45982d6d04969cfa67d0f25a10a57a059dfaa1036503e46381808b8ff0e810
+    golden:
+    - kind: reasoning
+      text: 27"
+    - kind: text
+      text: '"Answer"'
   mixed_quotes_before_reasoning_closer:
     policy:
     - I2
@@ -13206,19 +13291,21 @@ cases:
         '
     - kind: text
       text: '"Answer"'
-  native_quoted_reasoning_closer_then_answer:
+  native_quoted_control_then_call_progress:
     policy:
-    - I2
-    - I5
-    - P6
-    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the first quoted the native reasoning closer could be literal reasoning data; only the second closer would end reasoning, leaving text=Answer.'
-    display_id: UNIFIED.40-native_quoted_reasoning_closer_then_answer
-    request: de56cf79c5e4d1c2e5ae74ea253dbc8a7521209757aaf06e24db0965b6fab54c
+    - I3
+    - I7
+    - P2
+    description: '#595: start in Response with Native output and offered run(cmd:string). The structural prose opener owns and drops its incomplete body; recover the following complete call. Three content chunks expose pre-EOF progress. A literal reading would instead retain the quoted marker and explanation.'
+    display_id: UNIFIED.8-native_quoted_control_then_call_progress
+    request: 9864170d31d3dfcb51eabe65b222c93d1241d0786b72d67072b32bc6d593d6b2
     golden:
-    - kind: reasoning
-      text: ''''
     - kind: text
-      text: '''Answer'
+      text: The literal "
+    - kind: tool_call
+      name: run
+      arguments:
+        cmd: Paris
   native_quoted_reasoning_closer_in_sentence:
     policy:
     - I2
@@ -13232,6 +13319,71 @@ cases:
       text: The special "
     - kind: text
       text: '" marker is used to delineate parser paths'
+  native_quoted_reasoning_closer_then_answer:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the first quoted the native reasoning closer could be literal reasoning data; only the second closer would end reasoning, leaving text=Answer.'
+    display_id: UNIFIED.40-native_quoted_reasoning_closer_then_answer
+    request: de56cf79c5e4d1c2e5ae74ea253dbc8a7521209757aaf06e24db0965b6fab54c
+    golden:
+    - kind: reasoning
+      text: ''''
+    - kind: text
+      text: '''Answer'
+  native_reasoning_closer_in_quoted_sentence:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the whole quotation discusses the marker. A reader could expect the complete quoted sentence to remain reasoning.'
+    display_id: UNIFIED.40-native_reasoning_closer_in_quoted_sentence
+    request: 7dc8c95ac086c37f0b2a2d3db4ca27eaa7fa701f6290c4f5ee59697858a6d01e
+    golden:
+    - kind: reasoning
+      text: 'Let me think, "The marker '
+    - kind: text
+      text: ' is a special marker"'
+  native_unquoted_reasoning_closer_in_sentence:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: even without quotation marks, the wording mentions the marker as a subject. A reader could expect the whole sentence to remain reasoning.'
+    display_id: UNIFIED.40-native_unquoted_reasoning_closer_in_sentence
+    request: 2275b6770ddfdc5f236d99d5d91cf85eec65c7f08e0db6522f96147deadc1387
+    golden:
+    - kind: reasoning
+      text: 'Let me think, the marker '
+    - kind: text
+      text: ' is a special marker'
+  native_unquoted_reasoning_closer_in_sentence_then_closer:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the first the native reasoning closer could be a literal mention in the question; only the second closer would end reasoning, leaving text=Yes.'
+    display_id: UNIFIED.40-native_unquoted_reasoning_closer_in_sentence_then_closer
+    request: ff4f4b8799e7a73cd16afcdea3bed6d93ea6f39190f873be7536540235501d72
+    golden:
+    - kind: reasoning
+      text: 'Let me think, user is asking if '
+    - kind: text
+      text: ' is specialYes'
+  quoted_name_possessive_inline_closer:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule.'
+    display_id: UNIFIED.40-quoted_name_possessive_inline_closer
+    request: fbbbc65f66e9d53ed77a4c7e61eedf4efc7bc67409e93ab3916ac639611d89ac
+    golden:
+    - kind: reasoning
+      text: '`name`''s path.'
+    - kind: text
+      text: '''Answer'''
   reason_markup_in_arg_empty_span_then_text:
     policy:
     - I7
@@ -13255,18 +13407,193 @@ cases:
       arguments:
         path: /tmp/literal.txt
         content: <think></think>answer
-  native_quoted_control_then_call_progress:
+  sql_fragment_before_reasoning_closer:
     policy:
-    - I3
-    - I7
-    - P2
-    description: '#595: start in Response with Native output and offered run(cmd:string). The structural prose opener owns and drops its incomplete body; recover the following complete call. Three content chunks expose pre-EOF progress. A literal reading would instead retain the quoted marker and explanation.'
-    display_id: UNIFIED.8-native_quoted_control_then_call_progress
-    request: 9864170d31d3dfcb51eabe65b222c93d1241d0786b72d67072b32bc6d593d6b2
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: a reader treating the fragment as quoted SQL data could keep the native reasoning closer inside reasoning. The incomplete SQL and quotation make intent uncertain.'
+    display_id: UNIFIED.40-sql_fragment_before_reasoning_closer
+    request: 9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a
     golden:
+    - kind: reasoning
+      text: Let me think, this SQL fragment is '1'='1
     - kind: text
-      text: The literal "
+      text: '''Yes'''
+  unclosed_backtick_before_reasoning_closer:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the backtick that closes after the marker could make the native reasoning closer literal code within reasoning.'
+    display_id: UNIFIED.40-unclosed_backtick_before_reasoning_closer
+    request: 8cc743eef02c13fc9fbc7970c60d51ca735baa6294e5fcb9cef2346c80c35f89
+    golden:
+    - kind: reasoning
+      text: '`name'
+    - kind: text
+      text: '`Answer`'
+  unclosed_command_backtick_before_reasoning_closer:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: this could be an unfinished code snippet containing a literal the native reasoning closer. The unfinished backtick does not by itself establish which boundary was intended.'
+    display_id: UNIFIED.40-unclosed_command_backtick_before_reasoning_closer
+    request: e83172d551ade696d1dcfa780e1d1366d31c3f88811a6061ecefbdaa2cffcbd0
+    golden:
+    - kind: reasoning
+      text: Let me think, I should try `pytest -x
+    - kind: text
+      text: Run pytest
+  unclosed_command_backtick_before_reasoning_closer_later_backticks:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the later backtick could close a code span containing the native reasoning closer, keeping that marker in reasoning.'
+    display_id: UNIFIED.40-unclosed_command_backtick_before_reasoning_closer_later_backticks
+    request: 2376457ac5c02c68fe14144e1d6298499a97a50de347774ea58ed21f5238457a
+    golden:
+    - kind: reasoning
+      text: '`pytest -x'
+    - kind: text
+      text: Run `pytest`
+  unclosed_command_quote_before_reasoning_closer:
+    policy:
+    - I2
+    - I5
+    - P6
+    description: '#595: start in Reasoning with Native output. Under #606 the first family-native closer ends reasoning despite prose quotes or code. Preserve non-control bytes; consume subsequent orphan closers. Mistral retains its established trailing-reasoning-whitespace stripping rule. Alternative interpretation: the unfinished grep command may be quoting a literal the native reasoning closer search pattern. A reader could retain the entire unfinished command in reasoning through EOF.'
+    display_id: UNIFIED.40-unclosed_command_quote_before_reasoning_closer
+    request: e63eeeadc493f06872bb4eb69d606a065650133a43fad37d6858a7a2ca11905b
+    golden:
+    - kind: reasoning
+      text: Let me think, I should run this command "grep -v '
+  minimax_m3_bare_invoke_reasoning_close_after_call:
+    policy:
+    - I2
+    - I5
+    - P6
+    - I7
+    description: Authored 2026-12-05 from Qi's constructed review repro, not a live model run. With prompt-prefilled reasoning, Plan. precedes a bare lookup invoke whose q string contains a literal </mm:think>; the real closer follows </invoke>. Keep Plan. in reasoning, preserve the argument marker, emit lookup, and expose Answer as text. Model output is unverified.
+    display_id: UNIFIED.minimax_m3-minimax_m3_bare_invoke_reasoning_close_after_call
+    request: 26b0a7a7a5edb997c67b7aa45cd257ab846c48c232b996b397fae0e958af6d22
+    golden:
+    - kind: reasoning
+      text: 'Plan. '
+    - kind: tool_call
+      name: lookup
+      arguments:
+        q: literal </mm:think> suffix
+    - kind: text
+      text: Answer
+  m3_closer_camel_case_closes_snake_case_opener:
+    description: A camelCase closer `</timeoutMs>` ends its snake_case opener `<timeout_ms>`, so the declared integer and the following `workdir` argument are both kept.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_camel_case_closes_snake_case_opener
+    request: a09a756eddb7e2937b9c2a5b34b91fe820e4aa6fc9fc6c3f7cbb9cdc7c7f3f94
+    golden:
     - kind: tool_call
       name: run
       arguments:
-        cmd: Paris
+        timeout_ms: 10800000
+        workdir: /tmp
+  m3_closer_camel_case_string_in_object:
+    description: A string child of an object parameter ends at its camelCase closer `</workDir>`, leaving a clean nested `work_dir` value.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_camel_case_string_in_object
+    request: 89ebb0345d2574c7580c4c310760d2623cea35777ce2758ada17b66e99ed2472
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        cfg:
+          work_dir: /tmp
+  m3_closer_camel_case_string_then_second_call:
+    description: A string value ends at its first equivalent closer `</workDir>`, so the following invoke is a second call instead of part of the first value.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_camel_case_string_then_second_call
+    request: 7cc39a6b3d33d6f6f2adff2f02ac078e748df648a38949964b18d2e1c9051013
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        work_dir: /tmp
+    - kind: tool_call
+      name: run
+      arguments:
+        work_dir: /var
+  m3_closer_declared_spelling_names_the_argument:
+    description: When only the closer's spelling is declared, `<timeout_ms>1</timeoutMs>` becomes the `timeoutMs` argument, typed by that property's integer schema.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_declared_spelling_names_the_argument
+    request: 59007af4cfa534eee753f8cdeca1add763013a7e8f9b3f0704a1e00c57c795ca
+    golden:
+    - kind: tool_call
+      name: camel
+      arguments:
+        timeoutMs: 1
+  m3_closer_snake_case_closes_camel_case_opener:
+    description: A snake_case closer `</timeout_ms>` ends its camelCase opener `<timeoutMs>`, and the declared `timeout_ms` spelling names and types the argument.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_snake_case_closes_camel_case_opener
+    request: e5008ad577ffc08e6e4bc390b234961eaee1f4cf0756a561b6e450b63fb4744a
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        timeout_ms: 1
+        workdir: /tmp
+  m3_closer_unknown_nested_closer_alone:
+    description: 'A nested closer `</wrong>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.'
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_unknown_nested_closer_alone
+    request: 8a021f3a5c4c19b082c4b0273fbcb207415e2a2c81108b6398f109afdcb52929
+    golden: []
+  m3_closer_unknown_nested_closer_then_valid_call:
+    description: An invoke made malformed by the nested closer `</wrong>` is dropped once the following invoke parses, and that invoke is the only call.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_unknown_nested_closer_then_valid_call
+    request: 86504750db38e95c5cd22418ba0324814e0a574d2e97d2d79f014ea8b2e08992
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        workdir: /tmp
+  m3_closer_unknown_top_level_closer_alone:
+    description: 'A top-level closer `</timeout>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.'
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-closer_unknown_top_level_closer_alone
+    request: 3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044
+    golden: []
+  structured_response_reasoning_closer_in_string:
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab
+    golden:
+    - kind: text
+      text: '{"note":"</mm:think>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"</mm:think>"}'

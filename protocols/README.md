@@ -8,7 +8,9 @@ Request/response types for OpenAI- and Anthropic-compatible inference servers. B
 - **Batch API** — re-exported from upstream.
 - **Files API** — re-exported from upstream.
 - **Responses API** — input chain owned (relaxed for Codex / Agents SDK); output chain re-exported from upstream.
-- **Completions** — locally owned request; response types re-exported from upstream.
+- **Completions** — locally owned request; locally owned `Choice` and
+  `CreateCompletionResponse` (token-id extensions); remaining response types
+  re-exported from upstream.
 - **Anthropic Messages** — fully owned (no upstream equivalent).
 - **Embeddings**, **Images** — re-exported.
 
@@ -35,11 +37,11 @@ their previous behavior.
 
 The `protocol-schema` feature is disabled by default. When enabled, it supplies utoipa 5 `ToSchema`
 implementations for locally owned chat/completion requests, chat responses,
-chat stream chunks, and their locally owned nested types. It uses the released
-`async-openai` dependency without requiring an upstream schema feature or Git
-override. It does not enable an HTTP client or change Serde behavior.
-Wholly re-exported types (including `CreateCompletionResponse`) and other
-endpoint families are outside this initial schema surface.
+chat stream chunks, completion responses, and their locally owned nested
+types. It uses the released `async-openai` dependency without requiring an
+upstream schema feature or Git override. It does not enable an HTTP client or
+change Serde behavior. Wholly re-exported types and other endpoint families
+are outside this initial schema surface.
 
 ```rust,ignore
 #[derive(utoipa::OpenApi)]
@@ -47,7 +49,8 @@ endpoint families are outside this initial schema surface.
     dynamo_protocols::types::CreateChatCompletionRequest,
     dynamo_protocols::types::CreateCompletionRequest,
     dynamo_protocols::types::CreateChatCompletionResponse,
-    dynamo_protocols::types::CreateChatCompletionStreamResponse
+    dynamo_protocols::types::CreateChatCompletionStreamResponse,
+    dynamo_protocols::types::CreateCompletionResponse
 )))]
 struct Contract;
 ```
@@ -90,9 +93,10 @@ this crate. The following are not currently covered:
   slots, not detailed schemas. Their nested fields, enum alternatives, and
   constraints require external resolution as described above. A resolved local
   `$ref` can still point to an incomplete import slot.
-- **Wholly re-exported completion responses.** `CreateCompletionResponse` does
-  not gain `ToSchema` from this feature. Completion request coverage must not be
-  interpreted as completion response or streaming-response coverage.
+- **Completion streaming responses.** `CreateCompletionResponse` is locally
+  owned and gains `ToSchema`, but there is no separate streaming-response type
+  for completions in this surface. Unary coverage must not be interpreted as
+  streaming-response coverage.
 - **Other protocol families and errors.** Responses, Anthropic Messages, Batch,
   Files, Embeddings, Images, and Realtime do not have schema exports through
   this feature. It also does not define server error-response contracts.
@@ -202,3 +206,21 @@ With `protocol-schema`, user and tool Custom variants use a schema-only
 `CustomContentPart` containing `type`, `kind`, and `fields`. This keeps the enum's
 discriminator valid under the closed schema; runtime parsing still uses
 `CustomModalityPart`.
+
+## Experimental OpenPI robot-policy protocol
+
+The `experimental-openpi` feature is disabled by default. It adds `dynamo_protocols::experimental::openpi`: typed decoding of the OpenPI robot-policy WebSocket protocol that vLLM-Omni serves at `WS /v1/realtime/robot/openpi`. It adds no dependencies; default builds are unchanged.
+
+**Everything under `dynamo_protocols::experimental` is exempt from this crate's stability guarantees.** Its API and wire behavior may change or be removed in any release, including patch releases.
+
+Frames are binary MessagePack. NumPy arrays travel as marker maps in the openpi-client dialect (`__ndarray__` / `__npgeneric__`) or the legacy vLLM dialect (`nd` / `type` / `kind` / `shape` / `data`); both decode to the same `NdArray`, whose element bytes borrow from the frame.
+
+The decoder is built to make the same decision as vLLM-Omni 0.34.0 about every request frame: ignore it, answer `Invalid request payload` or `Internal inference error`, reset, or serve it, and in that case with the same endpoint, session id, seed and sampling parameters. `Error::rejection()` says which of those a failure is. That means following the reference where it is lenient: a `seed` may be anything Python's `int()` takes, a `session_id` anything `str()` takes, a dtype anything `numpy.dtype()` takes. `conformance/fixtures-openpi/` holds the frames this is checked against and the short list of known differences.
+
+- `RequestEnvelope::peek(frame)` looks only at `endpoint`, `session_id`, `seed` and `sampling_params`, and steps over every other value. A server can route a multi-megabyte request and forward the original bytes untouched. It requests nothing from the allocator for an ordinary request and at most 8 KiB for any frame at all, however large, nested or malformed: a list or map given as a routing field is walked, not stored. It reproduces the reference's verdict except for a malformed NumPy marker, or nesting past the reference's recursion budget, inside a value it steps over.
+- `RequestEnvelope::decode(frame)` gives the full verdict by converting every marker in the frame. Array data is still borrowed and a marker's fields are not decoded: a 3 MB observation decodes with a few kilobytes of allocation, and no frame can make it request more than 192 bytes per byte it supplies.
+- `Observation::decode`, `PolicyServerConfig::decode` and `ServerMessage::decode` decode whole request, handshake and reply frames.
+- `ServerMessage::encode` writes reply frames. Its output is compared byte for byte with frames captured from a vLLM-Omni server for error replies, the reset reply, and a single action array; named action maps have no captured reference.
+- `TextError` is the JSON text frame a server without a robot policy sends before closing.
+
+What the deployed policy does with an accepted request (reject `n > 1`, require a prompt) is not modelled. This crate does not open sockets, track sessions, or run policies.

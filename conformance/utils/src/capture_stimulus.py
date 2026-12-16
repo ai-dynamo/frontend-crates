@@ -93,14 +93,16 @@ def validate_family_scoped_cases(cases: list[dict]) -> None:
 
 
 def capture_input(record: dict) -> dict:
-    return {
+    request = {
         "input": record.get("input", ""),
         "init": record.get("init") or {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
         "finish_reason": record.get("finish_reason") or "stop",
         "tools": record.get("tools"),
-        "chunks": [{key: value for key, value in row.items() if key in {"delta_text", "token_ids", "finish_reason"}}
+        "chunks": [{key: value for key, value in row.items() if key in {"delta_text", "token_ids", "admitted_pieces", "finish_reason"}}
                    for row in record.get("chunks", [])],
     }
+    validate_token_input(request)
+    return request
 
 
 def unavailable_result(
@@ -141,6 +143,14 @@ def capture_peer_results(
         key = case["id"]
         if key in bindings:
             raise ValueError(f"duplicate peer capture case: {key}")
+        requested_tokens = request_for_case({**case, "tools": case.get("tools", tools)})
+        if validate_token_input(requested_tokens, family=case["family"]):
+            results[key] = unavailable_result(
+                "peer_request_unsupported",
+                "This peer adapter does not consume model-bound admitted token pieces.",
+                capture=requested_tokens,
+            )
+            continue
         chunks = case.get("chunks") or []
         if not isinstance(chunks, list) or any(not isinstance(chunk, str) for chunk in chunks):
             raise ValueError(f"peer capture needs literal string chunks: {key}")
@@ -260,7 +270,64 @@ def unified_record_contract(implementation: str, document: dict) -> str:
     return "batch" if "batch_final" in document.get("record_metadata", {}) else "legacy-stream"
 
 
-def validate_capture_input(request, where: str = "capture input") -> None:
+def validate_token_input(request, where: str = "capture input", *, family: str | None = None) -> bool:
+    """Validate model-bound admitted bytes without reconstructing token text."""
+    init = request.get("init")
+    chunks = request.get("chunks", [])
+    has_context = isinstance(init, dict) and "model_context" in init
+    has_pieces = isinstance(chunks, list) and any(
+        isinstance(chunk, dict) and "admitted_pieces" in chunk
+        for chunk in chunks
+    )
+    if not has_context:
+        if family == "ergo":
+            raise ValueError(f"{where} Ergo requests require model_context")
+        if has_pieces:
+            raise ValueError(f"{where} token chunks require model_context")
+        return False
+    context = init["model_context"]
+    if (not isinstance(context, dict)
+            or set(context) != {"kind", "input_mode", "protocol", "parse_tool_calls"}
+            or context["kind"] != "ergo"
+            or context["input_mode"] != "admitted_pieces"
+            or type(context["parse_tool_calls"]) is not bool):
+        raise ValueError(f"{where} has invalid admitted-pieces model_context")
+    if family is not None and family != "ergo":
+        raise ValueError(f"{where} Ergo model_context belongs only to the ergo family")
+    protocol = context["protocol"]
+    names = {"interaction_open", "interaction_close", "reasoning_open", "reasoning_close",
+             "tool_call_open", "tool_call_close", "eos"}
+    def u32(value):
+        return type(value) is int and 0 <= value <= 0xFFFFFFFF
+    if (not isinstance(protocol, dict) or set(protocol) != names
+            or not all(u32(value) for value in protocol.values())
+            or len(set(protocol.values())) != len(names)):
+        raise ValueError(f"{where} protocol needs seven distinct u32 control IDs")
+    if not isinstance(chunks, list):
+        raise ValueError(f"{where} token chunks must be a list")
+    admitted = []
+    for index, chunk in enumerate(chunks):
+        if chunk == {"delta_text": "‹finish›"} and index == len(chunks) - 1:
+            continue
+        if (not isinstance(chunk, dict)
+                or set(chunk) != {"delta_text", "token_ids", "admitted_pieces"}
+                or not isinstance(chunk["delta_text"], str)):
+            raise ValueError(f"{where} token chunk needs delta_text, token_ids and admitted_pieces")
+        ids, pieces = chunk["token_ids"], chunk["admitted_pieces"]
+        if (not isinstance(ids, list) or not isinstance(pieces, list) or not ids
+                or len(ids) != len(pieces) or not all(u32(token) for token in ids)
+                or any(piece is not None and not isinstance(piece, str) for piece in pieces)):
+            raise ValueError(f"{where} token IDs and admitted pieces must be nonempty aligned arrays")
+        text = "".join(piece for piece in pieces if piece is not None)
+        if text != chunk["delta_text"]:
+            raise ValueError(f"{where} token chunk delta_text differs from admitted pieces")
+        admitted.append(text)
+    if "".join(admitted) != request.get("input"):
+        raise ValueError(f"{where} input differs from its admitted token chunks")
+    return True
+
+
+def validate_capture_input(request, where: str = "capture input", *, family: str | None = None) -> None:
     if not isinstance(request, dict):
         raise ValueError(f"{where} must be a mapping")
     missing = REQUEST_KEYS - request.keys()
@@ -281,6 +348,7 @@ def validate_capture_input(request, where: str = "capture input") -> None:
         not isinstance(chunk, dict) for chunk in request["chunks"]
     ):
         raise ValueError(f"{where}.chunks must be a list of mappings")
+    validate_token_input(request, where, family=family)
 
 
 
@@ -309,7 +377,7 @@ def _validate_verified_recapture(recapture: dict, *, batch: bool) -> None:
         if key in result:
             validate_chunks(result[key])
     if "assembled" in result:
-        validate_events(result["assembled"])
+        validate_events(result["assembled"], allow_abandoned=True)
     if batch and ("chunks" in result or ("assembled" in result and not typed_equal(
             result["assembled"], batch_final_events(result.get("batch_final", {}))))):
         raise ValueError("invalid verified batch final fields")
@@ -534,7 +602,8 @@ def batch_final_events(final: dict) -> list[dict]:
 def request_for_case(case):
     if "request" in case:
         return case["request"]
-    return capture_input({**case, "chunks": [{"delta_text": text} for text in case["chunks"]]})
+    return capture_input({**case, "chunks": [chunk if isinstance(chunk, dict) else {"delta_text": chunk}
+                                            for chunk in case["chunks"]]})
 
 
 def validate_adapter_bundle(root, manifest):
@@ -616,7 +685,7 @@ def execution_outcome(record, mode):
             if field in record:
                 validate_chunks(record[field])
         if "assembled" in record:
-            validate_events(record["assembled"])
+            validate_events(record["assembled"], allow_abandoned=True)
         status = "parser_error" if failed == ["error"] else "unsupported_capability"
         detail = record.get("capture_observation", {}).get("unavailable", {}).get("code")
         detail = detail or record.get("capture_stimulus", {}).get("unavailable", {}).get("code")
@@ -633,7 +702,7 @@ def execution_outcome(record, mode):
     else:
         raise ValueError("unknown execution mode")
     if "assembled" in record:
-        validate_events(record["assembled"])
+        validate_events(record["assembled"], allow_abandoned=True)
     return "executed", None
 
 
@@ -642,18 +711,21 @@ def validate_chunks(chunks):
         raise ValueError("executed stream lacks chunk emissions")
     for row in chunks:
         if isinstance(row, dict) and set(row) == {"expected"}:
-            validate_events(row["expected"])
+            validate_events(row["expected"], allow_abandoned=True)
         elif isinstance(row, list):
-            validate_events(row)
+            validate_events(row, allow_abandoned=True)
         else:
             raise ValueError("executed stream lacks chunk emissions")
 
 
-def validate_events(events):
+def validate_events(events, *, allow_abandoned=False):
     if not isinstance(events, list):
         raise ValueError("capture events must be a list")
+    valid_kinds = {"text", "reasoning", "tool_call", "message_start", "message_end"}
+    if allow_abandoned:
+        valid_kinds.add("tool_call_abandoned")
     for event in events:
-        if not isinstance(event, dict) or event.get("kind") not in {"text", "reasoning", "tool_call", "message_start", "message_end"}:
+        if not isinstance(event, dict) or event.get("kind") not in valid_kinds:
             raise ValueError("capture event has an invalid kind")
         if event["kind"] == "message_start" and (not isinstance(event.get("phase"), str) or event["phase"] not in {"commentary", "final_answer"}):
             raise ValueError("capture message start needs a valid phase")
@@ -661,6 +733,10 @@ def validate_events(events):
             raise ValueError("capture text event needs string text")
         if event["kind"] == "tool_call" and event.get("name") is not None and not isinstance(event["name"], str):
             raise ValueError("capture tool name must be a string or null")
+        if event["kind"] == "tool_call_abandoned" and (
+            type(event.get("tool_index")) is not int or event["tool_index"] < 0
+        ):
+            raise ValueError("abandoned tool call needs a non-negative integer tool index")
 
 
 def assemble_stream(chunk_deltas: list, *, recorded_assembly: list | None = None) -> list:

@@ -173,9 +173,4 @@ def test_latest_structural_requests_remain_bound_for_every_applicable_family():
         authored = store.families[family]
         case_id = next(key for key, case in authored.cases.items() if case["scenario"] == SCENARIO)
         digest = unified_history._request_digest(authored.cases[case_id]["request"])
-        history = store.histories[(family, "dynamo_v2")]
-        capture_id = history.ordered_capture_ids()[-1]
-        version = history.captures[capture_id]["runtime_version"]
-        assert _requires_structural_capture(family, version)
-        state = history.resolve(capture_id)
-        _assert_structural_capture(family, version, capture_id, state, case_id, digest)
+        _assert_bound_columns({"Dynamo v2 Latest": store.native_latest[family]}, case_id, digest)

@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Cases of `inputs.jsonl` where `dynamo_protocols::experimental::openpi` deliberately
+# differs from the vLLM-Omni observation in `vllm_omni.jsonl`. `tests/openpi_reference.rs`
+# fails on any difference not listed here AND on any entry that no longer differs, and it
+# pins what the Rust decoder reports (`rust`), so a different mismatch in a listed case
+# still fails.
+
+classes:
+  session_id_text: >-
+    vLLM-Omni accepts the request and uses `str(session_id)` as the session id. For these
+    values that text comes from a CPython or NumPy formatter that the Rust decoder does not
+    reproduce: the repr of a list or dict, NumPy's array printer, datetime and timedelta
+    printing, the repr of a zero-dimensional bytes array, and extended-precision floats.
+    It also covers ids the Rust decoder could render and chooses not to, to keep what one
+    frame can make it allocate small: the repr of more than 256 bytes, and a NumPy string
+    scalar of more than 256 characters.
+    The Rust decoder accepts the request too, with the same seed and sampling parameters,
+    and reports the id as `SessionId::Unrepresentable` so a caller can tell it has no
+    text to route on. Ids that are strings, integers, booleans, floats, bytes, and
+    NumPy integer, boolean, string, bytes and 16/32/64-bit float scalars are reproduced
+    exactly and are not in this list.
+  interpreter_limit: >-
+    How deep vLLM-Omni can follow nested values is set by the Python interpreter's
+    recursion limit less the depth of the call stack the request arrives on. Driving the
+    code directly, as the capture does, leaves more stack than a running server has. These
+    cases sit between the two. The Rust decoder uses the limit measured on a running
+    vLLM-Omni 0.34.0 server, and for this class the test requires it to match the recorded
+    `live` reply.
+
+cases:
+  "msgpack/depth_reset_array_969": {class: interpreter_limit, rust: "invalid_payload"}
+  "msgpack/depth_reset_array_975": {class: interpreter_limit, rust: "invalid_payload"}
+  "msgpack/depth_reset_map_968": {class: interpreter_limit, rust: "invalid_payload"}
+  "msgpack/depth_reset_map_975": {class: interpreter_limit, rust: "invalid_payload"}
+  "session_id/array_1": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/array_mixed": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/array_falsy_item": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/map_a1": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/map_int_key": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/timestamp": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_str_from_list": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_str_from_empty_list": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_bytes_from_int": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_timedelta_5": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_timedelta_neg": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_timedelta_nat": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_datetime": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_datetime_nat": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_int_from_list_one": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_float_from_list_one": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_bool_from_list_one": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_longdouble_1p5": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_timedelta": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_timedelta_nat": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_timedelta_neg": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_datetime": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_datetime_nat": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_longdouble_1p5": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_i8_7": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_i8_7": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_f4_2p5": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_f4_2p5": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_bool_true": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_bool_true": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_nested_one": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_nested_one": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_str_reset": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_str_reset": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_str_42": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_str_42": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_str_space": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_str_space": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_bytes_42": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_bytes_42": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_bytes_reset": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_bytes_reset": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_zero_d_bytes": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_zero_d_bytes": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_f8_nan": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_f8_nan": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_f8_inf": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_f8_inf": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_datetime": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_datetime": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_timedelta_5": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_timedelta_5": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_be_u2": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_be_u2": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_longdouble": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_longdouble": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/nd_one_f2": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legnd_one_f2": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/array_strs": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/map_two": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/array_timestamp": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/bin_257_bytes": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_bytes_257": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_str_257": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_str_from_bin_257": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_bytes_257": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/bin_2000_bytes": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_bytes_2000": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/legscalar_str_2000": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_str_from_bin_2000": {class: session_id_text, rust: "infer, session_id unrepresentable"}
+  "session_id/gen_bytes_2000": {class: session_id_text, rust: "infer, session_id unrepresentable"}

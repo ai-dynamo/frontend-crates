@@ -4,6 +4,7 @@
 pub(crate) mod beam;
 mod deepseek_dsml;
 mod glm47;
+#[cfg(feature = "harmony")]
 mod harmony;
 mod kimi;
 mod minimax_m3;
@@ -13,17 +14,9 @@ mod templated_tool_calls;
 
 pub(crate) use beam::BEAM;
 
-/// Grammars of families served only by a unified parser. They have no tool-calling
-/// registry entry, so `structural_tag_builder_for_family` resolves them here.
-pub(crate) fn unified_only_builder(family: &str) -> Option<&'static StructuralTagBuilder> {
-    match family {
-        "beam" => Some(&BEAM),
-        "deepseek_v41" => Some(&DEEPSEEK_DSML_V41),
-        _ => None,
-    }
-}
 pub(crate) use deepseek_dsml::{DEEPSEEK_DSML, DEEPSEEK_DSML_V41};
 pub(crate) use glm47::GLM47;
+#[cfg(feature = "harmony")]
 pub(crate) use harmony::HARMONY;
 pub(crate) use kimi::{KIMI_K2, KIMI_K3};
 pub(crate) use minimax_m3::MINIMAX_M3;
@@ -113,7 +106,7 @@ impl StructuralTagBuilder {
             .exclude_special_tokens
             .unwrap_or_else(|| grammar.default_exclude_special_tokens());
 
-        let format = match policy {
+        let mut format = match policy {
             ResolvedToolCalling::Disabled => {
                 if let Some(schema) = context.structured_output_schema {
                     grammar.build_structured_output(schema)
@@ -155,6 +148,9 @@ impl StructuralTagBuilder {
                 }
             }
         };
+        if exclude_special_tokens {
+            super::wire::reserve_v41_closing_prefix(&mut format);
+        }
         let format = if options.reasoning_boundary == ReasoningBoundary::StructuralTag {
             wrap_reasoning_if_needed(
                 context.starts_in_reasoning,
@@ -205,6 +201,7 @@ pub(super) trait ToolCallGrammar: Send + Sync {
             style: JsonSchemaStyle::Json,
             any_order: false,
             max_whitespace_cnt: None,
+            excludes: Vec::new(),
         })
     }
 

@@ -20,6 +20,7 @@ static QWEN3_CODER_FORMAT: TemplatedToolCallFormat = TemplatedToolCallFormat {
     first_tool_call_prefix: "",
     tool_call_separator: "\n",
     arguments_style: JsonSchemaStyle::QwenXml,
+    max_argument_whitespace: None,
     reasoning_begin: Some("<think>"),
     reasoning_end: Some("</think>"),
     reasoning_suffix: "\n\n",

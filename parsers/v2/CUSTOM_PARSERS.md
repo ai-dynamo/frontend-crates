@@ -50,7 +50,7 @@ impl UnifiedParser for AcmeParser {
 }
 ```
 
-This example is compiled and run as an integration test — [`tests/vendor_parser_example.rs`](tests/vendor_parser_example.rs). It uses only this crate's public API, exactly as your crate would.
+This example is compiled and run as an integration test — [`tests/registry/vendor_parser_example.rs`](tests/registry/vendor_parser_example.rs). It uses only this crate's public API, exactly as your crate would.
 
 `doc_trait_method_bodies_match_compiled_example` checks that this block's `impl UnifiedParser` methods match the compiled example, guarding against drift such as double-emitting buffered text.
 

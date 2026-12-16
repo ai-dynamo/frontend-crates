@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in qwen2-vl.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+["llm-multimodal"]
+"omits mrope" = "llm-multimodal has no position code, so it gives no M-RoPE fields."
+# llm-multimodal 1.15.0: src/vision/processors/qwen_vl_base.rs, src/encoder_inputs.rs
+features = "On HF's PIL backend, HF resizes with PIL's bicubic and normalizes in two steps, but llm-multimodal resizes with torch's antialiased bicubic and normalizes in one step."

@@ -3,6 +3,7 @@
 
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Number, Value};
+use std::{borrow::Cow, collections::HashMap};
 use uuid::Uuid;
 
 use super::super::ToolDefinition;
@@ -189,10 +190,11 @@ fn parse_invokes(
         let body_end = body_start + body_end_rel;
         let function_body = &block[body_start..body_end];
 
+        // A malformed invoke is dropped on its own; its siblings still parse.
         if let Some(function_name) = function_name
             && !function_name.is_empty()
+            && let Some(arguments) = parse_parameters(&function_name, function_body, config, tools)?
         {
-            let arguments = parse_parameters(&function_name, function_body, config, tools)?;
             calls.push(ToolCallResponse {
                 id: format!("call-{}", Uuid::new_v4()),
                 tp: ToolCallType::Function,
@@ -231,52 +233,243 @@ fn parse_invoke_name(tag_attrs: &str) -> Option<String> {
 }
 
 // Extracts MiniMax M3 parameter tags, where each parameter name is the tag name itself.
+// `None` marks a malformed invoke: a closing tag that names no open tag.
 fn parse_parameters(
     function_name: &str,
     body: &str,
     config: &MiniMaxM3ParserConfig,
     tools: Option<&[ToolDefinition]>,
-) -> anyhow::Result<Map<String, Value>> {
+) -> anyhow::Result<Option<Map<String, Value>>> {
     let parameter_start = parameter_start(config);
     let root_schema = get_arguments_config(function_name, tools).unwrap_or(&Value::Null);
     let param_config = root_schema
         .get("properties")
         .filter(|value| value.is_object())
         .unwrap_or(root_schema);
+    // A declared property, not a schema keyword read through the bare-map fallback.
+    let declared = |name: &str| {
+        let (required, alternatives) = SchemaWalker::new(root_schema).parameter_schemas(name);
+        !required.is_empty()
+            || !alternatives.is_empty()
+            || match root_schema.get("properties").and_then(Value::as_object) {
+                Some(properties) => properties.contains_key(name),
+                // A plain parameter map (no `properties` or `type`) declares its entries.
+                None => {
+                    root_schema.get("type").is_none()
+                        && root_schema.get(name).is_some_and(Value::is_object)
+                }
+            }
+    };
+    let mut closers = Closers::new(body, &config.namespace_token);
     let mut parameters = Map::new();
     let mut cursor = 0;
 
     while let Some(start_rel) = body[cursor..].find(parameter_start.as_str()) {
-        let start = cursor + start_rel + parameter_start.len();
-        if body[start..].starts_with('/') {
-            cursor = start + 1;
+        let tag_start = cursor + start_rel;
+        let Some((parameter_name, value_start)) = complete_tag(body, tag_start, &parameter_start)
+        else {
+            cursor = tag_start + parameter_start.len();
             continue;
-        }
-
-        let Some(name_end_rel) = body[start..].find('>') else {
-            break;
         };
-        let parameter_name = &body[start..start + name_end_rel];
+        if parameter_name.starts_with('/') {
+            // v1 skips a tag whose name holds whitespace, so it skips its closer too.
+            if parameter_name.contains(char::is_whitespace) {
+                cursor = value_start;
+                continue;
+            }
+            return Ok(None);
+        }
         if parameter_name.is_empty() || parameter_name.contains(char::is_whitespace) {
-            cursor = start + name_end_rel + 1;
+            cursor = value_start;
             continue;
         }
 
-        let value_start = start + name_end_rel + 1;
-        let parameter_end = format!("{}</{}>", config.namespace_token, parameter_name);
-        let Some(value_end_rel) = body[value_start..].find(parameter_end.as_str()) else {
-            break;
+        let framing_schema = parameter_schema(root_schema, param_config, parameter_name);
+        let (value_end, after_close) = match parameter_value_end(
+            body,
+            value_start,
+            &config.namespace_token,
+            parameter_name,
+            framing_schema.as_deref(),
+            root_schema,
+            &mut closers,
+        ) {
+            ValueEnd::Closed(value_end, after_close) => (value_end, after_close),
+            ValueEnd::Unclosed => break,
+            ValueEnd::Malformed => return Ok(None),
         };
-        let value_end = value_start + value_end_rel;
         let raw_value = &body[value_start..value_end];
-        let schema = param_config.get(parameter_name);
-        let value = parse_parameter_value(raw_value, schema, root_schema, config);
+        // The opener names the key, unless only the closer's spelling is declared.
+        let closer = &body[value_end + config.namespace_token.len() + 2..after_close - 1];
+        let parameter_name =
+            if closer != parameter_name && !declared(parameter_name) && declared(closer) {
+                closer
+            } else {
+                parameter_name
+            };
+        let schema = parameter_schema(root_schema, param_config, parameter_name);
+        let value = parse_parameter_value(raw_value, schema.as_deref(), root_schema, config);
         insert_parameter(&mut parameters, parameter_name.to_string(), value);
 
-        cursor = value_end + parameter_end.len();
+        cursor = after_close;
     }
 
-    Ok(parameters)
+    Ok(Some(parameters))
+}
+
+// A parameter's schema: its required declaration, else its property, else the union
+// of its alternatives. Framing and conversion share this lookup.
+fn parameter_schema<'a>(
+    root_schema: &'a Value,
+    param_config: &'a Value,
+    name: &str,
+) -> Option<Cow<'a, Value>> {
+    let (required, alternatives) = SchemaWalker::new(root_schema).parameter_schemas(name);
+    match (required.first(), alternatives.as_slice()) {
+        (Some(schema), _) => Some(Cow::Borrowed(*schema)),
+        (None, []) => param_config.get(name).map(Cow::Borrowed),
+        (None, [schema]) => Some(Cow::Borrowed(*schema)),
+        (None, _) => Some(Cow::Owned(serde_json::json!({ "anyOf": alternatives }))),
+    }
+}
+
+enum ValueEnd {
+    /// (value end, end of its closing tag)
+    Closed(usize, usize),
+    Unclosed,
+    /// A closing tag names no open tag.
+    Malformed,
+}
+
+// Where the value of parameter `name` ends. A string, at any depth, ends at its
+// first closer that names it; other values pair their nested tags on a stack, so a
+// child may reuse the parameter's name.
+fn parameter_value_end<'v>(
+    body: &str,
+    value_start: usize,
+    namespace_token: &str,
+    name: &str,
+    schema: Option<&'v Value>,
+    root_schema: &'v Value,
+    closers: &mut Closers,
+) -> ValueEnd {
+    // A string with no equivalent closer is paired structurally, as in v2.
+    if is_string_only(schema, root_schema)
+        && let Some((end, after)) = closers.first(name, value_start)
+    {
+        return ValueEnd::Closed(end, after);
+    }
+    let tag_open = format!("{namespace_token}<");
+    let mut open = vec![(name, schema)];
+    let mut cursor = value_start;
+    while let Some(rel) = body[cursor..].find(tag_open.as_str()) {
+        let tag_start = cursor + rel;
+        let Some((tag, tag_end)) = complete_tag(body, tag_start, &tag_open) else {
+            cursor = tag_start + tag_open.len();
+            continue;
+        };
+        cursor = tag_end;
+        match tag.strip_prefix('/') {
+            Some(close) => {
+                let Some(at) = open
+                    .iter()
+                    .rposition(|(tag, _)| closing_tag_matches(tag, close))
+                else {
+                    return ValueEnd::Malformed;
+                };
+                if at == 0 {
+                    return ValueEnd::Closed(tag_start, tag_end);
+                }
+                open.truncate(at);
+            }
+            // A nameless opener is no tag, so a nameless closer stays unmatched.
+            None if tag.is_empty() => {}
+            None => {
+                let parent = open.last().and_then(|(_, schema)| *schema);
+                let mut walker = SchemaWalker::new(root_schema);
+                let child = match walker.array_item(parent) {
+                    Some(item) if tag == "item" => Some(item),
+                    _ => parent.and_then(|schema| walker.object_child(schema, tag)),
+                };
+                if is_string_only(child, root_schema)
+                    && let Some((_, end)) = closers.first(tag, tag_end)
+                {
+                    cursor = end;
+                } else {
+                    open.push((tag, child));
+                }
+            }
+        }
+    }
+    ValueEnd::Unclosed
+}
+
+// Whether a closer names its opener: the same name once each `_x` is read as `X`,
+// so `timeout_ms` and `timeoutMs` match in either order.
+fn closing_tag_matches(open: &str, close: &str) -> bool {
+    camel_case_chars(open).eq(camel_case_chars(close))
+}
+
+fn camel_case_chars(name: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = name.chars();
+    std::iter::from_fn(move || match chars.next()? {
+        '_' => Some(chars.next().map_or('_', |next| next.to_ascii_uppercase())),
+        ch => Some(ch),
+    })
+}
+
+// The complete tag that starts at `tag_start` (a `{namespace_token}<` opener), as the
+// text between `<` and `>` and the tag's end. `None` when no `>` arrives before the next
+// tag opener: those bytes are text, not a tag. The bound keeps every scan linear.
+fn complete_tag<'b>(body: &'b str, tag_start: usize, tag_open: &str) -> Option<(&'b str, usize)> {
+    let name_start = tag_start + tag_open.len();
+    // A token containing `>` cannot occur inside a tag name, so the next token ends
+    // the search; otherwise the next `{token}<` does.
+    let token = tag_open.strip_suffix('<').unwrap_or_default();
+    let bound = if token.contains('>') { token } else { tag_open };
+    let limit = body[name_start..]
+        .find(bound)
+        .map_or(body.len(), |at| name_start + at);
+    let gt = name_start + body[name_start..limit].find('>')?;
+    Some((&body[name_start..gt], gt + 1))
+}
+
+// Complete closers in one invoke body by canonical name, each in text order, with a
+// cursor. Lookups move forward, so together they stay linear in the body.
+struct Closers(HashMap<String, (Vec<(usize, usize)>, usize)>);
+
+impl Closers {
+    fn new(body: &str, namespace_token: &str) -> Self {
+        let tag_open = format!("{namespace_token}<");
+        let mut closers: HashMap<String, (Vec<(usize, usize)>, usize)> = HashMap::new();
+        let mut cursor = 0;
+        while let Some(rel) = body[cursor..].find(tag_open.as_str()) {
+            let start = cursor + rel;
+            cursor = start + tag_open.len();
+            if let Some((tag, end)) = complete_tag(body, start, &tag_open)
+                && let Some(close) = tag.strip_prefix('/')
+            {
+                closers
+                    .entry(camel_case_chars(close).collect())
+                    .or_default()
+                    .0
+                    .push((start, end));
+            }
+        }
+        Self(closers)
+    }
+
+    // The first closer at or after `from` whose name `closing_tag_matches` `name`.
+    // `from` never decreases between lookups of one name.
+    fn first(&mut self, name: &str, from: usize) -> Option<(usize, usize)> {
+        let (spans, next) = self
+            .0
+            .get_mut(&camel_case_chars(name).collect::<String>())?;
+        while spans.get(*next).is_some_and(|&(start, _)| start < from) {
+            *next += 1;
+        }
+        spans.get(*next).copied()
+    }
 }
 
 // Preserves duplicate XML tags by collecting repeated values into arrays.
@@ -302,11 +495,19 @@ fn parse_parameter_value(
     root_schema: &Value,
     config: &MiniMaxM3ParserConfig,
 ) -> Value {
-    if raw.contains(parameter_start(config).as_str()) {
+    if !is_string_only(schema, root_schema) && raw.contains(parameter_start(config).as_str()) {
         parse_nested_minimax_xml(raw, schema, root_schema, config)
     } else {
         convert_scalar_value(raw, schema, root_schema)
     }
+}
+
+// A string owns its bytes, markers included, up to its own closer.
+fn is_string_only(schema: Option<&Value>, root_schema: &Value) -> bool {
+    let mut walker = SchemaWalker::new(root_schema);
+    walker.has_type(schema, "string")
+        && !walker.has_type(schema, "object")
+        && !walker.has_type(schema, "array")
 }
 
 // Parses nested parameter bodies such as arrays of `<item>` objects into JSON values.
@@ -341,11 +542,28 @@ fn parse_nested_minimax_xml(
     }];
 
     for (chunk_index, chunk) in chunks.iter().enumerate().skip(1) {
-        if chunk.starts_with("</") {
+        // A string owns its bytes, markers included, up to its own complete closer.
+        if let Some(item) = stack.last_mut()
+            && let Some(tag) = &item.tag
+            && is_string_only(item.schema, root_schema)
+            && !chunk.find('>').is_some_and(|gt| {
+                chunk[..gt]
+                    .strip_prefix("</")
+                    .is_some_and(|close| closing_tag_matches(tag, close))
+            })
+        {
+            item.append_text(&config.namespace_token);
+            item.append_text(chunk);
+            continue;
+        }
+        if chunk.starts_with("</") && chunk.contains('>') {
             let (tag, trailing_text) = split_end_tag_chunk(chunk);
             while stack.len() > 1 {
                 let item = stack.pop().expect("stack has child item");
-                let matched = item.tag.as_deref() == Some(tag.as_str());
+                let matched = item
+                    .tag
+                    .as_deref()
+                    .is_some_and(|open| closing_tag_matches(open, &tag));
                 stack
                     .last_mut()
                     .expect("stack has parent item")
@@ -362,7 +580,7 @@ fn parse_nested_minimax_xml(
                     .expect("stack has current item")
                     .append_text(trailing_text);
             }
-        } else if chunk.starts_with('<') {
+        } else if chunk.starts_with('<') && !chunk.starts_with("</") && chunk.contains('>') {
             let (tag, trailing_text) = split_start_tag_chunk(chunk);
             if tag.is_empty() {
                 continue;
@@ -389,7 +607,9 @@ fn parse_nested_minimax_xml(
                 tag: Some(tag),
                 value: child_value,
                 texts: if trailing_text.is_empty()
-                    || (trailing_text.trim().is_empty() && !closes_leaf)
+                    || (trailing_text.trim().is_empty()
+                        && !closes_leaf
+                        && !is_string_only(child_schema, root_schema))
                 {
                     Vec::new()
                 } else {
@@ -737,6 +957,94 @@ impl<'a> SchemaWalker<'a> {
         })
     }
 
+    // Tool parameters may be declared at the root, under allOf, or under anyOf/oneOf
+    // variants. Root and allOf declarations always apply, so they win over variant
+    // declarations; a parameter declared only by several variants is typed by their union.
+    // Variants that omit the parameter add nothing: a value typed by the declaring variants
+    // stays valid in a variant whose additional properties are unconstrained. A variant whose
+    // declarations must hold together (several through allOf, or one beside a nested
+    // anyOf/oneOf that also declares it) would need their conjunction, so the variants are not
+    // used and the parameter keeps its untyped fallback.
+    fn parameter_schemas(&mut self, tag: &str) -> (Vec<&'a Value>, Vec<&'a Value>) {
+        let mut required = Vec::new();
+        let mut alternatives = Vec::new();
+        let mut conjunctive_variant = false;
+        self.collect_parameter_schemas(
+            self.root,
+            tag,
+            &mut required,
+            &mut alternatives,
+            &mut conjunctive_variant,
+            &mut false,
+        );
+        if self.exhausted {
+            (Vec::new(), Vec::new())
+        } else if conjunctive_variant {
+            (required, Vec::new())
+        } else {
+            (required, alternatives)
+        }
+    }
+
+    // `declared` collects the declarations that apply together: the root and allOf members
+    // extend it, while each anyOf/oneOf branch starts its own variant. `nested` records that a
+    // variant below this group declared the parameter.
+    fn collect_parameter_schemas(
+        &mut self,
+        schema: &'a Value,
+        tag: &str,
+        declared: &mut Vec<&'a Value>,
+        alternatives: &mut Vec<&'a Value>,
+        conjunctive_variant: &mut bool,
+        nested: &mut bool,
+    ) {
+        self.with_schema(schema, (), |walker, schema| {
+            if let Some(child) = schema.get("properties").and_then(|props| props.get(tag))
+                && !declared.contains(&child)
+            {
+                declared.push(child);
+            }
+            for keyword in ["allOf", "anyOf", "oneOf"] {
+                let Some(branches) = schema.get(keyword).and_then(Value::as_array) else {
+                    continue;
+                };
+                for branch in branches {
+                    if keyword == "allOf" {
+                        walker.collect_parameter_schemas(
+                            branch,
+                            tag,
+                            declared,
+                            alternatives,
+                            conjunctive_variant,
+                            nested,
+                        );
+                        continue;
+                    }
+                    let mut variant = Vec::new();
+                    let mut variant_nested = false;
+                    walker.collect_parameter_schemas(
+                        branch,
+                        tag,
+                        &mut variant,
+                        alternatives,
+                        conjunctive_variant,
+                        &mut variant_nested,
+                    );
+                    *nested |= variant_nested || !variant.is_empty();
+                    match variant.as_slice() {
+                        [] => {}
+                        [child] if !variant_nested => {
+                            if !alternatives.contains(child) {
+                                alternatives.push(child);
+                            }
+                        }
+                        _ => *conjunctive_variant = true,
+                    }
+                }
+            }
+        })
+    }
+
     // Nested XML identifies an object, but does not choose among object variants.
     fn object_child(&mut self, schema: &'a Value, tag: &str) -> Option<&'a Value> {
         self.with_schema(schema, None, |walker, schema| {
@@ -867,6 +1175,311 @@ fn html_unescape(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn closing_tag_variants_pair_both_ways_and_malformed_invokes_drop_alone() {
+        let ns = "]<]minimax[>[";
+        let tool = |name: &str, parameters| ToolDefinition {
+            name: name.into(),
+            parameters: Some(parameters),
+            strict: None,
+        };
+        let tools = vec![
+            tool(
+                "run",
+                serde_json::json!({"properties": {
+                    "timeout_ms": {"type": "integer"},
+                    "workdir": {"type": "string"},
+                    "work_dir": {"type": "string"},
+                    "payload": {"type": "object"},
+                    "cfg": {"type": "object", "properties": {
+                        "work_dir": {"type": "string"}, "time_out": {"type": "integer"}
+                    }}
+                }}),
+            ),
+            tool(
+                "camel",
+                serde_json::json!({"properties": {"timeoutMs": {"type": "integer"}}}),
+            ),
+            tool(
+                "dir",
+                serde_json::json!({"properties": {"workDir": {"type": "string"}}}),
+            ),
+            tool(
+                "loose",
+                serde_json::json!({"type": "object", "additionalProperties": {"type": "integer"}}),
+            ),
+            tool(
+                "plain",
+                serde_json::json!({"timeoutMs": {"type": "integer"}}),
+            ),
+            tool(
+                "composed",
+                serde_json::json!({"allOf": [{"properties": {"cfg": {
+                    "type": "object", "properties": {"work_dir": {"type": "string"}}
+                }}}]}),
+            ),
+        ];
+        let invoke =
+            |name: &str, body: &str| format!("{ns}<invoke name=\"{name}\">{body}{ns}</invoke>");
+        let bad_nested = invoke(
+            "run",
+            &format!("{ns}<payload>{ns}<broken>1{ns}</wrong>raw-text-not-xml{ns}</payload>"),
+        );
+        let bad_top = invoke(
+            "run",
+            &format!("{ns}<timeout_ms>1{ns}</timeout>{ns}<workdir>/tmp{ns}</workdir>"),
+        );
+        let workdir = invoke("run", &format!("{ns}<workdir>/tmp{ns}</workdir>"));
+        for (invokes, expected) in [
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<timeout_ms>10800000{ns}</timeoutMs>{ns}<workdir>/tmp{ns}</workdir>"
+                    ),
+                ),
+                vec![(
+                    "run",
+                    serde_json::json!({"timeout_ms":10800000,"workdir":"/tmp"}),
+                )],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<timeoutMs>1{ns}</timeout_ms>{ns}<workdir>/tmp{ns}</workdir>"),
+                ),
+                vec![("run", serde_json::json!({"timeout_ms":1,"workdir":"/tmp"}))],
+            ),
+            (
+                invoke("camel", &format!("{ns}<timeout_ms>1{ns}</timeoutMs>")),
+                vec![("camel", serde_json::json!({"timeoutMs":1}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<work_dir>/tmp{ns}</workDir>{ns}<timeout_ms>1{ns}</timeout_ms>"),
+                ),
+                vec![("run", serde_json::json!({"work_dir":"/tmp","timeout_ms":1}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<cfg>{ns}<work_dir>/tmp{ns}</workDir>{ns}</cfg>"),
+                ),
+                vec![("run", serde_json::json!({"cfg":{"work_dir":"/tmp"}}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<cfg>{ns}<time_out>5{ns}</timeOut>{ns}</cfg>"),
+                ),
+                vec![("run", serde_json::json!({"cfg":{"time_out":5}}))],
+            ),
+            (
+                invoke("dir", &format!("{ns}<work_dir>/tmp{ns}</workDir>")),
+                vec![("dir", serde_json::json!({"workDir": "/tmp"}))],
+            ),
+            (
+                invoke(
+                    "camel",
+                    &format!("{ns}<timeout_ms>1{ns}</timeoutMs>{ns}<timeoutMs>2{ns}</timeoutMs>"),
+                ),
+                vec![("camel", serde_json::json!({"timeoutMs": [1, 2]}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<work_dir>/a{ns}</work_dir>{ns}</unfinished{ns} text{ns}<timeout_ms>1{ns}</timeout_ms>"
+                    ),
+                ),
+                vec![("run", serde_json::json!({"work_dir":"/a","timeout_ms":1}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<unfinished{ns}<work_dir>x{ns}</workDir>"),
+                ),
+                vec![("run", serde_json::json!({"work_dir":"x"}))],
+            ),
+            (invoke("run", &format!("{ns}<>{ns}</>")), vec![]),
+            (
+                invoke("plain", &format!("{ns}<timeout_ms>1{ns}</timeoutMs>")),
+                vec![("plain", serde_json::json!({"timeoutMs":1}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<cfg>{ns}<work_dir>x{ns}</cfg>{ns}<timeout_ms>2{ns}</timeout_ms>"
+                    ),
+                ),
+                vec![(
+                    "run",
+                    serde_json::json!({"cfg":{"work_dir":"x"},"timeout_ms":2}),
+                )],
+            ),
+            (
+                invoke("run", &format!("{ns}<work_dir>x{ns}</wrong>")),
+                vec![],
+            ),
+            // v1 skips a name with whitespace, opener and closer alike.
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<postal code>94107{ns}</postal code>{ns}<workdir>/tmp{ns}</workdir>"
+                    ),
+                ),
+                vec![("run", serde_json::json!({"workdir":"/tmp"}))],
+            ),
+            (
+                invoke("run", &format!("{ns}<payload>{ns}<>{ns}</>{ns}</payload>")),
+                vec![],
+            ),
+            (
+                invoke(
+                    "loose",
+                    &format!("{ns}<additional_properties>1{ns}</additionalProperties>"),
+                ),
+                vec![("loose", serde_json::json!({"additional_properties": "1"}))],
+            ),
+            // A nested string keeps its leading whitespace.
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<cfg>{ns}<work_dir>  {ns}<x>q{ns}</workDir>{ns}</cfg>"),
+                ),
+                vec![(
+                    "run",
+                    serde_json::json!({"cfg": {"work_dir": format!("  {ns}<x>q")}}),
+                )],
+            ),
+            // Framing finds a property declared through `allOf`, as conversion does.
+            (
+                invoke(
+                    "composed",
+                    &format!("{ns}<cfg>{ns}<work_dir>a{ns}</other>b{ns}</workDir>{ns}</cfg>"),
+                ),
+                vec![(
+                    "composed",
+                    serde_json::json!({"cfg": {"work_dir": format!("a{ns}</other>b")}}),
+                )],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<work_dir>/a{ns}</work_dir>{ns}</unfinished{ns}<timeout_ms>1{ns}</timeout_ms>"
+                    ),
+                ),
+                vec![("run", serde_json::json!({"work_dir":"/a","timeout_ms":1}))],
+            ),
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<cfg>{ns}<work_dir>a{ns}</other> b{ns}</work_dir>{ns}</cfg>"),
+                ),
+                vec![(
+                    "run",
+                    serde_json::json!({"cfg": {"work_dir": format!("a{ns}</other> b")}}),
+                )],
+            ),
+            // A same-name child pairs with its own closer, not the parameter's.
+            (
+                invoke(
+                    "run",
+                    &format!(
+                        "{ns}<cfg>{ns}<cfg>1{ns}</cfg>{ns}</cfg>{ns}<workdir>/tmp{ns}</workdir>"
+                    ),
+                ),
+                vec![(
+                    "run",
+                    serde_json::json!({"cfg":{"cfg":"1"},"workdir":"/tmp"}),
+                )],
+            ),
+            (
+                format!(
+                    "{}{}",
+                    invoke("run", &format!("{ns}<work_dir>/tmp{ns}</workDir>")),
+                    invoke("run", &format!("{ns}<work_dir>/var{ns}</work_dir>"))
+                ),
+                vec![
+                    ("run", serde_json::json!({"work_dir":"/tmp"})),
+                    ("run", serde_json::json!({"work_dir":"/var"})),
+                ],
+            ),
+            (
+                format!("{bad_nested}{workdir}"),
+                vec![("run", serde_json::json!({"workdir":"/tmp"}))],
+            ),
+            (
+                format!("{bad_top}{workdir}"),
+                vec![("run", serde_json::json!({"workdir":"/tmp"}))],
+            ),
+            (bad_nested.clone(), vec![]),
+            (bad_top.clone(), vec![]),
+            (
+                invoke(
+                    "run",
+                    &format!("{ns}<work_dir>echo {ns}</workDir> tail{ns}</work_dir>"),
+                ),
+                vec![],
+            ),
+        ] {
+            let message = format!("Before.{ns}<tool_call>{invokes}{ns}</tool_call>");
+            let (calls, normal) = try_tool_call_parse_minimax_m3(
+                &message,
+                &MiniMaxM3ParserConfig::default(),
+                Some(&tools),
+            )
+            .unwrap();
+            let actual: Vec<_> = calls
+                .iter()
+                .map(|call| {
+                    (
+                        call.function.name.as_str(),
+                        serde_json::from_str::<Value>(&call.function.arguments).unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(actual, expected, "{message:?}");
+            assert_eq!(normal.as_deref(), Some("Before."), "{message:?}");
+        }
+
+        // A custom token without `>` may start a tag name.
+        let config = MiniMaxM3ParserConfig {
+            namespace_token: "NS".into(),
+            ..MiniMaxM3ParserConfig::default()
+        };
+        let (calls, _) = try_tool_call_parse_minimax_m3(
+            "NS<tool_call>NS<invoke name=\"run\">NS<NSCount>1NS</NSCount>NS</invoke>NS</tool_call>",
+            &config,
+            Some(&tools),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&calls[0].function.arguments).unwrap(),
+            serde_json::json!({"NSCount":"1"})
+        );
+
+        // An empty namespace token is plain XML; every scan still advances.
+        let config = MiniMaxM3ParserConfig {
+            namespace_token: String::new(),
+            ..MiniMaxM3ParserConfig::default()
+        };
+        let (calls, _) = try_tool_call_parse_minimax_m3(
+            "<tool_call><invoke name=\"run\"><timeout_ms>1</timeoutMs><work_dir>/tmp</work_dir></invoke></tool_call>",
+            &config,
+            Some(&tools),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&calls[0].function.arguments).unwrap(),
+            serde_json::json!({"timeout_ms":1,"work_dir":"/tmp"})
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -1368,6 +1981,264 @@ NS|</tool_call>"#;
         }
     }
 
+    fn parse_with_parameters(parameters: Value, raw: &str) -> Value {
+        let tools = vec![ToolDefinition {
+            name: "f".into(),
+            parameters: Some(parameters),
+            strict: None,
+        }];
+        let parsed = parse_parameters("f", raw, &MiniMaxM3ParserConfig::default(), Some(&tools))
+            .unwrap()
+            .expect("well-formed invoke");
+        Value::Object(parsed)
+    }
+
+    #[test]
+    fn top_level_composed_parameters_keep_declared_types() {
+        let tok = "]<]minimax[>[";
+        let raw = format!(
+            "{tok}<number>42{tok}</number>{tok}<ratio>0.5{tok}</ratio>\
+             {tok}<flag>true{tok}</flag>{tok}<ids>[1, 2]{tok}</ids>\
+             {tok}<name>42{tok}</name>{tok}<extra>7{tok}</extra>"
+        );
+        for union in ["oneOf", "anyOf", "allOf"] {
+            let parameters = serde_json::json!({"type": "object", union: [
+                {"properties": {
+                    "number": {"type": "integer"},
+                    "ratio": {"type": "number"},
+                    "flag": {"type": "boolean"},
+                    "ids": {"type": "array", "items": {"type": "integer"}}
+                }, "required": ["number"]},
+                {"properties": {"name": {"type": "string"}}, "required": ["name"]}
+            ]});
+            assert_eq!(
+                parse_with_parameters(parameters, &raw),
+                serde_json::json!({
+                    "number": 42, "ratio": 0.5, "flag": true, "ids": [1, 2],
+                    "name": "42", "extra": "7"
+                }),
+                "{union}"
+            );
+        }
+    }
+
+    #[test]
+    fn top_level_one_of_branches_type_scalars_and_item_arrays() {
+        let tok = "]<]minimax[>[";
+        let parameters = serde_json::json!({"type": "object", "oneOf": [
+            {"properties": {"number": {"type": "number"}}, "additionalProperties": false},
+            {"properties": {"stringList": {"type": "array", "items": {"type": "string"}}},
+             "additionalProperties": false},
+            {"properties": {"numberList": {"type": "array", "items": {"type": "number"}}},
+             "additionalProperties": false}
+        ]});
+        for (raw, expected) in [
+            (
+                format!("{tok}<number>42{tok}</number>"),
+                serde_json::json!({"number": 42}),
+            ),
+            (
+                format!(
+                    "{tok}<stringList>{tok}<item>12{tok}</item>{tok}<item>34{tok}</item>{tok}</stringList>"
+                ),
+                serde_json::json!({"stringList": ["12", "34"]}),
+            ),
+            (
+                format!(
+                    "{tok}<numberList>{tok}<item>12{tok}</item>{tok}<item>34{tok}</item>{tok}</numberList>"
+                ),
+                serde_json::json!({"numberList": [12, 34]}),
+            ),
+        ] {
+            assert_eq!(
+                parse_with_parameters(parameters.clone(), &raw),
+                expected,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn top_level_composed_parameters_follow_nesting_and_refs() {
+        let tok = "]<]minimax[>[";
+        let parameters = serde_json::json!({
+            "$defs": {"Count": {"properties": {"count": {"type": "integer"}}}},
+            "properties": {"label": {"type": "string"}},
+            "allOf": [{"anyOf": [
+                {"$ref": "#/$defs/Count"},
+                {"properties": {"limits": {"type": "object", "properties": {
+                    "max": {"type": "integer"}
+                }}}}
+            ]}]
+        });
+        let raw = format!(
+            "{tok}<label>7{tok}</label>{tok}<count>3{tok}</count>\
+             {tok}<limits>{tok}<max>10{tok}</max>{tok}</limits>"
+        );
+        assert_eq!(
+            parse_with_parameters(parameters, &raw),
+            serde_json::json!({"label": "7", "count": 3, "limits": {"max": 10}})
+        );
+    }
+
+    #[test]
+    fn top_level_parameters_declared_by_several_variants_use_their_union() {
+        let tok = "]<]minimax[>[";
+        for (declarations, raw, expected) in [
+            (
+                [
+                    serde_json::json!({"type": "integer"}),
+                    serde_json::json!({"type": "boolean"}),
+                ],
+                "2",
+                serde_json::json!(2),
+            ),
+            (
+                [
+                    serde_json::json!({"type": "integer"}),
+                    serde_json::json!({"type": "string"}),
+                ],
+                "2",
+                serde_json::json!("2"),
+            ),
+            (
+                [
+                    serde_json::json!({"type": "integer"}),
+                    serde_json::json!({"type": "null"}),
+                ],
+                "null",
+                serde_json::json!(null),
+            ),
+            (
+                [
+                    serde_json::json!({"type": "integer"}),
+                    serde_json::json!({"type": "string"}),
+                ],
+                "null",
+                serde_json::json!("null"),
+            ),
+        ] {
+            let [first, second] = declarations;
+            let parameters = serde_json::json!({"oneOf": [
+                {"properties": {"value": first}},
+                {"properties": {"value": second}}
+            ]});
+            let raw_value = format!("{tok}<value>{raw}{tok}</value>");
+            assert_eq!(
+                parse_with_parameters(parameters.clone(), &raw_value),
+                serde_json::json!({"value": expected}),
+                "{parameters}: {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn root_and_all_of_parameters_take_precedence_over_variants() {
+        let tok = "]<]minimax[>[";
+        let variants = serde_json::json!([
+            {"properties": {"value": {"type": "string"}}},
+            {"properties": {"other": {"type": "string"}}}
+        ]);
+        let declaration = serde_json::json!({"properties": {"value": {"type": "integer"}}});
+        let raw = format!("{tok}<value>2{tok}</value>");
+        for parameters in [
+            serde_json::json!({
+                "properties": {"value": {"type": "integer"}},
+                "oneOf": variants
+            }),
+            serde_json::json!({"allOf": [declaration], "anyOf": variants}),
+        ] {
+            assert_eq!(
+                parse_with_parameters(parameters.clone(), &raw),
+                serde_json::json!({"value": 2}),
+                "{parameters}"
+            );
+        }
+    }
+
+    #[test]
+    fn variants_omitting_a_parameter_keep_the_declared_type() {
+        let tok = "]<]minimax[>[";
+        let raw = format!("{tok}<kind>b{tok}</kind>{tok}<value>2{tok}</value>");
+        for omitting in [
+            serde_json::json!({"properties": {"kind": {"const": "b"}}}),
+            serde_json::json!({
+                "properties": {"kind": {"const": "b"}},
+                "additionalProperties": true
+            }),
+            serde_json::json!({
+                "properties": {"kind": {"const": "b"}},
+                "additionalProperties": false
+            }),
+        ] {
+            let parameters = serde_json::json!({"type": "object", "oneOf": [
+                {"properties": {"kind": {"const": "a"}, "value": {"type": "integer"}}},
+                omitting
+            ]});
+            assert_eq!(
+                parse_with_parameters(parameters.clone(), &raw),
+                serde_json::json!({"kind": "b", "value": 2}),
+                "{parameters}"
+            );
+        }
+    }
+
+    #[test]
+    fn variants_declaring_a_parameter_twice_keep_the_untyped_fallback() {
+        let tok = "]<]minimax[>[";
+        let parameters = serde_json::json!({"oneOf": [
+            {"allOf": [
+                {"properties": {"value": {"type": ["integer", "null"]}}},
+                {"properties": {"value": {"type": "integer"}}}
+            ]},
+            {"properties": {"value": {"type": "string"}}}
+        ]});
+        let nested_conjunction = serde_json::json!({"oneOf": [
+            {"allOf": [
+                {"anyOf": [{"properties": {"value": {"type": ["integer", "null"]}}}]},
+                {"properties": {"value": {"type": "integer"}}}
+            ]},
+            {"properties": {"value": {"type": "string"}}}
+        ]});
+        for (parameters, raw, expected) in [
+            (&parameters, "null", "null"),
+            (&parameters, "2", "2"),
+            (&nested_conjunction, "null", "null"),
+        ] {
+            assert_eq!(
+                parse_with_parameters(
+                    parameters.clone(),
+                    &format!("{tok}<value>{raw}{tok}</value>")
+                ),
+                serde_json::json!({"value": expected}),
+                "{raw}"
+            );
+        }
+
+        let nested = serde_json::json!({"oneOf": [
+            {"anyOf": [
+                {"properties": {"value": {"type": "integer"}}},
+                {"properties": {"value": {"type": "boolean"}}}
+            ]},
+            {"properties": {"other": {"type": "string"}}}
+        ]});
+        assert_eq!(
+            parse_with_parameters(nested, &format!("{tok}<value>2{tok}</value>")),
+            serde_json::json!({"value": 2})
+        );
+    }
+
+    #[test]
+    fn plain_parameter_maps_without_properties_stay_supported() {
+        let tok = "]<]minimax[>[";
+        let parameters = serde_json::json!({"count": {"type": "integer"}});
+        let raw = format!("{tok}<count>3{tok}</count>{tok}<other>4{tok}</other>");
+        assert_eq!(
+            parse_with_parameters(parameters, &raw),
+            serde_json::json!({"count": 3, "other": "4"})
+        );
+    }
+
     #[test]
     fn local_ref_object_argument_accepts_json_text() {
         let parameters = serde_json::json!({
@@ -1386,7 +2257,8 @@ NS|</tool_call>"#;
             &MiniMaxM3ParserConfig::default(),
             Some(&tools),
         )
-        .unwrap();
+        .unwrap()
+        .expect("well-formed invoke");
         assert_eq!(
             Value::Object(actual),
             serde_json::json!({"data":{"input":"Alex"}})
@@ -1460,7 +2332,8 @@ NS|</tool_call>"#;
             &MiniMaxM3ParserConfig::default(),
             Some(&tools),
         )
-        .unwrap();
+        .unwrap()
+        .expect("well-formed invoke");
         assert_eq!(
             Value::Object(actual),
             serde_json::json!({
@@ -1557,7 +2430,8 @@ NS|</tool_call>"#;
                 &MiniMaxM3ParserConfig::default(),
                 Some(&tools),
             )
-            .unwrap();
+            .unwrap()
+            .expect("well-formed invoke");
             assert_eq!(actual["value"], expected, "{schema}");
         }
     }
@@ -1591,7 +2465,8 @@ NS|</tool_call>"#;
             &MiniMaxM3ParserConfig::default(),
             Some(&tools),
         )
-        .unwrap();
+        .unwrap()
+        .expect("well-formed invoke");
         assert_eq!(
             Value::Object(actual),
             serde_json::json!({

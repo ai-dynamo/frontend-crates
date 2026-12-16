@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in kimi-k2.5.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+["llm-multimodal"]
+# llm-mm-harness/src/main.rs loads tokenizer.json; the checkpoint ships tiktoken.model.
+"n/a" = "The llm-multimodal harness reads `tokenizer.json`, which the Kimi-K2.5 checkpoint does not have, so no case runs."

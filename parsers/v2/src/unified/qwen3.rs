@@ -252,6 +252,47 @@ mod tests {
         guided_prefix_examined_bytes, reset_guided_prefix_examined_bytes,
     };
 
+    #[test]
+    fn native_completion_distinguishes_truncated_calls_from_open_wrappers() {
+        use crate::unified::{NativeToolCompletion, UnifiedParserOutput};
+        let complete =
+            "<tool_call><function=get_weather><parameter=city>Paris</parameter></function>";
+        let partial = "<tool_call><function=get_weather><parameter=city>Paris";
+        let mut parser = qwen3_unified(&weather_tools());
+        let mut out = UnifiedParserOutput::default();
+
+        parser.parse_into(complete, &mut out).unwrap();
+        assert!(!parser.has_pending_native_tool_call());
+        parser.finish().unwrap();
+        assert_eq!(
+            parser.native_tool_completion(),
+            Some(NativeToolCompletion::NoIncompleteCall)
+        );
+
+        parser.reset();
+        parser.parse_into(complete, &mut out).unwrap();
+        parser.parse_into("</tool_call>", &mut out).unwrap();
+        parser.parse_into(partial, &mut out).unwrap();
+        assert!(parser.has_pending_native_tool_call());
+        parser.finish().unwrap();
+        assert_eq!(
+            parser.native_tool_completion(),
+            Some(NativeToolCompletion::IncompleteCall)
+        );
+
+        // A wrapper opened with no call, or cut inside the call opener, is truncated.
+        for truncated in ["<tool_call>", "<tool_call>\n<func"] {
+            parser.reset();
+            parser.parse_into(truncated, &mut out).unwrap();
+            parser.finish().unwrap();
+            assert_eq!(
+                parser.native_tool_completion(),
+                Some(NativeToolCompletion::IncompleteCall),
+                "{truncated:?}"
+            );
+        }
+    }
+
     fn weather_tools() -> Vec<Tool> {
         vec![Tool {
             name: "get_weather".to_string(),
@@ -1233,6 +1274,29 @@ mod tests {
             );
             assert!(out.is_empty(), "split at {split} leaked {out:?}");
         }
+    }
+
+    #[test]
+    fn native_and_guided_modes_make_distinct_decisions_for_one_native_envelope() {
+        let input = "<tool_call><function=get_weather><parameter=city>Paris</parameter></function></tool_call>";
+        let tools = weather_tools();
+
+        let native = events(&tools, &[input]);
+        assert_eq!(
+            native,
+            vec![call("get_weather", serde_json::json!({"city": "Paris"}))]
+        );
+
+        let guided = configured_events(
+            &tools,
+            UnifiedParserStartingState::None,
+            UnifiedToolOutputMode::GuidedJson { named_tool: None },
+            &[input],
+        );
+        assert!(
+            guided.is_empty(),
+            "guided JSON mode claimed native markup: {guided:?}"
+        );
     }
 
     #[test]
@@ -3642,6 +3706,36 @@ mod reset_and_payload_tests {
             out.iter()
                 .any(|d| matches!(d, UnifiedParserEvent::ToolCall(_))),
             "object payload not dispatched: {out:?}"
+        );
+    }
+
+    #[test]
+    fn named_choice_dispatches_a_parameterless_tool_with_empty_arguments() {
+        let tools = vec![Tool {
+            name: "ping".to_string(),
+            description: None,
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            strict: None,
+        }];
+        let mut parser = qwen3_unified(&tools);
+        parser
+            .initialize_request(recover_init(
+                UnifiedParserStartingState::None,
+                UnifiedToolOutputMode::GuidedJson {
+                    named_tool: Some("ping".to_string()),
+                },
+            ))
+            .unwrap();
+
+        let mut output = parser.push("{}").unwrap();
+        output.extend(parser.finish().unwrap().events);
+        assert_eq!(
+            assemble(&output),
+            vec![UnifiedEvent::ToolCall {
+                name: "ping".into(),
+                arguments: serde_json::json!({}),
+            }],
+            "a named parameterless tool must receive an empty argument object"
         );
     }
 

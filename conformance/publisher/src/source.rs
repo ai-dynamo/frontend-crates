@@ -22,6 +22,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+pub const NATIVE_LATEST: &str = "main";
 pub const STORE: &str = "conformance/fixtures-unified-v2";
 pub const MAX_ARTIFACT: u64 = 1_000_000_000;
 pub const MAX_ARCHIVE_COMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
@@ -31,6 +32,18 @@ pub const MAX_ARCHIVE_EXTENSION_BYTES: u64 = 64 * 1024;
 pub const MAX_ARCHIVE_MEMBERS: usize = 4096;
 pub const MAX_ARCHIVE_MEMBER_PATH_BYTES: usize = 1024;
 pub const ARCHIVE_INVENTORY_RESERVATION_BYTES: u64 = 16 * 1024 * 1024;
+
+pub fn capture_identity(file: &str) -> Result<(&str, &str, &str)> {
+    if file == "dynamo_v2.yaml" {
+        return Ok(("dynamo_v2", NATIVE_LATEST, "native-latest"));
+    }
+    let (implementation, version) = file
+        .strip_suffix(".yaml")
+        .and_then(|stem| stem.split_once('-'))
+        .context("invalid capture identity")?;
+    Release::parse(version)?;
+    Ok((implementation, version, "history"))
+}
 
 pub fn archive_reservation_bytes(archive: u64, member: u64) -> Result<u64> {
     archive
@@ -667,19 +680,105 @@ fn component(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn request(node: &Node) -> Result<()> {
+fn request(node: &Node, family: Option<&str>) -> Result<()> {
     fields(
         node,
         &["input", "init", "finish_reason", "tools", "chunks"],
         &[],
     )?;
-    node.field("input")?.string()?;
-    node.field("init")?.mapping()?;
+    let input = node.field("input")?.string()?;
+    let init = node.field("init")?;
+    init.mapping()?;
+    ensure!(
+        family != Some("ergo") || init.get("model_context").is_some(),
+        "Ergo requests require model_context"
+    );
     node.field("finish_reason")?.string()?;
     node.field("tools")?.array()?;
-    for chunk in node.field("chunks")?.array()? {
+    let chunks = node.field("chunks")?.array()?;
+    for chunk in chunks {
         chunk.mapping()?;
     }
+    let Some(context) = init.get("model_context") else {
+        ensure!(
+            !chunks
+                .iter()
+                .any(|chunk| chunk.get("admitted_pieces").is_some()),
+            "admitted pieces require model_context"
+        );
+        return Ok(());
+    };
+    fields(
+        context,
+        &["kind", "input_mode", "protocol", "parse_tool_calls"],
+        &[],
+    )?;
+    ensure!(
+        context.field("kind")?.string()? == "ergo"
+            && context.field("input_mode")?.string()? == "admitted_pieces"
+            && matches!(context.field("parse_tool_calls")?, Node::Bool(_)),
+        "invalid admitted-pieces model_context"
+    );
+    let names = [
+        "interaction_open",
+        "interaction_close",
+        "reasoning_open",
+        "reasoning_close",
+        "tool_call_open",
+        "tool_call_close",
+        "eos",
+    ];
+    let protocol = context.field("protocol")?;
+    fields(protocol, &names, &[])?;
+    let u32_id = |value: &Node| -> Result<u32> {
+        let Node::Int(value) = value else {
+            anyhow::bail!("token ID must be a u32 integer")
+        };
+        u32::try_from(value).context("token ID must be a u32 integer")
+    };
+    let ids = names
+        .iter()
+        .map(|name| u32_id(protocol.field(name)?))
+        .collect::<Result<BTreeSet<_>>>()?;
+    ensure!(
+        ids.len() == names.len(),
+        "protocol needs seven distinct u32 control IDs"
+    );
+    let mut admitted = String::new();
+    for (index, chunk) in chunks.iter().enumerate() {
+        if index + 1 == chunks.len()
+            && chunk.mapping()?.len() == 1
+            && chunk.field("delta_text")?.string()? == "‹finish›"
+        {
+            continue;
+        }
+        fields(chunk, &["delta_text", "token_ids", "admitted_pieces"], &[])?;
+        let delta = chunk.field("delta_text")?.string()?;
+        let token_ids = chunk.field("token_ids")?.array()?;
+        let pieces = chunk.field("admitted_pieces")?.array()?;
+        ensure!(
+            !token_ids.is_empty() && token_ids.len() == pieces.len(),
+            "token IDs and admitted pieces must be nonempty aligned arrays"
+        );
+        let mut text = String::new();
+        for (id, piece) in token_ids.iter().zip(pieces) {
+            u32_id(id)?;
+            match piece {
+                Node::Null => {}
+                Node::Str(piece) => text.push_str(piece),
+                _ => anyhow::bail!("admitted piece must be a string or null"),
+            }
+        }
+        ensure!(
+            text == delta,
+            "token chunk delta_text differs from admitted pieces"
+        );
+        admitted.push_str(&text);
+    }
+    ensure!(
+        admitted == input,
+        "input differs from its admitted token chunks"
+    );
     Ok(())
 }
 
@@ -918,7 +1017,16 @@ pub fn family(node: &Node, name: &str, alias_metadata: &Value) -> Result<()> {
             );
         }
         if active || case.field("request")? != &Node::Null {
-            request(case.field("request")?)?;
+            request(case.field("request")?, Some(name))?;
+            ensure!(
+                name == "ergo"
+                    || case
+                        .field("request")?
+                        .field("init")?
+                        .get("model_context")
+                        .is_none(),
+                "Ergo model_context belongs only to the ergo family"
+            );
         }
     }
     Ok(())
@@ -965,7 +1073,7 @@ fn origin(node: &Node, version: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn stimulus(node: &Node, case: &Node) -> Result<()> {
+fn stimulus(node: &Node, case: &Node, family: Option<&str>) -> Result<()> {
     let states = ["ref", "inline", "partial", "error", "unavailable"];
     let selected = states
         .into_iter()
@@ -982,7 +1090,11 @@ fn stimulus(node: &Node, case: &Node) -> Result<()> {
         } else {
             value
         };
-        request(value)?;
+        request(value, family)?;
+        ensure!(
+            value.field("init")?.get("model_context").is_none() || family == Some("ergo"),
+            "Ergo model_context belongs only to the ergo family"
+        );
         if let Some(digest) = node.get("semantic_sha256").filter(|v| **v != Node::Null) {
             ensure!(
                 digest.string()? == request_digest(value)?,
@@ -1060,7 +1172,13 @@ fn capture_with_proof_requests(
             "metadata_changes",
             "document_overrides",
         ],
-        &["parent", "execution_proof"],
+        &[
+            "parent",
+            "execution_proof",
+            "member_changes",
+            "inheritance_changes",
+            "historical_evidence",
+        ],
     )?;
     let provenance = node.field("provenance")?;
     capture_provenance(provenance, implementation, version)?;
@@ -1071,6 +1189,11 @@ fn capture_with_proof_requests(
         "repeated derived provenance"
     );
     let cases = authored.field("cases")?;
+    let family = authored
+        .get("input_document")
+        .and_then(|document| document.get("family"))
+        .map(Node::string)
+        .transpose()?;
     for (id, change) in node.field("changes")?.mapping()? {
         let case = cases.field(id.string()?)?;
         if change.mapping()?.len() == 1 && change.get("absent") == Some(&Node::Bool(true)) {
@@ -1082,7 +1205,7 @@ fn capture_with_proof_requests(
             component(key.string()?)?;
         }
         if let Some(value) = change.get("stimulus") {
-            stimulus(value, case)?;
+            stimulus(value, case, family)?;
         }
         if let Some(value) = change.get("observation") {
             observation(value)?;
@@ -1123,6 +1246,22 @@ fn capture_with_proof_requests(
             }
         }
     }
+    if let Some(members) = node.get("member_changes") {
+        for (case_id, member) in members.mapping()? {
+            cases.field(case_id.string()?)?;
+            member_identity(member.string()?, None, implementation, version)?;
+        }
+    }
+    if let Some(inheritance) = node.get("inheritance_changes") {
+        for (case_id, suppressed) in inheritance.mapping()? {
+            cases.field(case_id.string()?)?;
+            ensure!(
+                matches!(suppressed, Node::Bool(_)),
+                "inheritance change must be boolean"
+            );
+        }
+    }
+    historical_evidence(node, authored, None, implementation, version, None)?;
     if let Some(proof) = node.get("execution_proof") {
         fields(proof, &["receipt", "requests"], &[])?;
         let receipt = proof.field("receipt")?;
@@ -1183,6 +1322,468 @@ fn capture_with_proof_requests(
     Ok(())
 }
 
+fn historical_current_snapshot(
+    evidence: &Node,
+    authored: &Node,
+    family: &str,
+    implementation: &str,
+    version: &str,
+    base: Option<&Node>,
+) -> Result<Option<Node>> {
+    let Some(source) = evidence.get("source_snapshot") else {
+        ensure!(
+            [
+                "changes",
+                "member_changes",
+                "inheritance_changes",
+                "document_members"
+            ]
+            .iter()
+            .all(|key| evidence.get(key).is_none()),
+            "historical snapshot changes require source identity"
+        );
+        return Ok(None);
+    };
+    fields(
+        source,
+        &["path", "sha256", "semantic_sha256", "capture_selection"],
+        &[],
+    )?;
+    ensure!(
+        source.field("path")?.string()?
+            == format!("{STORE}/families/{family}/{implementation}.yaml"),
+        "historical current snapshot path mismatch"
+    );
+    for key in ["sha256", "semantic_sha256"] {
+        ensure!(
+            hex(source.field(key)?.string()?, 64),
+            "invalid historical current snapshot {key}"
+        );
+    }
+    let member = format!("{STORE}/families/{family}/{implementation}-{version}.yaml");
+    let selection = source.field("capture_selection")?;
+    for (key, expected) in [
+        ("surface", "unified"),
+        ("family", family),
+        ("implementation", implementation),
+        ("version", version),
+        ("source", member.as_str()),
+    ] {
+        ensure!(
+            selection.field(key)?.string()? == expected,
+            "historical current snapshot selection mismatch"
+        );
+    }
+    let cases = evidence
+        .field("cases")?
+        .array()?
+        .iter()
+        .map(Node::string)
+        .collect::<Result<BTreeSet<_>>>()?;
+    for key in ["member_changes", "inheritance_changes"] {
+        let names = evidence
+            .field(key)?
+            .mapping()?
+            .iter()
+            .map(|(name, _)| name.string())
+            .collect::<Result<BTreeSet<_>>>()?;
+        ensure!(
+            names == cases,
+            "historical current snapshot membership mismatch"
+        );
+    }
+    let document_members = evidence.field("document_members")?;
+    let document_cases = document_members
+        .mapping()?
+        .iter()
+        .map(|(key, _)| key.string())
+        .collect::<Result<BTreeSet<_>>>()?;
+    ensure!(
+        document_cases == cases,
+        "historical current snapshot document membership mismatch"
+    );
+    for (_, fields) in document_members.mapping()? {
+        let names = fields
+            .array()?
+            .iter()
+            .map(Node::string)
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(
+            names.iter().collect::<BTreeSet<_>>().len() == names.len(),
+            "duplicate historical snapshot document field"
+        );
+    }
+    for (_, value) in evidence.field("member_changes")?.mapping()? {
+        ensure!(
+            value.string()? == member,
+            "historical current snapshot source member mismatch"
+        );
+    }
+    for (_, value) in evidence.field("inheritance_changes")?.mapping()? {
+        ensure!(
+            matches!(value, Node::Bool(_)),
+            "historical current snapshot inheritance must be boolean"
+        );
+    }
+    evidence.field("changes")?.mapping()?;
+    let mut document = evidence.field("checkpoint")?.clone();
+    fields(
+        &document,
+        &["provenance", "document", "document_overrides"],
+        &[],
+    )?;
+    for key in [
+        "changes",
+        "metadata_changes",
+        "member_changes",
+        "inheritance_changes",
+    ] {
+        document.set(key, evidence.field(key)?.clone())?;
+    }
+    if let Some(proof) = evidence.get("execution_proof") {
+        document.set("execution_proof", proof.clone())?;
+    }
+    capture_with_proof_requests(&document, authored, implementation, version, None, true)?;
+    let Some(base) = base else {
+        return Ok(None);
+    };
+    let mut initial = document.clone();
+    let mut changes = Node::map();
+    for case in &cases {
+        if let Some(previous) = base.get(case) {
+            let value = previous.field("value")?;
+            let mut change = Node::map();
+            for key in ["case_key", "stimulus", "observation"] {
+                change.set(key, value.field(key)?.clone())?;
+            }
+            changes.set(case, change)?;
+        }
+    }
+    initial.set("changes", changes)?;
+    for key in [
+        "metadata_changes",
+        "document_overrides",
+        "member_changes",
+        "inheritance_changes",
+    ] {
+        initial.set(key, Node::map())?;
+    }
+    initial.remove("execution_proof")?;
+    let identity = format!("{implementation}-{version}");
+    let history = History {
+        implementation: implementation.into(),
+        captures: vec![
+            Capture {
+                id: identity.clone(),
+                version: version.into(),
+                member: member.clone(),
+                document: initial,
+                resolved_records: None,
+            },
+            Capture {
+                id: identity,
+                version: version.into(),
+                member,
+                document,
+                resolved_records: None,
+            },
+        ],
+    };
+    let mut cursor = crate::history::Cursor::default();
+    cursor.apply(&history, 0)?;
+    cursor.apply(&history, 1)?;
+    let resolved = cursor.records(&history, version)?;
+    let mut records = Node::map();
+    for (key, wrapped) in resolved.mapping()? {
+        let key = key.string()?;
+        let mut wrapped = wrapped.clone();
+        let mut value = wrapped.field("value")?.clone();
+        let mut document = value.field("document")?.clone();
+        let members = document_members
+            .field(key)?
+            .array()?
+            .iter()
+            .map(Node::string)
+            .collect::<Result<BTreeSet<_>>>()?;
+        let removed = document
+            .mapping()?
+            .iter()
+            .map(|(field, _)| Ok(field.string()?.to_string()))
+            .collect::<Result<Vec<_>>>()?;
+        for field in removed {
+            if !members.contains(field.as_str()) {
+                document.remove(&field)?;
+            }
+        }
+        let overrides = evidence
+            .field("checkpoint")?
+            .field("document_overrides")?
+            .field(key)?;
+        for field in members {
+            if document.get(field).is_none() {
+                let restored = match field {
+                    "record_metadata" => evidence.field("metadata_changes")?.field(key)?,
+                    "parser_path" => overrides.field(field)?,
+                    _ => overrides.field("capture_provenance")?.field(field)?,
+                };
+                document.set(field, restored.clone())?;
+            }
+        }
+        value.set("document", document)?;
+        wrapped.set("value", value)?;
+        records.set(key, wrapped)?;
+    }
+    let restored_cases = records
+        .mapping()?
+        .iter()
+        .map(|(key, _)| key.string())
+        .collect::<Result<BTreeSet<_>>>()?;
+    ensure!(
+        restored_cases == cases,
+        "historical current snapshot case membership mismatch"
+    );
+    let mut snapshot = Node::map();
+    snapshot.set("schema_version", Node::Int(2.into()))?;
+    for key in ["provenance", "document"] {
+        snapshot.set(key, evidence.field("checkpoint")?.field(key)?.clone())?;
+    }
+    snapshot.set("records", records)?;
+    if let Some(proof) = evidence.get("execution_proof") {
+        snapshot.set("execution_proof", proof.clone())?;
+    }
+    resolved_snapshot(&snapshot, authored, family, implementation, version)?;
+    ensure!(
+        sha256(&serde_json::to_vec(&snapshot.canonical_typed()?)?)
+            == source.field("semantic_sha256")?.string()?,
+        "historical current snapshot semantic identity mismatch"
+    );
+    Ok(Some(snapshot))
+}
+
+fn historical_evidence(
+    node: &Node,
+    authored: &Node,
+    family: Option<&str>,
+    implementation: &str,
+    version: &str,
+    records: Option<&Node>,
+) -> Result<()> {
+    if let Some(Node::Array(evidence_items)) = node.get("historical_evidence") {
+        for evidence in evidence_items {
+            fields(
+                evidence,
+                &[
+                    "kind",
+                    "schema_version",
+                    "family",
+                    "implementation",
+                    "version",
+                    "checkpoint",
+                    "cases",
+                    "defaults",
+                    "exceptions",
+                    "metadata_changes",
+                    "receipt_membership",
+                ],
+                &[
+                    "execution_proof",
+                    "source_snapshot",
+                    "changes",
+                    "member_changes",
+                    "inheritance_changes",
+                    "document_members",
+                ],
+            )?;
+            let evidence_family = evidence.field("family")?.string()?;
+            component(evidence_family)?;
+            ensure!(
+                evidence.field("kind")?.string()? == "execution_manifest"
+                    && evidence.field("schema_version")? == &Node::Int(1.into())
+                    && family.is_none_or(|expected| evidence_family == expected)
+                    && evidence.field("implementation")?.string()? == implementation
+                    && evidence.field("version")?.string()? == version,
+                "historical execution evidence identity mismatch"
+            );
+            evidence.field("checkpoint")?.mapping()?;
+            evidence.field("defaults")?.mapping()?;
+            evidence.field("exceptions")?.mapping()?;
+            let case_ids = evidence
+                .field("cases")?
+                .array()?
+                .iter()
+                .map(Node::string)
+                .collect::<Result<Vec<_>>>()?;
+            let unique_cases = case_ids.iter().copied().collect::<BTreeSet<_>>();
+            ensure!(
+                unique_cases.len() == case_ids.len(),
+                "duplicate historical evidence case"
+            );
+            for case_id in &case_ids {
+                authored.field("cases")?.field(case_id)?;
+            }
+            let metadata = evidence.field("metadata_changes")?.mapping()?;
+            let metadata_cases = metadata
+                .iter()
+                .map(|(key, _)| key.string())
+                .collect::<Result<BTreeSet<_>>>()?;
+            ensure!(
+                metadata_cases == unique_cases,
+                "historical evidence metadata membership mismatch"
+            );
+            for (_, value) in metadata {
+                value.mapping()?;
+            }
+            let restored = historical_current_snapshot(
+                evidence,
+                authored,
+                evidence_family,
+                implementation,
+                version,
+                records,
+            )?;
+            let evidence_records = restored
+                .as_ref()
+                .map(|snapshot| snapshot.field("records"))
+                .transpose()?
+                .or(records);
+            for receipt in evidence.field("receipt_membership")?.array()? {
+                fields(receipt, &["members", "body"], &[])?;
+                let members = receipt
+                    .field("members")?
+                    .array()?
+                    .iter()
+                    .map(Node::string)
+                    .collect::<Result<Vec<_>>>()?;
+                ensure!(
+                    members.iter().collect::<BTreeSet<_>>().len() == members.len(),
+                    "duplicate historical receipt case"
+                );
+                for case_id in members {
+                    authored.field("cases")?.field(case_id)?;
+                }
+                receipt.field("body")?.mapping()?;
+            }
+            if let Some(proof) = evidence.get("execution_proof") {
+                let requests = proof.field("requests")?.mapping()?;
+                let mut expected = Node::map();
+                for (case_id, _) in requests {
+                    let case_id = case_id.string()?;
+                    let case = authored.field("cases")?.field(case_id)?;
+                    if let Some(records) = evidence_records {
+                        let stimulus = records
+                            .field(case_id)
+                            .context("historical proof request has no retained record")?
+                            .field("value")?
+                            .field("stimulus")?;
+                        let request = if let Some(inline) = stimulus.get("inline") {
+                            inline
+                        } else {
+                            ensure!(
+                                stimulus.get("ref").is_some(),
+                                "historical proof requires a complete retained request"
+                            );
+                            case.field("request")?
+                        };
+                        expected.set(case_id, Node::Str(request_digest(request)?))?;
+                    }
+                }
+                let original_checkpoint = evidence.field("checkpoint")?;
+                fields(
+                    original_checkpoint,
+                    &["provenance", "document", "document_overrides"],
+                    &[],
+                )?;
+                let mut checkpoint = original_checkpoint.clone();
+                checkpoint.set("changes", Node::map())?;
+                checkpoint.set(
+                    "metadata_changes",
+                    evidence.field("metadata_changes")?.clone(),
+                )?;
+                checkpoint.set("execution_proof", proof.clone())?;
+                capture_with_proof_requests(
+                    &checkpoint,
+                    authored,
+                    implementation,
+                    version,
+                    evidence_records.map(|_| &expected),
+                    evidence_records.is_none(),
+                )?;
+                let mut members = BTreeSet::new();
+                for receipt in evidence.field("receipt_membership")?.array()? {
+                    if receipt.field("body")?.equivalent(proof.field("receipt")?) {
+                        for member in receipt.field("members")?.array()? {
+                            members.insert(member.string()?);
+                        }
+                    }
+                }
+                let proof_members = requests
+                    .iter()
+                    .map(|(key, _)| key.string())
+                    .collect::<Result<BTreeSet<_>>>()?;
+                ensure!(
+                    members == proof_members,
+                    "historical proof receipt membership mismatch"
+                );
+            }
+        }
+    } else if node.get("historical_evidence").is_some() {
+        anyhow::bail!("historical_evidence must be a list");
+    }
+    Ok(())
+}
+
+fn member_identity(
+    member: &str,
+    family: Option<&str>,
+    implementation: &str,
+    version: &str,
+) -> Result<()> {
+    relative(member)?;
+    let (source_family, name) = member
+        .strip_prefix(&format!("{STORE}/families/"))
+        .and_then(|name| name.split_once('/'))
+        .context("invalid snapshot source member")?;
+    component(source_family)?;
+    ensure!(
+        family.is_none_or(|expected| source_family == expected),
+        "source member family mismatch"
+    );
+    let source_version = name
+        .strip_prefix(&format!("{implementation}-"))
+        .and_then(|name| name.strip_suffix(".yaml"))
+        .context("source member producer mismatch")?;
+    ensure!(
+        Release::parse(source_version)? <= Release::parse(version)?,
+        "source member is newer than its checkpoint"
+    );
+    Ok(())
+}
+
+fn admitted_member(
+    member: &str,
+    family: &str,
+    implementation: &str,
+    version: &str,
+    index: &BTreeMap<String, &Value>,
+) -> Result<()> {
+    member_identity(member, Some(family), implementation, version)?;
+    let source = index
+        .get(member)
+        .context("source member is outside catalog inventory")?;
+    ensure!(
+        source["kind"] == "history"
+            && source["family"] == family
+            && source["implementation"] == implementation
+            && Release::parse(
+                source["version"]
+                    .as_str()
+                    .context("source member has no version")?
+            )? <= Release::parse(version)?,
+        "source member has inconsistent inventory identity"
+    );
+    Ok(())
+}
+
 pub fn resolved_snapshot<'a>(
     node: &'a Node,
     authored: &Node,
@@ -1190,6 +1791,9 @@ pub fn resolved_snapshot<'a>(
     implementation: &str,
     version: &str,
 ) -> Result<&'a Node> {
+    if version == NATIVE_LATEST {
+        return node.field("records");
+    }
     fields(
         node,
         &["schema_version", "provenance", "document", "records"],
@@ -1224,11 +1828,7 @@ pub fn resolved_snapshot<'a>(
             );
         }
         let member = wrapped.field("member")?.string()?;
-        ensure!(
-            member.starts_with(&format!("{STORE}/families/{family}/")) && member.ends_with(".yaml"),
-            "invalid snapshot source member"
-        );
-        relative(member)?;
+        member_identity(member, Some(family), implementation, version)?;
         let value = wrapped.field("value")?;
         fields(
             value,
@@ -1236,23 +1836,21 @@ pub fn resolved_snapshot<'a>(
             &[],
         )?;
         component(value.field("case_key")?.string()?)?;
-        stimulus(value.field("stimulus")?, cases.field(case_id)?)?;
+        stimulus(
+            value.field("stimulus")?,
+            cases.field(case_id)?,
+            Some(family),
+        )?;
         observation(value.field("observation")?)?;
         let record_document = value.field("document")?;
         record_document.mapping()?;
-        let source_name = member
-            .strip_prefix(&format!("{STORE}/families/{family}/{implementation}-"))
-            .and_then(|name| name.strip_suffix(".yaml"))
-            .context("snapshot source member has inconsistent producer identity")?;
-        let source_version = Release::parse(source_name)?;
         let producer_name = record_document
             .field("captured_with")?
             .field(implementation)?
             .string()?;
         // Document overrides describe the producer independently of observation lineage.
         ensure!(
-            source_version <= Release::parse(version)?
-                && Release::parse_provenance(producer_name)? <= Release::parse(version)?,
+            Release::parse_provenance(producer_name)? <= Release::parse(version)?,
             "snapshot source or producer is newer than its checkpoint"
         );
         if let Some(record_origin) = record_document.get("capture_origin") {
@@ -1287,83 +1885,14 @@ pub fn resolved_snapshot<'a>(
             false,
         )?;
     }
-    if let Some(Node::Array(evidence_items)) = node.get("historical_evidence") {
-        for evidence in evidence_items {
-            fields(
-                evidence,
-                &[
-                    "kind",
-                    "schema_version",
-                    "family",
-                    "implementation",
-                    "version",
-                    "checkpoint",
-                    "cases",
-                    "defaults",
-                    "exceptions",
-                    "metadata_changes",
-                    "receipt_membership",
-                ],
-                &["execution_proof"],
-            )?;
-            ensure!(
-                evidence.field("kind")?.string()? == "execution_manifest"
-                    && evidence.field("schema_version")? == &Node::Int(1.into())
-                    && evidence.field("family")?.string()? == family
-                    && evidence.field("implementation")?.string()? == implementation
-                    && evidence.field("version")?.string()? == version,
-                "historical execution evidence identity mismatch"
-            );
-            evidence.field("checkpoint")?.mapping()?;
-            evidence.field("defaults")?.mapping()?;
-            evidence.field("exceptions")?.mapping()?;
-            let case_ids = evidence
-                .field("cases")?
-                .array()?
-                .iter()
-                .map(Node::string)
-                .collect::<Result<Vec<_>>>()?;
-            let unique_cases = case_ids.iter().copied().collect::<BTreeSet<_>>();
-            ensure!(
-                unique_cases.len() == case_ids.len(),
-                "duplicate historical evidence case"
-            );
-            for case_id in &case_ids {
-                authored.field("cases")?.field(case_id)?;
-            }
-            let metadata = evidence.field("metadata_changes")?.mapping()?;
-            let metadata_cases = metadata
-                .iter()
-                .map(|(key, _)| key.string())
-                .collect::<Result<BTreeSet<_>>>()?;
-            ensure!(
-                metadata_cases == unique_cases,
-                "historical evidence metadata membership mismatch"
-            );
-            for (_, value) in metadata {
-                value.mapping()?;
-            }
-            for receipt in evidence.field("receipt_membership")?.array()? {
-                fields(receipt, &["members", "body"], &[])?;
-                let members = receipt
-                    .field("members")?
-                    .array()?
-                    .iter()
-                    .map(Node::string)
-                    .collect::<Result<Vec<_>>>()?;
-                ensure!(
-                    members.iter().collect::<BTreeSet<_>>().len() == members.len(),
-                    "duplicate historical receipt case"
-                );
-                for case_id in members {
-                    authored.field("cases")?.field(case_id)?;
-                }
-                receipt.field("body")?.mapping()?;
-            }
-        }
-    } else if node.get("historical_evidence").is_some() {
-        anyhow::bail!("historical_evidence must be a list");
-    }
+    historical_evidence(
+        node,
+        authored,
+        Some(family),
+        implementation,
+        version,
+        Some(records),
+    )?;
     Ok(records)
 }
 
@@ -1389,7 +1918,8 @@ pub fn load_history(
             .as_str()
             .context("missing capture version")?;
         ensure!(
-            member == format!("{STORE}/families/{family}/{implementation}-{version}.yaml"),
+            version == NATIVE_LATEST
+                || member == format!("{STORE}/families/{family}/{implementation}-{version}.yaml"),
             "capture path identity mismatch"
         );
         let bytes = verified(root, resource)?;
@@ -1408,27 +1938,29 @@ pub fn load_history(
         if raw.get("schema_version") == Some(&Node::Int(2.into())) {
             let records = resolved_snapshot(&raw, authored, family, implementation, version)
                 .with_context(|| member.to_string())?;
-            for (_, record) in records.mapping()? {
-                let source_path = record.field("member")?.string()?;
-                let source = admission
-                    .index
-                    .get(source_path)
-                    .context("resolved snapshot source member is outside catalog inventory")?;
-                let source_version = source["version"]
-                    .as_str()
-                    .context("resolved snapshot source has no version")?;
-                ensure!(
-                    source["kind"] == "history"
-                        && source["family"] == family
-                        && source["implementation"] == implementation
-                        && Release::parse(source_version)? <= Release::parse(version)?,
-                    "resolved snapshot source member has inconsistent identity"
-                );
+            if version != NATIVE_LATEST {
+                for (_, record) in records.mapping()? {
+                    let source_path = record.field("member")?.string()?;
+                    admitted_member(
+                        source_path,
+                        family,
+                        implementation,
+                        version,
+                        admission.index,
+                    )?;
+                }
             }
             remaining = remaining
                 .checked_sub(raw.heap_bytes())
                 .context("expanded history exceeds its memory reservation")?;
-            let records = records.clone();
+            let mut records = records.clone();
+            if version == NATIVE_LATEST
+                && let Node::Map(rows) = &mut records
+            {
+                for (_, wrapped) in rows {
+                    wrapped.set("member", Node::Str(member.into()))?;
+                }
+            }
             captures.push(Capture {
                 id: format!("{implementation}-{version}"),
                 version: version.to_string(),
@@ -1439,7 +1971,17 @@ pub fn load_history(
             continue;
         }
         let mut document = if let Some(execution) = raw.get("execution") {
-            fields(&raw, &["execution"], &["parent", "changes"])?;
+            fields(
+                &raw,
+                &["execution"],
+                &[
+                    "parent",
+                    "changes",
+                    "member_changes",
+                    "inheritance_changes",
+                    "historical_evidence",
+                ],
+            )?;
             let digest = source_reference(execution.string()?, "executions")?;
             ensure!(
                 resource["execution"] == digest,
@@ -1502,9 +2044,35 @@ pub fn load_history(
             document.remove("parent")?;
             document
         };
-        if let Some(parent) = raw.get("parent") {
-            document.set("parent", parent.clone())?;
+        for field in [
+            "parent",
+            "member_changes",
+            "inheritance_changes",
+            "historical_evidence",
+        ] {
+            if let Some(value) = raw.get(field) {
+                document.set(field, value.clone())?;
+            }
         }
+        if let Some(members) = document.get("member_changes") {
+            for (_, source) in members.mapping()? {
+                admitted_member(
+                    source.string()?,
+                    family,
+                    implementation,
+                    version,
+                    admission.index,
+                )?;
+            }
+        }
+        historical_evidence(
+            &document,
+            authored,
+            Some(family),
+            implementation,
+            version,
+            None,
+        )?;
         capture_with_proof_requests(&document, authored, implementation, version, None, true)
             .with_context(|| member.to_string())?;
         remaining = remaining
@@ -1522,15 +2090,33 @@ pub fn load_history(
         implementation: implementation.to_string(),
         captures,
     };
-    history.validate()?;
+    if history
+        .captures
+        .first()
+        .is_none_or(|capture| capture.version != NATIVE_LATEST)
+    {
+        history.validate()?;
+    }
     let sparse_proof = history.captures.iter().any(|capture| {
         capture.resolved_records.is_none() && capture.document.get("execution_proof").is_some()
     });
-    if batch || sparse_proof {
+    let archived_proof = history.captures.iter().any(|capture| {
+        matches!(capture.document.get("historical_evidence"), Some(Node::Array(items))
+            if items.iter().any(|item| item.get("execution_proof").is_some() || item.get("source_snapshot").is_some()))
+    });
+    if batch || sparse_proof || archived_proof {
         let mut cursor = crate::history::Cursor::default();
         for (index, capture) in history.captures.iter().enumerate() {
             cursor.apply(&history, index)?;
             let records = cursor.records(&history, &capture.version)?;
+            historical_evidence(
+                &capture.document,
+                authored,
+                Some(family),
+                implementation,
+                &capture.version,
+                Some(&records),
+            )?;
             if capture.resolved_records.is_none()
                 && capture.document.get("execution_proof").is_some()
             {
@@ -1538,7 +2124,14 @@ pub fn load_history(
                 let mut executed = Node::map();
                 for (id, wrapped) in records.mapping()? {
                     let case = authored.field("cases")?.field(id.string()?)?;
-                    if case.field("lifecycle")?.string()? == "retired" {
+                    if case.field("lifecycle")?.string()? == "retired"
+                        && capture
+                            .document
+                            .field("execution_proof")?
+                            .field("requests")?
+                            .get(id.string()?)
+                            .is_none()
+                    {
                         continue;
                     }
                     let stimulus = wrapped.field("value")?.field("stimulus")?;
@@ -1565,6 +2158,20 @@ pub fn load_history(
             }
             if batch {
                 batch_records(&records)?;
+                if let Some(Node::Array(items)) = capture.document.get("historical_evidence") {
+                    for evidence in items {
+                        if let Some(snapshot) = historical_current_snapshot(
+                            evidence,
+                            authored,
+                            family,
+                            implementation,
+                            &capture.version,
+                            Some(&records),
+                        )? {
+                            batch_records(snapshot.field("records")?)?;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1627,6 +2234,104 @@ pub fn batch_records(records: &Node) -> Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn ergo_requires_context_without_admitted_pieces() -> Result<()> {
+        let raw = "input_document: {family: ergo}\ngolden_document: {family: ergo}\ncases:\n  one:\n    lifecycle: active\n    scenario: text_only\n    description: one\n    policy: []\n    display_id: UNIFIED.1-text_only\n    historical_ids: []\n    request: {input: one, init: {}, finish_reason: stop, tools: [], chunks: [{delta_text: one}]}\n    golden: {assembled: []}\n";
+        let authored = yaml::load_str(raw)?;
+        assert!(family(&authored, "ergo", &serde_json::json!({})).is_err());
+        let case = &authored.field("cases")?.mapping()?[0].1;
+        for state in ["inline", "ref"] {
+            let mut input = Node::map();
+            input.set(
+                state,
+                if state == "inline" {
+                    case.field("request")?.clone()
+                } else {
+                    Node::Str("current".into())
+                },
+            )?;
+            assert!(stimulus(&input, case, Some("ergo")).is_err(), "{state}");
+            stimulus(&input, case, Some("qwen3"))?;
+        }
+        family(
+            &yaml::load_str(&raw.replace("family: ergo", "family: qwen3"))?,
+            "qwen3",
+            &serde_json::json!({}),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn admitted_token_request_validation_and_identity() -> Result<()> {
+        let raw = r#"
+input: prior🙂
+init:
+  model_context:
+    kind: ergo
+    input_mode: admitted_pieces
+    protocol: {interaction_open: 0, interaction_close: 1, reasoning_open: 2, reasoning_close: 3, tool_call_open: 4, tool_call_close: 5, eos: 6}
+    parse_tool_calls: true
+finish_reason: stop
+tools: []
+chunks:
+  - {delta_text: '', token_ids: [0, 20], admitted_pieces: [null, '']}
+  - {delta_text: prior🙂, token_ids: [6, 21], admitted_pieces: [prior, 🙂]}
+  - {delta_text: '‹finish›'}
+"#;
+        let original = yaml::load_str(raw)?;
+        request(&original, Some("ergo"))?;
+        let digest = request_digest(&original)?;
+        let mut inline = Node::map();
+        inline.set("inline", original.clone())?;
+        stimulus(&inline, &Node::map(), Some("ergo"))?;
+        assert!(stimulus(&inline, &Node::map(), Some("qwen3")).is_err());
+        for (from, to) in [
+            ("model_context:", "unrecognized_context:"),
+            ("parse_tool_calls: true", "parse_tool_calls: 1"),
+            ("eos: 6", "eos: 0"),
+            ("eos: 6", "eos: true"),
+            ("eos: 6", "eos: 6.0"),
+            ("eos: 6", "eos: -1"),
+            ("eos: 6", "eos: 4294967296"),
+            ("token_ids: [0, 20]", "token_ids: [true, 20]"),
+            ("token_ids: [0, 20]", "token_ids: [0.0, 20]"),
+            ("token_ids: [0, 20]", "token_ids: [-1, 20]"),
+            ("token_ids: [0, 20]", "token_ids: [4294967296, 20]"),
+            ("token_ids: [0, 20]", "token_ids: []"),
+            ("admitted_pieces: [null, '']", "admitted_pieces: [null]"),
+            ("admitted_pieces: [null, '']", "admitted_pieces: [null, 7]"),
+            ("delta_text: prior🙂", "delta_text: invented"),
+            ("input: prior🙂", "input: invented"),
+            (
+                "{delta_text: '‹finish›'}",
+                "{delta_text: '‹finish›', token_ids: [6]}",
+            ),
+        ] {
+            assert!(
+                request(&yaml::load_str(&raw.replace(from, to))?, Some("ergo")).is_err(),
+                "{to}"
+            );
+        }
+        // These preserve visible bytes but change the exact model-bound request.
+        for (from, to) in [
+            ("token_ids: [0, 20]", "token_ids: [0, 22]"),
+            ("admitted_pieces: [null, '']", "admitted_pieces: ['', null]"),
+            ("eos: 6", "eos: 7"),
+            ("parse_tool_calls: true", "parse_tool_calls: false"),
+        ] {
+            let changed = yaml::load_str(&raw.replace(from, to))?;
+            request(&changed, Some("ergo"))?;
+            assert_ne!(request_digest(&changed)?, digest);
+        }
+        request(
+            &yaml::load_str(
+                "input: ''\ninit: {}\nfinish_reason: stop\ntools: []\nchunks: [{delta_text: '', token_ids: [1]}]",
+            )?,
+            Some("qwen3"),
+        )?;
+        Ok(())
+    }
+
+    #[test]
     fn one_request_and_oracle_per_active_identity() -> Result<()> {
         let raw = "input_document: {family: sample}\ngolden_document: {family: sample}\ncases:\n  one:\n    lifecycle: active\n    scenario: tool_only\n    description: one\n    policy: []\n    display_id: UNIFIED.1-tool_only\n    historical_ids: []\n    request: {input: one, init: {}, finish_reason: stop, tools: [], chunks: []}\n    golden: {assembled: []}\n";
         let aliases = serde_json::json!({"canonical":{"tool_only":"1-tool_only","reason_only":"10-reason_only"},"families":{},"owners":{"1-tool_only":["tool_only"],"10-reason_only":["reason_only"]}});
@@ -1686,6 +2391,195 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn sparse_member_identity_and_historical_evidence_admission() -> Result<()> {
+        let authored = yaml::load_str("cases: {one: {}}")?;
+        let member = format!("{STORE}/families/sample/dynamo_v1-11.0.0.yaml");
+        let descriptor = serde_json::json!({"kind":"history","family":"sample","implementation":"dynamo_v1","version":"11.0.0"});
+        let index = BTreeMap::from([(member.clone(), &descriptor)]);
+        admitted_member(&member, "sample", "dynamo_v1", "11.0.1", &index)?;
+        for invalid in [
+            member.replace("sample", "other"),
+            member.replace("dynamo_v1-", "dynamo_v1_jail-"),
+            member.replace("11.0.0", "11.0.2"),
+            member.replace("11.0.0", "10.0.0"),
+            member.replace("sample", "../sample"),
+        ] {
+            assert!(
+                admitted_member(&invalid, "sample", "dynamo_v1", "11.0.1", &index).is_err(),
+                "{invalid}"
+            );
+        }
+        let base = serde_json::json!({
+            "provenance":{"status":"legacy","captured_with":{"dynamo_v1":"11.0.1"}},
+            "document":{},"changes":{},"metadata_changes":{},"document_overrides":{},
+            "member_changes":{"one":member},"inheritance_changes":{"one":false},
+            "historical_evidence":[{"kind":"execution_manifest","schema_version":1,"family":"sample","implementation":"dynamo_v1","version":"11.0.1","checkpoint":{},"cases":["one"],"defaults":{},"exceptions":{},"metadata_changes":{"one":{}},"receipt_membership":[{"members":["one"],"body":{}}]}]
+        });
+        let node = yaml::load_str(&base.to_string())?;
+        capture(&node, &authored, "dynamo_v1", "11.0.1")?;
+        historical_evidence(
+            &node,
+            &authored,
+            Some("sample"),
+            "dynamo_v1",
+            "11.0.1",
+            None,
+        )?;
+        for field in [
+            "member_unknown",
+            "member_type",
+            "inheritance_unknown",
+            "inheritance_type",
+            "family",
+            "version",
+            "implementation",
+            "cases",
+            "metadata",
+            "receipts",
+            "evidence_type",
+        ] {
+            let mut value = base.clone();
+            match field {
+                "member_unknown" => value["member_changes"] = serde_json::json!({"unknown":member}),
+                "member_type" => value["member_changes"]["one"] = serde_json::json!(17),
+                "inheritance_unknown" => {
+                    value["inheritance_changes"] = serde_json::json!({"unknown":false})
+                }
+                "inheritance_type" => value["inheritance_changes"]["one"] = serde_json::json!(0),
+                "family" => value["historical_evidence"][0]["family"] = serde_json::json!("other"),
+                "version" => {
+                    value["historical_evidence"][0]["version"] = serde_json::json!("11.0.0")
+                }
+                "implementation" => {
+                    value["historical_evidence"][0]["implementation"] =
+                        serde_json::json!("dynamo_v1_jail")
+                }
+                "cases" => {
+                    value["historical_evidence"][0]["cases"] = serde_json::json!(["one", "one"])
+                }
+                "metadata" => {
+                    value["historical_evidence"][0]["metadata_changes"] = serde_json::json!({})
+                }
+                "receipts" => {
+                    value["historical_evidence"][0]["receipt_membership"][0]["members"] =
+                        serde_json::json!(["one", "one"])
+                }
+                "evidence_type" => value["historical_evidence"] = serde_json::json!({}),
+                _ => unreachable!(),
+            }
+            let invalid = yaml::load_str(&value.to_string())?;
+            assert!(
+                capture(&invalid, &authored, "dynamo_v1", "11.0.1")
+                    .and_then(|_| historical_evidence(
+                        &invalid,
+                        &authored,
+                        Some("sample"),
+                        "dynamo_v1",
+                        "11.0.1",
+                        None
+                    ))
+                    .is_err(),
+                "{field}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn archived_proofs_use_sealed_receipts_and_retained_request_bindings() -> Result<()> {
+        let request = serde_json::json!({"input":"old request","init":{},"finish_reason":"stop","tools":[],"chunks":[{"delta_text":"old request"}]});
+        let authored = yaml::load_str(
+            &serde_json::json!({"cases":{"id":{"request":request},"absent":{"request":request}}})
+                .to_string(),
+        )?;
+        let digest = request_digest(authored.field("cases")?.field("id")?.field("request")?)?;
+        let receipt = serde_json::json!({"implementation":"dynamo_v1","version":"11.0.7","source_sha256":"a".repeat(64),"adapter_sha256":"b".repeat(64),"job_sha256":"c".repeat(64),"results_sha256":"d".repeat(64)});
+        let checkpoint = serde_json::json!({"provenance":{"status":"captured","origin":{"crate_version":"11.0.7","source_sha256":"a".repeat(64),"adapter_sha256":"b".repeat(64),"job_sha256":"c".repeat(64)}},"document":{},"document_overrides":{}});
+        let base = serde_json::json!({"historical_evidence":[{"kind":"execution_manifest","schema_version":1,"family":"sample","implementation":"dynamo_v1","version":"11.0.7","checkpoint":checkpoint,"cases":["id"],"defaults":{},"exceptions":{},"metadata_changes":{"id":{}},"receipt_membership":[{"members":["id"],"body":receipt}],"execution_proof":{"receipt":receipt,"requests":{"id":digest}}}]});
+        let records = serde_json::json!({"id":{"value":{"stimulus":{"inline":request}}}});
+        for resolved in [false, true] {
+            let node = yaml::load_str(&base.to_string())?;
+            let retained = yaml::load_str(&records.to_string())?;
+            historical_evidence(
+                &node,
+                &authored,
+                Some("sample"),
+                "dynamo_v1",
+                "11.0.7",
+                resolved.then_some(&retained),
+            )?;
+        }
+        for corruption in [
+            "proof_field",
+            "missing_hash",
+            "producer",
+            "root",
+            "unknown_request",
+            "absent_record",
+            "digest",
+            "receipt_members",
+            "receipt_body",
+            "partial_stimulus",
+            "checkpoint_field",
+        ] {
+            let mut value = base.clone();
+            let mut retained = records.clone();
+            let evidence = &mut value["historical_evidence"][0];
+            match corruption {
+                "proof_field" => evidence["execution_proof"]["unknown"] = serde_json::json!(true),
+                "missing_hash" => {
+                    evidence["execution_proof"]["receipt"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("source_sha256");
+                }
+                "producer" => {
+                    evidence["execution_proof"]["receipt"]["implementation"] =
+                        serde_json::json!("dynamo_v1_jail")
+                }
+                "root" => {
+                    evidence["checkpoint"]["provenance"]["origin"]["source_sha256"] =
+                        serde_json::json!("f".repeat(64))
+                }
+                "unknown_request" => {
+                    evidence["execution_proof"]["requests"] = serde_json::json!({"unknown":digest})
+                }
+                "absent_record" => {
+                    evidence["execution_proof"]["requests"] = serde_json::json!({"absent":digest})
+                }
+                "digest" => {
+                    evidence["execution_proof"]["requests"]["id"] =
+                        serde_json::json!("f".repeat(64))
+                }
+                "receipt_members" => evidence["receipt_membership"] = serde_json::json!([]),
+                "receipt_body" => {
+                    evidence["receipt_membership"][0]["body"]["results_sha256"] =
+                        serde_json::json!("f".repeat(64))
+                }
+                "partial_stimulus" => {
+                    retained["id"]["value"]["stimulus"] =
+                        serde_json::json!({"unavailable":{"code":"original_request_not_retained"}})
+                }
+                "checkpoint_field" => evidence["checkpoint"]["unknown"] = serde_json::json!(true),
+                _ => unreachable!(),
+            }
+            assert!(
+                historical_evidence(
+                    &yaml::load_str(&value.to_string())?,
+                    &authored,
+                    Some("sample"),
+                    "dynamo_v1",
+                    "11.0.7",
+                    Some(&yaml::load_str(&retained.to_string())?)
+                )
+                .is_err(),
+                "{corruption}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn capture_provenance_inheritance_is_optional_but_typed() -> Result<()> {
@@ -1763,6 +2657,113 @@ mod tests {
     }
 
     #[test]
+    fn execution_wrappers_preserve_lineage_and_historical_evidence() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let authored = yaml::load_str("cases: {one: {}}")?;
+        let evidence = serde_json::json!([{"kind":"execution_manifest","schema_version":1,"family":"sample","implementation":"dynamo_v2","version":"1.1.0","checkpoint":{},"cases":["one"],"defaults":{},"exceptions":{},"metadata_changes":{"one":{}},"receipt_membership":[{"members":["one"],"body":{"original":true}}]}]);
+        let mut resources = Vec::new();
+        let mut captures = Vec::new();
+        for version in ["1.0.0", "1.1.0"] {
+            let member = format!("{STORE}/families/sample/dynamo_v2-{version}.yaml");
+            let execution = format!("executions/sample--dynamo_v2-{version}.yaml");
+            let manifest = serde_json::json!({"schema_version":1,"family":"sample","implementation":"dynamo_v2","version":version,
+                "checkpoint":{"provenance":{"status":"legacy","captured_with":{"dynamo_v2":version}},"document":{},"document_overrides":{}},
+                "cases":["one"],"defaults":{},"exceptions":{}});
+            let mut wrapper = serde_json::json!({"execution":execution});
+            if version == "1.0.0" {
+                wrapper["changes"] = serde_json::json!({"one":{"case_key":"one","stimulus":{"unavailable":{"code":"retained"}},"observation":{"unavailable":{"code":"unsupported"}}}});
+            } else {
+                wrapper["member_changes"] = serde_json::json!({"one":member});
+                wrapper["inheritance_changes"] = serde_json::json!({"one":false});
+                wrapper["historical_evidence"] = evidence.clone();
+            }
+            for (path, value, is_capture) in [
+                (member.clone(), wrapper, true),
+                (format!("{STORE}/{execution}"), manifest, false),
+            ] {
+                let bytes = serde_json::to_vec(&value)?;
+                let destination = root.path().join(&path);
+                fs::create_dir_all(destination.parent().unwrap())?;
+                fs::write(destination, &bytes)?;
+                let mut resource =
+                    serde_json::json!({"path":path,"size":bytes.len(),"sha256":sha256(&bytes)});
+                if is_capture {
+                    resource["kind"] = serde_json::json!("history");
+                    resource["family"] = serde_json::json!("sample");
+                    resource["implementation"] = serde_json::json!("dynamo_v2");
+                    resource["version"] = serde_json::json!(version);
+                    resource["execution"] = serde_json::json!(execution);
+                    captures.push(resources.len());
+                } else {
+                    resource["receipts"] = serde_json::json!([]);
+                }
+                resources.push(resource);
+            }
+        }
+        let index = resources
+            .iter()
+            .map(|row| (row["path"].as_str().unwrap().to_owned(), row))
+            .collect();
+        let selected = captures
+            .iter()
+            .map(|index| &resources[*index])
+            .collect::<Vec<_>>();
+        let history = load_history(
+            root.path(),
+            &authored,
+            "sample",
+            "dynamo_v2",
+            &selected,
+            false,
+            HistoryAdmission {
+                limit: 1024 * 1024,
+                index: &index,
+            },
+        )?;
+        assert!(
+            history.captures[1]
+                .document
+                .field("historical_evidence")?
+                .equivalent(
+                    yaml::load_str(&serde_json::json!({"items":evidence}).to_string())?
+                        .field("items")?
+                )
+        );
+        assert!(
+            history.captures[1]
+                .document
+                .field("changes")?
+                .mapping()?
+                .is_empty()
+        );
+        assert_eq!(
+            history.captures[1]
+                .document
+                .field("inheritance_changes")?
+                .field("one")?,
+            &Node::Bool(false)
+        );
+        let mut cursor = crate::history::Cursor::default();
+        cursor.apply(&history, 0)?;
+        cursor.apply(&history, 1)?;
+        let rows = cursor.records(&history, "1.1.0")?;
+        assert_eq!(
+            rows.field("one")?.field("member")?.string()?,
+            format!("{STORE}/families/sample/dynamo_v2-1.1.0.yaml")
+        );
+        assert_eq!(
+            rows.field("one")?
+                .field("value")?
+                .field("document")?
+                .field("captured_with")?
+                .field("dynamo_v2")?
+                .string()?,
+            "1.0.0"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn sparse_proof_membership_follows_bound_history_after_corpus_growth() -> Result<()> {
         let request = serde_json::json!({"input":"hello","init":{},"finish_reason":"stop","tools":[],"chunks":[{"delta_text":"hello"}]});
         let mut later = request.clone();
@@ -1770,81 +2771,98 @@ mod tests {
         later["chunks"] = serde_json::json!([{"delta_text":"new request"}]);
         let authored = yaml::load_str(&serde_json::to_string(&serde_json::json!({"cases":{
             "id":{"lifecycle":"active","request":request},
-            "later":{"lifecycle":"active","request":later}
+            "later":{"lifecycle":"active","request":later},
+            "inherited_retired":{"lifecycle":"retired","request":null}
         }}))?)?;
-        let digest = request_digest(authored.field("cases")?.field("id")?.field("request")?)?;
-        let root = tempfile::tempdir()?;
-        for implementation in ["dynamo_v2", "sglang_python_batch"] {
-            let member = format!("{STORE}/families/sample/{implementation}-0.1.0.yaml");
-            fs::create_dir_all(root.path().join(&member).parent().unwrap())?;
-            let origin = serde_json::json!({"crate_version":"0.1.0","source_sha256":"a".repeat(64),
+        for lifecycle in ["active", "retired"] {
+            let mut authored = authored.clone();
+            let mut cases = authored.field("cases")?.clone();
+            let mut bound = cases.field("id")?.clone();
+            bound.set("lifecycle", Node::Str(lifecycle.into()))?;
+            cases.set("id", bound)?;
+            authored.set("cases", cases)?;
+            let digest = request_digest(authored.field("cases")?.field("id")?.field("request")?)?;
+            let root = tempfile::tempdir()?;
+            for implementation in ["dynamo_v2", "sglang_python_batch"] {
+                let member = format!("{STORE}/families/sample/{implementation}-0.1.0.yaml");
+                fs::create_dir_all(root.path().join(&member).parent().unwrap())?;
+                let origin = serde_json::json!({"crate_version":"0.1.0","source_sha256":"a".repeat(64),
                 "adapter_sha256":"b".repeat(64),"job_sha256":"c".repeat(64)});
-            let receipt = serde_json::json!({"crate_version":"0.1.0","source_sha256":"a".repeat(64),
+                let receipt = serde_json::json!({"crate_version":"0.1.0","source_sha256":"a".repeat(64),
                 "adapter_sha256":"b".repeat(64),"job_sha256":"c".repeat(64),"results_sha256":"d".repeat(64),
                 "implementation":implementation,"version":"0.1.0"});
-            let valid = serde_json::json!({"provenance":{"status":"captured","origin":origin},"document":{},
+                let valid = serde_json::json!({"provenance":{"status":"captured","origin":origin},"document":{},
                 "changes":{"id":{"case_key":"UNIFIED.id","stimulus":{"inline":request,"semantic_sha256":digest},
                     "observation":{"value":{"assembled":[{"kind":"text","text":"hello"}]}}}},
                 "metadata_changes":{"id":{"batch_final":{"reasoning_text":"","normal_text":"hello","calls":[]}}},
                 "document_overrides":{},"execution_proof":{"receipt":receipt,"requests":{"id":digest}}});
-            let direct = yaml::load_str(&serde_json::to_string(&valid)?)?;
-            assert!(capture(&direct, &authored, implementation, "0.1.0").is_err());
-            for corruption in [
-                "valid", "missing", "extra", "digest", "partial", "unbound", "producer", "version",
-            ] {
-                let mut document = valid.clone();
-                match corruption {
-                    "missing" => document["execution_proof"]["requests"] = serde_json::json!({}),
-                    "extra" => {
-                        document["execution_proof"]["requests"]["later"] = serde_json::json!(digest)
+                let mut valid = valid;
+                valid["changes"]["inherited_retired"] = serde_json::json!({
+                    "case_key":"inherited_retired", "stimulus":{"unavailable":{"code":"original_request_not_retained"}},
+                    "observation":{"unavailable":{"code":"not_executed"}}});
+                let direct = yaml::load_str(&serde_json::to_string(&valid)?)?;
+                assert!(capture(&direct, &authored, implementation, "0.1.0").is_err());
+                for corruption in [
+                    "valid", "missing", "extra", "digest", "partial", "unbound", "producer",
+                    "version",
+                ] {
+                    let mut document = valid.clone();
+                    match corruption {
+                        "missing" => {
+                            document["execution_proof"]["requests"] = serde_json::json!({})
+                        }
+                        "extra" => {
+                            document["execution_proof"]["requests"]["later"] =
+                                serde_json::json!(digest)
+                        }
+                        "digest" => {
+                            document["execution_proof"]["requests"]["id"] =
+                                serde_json::json!("e".repeat(64))
+                        }
+                        "partial" => {
+                            document["changes"]["id"]["stimulus"] = serde_json::json!({"partial":{"input":"old"},"semantic_sha256":"e".repeat(64)})
+                        }
+                        "unbound" => {
+                            document["changes"]["id"]["stimulus"] = serde_json::json!({"unavailable":{"code":"original_request_not_retained"}})
+                        }
+                        "producer" => {
+                            document["execution_proof"]["receipt"]["implementation"] =
+                                serde_json::json!("vllm_python_batch")
+                        }
+                        "version" => {
+                            document["execution_proof"]["receipt"]["version"] =
+                                serde_json::json!("0.1.1")
+                        }
+                        _ => {}
                     }
-                    "digest" => {
-                        document["execution_proof"]["requests"]["id"] =
-                            serde_json::json!("e".repeat(64))
-                    }
-                    "partial" => {
-                        document["changes"]["id"]["stimulus"] = serde_json::json!({"partial":{"input":"old"},"semantic_sha256":"e".repeat(64)})
-                    }
-                    "unbound" => {
-                        document["changes"]["id"]["stimulus"] = serde_json::json!({"unavailable":{"code":"original_request_not_retained"}})
-                    }
-                    "producer" => {
-                        document["execution_proof"]["receipt"]["implementation"] =
-                            serde_json::json!("vllm_python_batch")
-                    }
-                    "version" => {
-                        document["execution_proof"]["receipt"]["version"] =
-                            serde_json::json!("0.1.1")
-                    }
-                    _ => {}
-                }
-                let bytes = serde_json::to_vec(&document)?;
-                fs::write(root.path().join(&member), &bytes)?;
-                let resource = serde_json::json!({"path":member,"version":"0.1.0","size":bytes.len(),"sha256":sha256(&bytes)});
-                let index = BTreeMap::from([(member.clone(), &resource)]);
-                let loaded = load_history(
-                    root.path(),
-                    &authored,
-                    "sample",
-                    implementation,
-                    &[&resource],
-                    implementation.ends_with("_batch"),
-                    HistoryAdmission {
-                        limit: 16 * 1024 * 1024,
-                        index: &index,
-                    },
-                );
-                if corruption == "valid" {
-                    let history = loaded?;
-                    assert_eq!(history.captures.len(), 1);
-                    assert!(
-                        history.captures[0]
-                            .document
-                            .field("execution_proof")?
-                            .equivalent(direct.field("execution_proof")?)
+                    let bytes = serde_json::to_vec(&document)?;
+                    fs::write(root.path().join(&member), &bytes)?;
+                    let resource = serde_json::json!({"path":member,"version":"0.1.0","size":bytes.len(),"sha256":sha256(&bytes)});
+                    let index = BTreeMap::from([(member.clone(), &resource)]);
+                    let loaded = load_history(
+                        root.path(),
+                        &authored,
+                        "sample",
+                        implementation,
+                        &[&resource],
+                        implementation.ends_with("_batch"),
+                        HistoryAdmission {
+                            limit: 16 * 1024 * 1024,
+                            index: &index,
+                        },
                     );
-                } else {
-                    assert!(loaded.is_err(), "accepted {implementation}/{corruption}");
+                    if corruption == "valid" {
+                        let history = loaded?;
+                        assert_eq!(history.captures.len(), 1);
+                        assert!(
+                            history.captures[0]
+                                .document
+                                .field("execution_proof")?
+                                .equivalent(direct.field("execution_proof")?)
+                        );
+                    } else {
+                        assert!(loaded.is_err(), "accepted {implementation}/{corruption}");
+                    }
                 }
             }
         }

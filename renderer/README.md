@@ -12,6 +12,7 @@ It renders HuggingFace `chat_template` jinja2 (via `minijinja` + `minijinja-cont
 - **Native DeepSeek formatters**: Rust formatters for V4.1 / V4 / V3.2 families (under `deepseek`).
 - **Native Inkling formatter**: exact text, image, audio, reasoning, and tool-use framing for `inkling_mm_model` (under `inkling`). Media blocks contain only the marker token; the backend multimodal processor expands per-patch or per-frame placeholders later.
 - **Native Kimi K3 formatter**: XTML rendering with explicit trusted-control and ordinary-text segment boundaries (under `kimi_k3`).
+- **Native Qwen4 formatter**: a port of the checkpoint's Python chat encoder for `qwen4_moe`, with the same trusted-control and ordinary-text segment boundaries (under `qwen4`).
 - **Bring-your-own request type**: implement `OAIChatLikeRequest` for any request type, or use the ready-made impl for `dynamo-protocols`' OpenAI chat request.
 - **Self-contained**: no async runtime or networking; segment-aware prompts interoperate with `dynamo-tokenizers`.
 
@@ -45,21 +46,22 @@ are unchanged. `render()` and `into_text()` discard the metadata.
 | State | Meaning |
 | --- | --- |
 | `Unknown` | The renderer makes no claim about the continuation point. |
-| `Unopened` | An assistant prefix is open, but no content channel is selected. |
+| `Unopened` | The assistant turn comes next, but no content channel is selected. |
 | `Reasoning` | Generation continues inside reasoning. |
 | `Response` | Generation continues inside the response channel. |
 
 Existing `RenderedPrompt` constructors, arbitrary Jinja templates, and the no-op
 formatter return `Unknown`. Native endings without a supported continuation
 contract also return `Unknown`, including closed assistant turns and prompts
-without an assistant generation prefix. DeepSeek V3.2 and V4 still emit their
+that omit the expected generation prefix. DeepSeek V3.2 and V4 still emit their
 native transitions when `should_add_generation_prompt()` is false. V4.1 honors
 the flag and reports `Unknown` when its final generation prefix is suppressed.
 
 Kimi partial assistant continuation reports `Response`, including when thinking
-is enabled. A named tool choice also selects `Response`. Inkling's bare assistant
-role prefix reports `Unopened`. These facts come from the encoder branches that
-emit the structure, not from scanning user text for marker spellings.
+is enabled. A named tool choice also selects `Response`. These facts come from
+the encoder branches that emit the structure, not from scanning user text for
+marker spellings. An Inkling generation prompt ends after the last message,
+because the model samples its own assistant header. It reports `Unopened`.
 
 The serving adapter owns the translation into parser and constraint settings.
 Resolve known metadata once after all prompt transformations and carry the result
@@ -80,6 +82,23 @@ or invalidate it with `with_generation_state(GenerationState::Unknown)`. Custom
 native formatters can attach a state with `with_generation_state`. Equality and
 debug output include this metadata. The enum is non-exhaustive so consumers must
 also handle future variants without assuming a response channel.
+
+## Default thinking effort
+
+On a renderer that supports `emit_default_thinking_effort`, set the option to `false` to omit the default effort instruction when no effort is supplied. The renderer still applies its usual rules to an explicit effort. Set the option in `chat_template_kwargs` for one request, or start the Dynamo frontend with `--default-chat-template-kwargs '{"emit_default_thinking_effort":false}'` for a deployment-wide default.
+
+Thinking mode and the assistant generation prompt follow the model's usual rules. Dynamo clients can supply an explicit `reasoning_effort` on the request. With the option set to `false`, Muse Glimmer uses that effort when `reasoning_strength` is absent.
+
+| Renderer or stock chat template | Default effort | Template argument for an explicit effort | Implementation |
+| --- | --- | --- | --- |
+| Kimi K3 and K3.1 | `max` | `thinking_effort` or `reasoning_effort` | [Native formatter](src/kimi_k3.rs) |
+| DeepSeek V4 | `high` | `reasoning_effort` | [Native formatter](src/deepseek/v4.rs) |
+| GPT-OSS | `medium` | `reasoning_effort` | [Chat template](https://huggingface.co/openai/gpt-oss-120b/blob/b5c939de8f754692c1647ca79fbf85e8c1e70f8a/chat_template.jinja#L203) |
+| GLM-5.2 and GLM-5.3 | `max` | `reasoning_effort` | [5.2 template](https://huggingface.co/zai-org/GLM-5.2/blob/cf457fa734ab149ffef225f80893eb38c6ff5cdc/chat_template.jinja#L2), [5.3 template](https://huggingface.co/zai-org/GLM-5.3/blob/ba32f8c19c8738e2c57c71798c601d477a7bf844/chat_template.jinja#L2) |
+| Beam | `512` | `reasoning_effort` | [Chat template](https://huggingface.co/reflection/Beam-1.0-501B-A23B/blob/877a5d6973c6ae6a55335483002c06717662d23c/chat_template.jinja#L282) |
+| Muse Glimmer | `high` | `reasoning_strength` | [Chat template](https://huggingface.co/meta-models/Muse-Glimmer-30B/blob/1297fd7dfeac4598948a5d15886968435c81c2b7/chat_template.jinja#L83) |
+
+For example, with the option set to `false`, a Kimi request that omits effort opens the thinking turn without an effort message. A request that explicitly sets `reasoning_effort=max` opens the same turn and includes the `thinking_effort=max` message. GPT-OSS, GLM, Beam, and Muse Glimmer support the option through their stock template blocks. A custom chat template can read the option directly.
 
 ## DeepSeek V4.1
 

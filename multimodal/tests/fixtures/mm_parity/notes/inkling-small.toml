@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in inkling-small.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+["dynamo-multimodal"]
+# models::inkling; multimodal/README.md, the Inkling section.
+"shapes, ids, offsets" = "The crate scales the long edge by 2, up to 2048 pixels, and keeps the stored EXIF orientation, as SGLang does, so the image gets another number of patches; HF's default keeps the decoded size and applies the orientation."
+features = "The crate gives SGLang's bfloat16 patches of the image that PIL's Lanczos scaled, where HF gives float32 patches of the decoded image."
+
+[sglang]
+# a8f2d96a8f: python/sglang/srt/multimodal/inkling/image_processing.py; transformers InklingImageProcessor does not rescale by default.
+"shapes, ids, offsets" = "SGLang scales the long edge by 2, up to 2048 pixels, and keeps the stored EXIF orientation, so the image gets another number of patches; HF's default keeps the decoded size and applies the orientation."
+features = "SGLang gives bfloat16 patches of the image that PIL's Lanczos scaled, where HF gives float32 patches of the decoded image."

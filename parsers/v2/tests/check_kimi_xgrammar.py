@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Validate the corpus exported by kimi_structural_tag.rs with real XGrammar.
+"""Validate the corpus exported by shared/kimi_structural_tag.rs with real XGrammar.
 
 KIMI_GRAMMAR_CASES=/tmp/kimi.json cargo test -p dynamo-parsers-v2 --test kimi_structural_tag
 uv run --with xgrammar==0.2.8 python parsers/v2/tests/check_kimi_xgrammar.py /tmp/kimi.json

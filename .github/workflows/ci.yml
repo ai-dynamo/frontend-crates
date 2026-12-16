@@ -28,17 +28,25 @@ jobs:
     timeout-minutes: 5
     outputs:
       validation_matrix: ${{ steps.validation.outputs.matrix }}
+      conformance: ${{ steps.scope.outputs.scope != 'multimodal' }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - name: Select complete validation matrix
         id: validation
         run: |
           matrix=$(python3 conformance/utils/src/ci_plan.py --matrix)
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+      - name: Select CI scope
+        id: scope
+        run: printf 'scope=%s\n' "$(ci/scope.sh)" >> "$GITHUB_OUTPUT"
 
   structural-tag-compat:
     needs: prepare
+    if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -55,12 +63,14 @@ jobs:
         env:
           CONFORMANCE_GRAMMAR_PYTHON: /tmp/structural-tag-compat/bin/python
           CONFORMANCE_GRAMMAR_VERSION: "0.2.7"
-        run: cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+        run: |
+          cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+          cargo test --locked -p dynamo-parsers --lib -- --ignored _xgrammar --nocapture
 
   rust:
     runs-on:
       group: Fastchecker
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       CARGO_DENY_VERSION: "0.19.4"
       CARGO_MACHETE_VERSION: "0.9.2"
@@ -99,9 +109,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-workspace-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
 
+      # A skipped job reports success, so the required job selects its scope here and always runs.
+      - name: Select Rust scope
+        id: scope
+        run: printf 'scope=%s\n' "$(ci/scope.sh)" >> "$GITHUB_OUTPUT"
+
       - name: Rust checks
         id: rust
-        run: ci/rust.sh
+        run: ci/rust.sh ${{ steps.scope.outputs.scope }}
 
       - name: Retain executed capture comparisons
         if: ${{ !cancelled() && steps.rust.outputs.capture_report_directory != '' }}
@@ -109,8 +124,10 @@ jobs:
         with:
           name: capture-verification
           path: ${{ steps.rust.outputs.capture_report_directory }}/*.json
+          retention-days: 7
           if-no-files-found: error
       - name: Run parser arbitrary-precision feature mode
+        if: ${{ steps.scope.outputs.scope != 'multimodal' }}
         run: cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
 
   # Validate the maintained conformance viewer and its source resources.
@@ -118,6 +135,7 @@ jobs:
   # dynamo's CI lanes; here the engine lanes are on-demand/local).
   pages-build:
     needs: prepare
+    if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -194,8 +212,12 @@ jobs:
 
   conformance-fixtures:
     needs: prepare
+    if: ${{ needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     env:
       CONFORMANCE_SELECTION_DIR: /tmp/conformance-selection
     steps:
@@ -210,8 +232,12 @@ jobs:
 
       - name: Build isolated-fixture publisher
         run: cargo build --locked --release -p conformance-publisher
+      - name: Install fixture dependencies
+        run: python3 conformance/utils/src/ci_plan.py --setup
       - name: Fixture-only checks (start alongside publication)
-        run: python3 conformance/utils/src/ci_plan.py --setup --run fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 conformance/utils/src/ci_plan.py --run fixtures
       - name: Retain complete collection baseline
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -271,7 +297,7 @@ jobs:
 
   conformance-table:
     needs: [prepare, rust, structural-tag-compat, pages-build, conformance-fixtures, conformance-check]
-    if: ${{ always() }}
+    if: ${{ always() && needs.prepare.outputs.conformance != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -393,7 +419,7 @@ jobs:
 
   finalize-publication:
     needs: [conformance-table, deploy-pages]
-    if: ${{ always() }}
+    if: ${{ always() && needs.conformance-table.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

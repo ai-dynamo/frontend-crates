@@ -6,6 +6,8 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import warnings
+import xml.etree.ElementTree as ET
 
 import yaml
 
@@ -57,6 +59,8 @@ def verify_plan(baseline, assignments, *, revision=None):
         if revision is not None and document.get("revision") != revision:
             raise ValueError("publication test receipt differs from the checked revision")
     for document in assignments:
+        if document.get("family") is not None:
+            raise ValueError("publication plan cannot contain family-filtered test assignments")
         receipt = document["plan"]
         item = expected[receipt["entry"]]
         resource_receipt = document.get("resource_shard", {})
@@ -73,13 +77,17 @@ def verify_plan(baseline, assignments, *, revision=None):
         eligible = document["eligible"]
         if len(eligible) != len(set(eligible)):
             raise ValueError("publication test receipt repeats eligible tests")
+        lane = ci_plan.lane_config(item["lane"])
+        unknown_weights = lane.test_seconds.keys() - {ci_plan.timing_key(node) for node in eligible}
+        if unknown_weights:
+            warnings.warn(f"publication timing keys are not eligible in {lane.name}: {sorted(unknown_weights)}")
         group = ci_plan.test_group(item)
         if document.get("group") != group:
             raise ValueError("publication test group differs from its planned coordinate")
         selected = sorted(eligible)
         if group:
-            selected = [node for ordinal, node in enumerate(selected) if ordinal % item["count"] == item["index"]]
-        if sorted(document["selected"]) != selected:
+            selected = ci_plan.select_test_group(eligible, item["index"], item["count"], lane)
+        if sorted(document["selected"]) != sorted(selected):
             raise ValueError("publication receipt does not contain its complete test assignment")
         if item["lane"] == "qualification" and set(selected) != qualification:
             raise ValueError("publication resource shard is missing qualification tests")
@@ -95,7 +103,7 @@ def verify(baseline, assignments, *, require_history=False, revision=None):
             raise ValueError("publication baseline must collect every eligible test without filtering")
         verify_plan(baseline, assignments, revision=revision)
     expected = {node for document in baseline for node in document["selected"]}
-    observed = Counter(node for document in assignments for node in document["selected"])
+    observed = Counter(node for document in assignments for node in assignment_nodes(document))
     missing = sorted(expected - observed.keys())
     extra = sorted(observed.keys() - expected)
     qualification_shards = sum(item["lane"] == "qualification" for item in ci_plan.plan())
@@ -104,7 +112,33 @@ def verify(baseline, assignments, *, require_history=False, revision=None):
     if not expected or missing or extra or wrong_counts:
         raise ValueError(f"CI selection mismatch: missing={missing}, extra={extra}, counts={wrong_counts}")
     return {"unique_tests": len(expected), "test_assignments": sum(observed.values()),
+            "passed_tests": sum(document.get("junit_passed", len(assignment_nodes(document))) for document in assignments),
             "qualification_shards": qualification_shards}
+
+
+def assignment_nodes(document):
+    """Use standard JUnit cases when present; retain collection receipts as fallback."""
+    encoded = document.get("junit_xml")
+    if encoded is None:
+        return document["selected"]
+    try:
+        root = ET.fromstring(encoded)
+    except ET.ParseError as error:
+        raise ValueError("invalid JUnit XML in conformance receipt") from error
+    nodes = []
+    passed = 0
+    for case in root.iter("testcase"):
+        nodeid = next((prop.get("value") for prop in case.findall("./properties/property")
+                       if prop.get("name") == "nodeid"), None)
+        if not nodeid:
+            raise ValueError("JUnit test case is missing its pytest node ID")
+        if case.find("failure") is not None or case.find("error") is not None:
+            raise ValueError(f"JUnit test case did not succeed: {nodeid}")
+        nodes.append(nodeid)
+        if case.find("skipped") is None:
+            passed += 1
+    document["junit_passed"] = passed
+    return nodes
 
 
 def verify_publication(site, revision):
