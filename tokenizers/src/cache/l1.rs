@@ -14,23 +14,16 @@
 //! Caches tokenization results at ALL special token boundaries.
 //! Special tokens (like `<|im_start|>`, `<|im_end|>`) are atomic in BPE tokenizers
 //! (`special: true, normalized: false`), making them the ONLY safe split points that
-//! guarantee correctness: `tokenize(prefix) + tokenize(suffix) == tokenize(prefix + suffix)`
-//! (span entries are also cut after the added tokens a tokenizer reports as equally
-//! safe, see [`super::PrefixSplitRules`]).
+//! guarantee correctness: `tokenize(prefix) + tokenize(suffix) == tokenize(prefix + suffix)`.
 //!
 //! No fallback to whitespace/punctuation — better to not cache than risk corruption.
 //!
 //! Storage and eviction are delegated to a weighted [`moka`] `sync::Cache` (W-TinyLFU):
 //! entries are keyed by the blake3 digest of a namespace and `input[0..boundary]`,
-//! weighed by their resident token-vector bytes (at least 128 per entry), so the byte
-//! budget is enforced — and recency/frequency tracked — by moka rather than by hand.
-//!
-//! [`super::CachedTokenizer`] stores three more kinds of entry in the same storage, each
-//! under a key that starts with a byte no UTF-8 text holds: whole renderer segments,
-//! packed runs of short segments, and spans of text between two boundaries.
+//! weighed by their resident token-vector bytes, so the byte budget is enforced — and recency/frequency
+//! tracked — by moka rather than by hand.
 
 use std::{
-    collections::HashSet,
     hash::BuildHasherDefault,
     mem::size_of_val,
     sync::{
@@ -39,18 +32,18 @@ use std::{
     },
 };
 
-use aho_corasick::{AhoCorasick, Match, MatchKind};
+use aho_corasick::AhoCorasick;
 use moka::sync::Cache;
 use rustc_hash::FxHasher;
 
 use super::chunked::{OrdinaryChunking, ReferenceCutState};
 use crate::{
-    EncodeSegment, TokenIdType,
+    TokenIdType,
     traits::{Encoder, PrefixSplitRules},
 };
 
 /// Hash type for cache keys
-pub(super) type Blake3Hash = [u8; 32];
+type Blake3Hash = [u8; 32];
 
 /// First byte hashed for a segment key (see [`L1Cache::segment_key`]).
 const SEGMENT_KEY_TAG: u8 = 0xFF;
@@ -58,23 +51,12 @@ const SEGMENT_KEY_TAG: u8 = 0xFF;
 /// First byte hashed for a chunk key (see [`L1Cache::chunk_hasher`]).
 const CHUNK_KEY_TAG: u8 = 0xFE;
 
-/// First byte hashed for the key of a packed run of segments (see
-/// [`L1Cache::packed_key`]). Like `0xFF`, the byte never occurs in UTF-8 text.
-const PACKED_KEY_TAG: u8 = 0xFD;
-
-/// First byte hashed for a span key (see [`L1Cache::span_key`]).
-const SPAN_KEY_TAG: u8 = 0xFC;
-
 /// Keys are blake3 digests (already uniformly distributed), so a fast non-DoS-resistant
 /// hasher suffices — no need for the default SipHash.
 type PrefixHasher = BuildHasherDefault<FxHasher>;
 
 /// Weighted W-TinyLFU cache mapping a prefix's blake3 digest to its cumulative tokens.
 type PrefixCache = Cache<Blake3Hash, CachedPrefix, PrefixHasher>;
-
-/// Fewest bytes one entry counts against the budget. An entry of a few tokens still
-/// costs its key and bookkeeping, so the budget also bounds how many entries there are.
-const MIN_ENTRY_WEIGHT: usize = 128;
 
 #[derive(Clone)]
 struct CachedPrefix {
@@ -86,26 +68,21 @@ struct CachedPrefix {
 
 impl CachedPrefix {
     fn weight(&self) -> u32 {
-        size_of_val(self.tokens.as_ref())
-            .max(MIN_ENTRY_WEIGHT)
-            .min(u32::MAX as usize) as u32
+        size_of_val(self.tokens.as_ref()).min(u32::MAX as usize) as u32
     }
 }
 
 /// Shared storage and eviction budget for any number of cached tokenizers.
 ///
-/// Clones share the same entries and capacity. The budget counts token-ID payloads (at
-/// least 128 bytes per entry), excluding keys, metadata, and tokenizer objects. Moka
-/// enforces it on a best-effort basis through deferred maintenance; it is not a
-/// process-memory limit.
+/// Clones share the same entries and capacity. The budget counts token-ID payloads,
+/// excluding keys, metadata, and tokenizer objects. Moka enforces it on a best-effort
+/// basis through deferred maintenance; it is not a process-memory limit.
 #[derive(Clone)]
 pub struct SharedTokenizerCache {
     cache: PrefixCache,
 }
 
 /// Storage statistics after pending maintenance. Concurrent writes can change them.
-/// `memory_bytes` is what the entries count against the budget: their token ids, at
-/// least 128 bytes an entry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SharedTokenizerCacheStats {
     pub entries: usize,
@@ -185,8 +162,7 @@ fn hash_prefixes<'a>(
     })
 }
 
-/// Positions immediately after each special-token occurrence in `text`: after those of
-/// `matches` that `is_cut` accepts.
+/// Positions immediately after each special-token occurrence in `text`.
 ///
 /// Callers supply token strings that the inner tokenizer treats as atomic, so a boundary
 /// immediately after a selected occurrence is a safe split point:
@@ -200,37 +176,22 @@ fn hash_prefixes<'a>(
 ///   that whitespace runs into the next special token;
 /// - with a first-word marker, a boundary is kept only before a space, the marker, or the
 ///   next special token, so the suffix never gains a marker the full input lacks.
-///
-/// `matches` are all the matcher's matches in `text`, in order: one that is not a cut
-/// still bounds the whitespace an `rstrip` token before it can take. `exact`: every match
-/// is one the tokenizer makes, so any of them counts as the next special token;
-/// otherwise only a cut does.
-fn boundaries_after(
-    text: &str,
-    matches: impl Iterator<Item = Match>,
-    is_cut: impl Fn(&Match) -> bool,
-    exact: bool,
-    rules: &PrefixSplitRules,
-) -> Vec<usize> {
+fn boundaries_with(text: &str, matcher: &AhoCorasick, rules: &PrefixSplitRules) -> Vec<usize> {
     let mut boundaries = Vec::new();
-    let mut matches = matches.peekable();
+    let mut matches = matcher.find_overlapping_iter(text).peekable();
     while let Some(m) = matches.next() {
-        if !is_cut(&m) {
-            continue;
-        }
-        let next = matches.peek();
+        let next_start = matches.peek().map_or(text.len(), |next| next.start());
         let mut end = m.end();
         if rules.rstrip.iter().any(|token| *token == text[m.range()]) {
             let rest = &text[end..];
             end += rest.len() - rest.trim_start().len();
-            if next.is_some_and(|next| end > next.start()) {
+            if end > next_start {
                 continue;
             }
         }
-        let suffix_ok = rules.first_word_marker.is_none_or(|marker| {
-            next.is_some_and(|next| end == next.start() && (exact || is_cut(next)))
-                || text[end..].starts_with([' ', marker])
-        });
+        let suffix_ok = rules
+            .first_word_marker
+            .is_none_or(|marker| end == next_start || text[end..].starts_with([' ', marker]));
         if end < text.len() && suffix_ok {
             boundaries.push(end);
         }
@@ -238,133 +199,6 @@ fn boundaries_after(
     boundaries.sort_unstable();
     boundaries.dedup();
     boundaries
-}
-
-/// Finds the boundaries of one kind of entry: after each match of a pattern marked in
-/// `is_cut`.
-struct BoundaryMatcher {
-    automaton: AhoCorasick,
-    is_cut: Vec<bool>,
-    /// `automaton` matches the tokenizer's whole added vocabulary the way the tokenizer
-    /// does (leftmost-longest, no overlaps), so its matches are the tokenizer's own.
-    /// Otherwise every occurrence of every pattern is a match.
-    scan: bool,
-}
-
-impl BoundaryMatcher {
-    /// A boundary after every occurrence of `cut_tokens`; an occurrence of
-    /// `other_tokens` is a match without one. `None` when there are no cut tokens.
-    fn after_each(cut_tokens: &[String], other_tokens: &[String]) -> Option<Self> {
-        (!cut_tokens.is_empty()).then(|| Self {
-            automaton: AhoCorasick::new(cut_tokens.iter().chain(other_tokens))
-                .expect("special tokens form a valid Aho-Corasick automaton"),
-            is_cut: (0..cut_tokens.len() + other_tokens.len())
-                .map(|pattern| pattern < cut_tokens.len())
-                .collect(),
-            scan: false,
-        })
-    }
-
-    /// `automaton` matches `vocabulary` like the tokenizer; cut after `cut_tokens` only.
-    fn scan(automaton: AhoCorasick, vocabulary: &[String], cut_tokens: &[String]) -> Self {
-        let cuts: HashSet<&str> = cut_tokens.iter().map(String::as_str).collect();
-        Self {
-            automaton,
-            is_cut: vocabulary
-                .iter()
-                .map(|token| cuts.contains(token.as_str()))
-                .collect(),
-            scan: true,
-        }
-    }
-
-    fn boundaries(&self, text: &str, rules: &PrefixSplitRules) -> Vec<usize> {
-        let is_cut = |m: &Match| self.is_cut[m.pattern().as_usize()];
-        if self.scan {
-            boundaries_after(text, self.automaton.find_iter(text), is_cut, true, rules)
-        } else {
-            let matches = self.automaton.find_overlapping_iter(text);
-            boundaries_after(text, matches, is_cut, false, rules)
-        }
-    }
-}
-
-/// What a backend knows about one added token.
-pub(crate) struct AddedTokenInfo<'a> {
-    pub content: &'a str,
-    pub special: bool,
-    pub lstrip: bool,
-    pub rstrip: bool,
-    pub single_word: bool,
-    pub normalized: bool,
-}
-
-/// Fill the added-token parts of [`PrefixSplitRules`] for a tokenizer that matches added
-/// tokens the way Hugging Face `tokenizers` does. `inert_normalizer`: the normalizer
-/// leaves every text as it is.
-pub(crate) fn added_token_rules(
-    tokens: &[AddedTokenInfo<'_>],
-    inert_normalizer: bool,
-) -> PrefixSplitRules {
-    let mut rules = PrefixSplitRules::default();
-    let tokens: Vec<&AddedTokenInfo<'_>> = tokens
-        .iter()
-        .filter(|token| !token.content.is_empty())
-        .collect();
-    let vocabulary: Vec<&str> = tokens.iter().map(|token| token.content).collect();
-    for token in &tokens {
-        if token.rstrip {
-            rules.rstrip.push(token.content.to_string());
-        }
-        if token.single_word {
-            rules.single_word.push(token.content.to_string());
-        }
-    }
-    // The tokenizer matches tokens that are not normalized on the raw text first and
-    // normalized ones on what is left, each pass leftmost-longest. A normalized token is
-    // found where one pass over the raw text finds it only if normalizing changes
-    // nothing and no token of the first pass takes whitespace its spelling starts or
-    // ends with (`rstrip`, `lstrip`).
-    let (normalized, plain): (Vec<&AddedTokenInfo<'_>>, Vec<&AddedTokenInfo<'_>>) =
-        tokens.iter().partition(|token| token.normalized);
-    let plain_lstrip = plain.iter().any(|token| token.lstrip);
-    let plain_rstrip = plain.iter().any(|token| token.rstrip);
-    let normalized_match_raw_text = inert_normalizer
-        && !normalized.iter().any(|token| {
-            (plain_rstrip && token.content.starts_with(char::is_whitespace))
-                || (plain_lstrip && token.content.ends_with(char::is_whitespace))
-        });
-    // Without a scan of the whole vocabulary: non-special tokens that no other added
-    // token (and no second occurrence of themselves) can overlap. `special` plays no
-    // part in encoding; `rstrip` and `single_word` make the match depend on what
-    // follows.
-    rules.extra_cut_tokens = tokens
-        .iter()
-        .filter(|token| {
-            !token.special
-                && !token.rstrip
-                && !token.single_word
-                && (!token.normalized || normalized_match_raw_text)
-                && !token.content.trim().is_empty()
-                && cannot_overlap(token.content, &vocabulary)
-        })
-        .map(|token| token.content.to_string())
-        .collect();
-    // The two passes equal one leftmost-longest pass over the raw text when no token is
-    // normalized, or when the normalized ones are found on the raw text and none can
-    // overlap a token of the first pass. `single_word` is left out: the cache's scan does
-    // not check the characters around a match.
-    let one_pass = normalized.is_empty()
-        || (normalized_match_raw_text
-            && !normalized.iter().any(|a| {
-                plain
-                    .iter()
-                    .any(|b| tokens_can_overlap(a.content, b.content))
-            }));
-    if one_pass && !tokens.iter().any(|token| token.single_word) && !tokens.is_empty() {
-        rules.match_vocabulary = Some(vocabulary.iter().map(|token| token.to_string()).collect());
-    }
-    rules
 }
 
 fn has_nontrivial_self_overlap(token: &str) -> bool {
@@ -385,25 +219,9 @@ fn tokens_can_overlap(a: &str, b: &str) -> bool {
     })
 }
 
-/// Whether no occurrence of `token` can overlap an occurrence of itself or of another
-/// entry of `vocabulary` (which may hold `token`).
-pub(super) fn cannot_overlap(token: &str, vocabulary: &[&str]) -> bool {
-    !has_nontrivial_self_overlap(token)
-        && vocabulary
-            .iter()
-            .all(|other| *other == token || !tokens_can_overlap(token, other))
-}
-
-/// Whether an occurrence of one of `tokens` can overlap one of `others`.
-pub(super) fn any_can_overlap(tokens: &[String], others: &[&str]) -> bool {
-    tokens
-        .iter()
-        .any(|token| others.iter().any(|other| tokens_can_overlap(token, other)))
-}
-
 /// Returns the first pair of special tokens whose occurrences can overlap.
 ///
-/// The cache cuts after the end of *every* occurrence of *every* special token.
+/// [`boundaries_with`] reports the end of *every* occurrence of *every* special token.
 /// That equals the tokenizer's own segmentation only when occurrences cannot overlap;
 /// otherwise a reported boundary can land strictly inside the span the tokenizer actually
 /// consumed, and splitting there breaks the module invariant
@@ -435,8 +253,7 @@ fn find_special_token_boundaries(text: &str, special_tokens: &[&str]) -> Vec<usi
     }
     let matcher = AhoCorasick::new(special_tokens)
         .expect("special tokens form a valid Aho-Corasick automaton");
-    let matches = matcher.find_overlapping_iter(text);
-    boundaries_after(text, matches, |_| true, false, &PrefixSplitRules::default())
+    boundaries_with(text, &matcher, &PrefixSplitRules::default())
 }
 
 /// Optional per-event observer. `on_hit` runs after each cache hit, `on_miss`
@@ -452,12 +269,9 @@ pub struct L1Cache {
     shared: bool,
     namespace: Vec<u8>,
     namespace_hash: Blake3Hash,
-    /// Finds the boundaries of the prefix entries in a single pass; built once at
-    /// construction (`None` when there are no special tokens).
-    matcher: Option<BoundaryMatcher>,
-    /// Finds the boundaries of the span entries, where those have more cut tokens than
-    /// the prefix entries (`None`: the same boundaries).
-    span_matcher: Option<BoundaryMatcher>,
+    /// Aho-Corasick automaton over the special tokens, built once at construction (`None`
+    /// when there are no special tokens). Lets boundary detection be a single pass.
+    matcher: Option<AhoCorasick>,
     /// Set by [`super::CachedTokenizer`] from its inner tokenizer; empty otherwise.
     pub(super) split_rules: PrefixSplitRules,
     hits: AtomicU64,
@@ -485,7 +299,10 @@ impl L1Cache {
         special_tokens.retain(|token| !token.is_empty());
 
         // Build the boundary automaton once; `None` when there are no special tokens.
-        let matcher = BoundaryMatcher::after_each(&special_tokens, &[]);
+        let matcher = (!special_tokens.is_empty()).then(|| {
+            AhoCorasick::new(&special_tokens)
+                .expect("special tokens form a valid Aho-Corasick automaton")
+        });
 
         Self {
             cache,
@@ -493,7 +310,6 @@ impl L1Cache {
             namespace: namespace.to_vec(),
             namespace_hash: *namespace_hasher(namespace).finalize().as_bytes(),
             matcher,
-            span_matcher: None,
             split_rules: PrefixSplitRules::default(),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
@@ -570,28 +386,6 @@ impl L1Cache {
         *hasher.finalize().as_bytes()
     }
 
-    /// Key of the tokens of a run of consecutive renderer segments. Each segment is
-    /// framed by its `allow_special` flag and length, so two runs with the same joined
-    /// text but different segments or flags get different keys.
-    pub(super) fn packed_key(&self, segments: &[EncodeSegment<'_>]) -> Blake3Hash {
-        let mut hasher = self.hasher();
-        hasher.update(&[PACKED_KEY_TAG]);
-        for segment in segments {
-            hasher.update(&[segment.allow_special as u8]);
-            hasher.update(&(segment.text.len() as u64).to_le_bytes());
-            hasher.update(segment.text.as_bytes());
-        }
-        *hasher.finalize().as_bytes()
-    }
-
-    /// Key of the tokens of one span of text between two boundaries.
-    pub(super) fn span_key(&self, text: &str) -> Blake3Hash {
-        let mut hasher = self.hasher();
-        hasher.update(&[SPAN_KEY_TAG]);
-        hasher.update(text.as_bytes());
-        *hasher.finalize().as_bytes()
-    }
-
     pub(super) fn get(&self, key: &Blake3Hash) -> Option<Arc<[TokenIdType]>> {
         self.cache.cache.get(key).map(|entry| entry.tokens)
     }
@@ -622,54 +416,9 @@ impl L1Cache {
     /// token. Empty when the cache has no special tokens.
     fn boundaries(&self, text: &str) -> Vec<usize> {
         match &self.matcher {
-            Some(matcher) => matcher.boundaries(text, &self.split_rules),
+            Some(matcher) => boundaries_with(text, matcher, &self.split_rules),
             None => Vec::new(),
         }
-    }
-
-    /// The boundaries the span entries of [`super::CachedTokenizer`] are cut at: those of
-    /// the prefix entries, and the further ones a tokenizer reports as safe.
-    pub(super) fn span_boundaries(&self, text: &str) -> Vec<usize> {
-        match &self.span_matcher {
-            Some(matcher) => matcher.boundaries(text, &self.split_rules),
-            None => self.boundaries(text),
-        }
-    }
-
-    /// Cut prefix entries after every occurrence of `special_tokens` and span entries
-    /// after every occurrence of `span_cut_tokens`: the special tokens and the further
-    /// cut tokens the tokenizer reports (it holds `special_tokens`). `other_tokens` are
-    /// added tokens that are no safe cut; their occurrences are matched so that no cut
-    /// is made into them.
-    pub(super) fn cut_after(
-        &mut self,
-        special_tokens: &[String],
-        span_cut_tokens: &[String],
-        other_tokens: &[String],
-    ) {
-        self.matcher = BoundaryMatcher::after_each(special_tokens, other_tokens);
-        self.span_matcher = (span_cut_tokens.len() > special_tokens.len())
-            .then(|| BoundaryMatcher::after_each(span_cut_tokens, other_tokens))
-            .flatten();
-    }
-
-    /// Find boundaries by matching the tokenizer's whole added `vocabulary` the way it
-    /// does (leftmost-longest, no overlaps). Prefix entries are cut after
-    /// `special_tokens` only, span entries after `span_cut_tokens` (which holds
-    /// `special_tokens`).
-    pub(super) fn scan_vocabulary(
-        &mut self,
-        vocabulary: &[String],
-        special_tokens: &[String],
-        span_cut_tokens: &[String],
-    ) {
-        let automaton = AhoCorasick::builder()
-            .match_kind(MatchKind::LeftmostLongest)
-            .build(vocabulary)
-            .expect("added tokens form a valid Aho-Corasick automaton");
-        self.span_matcher = (span_cut_tokens.len() > special_tokens.len())
-            .then(|| BoundaryMatcher::scan(automaton.clone(), vocabulary, span_cut_tokens));
-        self.matcher = Some(BoundaryMatcher::scan(automaton, vocabulary, special_tokens));
     }
 
     /// Try to find the longest prefix match at a special-token boundary.
@@ -824,9 +573,7 @@ impl L1Cache {
     }
 
     /// Extend the cache on a *partial* hit so the next turn of a growing conversation
-    /// hits deeper. [`super::CachedTokenizer`] does not call this: with
-    /// [`super::CachedTokenizer::with_extend`] it keeps one entry per span instead.
-    /// Given the `(prefix_tokens, prefix_len, deepest_boundary)` returned by
+    /// hits deeper. Given the `(prefix_tokens, prefix_len, deepest_boundary)` returned by
     /// [`longest_prefix_match`], tokenize the remaining suffix and cache the cumulative
     /// prefix at the suffix's **deepest** special-token boundary, then return the full
     /// merged token vector.
@@ -993,10 +740,6 @@ mod tests {
         )
     }
 
-    fn strings(tokens: &[&str]) -> Vec<String> {
-        tokens.iter().map(|token| token.to_string()).collect()
-    }
-
     #[test]
     fn prefix_hash_length_delimits_the_namespace() {
         let storage = SharedTokenizerCache::new(1024);
@@ -1014,45 +757,6 @@ mod tests {
             assert!(!hashes.contains(&expected));
             hashes.push(expected);
         }
-    }
-
-    #[test]
-    fn packed_keys_tell_apart_runs_with_the_same_joined_text() {
-        let cache = L1Cache::new(1024, Vec::new());
-        let segment = |text, allow_special| EncodeSegment {
-            text,
-            allow_special,
-        };
-        let keys = [
-            cache.packed_key(&[segment("<s>", true), segment("user", false)]),
-            cache.packed_key(&[segment("<s>", false), segment("user", false)]),
-            cache.packed_key(&[segment("<s>", true), segment("user", true)]),
-            cache.packed_key(&[segment("<s>u", true), segment("ser", false)]),
-            cache.packed_key(&[segment("<s>user", true)]),
-            // The other kinds of key for the same text.
-            cache.segment_key("<s>user", true),
-            cache.span_key("<s>user"),
-            cache.hash_prefix(b"<s>user"),
-        ];
-        let distinct: HashSet<_> = keys.iter().collect();
-        assert_eq!(distinct.len(), keys.len());
-        assert_eq!(
-            keys[0],
-            cache.packed_key(&[segment("<s>", true), segment("user", false)])
-        );
-    }
-
-    #[test]
-    fn small_entries_count_as_the_minimum_weight() {
-        let cache = L1Cache::new(1024 * 1024, Vec::new());
-        cache.insert(cache.span_key("a"), Arc::from([1, 2, 3]));
-        cache.insert(cache.span_key("b"), Arc::from(vec![7; 100]));
-        let stats = cache.stats();
-        assert_eq!(stats.entries, 2);
-        assert_eq!(
-            stats.memory_bytes,
-            MIN_ENTRY_WEIGHT + 100 * size_of::<TokenIdType>()
-        );
     }
 
     #[test]
@@ -1085,185 +789,6 @@ mod tests {
             let tokens: Vec<String> = tokens.into_iter().map(String::from).collect();
             assert_eq!(first_unsafe_overlap(&tokens), expected);
         }
-    }
-
-    /// An added token that is not special, rstrip, single-word or normalized.
-    fn added(content: &str) -> AddedTokenInfo<'_> {
-        AddedTokenInfo {
-            content,
-            special: false,
-            lstrip: false,
-            rstrip: false,
-            single_word: false,
-            normalized: false,
-        }
-    }
-
-    fn rules_for(tokens: &[AddedTokenInfo<'_>], inert_normalizer: bool) -> PrefixSplitRules {
-        added_token_rules(tokens, inert_normalizer)
-    }
-
-    #[test]
-    fn extra_cut_tokens_are_the_added_tokens_nothing_can_overlap() {
-        let tokens = [
-            AddedTokenInfo {
-                special: true,
-                ..added("<s>")
-            },
-            added("<tool>"),
-            // Contained in `<a><b>`; `<a><b>` contains it.
-            added("<a>"),
-            added("<a><b>"),
-            // An occurrence can overlap the next one.
-            added("abab"),
-            AddedTokenInfo {
-                rstrip: true,
-                ..added("<pad>")
-            },
-            AddedTokenInfo {
-                single_word: true,
-                ..added("<word>")
-            },
-            added("  "),
-            added(""),
-        ];
-        let rules = rules_for(&tokens, true);
-        assert_eq!(rules.extra_cut_tokens, ["<tool>"]);
-        assert_eq!(rules.rstrip, ["<pad>"]);
-        assert_eq!(rules.single_word, ["<word>"]);
-        // A `single_word` token: a scan over the vocabulary would not match like the
-        // tokenizer.
-        assert_eq!(rules.match_vocabulary, None);
-
-        // A normalized token is matched on normalized text: a cut only when
-        // normalizing changes nothing.
-        let normalized = [AddedTokenInfo {
-            normalized: true,
-            ..added("<tool>")
-        }];
-        assert_eq!(rules_for(&normalized, true).extra_cut_tokens, ["<tool>"]);
-        assert!(rules_for(&normalized, false).extra_cut_tokens.is_empty());
-
-        // A token of the first pass that strips whitespace takes it from a normalized
-        // token's spelling, which is then not matched: no cut after that one, and no
-        // scan of the vocabulary.
-        let with_stripping = |content, lstrip, rstrip| {
-            let tokens = [
-                AddedTokenInfo {
-                    special: true,
-                    lstrip,
-                    rstrip,
-                    ..added("<s>")
-                },
-                AddedTokenInfo {
-                    normalized: true,
-                    ..added(content)
-                },
-            ];
-            let rules = rules_for(&tokens, true);
-            (
-                !rules.extra_cut_tokens.is_empty(),
-                rules.match_vocabulary.is_some(),
-            )
-        };
-        assert_eq!(with_stripping("<t> ", false, false), (true, true));
-        assert_eq!(with_stripping("<t> ", false, true), (true, true));
-        assert_eq!(with_stripping("<t> ", true, false), (false, false));
-        assert_eq!(with_stripping(" <n>", false, false), (true, true));
-        assert_eq!(with_stripping(" <n>", true, false), (true, true));
-        assert_eq!(with_stripping(" <n>", false, true), (false, false));
-    }
-
-    #[test]
-    fn vocabulary_is_reported_when_one_scan_matches_like_the_tokenizer() {
-        let normalized = |content| AddedTokenInfo {
-            normalized: true,
-            ..added(content)
-        };
-        let vocabulary = |tokens: &[AddedTokenInfo<'_>], inert_normalizer| {
-            rules_for(tokens, inert_normalizer).match_vocabulary
-        };
-        let some = |tokens: &[&str]| Some(tokens.iter().map(|token| token.to_string()).collect());
-
-        assert_eq!(vocabulary(&[], true), None);
-        // No normalized token: one pass over the raw text, whatever the normalizer does.
-        assert_eq!(
-            vocabulary(&[added("<a>"), added("<a><b>")], false),
-            some(&["<a>", "<a><b>"])
-        );
-        // Normalized tokens are matched on normalized text.
-        let all_normalized = [normalized("<a>"), normalized("<b>")];
-        assert_eq!(vocabulary(&all_normalized, true), some(&["<a>", "<b>"]));
-        assert_eq!(vocabulary(&all_normalized, false), None);
-        // Both kinds: the tokenizer matches them in two passes. One pass finds the same
-        // when the text is not changed in between and no match of one kind can overlap
-        // one of the other.
-        let mixed = [added("<a>"), normalized("<b>")];
-        assert_eq!(vocabulary(&mixed, true), some(&["<a>", "<b>"]));
-        assert_eq!(vocabulary(&mixed, false), None);
-        assert_eq!(
-            vocabulary(&[added("<a>"), normalized("<a><b>")], true),
-            None
-        );
-    }
-
-    #[test]
-    fn scan_boundaries_follow_the_tokenizers_own_matches() {
-        let text = "a〈|EOS|〉b〈|c|〉  d";
-        let specials = ["〈|EOS|〉", "〈|", "|〉"];
-        // Every occurrence, also the `〈|` (byte 5) and `|〉` inside `〈|EOS|〉`.
-        assert_eq!(
-            find_special_token_boundaries(text, &specials),
-            [5, 12, 17, 22]
-        );
-
-        let mut cache = L1Cache::new(1024, Vec::new());
-        cache.scan_vocabulary(
-            &strings(&specials),
-            &strings(&specials),
-            &strings(&specials),
-        );
-        assert_eq!(cache.boundaries(text), [12, 17, 22]);
-
-        // An rstrip token takes the whitespace after it.
-        cache.split_rules.rstrip = strings(&["|〉"]);
-        assert_eq!(cache.boundaries(text), [12, 17, 24]);
-
-        // No cut after a token that is not a cut token, nor inside it. Span entries
-        // have their own cut tokens.
-        let mut cache = L1Cache::new(1024, Vec::new());
-        let vocabulary = strings(&["<a>", "<a><b>", "<c>"]);
-        cache.scan_vocabulary(&vocabulary, &strings(&["<a>"]), &strings(&["<a>", "<c>"]));
-        assert_eq!(cache.boundaries("x<a><b>y<c>y<a>z"), [15]);
-        assert_eq!(cache.span_boundaries("x<a><b>y<c>y<a>z"), [11, 15]);
-
-        // Every match is the tokenizer's: before a first word, `<c>` counts as the
-        // next special token although the prefix entries are not cut after it.
-        cache.split_rules.first_word_marker = Some('▁');
-        assert_eq!(cache.boundaries("x<a><c>y<a>z"), [4]);
-        assert_eq!(cache.span_boundaries("x<a><c>y<a> z"), [4, 11]);
-    }
-
-    #[test]
-    fn span_boundaries_are_the_prefix_boundaries_unless_given_more_cut_tokens() {
-        let mut cache = L1Cache::new(1024, vec!["<s>".to_string()]);
-        let text = "a<s>b<tool>c<s>d";
-        assert_eq!(cache.boundaries(text), [4, 15]);
-        assert_eq!(cache.span_boundaries(text), [4, 15]);
-
-        cache.cut_after(&strings(&["<s>"]), &strings(&["<s>", "<tool>"]), &[]);
-        assert_eq!(cache.boundaries(text), [4, 15]);
-        assert_eq!(cache.span_boundaries(text), [4, 11, 15]);
-
-        // Tokens that are matched without a cut after them: `<r>` does not take the
-        // whitespace ` <w>` starts with, and before a first word only a cut token
-        // counts as the next special token.
-        let cuts = strings(&["<r>", "<s>"]);
-        cache.cut_after(&cuts, &cuts, &strings(&[" <w>", "<x>"]));
-        cache.split_rules.rstrip = strings(&["<r>"]);
-        assert_eq!(cache.boundaries("a<r> <w>b<r> c"), [13]);
-        cache.split_rules.first_word_marker = Some('▁');
-        assert_eq!(cache.boundaries("a<s><s>b<s><x>c<s> d"), [4, 18]);
     }
 
     #[test]
@@ -1789,7 +1314,7 @@ mod tests {
                         .expect("every prefix is cached");
                     let expected = tok.encode(&input[..boundary]).unwrap();
                     assert_eq!(&*saved.tokens, expected.token_ids());
-                    expected_bytes += size_of_val(expected.token_ids()).max(MIN_ENTRY_WEIGHT);
+                    expected_bytes += size_of_val(expected.token_ids());
                 }
                 let stats = cache.stats();
                 assert_eq!(stats.entries, boundaries.len());

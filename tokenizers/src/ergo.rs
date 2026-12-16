@@ -290,20 +290,6 @@ impl Decoder for ErgoTokenizer {
 }
 
 impl Tokenizer for ErgoTokenizer {
-    // `validate_prefix_cache` keeps its default error: the prefix cache splits text at
-    // CONTROL spellings, but `encode` treats them as ordinary text.
-
-    /// `encode_segments` encodes each segment on its own and joins the ids, unless it
-    /// is asked to add BOS, which every call would add again.
-    fn validate_segment_cache(&self) -> Result<()> {
-        if self.add_special_tokens {
-            return Err(Error::msg(
-                "Ergo tokenizers configured with add_special_tokens=true must remain uncached",
-            ));
-        }
-        Ok(())
-    }
-
     fn with_options(mut self, options: TokenizerOptions) -> Self {
         self.add_special_tokens = options.add_special_tokens;
         self
@@ -409,35 +395,6 @@ mod tests {
             .unwrap();
         assert_eq!(ids.token_ids().iter().filter(|&&id| id == bos).count(), 1);
         assert_eq!(tokenizer.num_special_tokens_added().unwrap(), 1);
-    }
-
-    #[test]
-    fn segment_cache_is_accepted_unless_the_tokenizer_adds_bos() {
-        assert!(tokenizer().validate_prefix_cache().is_err());
-        let with_bos = tokenizer().with_options(TokenizerOptions {
-            add_special_tokens: true,
-        });
-        assert!(with_bos.validate_segment_cache().is_err());
-        assert!(crate::CachedTokenizer::new(Arc::new(with_bos), Vec::new(), 1 << 20).is_err());
-
-        let tokenizer: Arc<dyn Tokenizer> = Arc::new(tokenizer());
-        let cached = crate::CachedTokenizer::new(tokenizer.clone(), Vec::new(), 1 << 20).unwrap();
-        let user = "hello <ctrl3> world ".repeat(10);
-        let segments = [
-            EncodeSegment::control("<ctrl1>"),
-            EncodeSegment::ordinary(&user),
-            EncodeSegment::control("<ctrl2>"),
-        ];
-        let expected = tokenizer.encode_segments(&segments).unwrap();
-        for _ in 0..2 {
-            assert_eq!(
-                cached.encode_segments(&segments).unwrap().token_ids(),
-                expected.token_ids()
-            );
-        }
-        // The run before the user text and the user text; not the run that ends the prompt.
-        let stats = cached.cache_stats();
-        assert_eq!((stats.entries, stats.hits, stats.misses), (2, 1, 1));
     }
 
     #[test]

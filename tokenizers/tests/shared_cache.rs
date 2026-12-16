@@ -54,8 +54,7 @@ fn cached(cache: &SharedTokenizerCache, namespace: &[u8], offset: u32) -> Cached
 #[test]
 fn shared_entries_survive_reload_with_isolated_namespaces_and_statistics() {
     let storage = SharedTokenizerCache::new(1024 * 1024);
-    // Long enough for an entry of its own: `cached` keeps one entry per span.
-    let input = &format!("<s>{}</s>tail", "hello ".repeat(32));
+    let input = "<s>hello</s>tail";
     let a = cached(&storage, b"model-a", 0);
     a.encode(input).unwrap();
     assert_eq!(a.cache_stats().misses, 1);
@@ -107,9 +106,8 @@ fn shared_entries_survive_reload_with_isolated_namespaces_and_statistics() {
     }
     assert_eq!(storage.stats(), total);
 
-    let private = CachedTokenizer::new(Arc::new(ByteTokenizer(0)), specials(), 1024 * 1024)
-        .unwrap()
-        .with_extend(true);
+    let private =
+        CachedTokenizer::new(Arc::new(ByteTokenizer(0)), specials(), 1024 * 1024).unwrap();
     private.encode(input).unwrap();
     let stats = private.cache_stats();
     assert_eq!(stats.entries, a_stats.entries);
@@ -126,16 +124,11 @@ fn shared_misses_and_partial_hits_match_uncached_encoding() {
         ))
         .unwrap(),
     );
-    // The system message is long enough for an entry of its own with extension on.
-    let system = "Hello 世界 ".repeat(16);
     let turns = [
-        format!("<s>system\n{system}</s><s>user\nOne"),
-        format!("<s>system\n{system}</s><s>user\nOne</s><s>assistant\nTwo</s>tail"),
-        format!(
-            "<s>system\n{system}</s><s>user\nOne</s><s>assistant\nTwo</s>tail</s><s>user\nThree"
-        ),
+        "<s>system\nHello 世界</s><s>user\nOne",
+        "<s>system\nHello 世界</s><s>user\nOne</s><s>assistant\nTwo</s>tail",
+        "<s>system\nHello 世界</s><s>user\nOne</s><s>assistant\nTwo</s>tail</s><s>user\nThree",
     ];
-    let turns = turns.each_ref().map(String::as_str);
     for extend in [false, true] {
         let storage = SharedTokenizerCache::new(1024 * 1024);
         let tokenizer =
@@ -175,7 +168,7 @@ fn concurrent_namespaces_use_one_capacity_including_zero_capacity() {
                 let tokenizer = cached(&storage, &model.to_le_bytes(), model * 256);
                 scope.spawn(move || {
                     for index in 0..100 {
-                        let input = format!("<s>{index} {} </s>tail", "prompt ".repeat(20));
+                        let input = format!("<s>{index} {} </s>tail", "prompt ".repeat(16));
                         assert_eq!(
                             tokenizer.encode(&input).unwrap().token_ids(),
                             ByteTokenizer(model * 256)

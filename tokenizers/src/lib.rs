@@ -241,7 +241,6 @@ pub mod traits {
     /// The prefix cache encodes the text on each side of a split separately. These
     /// rules let it move or skip splits so the joined ids equal an uncached encode.
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
-    #[non_exhaustive]
     pub struct PrefixSplitRules {
         /// Special tokens whose match also consumes the whitespace after them (`rstrip`).
         pub rstrip: Vec<String>,
@@ -252,18 +251,6 @@ pub mod traits {
         /// Text after a split would wrongly get it unless it starts with a space,
         /// the marker, or a special token.
         pub first_word_marker: Option<char>,
-        /// Added tokens that are not `special: true` but that the tokenizer matches
-        /// atomically all the same, and whose occurrences no other added token can
-        /// overlap. The ids on both sides of a cut right after one equal an uncached
-        /// encode, so the cache cuts its span entries after them as it does after the
-        /// special tokens it was given (with a `first_word_marker`, only where it also
-        /// knows the special tokens to be part of `match_vocabulary`).
-        pub extra_cut_tokens: Vec<String>,
-        /// Every added-token spelling, when this tokenizer finds added tokens exactly as
-        /// one leftmost-longest, non-overlapping scan of the raw text over these strings
-        /// does. For a special-token set whose spellings can overlap, the cache then
-        /// scans the same way and cuts only where the tokenizer itself ended a match.
-        pub match_vocabulary: Option<Vec<String>>,
     }
 
     pub trait Tokenizer: Encoder + Decoder {
@@ -273,14 +260,6 @@ pub mod traits {
         /// return an error explaining why the tokenizer is incompatible.
         fn validate_prefix_cache(&self) -> Result<()> {
             Err(Error::msg("tokenizer does not support prefix caching"))
-        }
-
-        /// Validate that caching the ids of whole segments is exact: `encode_segments`
-        /// of a list equals the joined `encode_segments` of its parts. A backend that
-        /// cannot take the prefix cache can still opt in here; the cache then serves
-        /// `encode_segments` only.
-        fn validate_segment_cache(&self) -> Result<()> {
-            self.validate_prefix_cache()
         }
 
         /// Rules the prefix cache must follow when splitting input at special tokens.
