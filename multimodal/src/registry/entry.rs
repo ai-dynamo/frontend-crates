@@ -113,19 +113,27 @@ impl ProcessorSpec {
             ProcessorSpec::LlavaNext(spec) => image(spec.image_token_id),
             ProcessorSpec::Llama4(spec) => image(spec.image_id),
             ProcessorSpec::Pixtral(spec) => image(spec.image_token_id),
-            ProcessorSpec::HyV4Vl(spec) => match modality {
-                Image => Some(ModalityEntry {
-                    around: [spec.image_start_token_id, spec.image_end_token_id],
-                    ..id(spec.image_token_id)
-                }),
-                Video => (spec.video.as_ref()).and_then(|v| {
-                    video(v.video_token_id, spec.image_token_id).map(|entry| ModalityEntry {
-                        around: [v.video_start_token_id, v.video_end_token_id],
-                        ..entry
-                    })
-                }),
-                Audio => None,
-            },
+            ProcessorSpec::HyV4Vl(spec) => {
+                let placeholder = |id: &i32| {
+                    *id == spec.image_token_id
+                        || (spec.video.as_ref()).is_some_and(|v| v.video_token_id == *id)
+                };
+                let entry = match modality {
+                    Image => Some(ModalityEntry {
+                        around: [spec.image_start_token_id, spec.image_end_token_id],
+                        ..id(spec.image_token_id)
+                    }),
+                    Video => (spec.video.as_ref()).and_then(|v| {
+                        video(v.video_token_id, spec.image_token_id).map(|entry| ModalityEntry {
+                            around: [v.video_start_token_id, v.video_end_token_id],
+                            ..entry
+                        })
+                    }),
+                    Audio => None,
+                };
+                // A start or end id that is also a placeholder counts as a second item.
+                entry.filter(|entry| !entry.around.iter().flatten().any(placeholder))
+            }
             ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
             ProcessorSpec::Inkling2(spec) => {
                 image(spec.image_token_id).map(|entry| ModalityEntry {

@@ -138,7 +138,8 @@ fn image_entries_mark_and_bind_the_reference_cases() {
 /// spec has no entry for a modality that its processor does not take, nor a
 /// video entry when its video id equals its image id. GLM-5.3-Flash then has
 /// no image entry either. HY4-VL marks a video with its own id, between its
-/// own start and end ids.
+/// own start and end ids. HY4-VL has no entry whose start or end id is a
+/// placeholder id, because the layout counts that id as a second item.
 #[test]
 fn entries_mark_what_the_processor_reads() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -156,8 +157,13 @@ fn entries_mark_what_the_processor_reads() {
     spec.video.as_mut().unwrap().video_token_id = spec.image_token_id;
     let muse_image = common::muse_spark_fixture("cases.json")["spec"].clone();
     let muse_image = serde_json::from_value(muse_image).unwrap();
-    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/checkpoints.json"));
-    let hy4: ProcessorSpec = serde_json::from_value(hy4["spec"].clone()).unwrap();
+    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/checkpoints.json"))["spec"].clone();
+    let mut hy4_video_start = hy4.clone();
+    hy4_video_start["video"]["video_start_token_id"] = hy4["image_token_id"].clone();
+    let mut hy4_image_end = hy4.clone();
+    hy4_image_end["image_end_token_id"] = hy4["video"]["video_token_id"].clone();
+    let [hy4, hy4_video_start, hy4_image_end] = [hy4, hy4_video_start, hy4_image_end]
+        .map(|spec| serde_json::from_value::<ProcessorSpec>(spec).unwrap());
     let specs = [
         ("qwen3_5", qwen),
         ("qwen3_5 same ids", qwen_same_ids),
@@ -173,6 +179,8 @@ fn entries_mark_what_the_processor_reads() {
             ProcessorSpec::MuseSparkOmni(common::muse_spark_audio_spec()),
         ),
         ("hy4", hy4),
+        ("hy4 video start pad", hy4_video_start),
+        ("hy4 image end pad", hy4_image_end),
     ];
     let mut entries = Vec::new();
     for (label, spec) in specs {
@@ -235,6 +243,10 @@ fn entries_mark_what_the_processor_reads() {
             "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, sample_rate: Some(24000), count_depends_on_request: false, around: [None, None] }",
             "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120118), Some(120119)] }",
             "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120122), Some(120123)] }",
+            "hy4 video start pad Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120118), Some(120119)] }",
+            "hy4 video start pad Video: none",
+            "hy4 image end pad Image: none",
+            "hy4 image end pad Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120122), Some(120123)] }",
         ]
     );
 }

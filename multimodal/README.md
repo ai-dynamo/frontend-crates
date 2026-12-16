@@ -1991,6 +1991,8 @@ defaults each to 0.5), or holds a video value that the crate refuses.
   `<{t:.1f} seconds>`, which the crate encodes alone as vLLM does, the image
   start token, `rows * (cols + 1)` video tokens and the image end token. The
   chat template puts the video start and end tokens around the placeholder.
+  When a start or end id equals the image or video placeholder id, `entry()`
+  has no entry for that modality: the layout counts the id as a second item.
 - **Positions.** Each frame takes an image's block of M-RoPE positions. The
   end token, label and start token between two frames advance as text.
 - **Engine fields.** As vLLM's own binder sends them: `pixel_values_videos`

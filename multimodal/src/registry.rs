@@ -4726,6 +4726,14 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
             error,
         )
     })?;
+    // vLLM's `HYV4VLProcessor` refuses a null token id.
+    if let Some((key, _)) =
+        (HY_V4_VL_TOKEN_IDS.iter()).find(|(key, _)| config.get(*key).is_some_and(Value::is_null))
+    {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: config.json {key} = null cannot be honored"
+        )));
+    }
     spec.resample = default_resampler(knobs);
     // A video mode that the crate does not run leaves video off and images on. The video
     // processor defaults a missing mean or std to 0.5, and `num_frames` samples a count.
@@ -6629,6 +6637,17 @@ mod tests {
                 Err(MmError::InvalidInput { .. })
             ));
         }
+        // An omitted id takes its default; vLLM refuses a null one, as the directory loader does.
+        let mut null_video_start = config.clone();
+        null_video_start["video_start_token_id"] = Value::Null;
+        let Err(MmError::Unsupported { message, .. }) = resolved(&null_video_start, &processor)
+        else {
+            panic!("a null video_start_token_id must be refused");
+        };
+        assert_eq!(
+            message,
+            "hy_v4_vl: config.json video_start_token_id = null cannot be honored"
+        );
     }
 
     #[test]
