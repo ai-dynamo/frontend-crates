@@ -16,6 +16,7 @@ against the mirrored HF processor.
 | `parallel` | **on**  | links rayon; kernels still run inline until `execution::init_pool` arms the crate-owned pool |
 | `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. It connects directly or through `FetchPolicy::proxy`, and reads the proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) only when `FetchPolicy::env_proxy` is set. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
 | `fetch-native-tls` | off | `fetch` on the system TLS library (OpenSSL on Linux) and its root store instead of rustls; adds no rustls or ring. By default, building on Linux needs the OpenSSL development files. On macOS and Windows the system certificate check can download missing intermediate certificates itself, outside the fetch policy. It wins when both fetch features are on. `fetch` alone follows reqwest's default: the system library when any crate in the build turns on its native-tls or default features, unless a crate also turns on its http3, which gives rustls precedence |
+| `image-extra-formats` | off | the `image` crate's decoders for TIFF, ICO, PNM, QOI, DDS, Radiance HDR, OpenEXR and farbfeld, which only `image::decode::decode_channels` with `DecodeOptions::other_formats` uses (§2.6) |
 | `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
 | `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
 | `audio-decode` | off | includes `audio`; in-memory WAV/FLAC/MP3/Ogg-Vorbis decoding through Symphonia; preserves source rate and mono/stereo channels |
@@ -76,7 +77,7 @@ prompt length (token costs)         │
 | `processor` | the model-family seam: `MmFamilyProcessor` trait + data carriers |
 | `registry` | family selection from a typed/JSON spec, or resolved straight from the HF config files (the `AutoProcessor` entry) |
 | `models/` | one module per family — `models::qwen_vl` first |
-| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
+| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching, or in the channels of the file), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
 | `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
 | `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget`; `video::sample`: a model's `FrameRule` → `plan_frames` |
@@ -434,6 +435,108 @@ capture scripts. PCM imported from a future SHM snapshot enters at stage 1
 and bypasses container decoding; mapping validation and read receipts stay
 with the host. No SHM transport changes are part of this crate.
 
+### 2.6 A frontend that decodes for its workers: the channels of the file
+
+| when | call | data |
+| --- | --- | --- |
+| per image | `image::decode::decode_channels` | bytes + `DecodeOptions` → `DecodedImage`: HWC `u8` pixels in the channels the file stores (`PixelFormat`: `L8`, `La8`, `Rgb8` or `Rgba8`) and the container (`SourceFormat`) |
+| per image part, routing | `image::decode::dimensions_exif_transposed_with` | bytes or a prefix of them + `ExifOptions` → `OrientedDimensions`: the size after the EXIF orientation, and `exif_cut_off` when the prefix ends inside the EXIF block |
+
+`decode_channels` is for a host that sends decoded pixels to a worker and
+lets the worker convert them, as the Dynamo frontend does. It composites no
+alpha, and does an EXIF transpose only when `DecodeOptions::exif` is set. Its
+rustdoc has the channel rule of each format. The `decode_rgb*` functions keep
+their Pillow contract.
+
+`DecodeOptions` holds the caps. A file over a cap is `LimitExceeded`. The
+size and byte caps are checked from the header, before any pixel is decoded:
+
+| field | default | caps |
+| --- | --- | --- |
+| `limits` (`DecodeLimits`) | none | the width, the height and the pixel count of the returned image |
+| `max_output_bytes` | 128 MiB | the returned buffer: `height * width * channels` bytes |
+| `decode_budget` | 512 MiB | the pixel memory of the decode: the `image::ImageReader` budget for PNG and BMP (two bytes per sample of a 16-bit PNG), three RGBA canvases for an animated WebP, four bytes per pixel for a CMYK JPEG, else the returned buffer |
+| `exif` (`ExifOptions`) | off | not a cap: turns the image by its EXIF orientation, and the caps of `limits` then apply to the turned image |
+| `other_formats` | off | not a cap: admits the formats past the five (see below) |
+| `jpeg_scan_limit` | 500 | the scans of a JPEG, read while libjpeg-turbo decodes: a small progressive file with many scans costs one pass over the image per scan. 500 is the limit of libjpeg-turbo's `TJFLAG_LIMITSCANS`, which Dynamo passes. The `decode_rgb*` functions set no limit |
+
+A host with one byte limit, such as Dynamo's `max_alloc`, sets both byte
+fields to it. `decode_budget` replaces the fixed 512 MiB that the
+`decode_rgb*` functions keep for PNG, BMP and WebP.
+
+A JPEG or WebP pixel buffer that the host cannot allocate is `Internal`, in
+`decode_rgb*` too: the file is within the caps, so the input is not at fault.
+The JPEG buffer was an abort before. The buffers that the `image`, `png` and
+`gif` crates allocate for PNG, BMP and GIF still abort.
+
+The reference is the Dynamo frontend's decoder at ai-dynamo/dynamo
+`046c4ba8e555`, which is Rust, so this path has no table under
+`tests/fixtures/mm_parity`. The unit tests of
+`src/image/decode/channels.rs` hold the evidence:
+
+- PNG and BMP use the `image::ImageReader::decode` call and the 16-bit
+  narrowing of Dynamo. The bytes and the channels are the same on the 55 PNG
+  and BMP corpus files that decode, and on the six 16-bit PNG files of
+  Dynamo's own tests.
+- JPEG uses libjpeg-turbo, linked statically. A grayscale file gives `L8`.
+  Dynamo's baseline JPEG fixture gives the Pillow bytes that Dynamo's test
+  expects. Dynamo loads the system libturbojpeg at run time and decodes with
+  the `image` crate without it; this crate has no second decoder, so a CMYK
+  or YCCK file converts as in `decode_rgb`, and a file that makes libjpeg
+  warn is `InvalidInput`.
+- GIF and WebP use the decoders of `decode_rgb` (Pillow's first-frame canvas,
+  libwebp), not the `image` crate's. Of 18 measured files, 10 give the bytes
+  of the `image` crate. The 8 others are 4 GIF files whose first frame is not
+  the screen, 2 animated WebP files and 1 lossy WebP file with other bytes,
+  and 1 WebP file with an `ALPH` chunk that `VP8X` does not flag (`Rgba8`
+  here, `Rgb8` there).
+- On the 77 corpus files of the five formats that decode, dropping alpha and
+  repeating gray gives the bytes of `decode_rgb`.
+
+Formats past JPEG, PNG, WebP, GIF and BMP. `decode_channels` refuses them as
+`Unsupported`, unless `DecodeOptions::other_formats` is set. Then a TIFF,
+ICO, PNM, QOI, DDS, Radiance HDR, OpenEXR or farbfeld file decodes through
+`image::ImageReader`, as every such file does in the Dynamo frontend, to the
+channel count of its decoder. 16-bit samples narrow as those of a PNG, and
+float samples (HDR, OpenEXR) clamp to 0..=1 and scale to 255. A build decodes
+only the formats whose `image` decoder it has: the `image-extra-formats`
+feature turns all of them on, and a format with no decoder in the build is
+`Unsupported`. No Pillow parity is claimed for these formats. The
+`decode_rgb*` functions do not take the option: there, a format past the five
+still decodes only when another crate of the build turns its `image` decoder
+on, and only with 8-bit samples.
+
+`ExifOptions` says how an EXIF orientation is read, for `decode_channels`
+and for `dimensions_exif_transposed_with`:
+
+- `sources` names the EXIF data that counts. `ExifSources::Pillow`, the
+  default, is what the `*_exif_transposed` functions read. `ExifSources::ImageCrate`
+  is what the decoders of the `image` crate read, and so what the Dynamo
+  frontend and vllm-rs read. They differ in four places:
+
+  | | `Pillow` | `ImageCrate` |
+  | --- | --- | --- |
+  | JPEG with several EXIF segments | the first | the last that is not empty |
+  | PNG legacy `Raw profile type exif` text | read, before or after the pixel data | not read |
+  | PNG or WebP block that starts with `Exif\0\0` | read | no orientation |
+  | TIFF Orientation tag (with `other_formats`) | not read | read |
+
+  Neither reads XMP, or a PNG `eXIf` chunk after the pixel data.
+- `ignore_unreadable` makes EXIF that cannot be read count as no
+  orientation. Without it, such EXIF is an error, as in the
+  `*_exif_transposed` functions.
+
+Both functions read a WebP `EXIF` chunk in place, so a chunk that declares
+4 GiB costs no allocation. The `*_exif_transposed` functions read it through
+image-webp, which allocates the declared size first.
+
+`dimensions_exif_transposed_with` takes a prefix of an image, such as the
+first 4 KiB of a ranged fetch. When the prefix ends inside a WebP `EXIF`
+chunk, it returns the stored size with `exif_cut_off` set, so a router can
+fetch more or settle for the stored size. `dimensions_exif_transposed`
+returns an error there that looks like a broken file. A JPEG or a PNG that
+ends before its pixel data has no size, which is an error from both.
+
 ## 3. Python-parity map
 
 Each item reproduces a specific Python behavior, most of them **bit-exactly**:
@@ -453,9 +556,11 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
 | `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
+| `image::decode::decode_channels` | the Dynamo frontend's image decoder (ai-dynamo/dynamo `046c4ba8e555`): gray, gray and alpha, RGB or RGBA | the same bytes for PNG and BMP; JPEG, GIF and WebP use this crate's decoders (§2.6) |
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
+| `image::decode::dimensions_exif_transposed_with` | the same with `ExifOptions::default()`; with `ExifSources::ImageCrate`, the orientation that the `image` crate's decoders report | the same, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
 | `fetch::fetch_bytes` *(signatures only so far)* | `transformers.image_utils.load_image` (`requests` proxy + `NO_PROXY` semantics, source precedence) | optional trusted-source compatibility behavior, plus streaming byte caps; the protected untrusted-URL path is `fetch::MediaFetcher` |
 | `content_hash_bytes` | SGLang Rust tokenizer fallback | BLAKE3 over encoded bytes |
 | `content_hash_canonical_image` | Dynamo decoded-image identity | XXH3-64 over rank, dimensions, dtype, and contiguous RGB bytes |

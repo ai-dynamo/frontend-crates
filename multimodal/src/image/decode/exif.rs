@@ -1,0 +1,518 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The EXIF orientation of an image under [`ExifOptions`]: which EXIF data
+//! counts, what an unreadable one means, and whether the input cut it off.
+
+use super::{dimensions, format, invalid, jpeg_exif, oriented_dimensions, png_exif};
+use crate::{MmError, Result};
+use image::metadata::Orientation;
+use image::{ImageDecoder, ImageFormat, ImageReader};
+use std::borrow::Cow;
+use std::io::Cursor;
+
+/// The EXIF data that an orientation comes from. Neither set reads XMP, or a
+/// PNG `eXIf` chunk after the pixel data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ExifSources {
+    /// What [`dimensions_exif_transposed`](super::dimensions_exif_transposed)
+    /// and [`decode_rgb_exif_transposed`](super::decode_rgb_exif_transposed)
+    /// read, after Pillow's `ImageOps.exif_transpose`:
+    ///
+    /// - JPEG: the first APP1 segment before the scan that starts with `Exif\0\0`.
+    /// - PNG: the `eXIf` chunk before the pixel data. Without one, the legacy
+    ///   `Raw profile type exif` text chunk (tEXt or zTXt), before or after
+    ///   the pixel data.
+    /// - WebP: the first `EXIF` chunk.
+    ///
+    /// A PNG or WebP block may start with the `Exif\0\0` of a JPEG segment.
+    /// No other format has an orientation in this set.
+    #[default]
+    Pillow,
+    /// What the decoders of the `image` crate (0.25) read, which is what the
+    /// Dynamo frontend and vllm-rs read:
+    ///
+    /// - JPEG: the last APP1 segment before the scan that starts with
+    ///   `Exif\0\0` and holds more than the prefix.
+    /// - PNG: the `eXIf` chunk before the pixel data. No legacy text profile.
+    /// - WebP: the first `EXIF` chunk.
+    /// - TIFF: its Orientation tag. No format past these four has one.
+    ///
+    /// A PNG or WebP block that starts with `Exif\0\0` gives no orientation.
+    ImageCrate,
+}
+
+/// How the EXIF orientation of an image is read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExifOptions {
+    /// The EXIF data that counts.
+    pub sources: ExifSources,
+    /// EXIF that cannot be read gives no orientation in place of an error: a
+    /// PNG chunk that breaks before the pixel data, two legacy PNG profiles,
+    /// a legacy profile over 1 MiB, or an EXIF block that the input cuts off.
+    /// EXIF that can be read and holds no valid orientation tag gives no
+    /// orientation in any case.
+    pub ignore_unreadable: bool,
+}
+
+/// The size of an image after its EXIF orientation, from the header alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OrientedDimensions {
+    pub height: usize,
+    pub width: usize,
+    /// The input ends inside its EXIF block, so `height` and `width` are the
+    /// stored size, and a longer prefix of the same image can give another
+    /// one. Today a WebP `EXIF` chunk sets this. A JPEG or a PNG that ends
+    /// before its pixel data has no size at all, which is an error.
+    pub exif_cut_off: bool,
+}
+
+/// [`dimensions_exif_transposed`](super::dimensions_exif_transposed) under
+/// `options`; with `ExifOptions::default()`, the same size.
+///
+/// `data` may be a prefix of the image, such as the first bytes of a ranged
+/// fetch. When the prefix ends inside the EXIF block, the result has
+/// `exif_cut_off` set and holds the stored size, whatever `ignore_unreadable`
+/// is, so that the caller can fetch more or settle for the stored size.
+///
+/// A WebP `EXIF` chunk is read in place: a chunk that declares 4 GiB costs no
+/// allocation.
+pub fn dimensions_exif_transposed_with(
+    data: &[u8],
+    options: &ExifOptions,
+) -> Result<OrientedDimensions> {
+    let (height, width) = dimensions(data)?;
+    let exif = read(data, format(data)?, options)?;
+    let (height, width) = oriented_dimensions(height, width, exif.orientation);
+    Ok(OrientedDimensions {
+        height,
+        width,
+        exif_cut_off: exif.cut_off,
+    })
+}
+
+/// The orientation of `data`, and whether `data` ends inside its EXIF block.
+#[derive(Clone, Copy)]
+pub(super) struct ExifRead {
+    pub(super) orientation: Orientation,
+    pub(super) cut_off: bool,
+}
+
+/// The orientation that `data` of `format` declares under `options`. A
+/// cut-off EXIF block is not an error here: the caller decides.
+pub(super) fn read(data: &[u8], format: ImageFormat, options: &ExifOptions) -> Result<ExifRead> {
+    let pillow = options.sources == ExifSources::Pillow;
+    let none = ExifRead {
+        orientation: Orientation::NoTransforms,
+        cut_off: false,
+    };
+    let exif: Result<Option<Cow<'_, [u8]>>> = match format {
+        ImageFormat::Jpeg => Ok(jpeg_exif(data, !pillow).map(Cow::Borrowed)),
+        ImageFormat::Png if pillow => png_exif(data).map(|exif| exif.map(Cow::Owned)),
+        ImageFormat::Png => image_crate_exif(data, format).map(|exif| exif.map(Cow::Owned)),
+        ImageFormat::WebP => match webp_exif(data) {
+            WebpExif::CutOff => {
+                return Ok(ExifRead {
+                    cut_off: true,
+                    ..none
+                });
+            }
+            WebpExif::Found(exif) => Ok(Some(Cow::Borrowed(exif))),
+            WebpExif::None => Ok(None),
+        },
+        // The Orientation tag of a TIFF, the one format past the five whose
+        // image crate decoder reports an orientation.
+        ImageFormat::Tiff if !pillow => {
+            return match image_crate_orientation(data, format) {
+                Ok(orientation) => Ok(ExifRead {
+                    orientation,
+                    ..none
+                }),
+                Err(_) if options.ignore_unreadable => Ok(none),
+                Err(error) => Err(error),
+            };
+        }
+        // GIF and BMP have no EXIF.
+        _ => Ok(None),
+    };
+    let exif = match exif {
+        Ok(exif) => exif,
+        Err(_) if options.ignore_unreadable => None,
+        Err(error) => return Err(error),
+    };
+    // The Pillow set takes a PNG or WebP block with or without the `Exif\0\0`
+    // of a JPEG segment. The image crate reads the block as it is stored.
+    let prefixed = pillow && format != ImageFormat::Jpeg;
+    let orientation = exif.as_deref().and_then(|exif| {
+        let tiff = exif.strip_prefix(b"Exif\0\0").filter(|_| prefixed);
+        Orientation::from_exif_chunk(tiff.unwrap_or(exif))
+    });
+    Ok(ExifRead {
+        orientation: orientation.unwrap_or(Orientation::NoTransforms),
+        ..none
+    })
+}
+
+/// `InvalidInput` for an image whose EXIF block ends after the image does,
+/// unless `options` ignore unreadable EXIF.
+pub(super) fn complete(exif: ExifRead, options: &ExifOptions) -> Result<Orientation> {
+    if exif.cut_off && !options.ignore_unreadable {
+        return Err(MmError::invalid_input("image ends inside its EXIF data"));
+    }
+    Ok(exif.orientation)
+}
+
+/// The orientation that the image crate's decoder of `format` reports.
+fn image_crate_orientation(data: &[u8], format: ImageFormat) -> Result<Orientation> {
+    ImageReader::with_format(Cursor::new(data), format)
+        .into_decoder()
+        .map_err(invalid("image metadata probe failed"))?
+        .orientation()
+        .map_err(invalid("image EXIF probe failed"))
+}
+
+/// The EXIF that the image crate's decoder of `format` reports.
+fn image_crate_exif(data: &[u8], format: ImageFormat) -> Result<Option<Vec<u8>>> {
+    ImageReader::with_format(Cursor::new(data), format)
+        .into_decoder()
+        .map_err(invalid("image metadata probe failed"))?
+        .exif_metadata()
+        .map_err(invalid("image EXIF probe failed"))
+}
+
+enum WebpExif<'a> {
+    None,
+    Found(&'a [u8]),
+    /// `data` ends inside the chunk.
+    CutOff,
+}
+
+/// The `EXIF` chunk that image-webp records, read in place. image-webp
+/// allocates the size that the chunk declares, up to 4 GiB, before it reads.
+/// The scan is image-webp's: the chunks after `VP8X`, up to the end of that
+/// chunk plus the RIFF size minus 12, and the first `EXIF` chunk among them.
+/// After Dynamo's `webp_exif` (ai-dynamo/dynamo 046c4ba8e555,
+/// `lib/frontend/preprocessor/src/media/decoders/image.rs`).
+fn webp_exif(data: &[u8]) -> WebpExif<'_> {
+    let bytes = |at: u64, len: u64| {
+        let start = usize::try_from(at).ok()?;
+        let end = usize::try_from(at.checked_add(len)?).ok()?;
+        data.get(start..end)
+    };
+    let le32 = |at: u64| {
+        let bytes = bytes(at, 4)?;
+        Some(u64::from(u32::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3],
+        ])))
+    };
+    let padded = |size: u64| size + (size & 1);
+    if bytes(12, 4) != Some(b"VP8X".as_slice()) {
+        return WebpExif::None;
+    }
+    let (Some(vp8x_size), Some(riff_size)) = (le32(16), le32(4)) else {
+        return WebpExif::None;
+    };
+    let mut offset = 20 + padded(vp8x_size);
+    let end = offset + riff_size.saturating_sub(12);
+    while offset < end {
+        let Some(size) = le32(offset + 4) else {
+            return WebpExif::None;
+        };
+        if bytes(offset, 4) == Some(b"EXIF".as_slice()) {
+            return match bytes(offset + 8, size) {
+                Some(exif) => WebpExif::Found(exif),
+                None => WebpExif::CutOff,
+            };
+        }
+        offset += 8 + padded(size);
+    }
+    WebpExif::None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{exif, png_with_profile, with_exif};
+    use super::super::{PNG_EXIF_TEXT_LIMIT, dimensions_exif_transposed};
+    use super::*;
+    use image::ImageEncoder;
+    use std::path::Path;
+
+    const STRICT: ExifOptions = ExifOptions {
+        sources: ExifSources::Pillow,
+        ignore_unreadable: false,
+    };
+    const IMAGE_CRATE: ExifOptions = ExifOptions {
+        sources: ExifSources::ImageCrate,
+        ignore_unreadable: false,
+    };
+    /// What the Dynamo frontend reads, and how it reads it.
+    const DYNAMO: ExifOptions = ExifOptions {
+        sources: ExifSources::ImageCrate,
+        ignore_unreadable: true,
+    };
+
+    /// `(height, width)` under `options`, with no cut-off EXIF block.
+    fn size(data: &[u8], options: &ExifOptions) -> (usize, usize) {
+        let dimensions = dimensions_exif_transposed_with(data, options).unwrap();
+        assert!(!dimensions.exif_cut_off);
+        (dimensions.height, dimensions.width)
+    }
+
+    /// An `EXIF` chunk of `exif` bytes in a lossless 2x1 WebP.
+    fn webp_with_exif(exif: Vec<u8>) -> Vec<u8> {
+        let mut webp = Vec::new();
+        let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut webp);
+        encoder.set_exif_metadata(exif).unwrap();
+        encoder
+            .write_image(&[0; 6], 2, 1, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        webp
+    }
+
+    /// The JPEG fixture (13 wide, 9 high) with an APP1 segment per payload.
+    fn jpeg_with_app1(payloads: &[&[u8]]) -> Vec<u8> {
+        let jpeg = include_bytes!("../../../tests/fixtures/decode/pillow_noise_13x9.jpg");
+        let mut bytes = jpeg[..2].to_vec();
+        for payload in payloads {
+            bytes.extend([0xff, 0xe1]);
+            bytes.extend(((payload.len() + 2) as u16).to_be_bytes());
+            bytes.extend(*payload);
+        }
+        bytes.extend(&jpeg[2..]);
+        bytes
+    }
+
+    fn exif_segment(orientation: u16) -> Vec<u8> {
+        [b"Exif\0\0".as_slice(), &exif(orientation, false)].concat()
+    }
+
+    #[test]
+    fn the_default_options_read_what_the_exif_functions_read() {
+        assert_eq!(ExifOptions::default(), STRICT);
+        let mut files = Vec::new();
+        for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
+            for big_endian in [false, true] {
+                for tag in 0..=9 {
+                    files.push(with_exif(format, exif(tag, big_endian)));
+                }
+            }
+        }
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for directory in ["mm_parity/images", "decode"] {
+            for entry in std::fs::read_dir(fixtures.join(directory)).unwrap() {
+                files.push(std::fs::read(entry.unwrap().path()).unwrap());
+            }
+        }
+        let (mut sized, mut rotated) = (0, 0);
+        for data in &files {
+            let expected = dimensions_exif_transposed(data).ok();
+            let actual = dimensions_exif_transposed_with(data, &STRICT).ok();
+            assert_eq!(actual.is_some(), expected.is_some());
+            let (Some(actual), Some(expected)) = (actual, expected) else {
+                continue;
+            };
+            assert_eq!((actual.height, actual.width), expected);
+            assert!(!actual.exif_cut_off);
+            sized += 1;
+            rotated += usize::from(Some(expected) != dimensions(data).ok());
+        }
+        // 60 generated files, 79 corpus files and 19 decode fixtures have a
+        // size, and EXIF turns 31 of them.
+        assert!(sized >= 158 && rotated >= 31, "{sized} {rotated}");
+    }
+
+    /// Orientation 6 turns the stored 6x4 (PNG, WebP) or 13x9 (JPEG) on its side.
+    #[test]
+    fn both_source_sets_read_the_common_exif() {
+        for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
+            let stored = dimensions(&with_exif(format, exif(1, false))).unwrap();
+            let turned = (stored.1, stored.0);
+            for options in [STRICT, IMAGE_CRATE, DYNAMO] {
+                for (tag, expected) in [(1, stored), (3, stored), (6, turned), (8, turned)] {
+                    for big_endian in [false, true] {
+                        let data = with_exif(format, exif(tag, big_endian));
+                        assert_eq!(size(&data, &options), expected, "{format:?} {tag}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A legacy text profile is Pillow's alone, wherever it is in the file.
+    #[test]
+    fn a_legacy_png_profile_is_a_pillow_source() {
+        let fixtures: [&[u8]; 4] = [
+            include_bytes!("../../../tests/fixtures/decode/pillow_raw_exif_tEXt_before_idat.png"),
+            include_bytes!("../../../tests/fixtures/decode/pillow_raw_exif_zTXt_before_idat.png"),
+            include_bytes!("../../../tests/fixtures/decode/pillow_raw_exif_tEXt_after_idat.png"),
+            include_bytes!("../../../tests/fixtures/decode/pillow_raw_exif_zTXt_after_idat.png"),
+        ];
+        for png in fixtures {
+            assert_eq!(dimensions(png).unwrap(), (4, 6));
+            assert_eq!(size(png, &STRICT), (6, 4));
+            assert_eq!(size(png, &IMAGE_CRATE), (4, 6));
+        }
+    }
+
+    /// Neither set reads an `eXIf` chunk that follows the pixel data. Pillow
+    /// reads it, so there the Pillow set differs from Pillow.
+    #[test]
+    fn an_exif_chunk_after_the_pixel_data_is_not_read() {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 6, 4);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0; 72]).unwrap();
+        writer
+            .write_chunk(png::chunk::eXIf, &exif(6, false))
+            .unwrap();
+        writer.finish().unwrap();
+        assert_eq!(dimensions_exif_transposed(&png).unwrap(), (4, 6));
+        for options in [STRICT, IMAGE_CRATE] {
+            assert_eq!(size(&png, &options), (4, 6));
+        }
+    }
+
+    /// The image crate hands the chunk to its TIFF reader as it is stored.
+    #[test]
+    fn a_prefixed_webp_chunk_is_a_pillow_source() {
+        let webp = webp_with_exif(exif_segment(6));
+        assert_eq!(size(&webp, &STRICT), (2, 1));
+        assert_eq!(size(&webp, &IMAGE_CRATE), (1, 2));
+        let plain = webp_with_exif(exif(6, false));
+        assert_eq!(size(&plain, &IMAGE_CRATE), (2, 1));
+    }
+
+    /// Pillow reads the first EXIF segment and zune-jpeg keeps the last one
+    /// that is not empty.
+    #[test]
+    fn jpeg_segments_first_for_pillow_and_last_for_the_image_crate() {
+        let (stored, turned) = ((9, 13), (13, 9));
+        let two = jpeg_with_app1(&[&exif_segment(6), &exif_segment(3)]);
+        assert_eq!(size(&two, &STRICT), turned);
+        assert_eq!(size(&two, &IMAGE_CRATE), stored);
+        let reversed = jpeg_with_app1(&[&exif_segment(3), &exif_segment(6)]);
+        assert_eq!(size(&reversed, &STRICT), stored);
+        assert_eq!(size(&reversed, &IMAGE_CRATE), turned);
+        // An EXIF segment with nothing after its prefix: Pillow stops at it.
+        let empty_first = jpeg_with_app1(&[b"Exif\0\0", &exif_segment(6)]);
+        assert_eq!(size(&empty_first, &STRICT), stored);
+        assert_eq!(size(&empty_first, &IMAGE_CRATE), turned);
+        let empty_last = jpeg_with_app1(&[&exif_segment(6), b"Exif\0\0"]);
+        assert_eq!(size(&empty_last, &IMAGE_CRATE), turned);
+        // Another APP1 segment (XMP) is not EXIF.
+        let xmp = jpeg_with_app1(&[b"http://ns.adobe.com/xap/1.0/\0<x/>", &exif_segment(6)]);
+        assert_eq!(size(&xmp, &STRICT), turned);
+        assert_eq!(size(&xmp, &IMAGE_CRATE), turned);
+    }
+
+    /// The cases of Dynamo's `test_webp_exif_is_read_where_image_webp_reads_it`.
+    #[test]
+    fn the_webp_scan_reads_where_image_webp_reads() {
+        let stored = webp_with_exif(exif(6, false));
+        let chunk = stored.windows(4).position(|w| w == b"EXIF").unwrap();
+        assert!(matches!(webp_exif(&stored), WebpExif::Found(found) if found == exif(6, false)));
+        // The RIFF size ends the scan just before the EXIF chunk, and VP8X no
+        // longer flags EXIF.
+        let mut past_riff = stored.clone();
+        past_riff[4..8].copy_from_slice(&(chunk as u32 - 18).to_le_bytes());
+        past_riff[20] &= !0x08;
+        assert!(matches!(webp_exif(&past_riff), WebpExif::None));
+        assert_eq!(size(&past_riff, &IMAGE_CRATE), (1, 2));
+        let mut oversized = stored.clone();
+        oversized[chunk + 4..chunk + 8].copy_from_slice(&(1u32 << 30).to_le_bytes());
+        assert!(matches!(webp_exif(&oversized), WebpExif::CutOff));
+        // A file that ends in the header of the chunk, and one with no chunk.
+        assert!(matches!(webp_exif(&stored[..chunk + 6]), WebpExif::None));
+        assert!(matches!(webp_exif(b"RIFF\x04\0\0\0WEBP"), WebpExif::None));
+    }
+
+    /// The case of Dynamo's router test: a 2x1 WebP whose 40 KiB EXIF block
+    /// (orientation 6) a 4 KiB prefix cuts off, and one that declares 4 GiB.
+    #[test]
+    fn a_cut_off_webp_exif_block_is_reported_with_the_stored_size() {
+        let mut block = exif(6, false);
+        block.resize(40 * 1024, 0);
+        let webp = webp_with_exif(block);
+        let cut = &webp[..4 * 1024];
+        let chunk = webp.windows(4).position(|w| w == b"EXIF").unwrap();
+        let mut huge = webp[..chunk + 8].to_vec();
+        huge[chunk + 4..].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+        for options in [STRICT, IMAGE_CRATE, DYNAMO] {
+            assert_eq!(size(&webp, &options), (2, 1));
+            for prefix in [cut, &huge] {
+                let dimensions = dimensions_exif_transposed_with(prefix, &options).unwrap();
+                assert!(dimensions.exif_cut_off);
+                assert_eq!((dimensions.height, dimensions.width), (1, 2));
+            }
+        }
+        // The function without options cannot tell this from a broken file.
+        assert!(dimensions_exif_transposed(cut).is_err());
+        // A pixel decode has the whole file: there a cut-off block is unreadable.
+        let orientation =
+            |options| complete(read(cut, ImageFormat::WebP, options).unwrap(), options);
+        assert!(matches!(
+            orientation(&STRICT),
+            Err(MmError::InvalidInput { .. })
+        ));
+        assert_eq!(orientation(&DYNAMO).unwrap(), Orientation::NoTransforms);
+    }
+
+    /// A JPEG or a PNG cut before its pixel data has no size: an error, with
+    /// or without options, so there is no stored size to report.
+    #[test]
+    fn a_jpeg_or_png_cut_inside_its_header_is_an_error() {
+        let mut segment = exif_segment(6);
+        segment.resize(40 * 1024, 0);
+        let jpeg = jpeg_with_app1(&[&segment]);
+        assert_eq!(size(&jpeg, &STRICT), (13, 9));
+        let mut chunk = exif(6, false);
+        chunk.resize(40 * 1024, 0);
+        let png = with_exif(ImageFormat::Png, chunk);
+        assert_eq!(size(&png, &IMAGE_CRATE), (6, 4));
+        for data in [jpeg, png] {
+            let cut = &data[..4 * 1024];
+            assert!(dimensions_exif_transposed(cut).is_err());
+            for options in [STRICT, IMAGE_CRATE, DYNAMO] {
+                assert!(dimensions_exif_transposed_with(cut, &options).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn unreadable_exif_is_an_error_or_no_orientation() {
+        let hex = exif(6, false)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let profile = format!("\nexif\n0\n{hex}\n");
+        let tolerant = ExifOptions {
+            ignore_unreadable: true,
+            ..STRICT
+        };
+        // A plain and a compressed legacy profile in one file.
+        let competing = png_with_profile(&profile, false, false, Some(true));
+        assert!(matches!(
+            dimensions_exif_transposed_with(&competing, &STRICT),
+            Err(MmError::Unsupported { .. })
+        ));
+        assert_eq!(size(&competing, &tolerant), (4, 6));
+        // The image crate reads no legacy profile, so it has nothing to refuse.
+        assert_eq!(size(&competing, &IMAGE_CRATE), (4, 6));
+        let oversized = png_with_profile(&"0".repeat(PNG_EXIF_TEXT_LIMIT + 1), true, false, None);
+        assert!(dimensions_exif_transposed_with(&oversized, &STRICT).is_err());
+        assert_eq!(size(&oversized, &tolerant), (4, 6));
+        // EXIF that reads and has no valid tag was never an error.
+        for options in [STRICT, IMAGE_CRATE] {
+            for bad in [vec![], b"not TIFF".to_vec()] {
+                for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
+                    let data = with_exif(format, bad.clone());
+                    assert_eq!(size(&data, &options), dimensions(&data).unwrap());
+                }
+            }
+        }
+    }
+}

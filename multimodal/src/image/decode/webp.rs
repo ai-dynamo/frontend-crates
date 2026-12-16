@@ -17,6 +17,24 @@ pub(super) fn decode(
     width: usize,
     native: bool,
 ) -> Result<DynamicImage> {
+    decode_within(
+        data,
+        height,
+        width,
+        native,
+        Some(super::DEFAULT_DECODE_BUDGET),
+    )
+}
+
+/// [`decode`], with `budget` bytes for the pixel buffers in place of 512 MiB:
+/// the output of a still image, and three RGBA canvases for an animation.
+pub(super) fn decode_within(
+    data: &[u8],
+    height: usize,
+    width: usize,
+    native: bool,
+    budget: Option<u64>,
+) -> Result<DynamicImage> {
     let features = features(data)?;
     let rgba = native && features.has_alpha != 0;
     if (features.height as usize, features.width as usize) != (height, width) {
@@ -25,7 +43,8 @@ pub(super) fn decode(
         ));
     }
     if features.has_animation != 0 {
-        return image(first_frame(data, height, width, rgba)?, height, width, rgba);
+        let frame = first_frame(data, height, width, rgba, budget)?;
+        return image(frame, height, width, rgba);
     }
     // `WebPAnimDecoder` decodes the frame that `WebPDemux` cuts out, under the
     // demuxer's container rules; this skips only its canvas copy.
@@ -38,7 +57,7 @@ pub(super) fn decode(
     let channels = if rgba { 4 } else { 3 };
     let stride = width * channels;
     let len = stride * height;
-    reserve(len as u64)?;
+    super::within_budget("webp", len as u64, budget)?;
     // Uninitialized: zeroing a reused heap block costs about 5% of the decode.
     let mut pixels = pixel_buffer(len)?;
     let mut config = ffi::WebPDecoderConfig::new()
@@ -68,6 +87,11 @@ pub(super) fn decode(
     image(pixels, height, width, rgba)
 }
 
+/// Whether libwebp reports alpha, which [`decode`] with `native` keeps.
+pub(super) fn has_alpha(data: &[u8]) -> Result<bool> {
+    Ok(features(data)?.has_alpha != 0)
+}
+
 fn image(pixels: Vec<u8>, height: usize, width: usize, rgba: bool) -> Result<DynamicImage> {
     let (width, height) = (width as u32, height as u32);
     if rgba {
@@ -80,7 +104,13 @@ fn image(pixels: Vec<u8>, height: usize, width: usize, rgba: bool) -> Result<Dyn
 
 /// Pillow decodes every WebP with `WebPAnimDecoder`, which starts frame 1 on a
 /// zero canvas and does not blend it.
-fn first_frame(data: &[u8], height: usize, width: usize, rgba: bool) -> Result<Vec<u8>> {
+fn first_frame(
+    data: &[u8],
+    height: usize,
+    width: usize,
+    rgba: bool,
+    budget: Option<u64>,
+) -> Result<Vec<u8>> {
     struct AnimDecoder(*mut ffi::WebPAnimDecoder);
     impl Drop for AnimDecoder {
         fn drop(&mut self) {
@@ -90,7 +120,7 @@ fn first_frame(data: &[u8], height: usize, width: usize, rgba: bool) -> Result<V
     }
 
     // libwebp keeps the canvas and the disposed canvas, and the copy out is a third.
-    reserve(height as u64 * width as u64 * 4 * 3)?;
+    super::within_budget("webp", height as u64 * width as u64 * 4 * 3, budget)?;
     let canvas_len = height * width * 4;
     let input = ffi::WebPData {
         bytes: data.as_ptr(),
@@ -184,16 +214,6 @@ fn features(data: &[u8]) -> Result<ffi::WebPBitstreamFeatures> {
         )));
     }
     Ok(features)
-}
-
-/// The default allocation budget of `image::ImageReader`, which `decode_8bit`
-/// applies to the other formats.
-fn reserve(bytes: u64) -> Result<()> {
-    image::Limits::default().reserve(bytes).map_err(|_| {
-        MmError::limit_exceeded(format!(
-            "webp decode needs {bytes} bytes, over the 512 MiB budget"
-        ))
-    })
 }
 
 #[cfg(test)]
