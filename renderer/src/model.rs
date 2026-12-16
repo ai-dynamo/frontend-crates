@@ -133,6 +133,8 @@ pub struct FormatterSelection<'a> {
 impl FormatterSelection<'_> {
     /// Try eligible Tekken, Kimi K3, Qwen4, and the native registry before
     /// reading the fallback HF template. An explicit model type wins over the name.
+    /// The native paths never call `load_hf`: a host that accepts a custom
+    /// template checks the returned kind and rejects the template itself.
     pub fn select(
         self,
         load_hf: impl FnOnce() -> Result<(ChatTemplate, ContextMixins)>,

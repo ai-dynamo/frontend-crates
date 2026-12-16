@@ -182,7 +182,6 @@ mod tests {
             assert_eq!(sglang_reasoning_enabled(mistral, Some(&args)), enabled);
             assert_eq!(legacy_reasoning_disabled(mistral, Some(&args)), !enabled);
         }
-        // Without a grade the Mistral reasoner stays off.
         assert!(!sglang_reasoning_enabled(mistral, None));
         assert!(legacy_reasoning_disabled(mistral, None));
     }
