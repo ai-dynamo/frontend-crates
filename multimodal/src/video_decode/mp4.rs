@@ -98,6 +98,9 @@ pub(super) struct Mp4Video {
     pub start_time: f64,
     /// Seconds the shown frames last.
     pub duration: f64,
+    /// Frames per second, when `stts` gives every sample one duration; see
+    /// [`constant_rate`].
+    pub declared_fps: Option<f64>,
     pub samples: Vec<Sample>,
 }
 
@@ -223,7 +226,13 @@ fn is_end(rest: &[u8]) -> bool {
 
 /// Read the first video track of the MP4 in `source`. The caller marks which
 /// samples display a frame, then calls [`Movie::finish`].
-pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
+///
+/// `cut_short` reads a file whose end is missing, as far as its index
+/// survived: a media data box that runs past the end of the file ends there,
+/// any other box that does (but `moov`) is left out with what follows it, and
+/// the samples the index lists past the end of the file stay in the track,
+/// for the caller to find unreadable. Nothing else is relaxed.
+pub(super) fn read(source: &dyn ByteSource, cut_short: bool) -> Result<Movie> {
     let len = source.len();
     let mut movie: Option<Movie> = None;
     // The media data boxes' bodies, in file order.
@@ -244,7 +253,8 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
             // `remaining < 8`, so it fits in usize.
             let tail = &mut head[..remaining as usize];
             header_read(pos, tail)?;
-            if is_end(tail) {
+            // The start of a box that did not arrive, in a file cut short.
+            if is_end(tail) || cut_short {
                 break;
             }
             return Err(malformed("bytes after the last box"));
@@ -262,13 +272,20 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
                 header_read(pos + 8, &mut head[8..16])?;
                 (16, u64::from_be_bytes(bytes(&head, 8)?))
             }
+            // A 64-bit size that did not arrive, in a file cut short.
+            1 if cut_short => break,
             1 => return Err(malformed("box size")),
             n => (8, u64::from(n)),
+        };
+        let kind = [head[4], head[5], head[6], head[7]];
+        let size = match (cut_short && size > remaining, &kind) {
+            (true, b"mdat") => remaining,
+            (true, kind) if kind != b"moov" => break,
+            _ => size,
         };
         if size < header || size > remaining {
             return Err(malformed("box size"));
         }
-        let kind = [head[4], head[5], head[6], head[7]];
         if &kind == b"mdat" {
             media.push((pos + header, pos + size));
         }
@@ -304,7 +321,13 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
             .and_then(|i| media.get(i))
             .zip(sample.offset.checked_add(u64::from(sample.size)))
             .is_some_and(|(&(_, end), sample_end)| sample_end <= end);
-        if !inside {
+        // Past the end of a file cut short: the bytes that did not arrive.
+        let missing = cut_short
+            && sample
+                .offset
+                .checked_add(u64::from(sample.size))
+                .is_some_and(|sample_end| sample_end > len);
+        if !inside && !missing {
             return Err(malformed("sample lies outside the media data"));
         }
     }
@@ -439,6 +462,7 @@ pub(super) struct Movie {
     track_id: u32,
     timescale: u32,
     duration: u64,
+    declared_fps: Option<f64>,
     default_duration: u32,
     default_size: u32,
     default_flags: u32,
@@ -508,6 +532,7 @@ impl Movie {
             track_id: trak.id,
             timescale: trak.timescale,
             duration: trak.duration,
+            declared_fps: None,
             default_duration: 0,
             default_size: 0,
             default_flags: 0,
@@ -675,7 +700,9 @@ impl Movie {
         let count = usize::try_from(count).unwrap_or(usize::MAX);
 
         let (_, _, stts) = full_box(stts, &[0], "stts")?;
-        let mut deltas = Runs::new(table(stts, 8, "stts")?.1);
+        let stts = table(stts, 8, "stts")?.1;
+        self.declared_fps = constant_rate(stts, self.timescale);
+        let mut deltas = Runs::new(stts);
         // Offsets are read as signed in both versions, as FFmpeg reads them:
         // muxers write negative offsets into version 0, and an unsigned one
         // of 2^31 or more would be a delay of over six hours at 90 kHz.
@@ -1116,6 +1143,7 @@ impl Movie {
             timescale: u64::from(self.timescale),
             start_time,
             duration,
+            declared_fps: self.declared_fps,
             samples: self.samples,
         }
     }
@@ -1233,6 +1261,23 @@ fn window(edits: &[Edit], movie: u32, media: u32, fragmented: bool) -> Result<Op
         start: first.media_time,
         length,
     }))
+}
+
+/// The frame rate an `stts` table (its (count, duration) runs) declares:
+/// `timescale` over the first run's sample duration, when the table is that
+/// one run, or that run and then a single last sample (which muxers give its
+/// own duration). FFmpeg's `mov_read_trak` sets the stream's `r_frame_rate`
+/// under the same condition. `None` for any other table, and for a zero
+/// duration.
+fn constant_rate(stts: &[u8], timescale: u32) -> Option<f64> {
+    let run = |i: usize| Some((be32(stts, i * 8).ok()?, be32(stts, i * 8 + 4).ok()?));
+    let constant = match stts.len() / 8 {
+        1 => true,
+        2 => run(1)?.0 == 1,
+        _ => false,
+    };
+    let (_, duration) = run(0)?;
+    (constant && duration != 0).then(|| f64::from(timescale) / f64::from(duration))
 }
 
 /// Chunk offsets: `stco` (32-bit entries) or `co64` (64-bit).

@@ -304,10 +304,12 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | when | API | in → out |
 | --- | --- | --- |
 | boot, per model | `registry::spec_from_model_dir` (Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe`), or `serde_json::from_str::<Qwen3VlVideo>` | model dir → `QwenVlSpec.video`, or `None` when the video config cannot be honored (`capabilities()` then reports no video); `video_preprocessor_config.json` → the Qwen3-VL / Cosmos3 sizing rule |
-| boot | `VideoDecodeLimits::default()` | operator caps: 8192² frames, 512 MiB output, 512 MiB WebM / Matroska file |
-| per video | `video_decode::Video::open` | `&bytes` or any `ByteSource` (a file, a ranged download) + limits → the demuxed video; `info()` gives `VideoInfo` (codec, size, duration, fps, torchcodec's `average_fps`, frame count) without decoding |
+| boot | `VideoDecodeLimits::default()` | operator caps: 8192² frames, 512 MiB output, 512 MiB WebM / Matroska file; every codec, NVDEC or libvpx. Set `codecs` (`VideoCodecs::only(&[..])`) to refuse the other codecs, and `backend` (`VideoBackend::Cpu` or `Hardware`) to name the one decoder that may run |
+| per video | `video_decode::Video::open` | `&bytes` or any `ByteSource` (a file, a ranged download) + limits → the demuxed video; `info()` gives `VideoInfo` (codec, size, duration, fps, torchcodec's `average_fps`, frame count; the video track's own `video_duration` and the container's `declared_fps`) without decoding |
+| per video, frames picked by time | `Video::frame_times` | → the presentation time of every shown frame, in the order of the frame indices `decode` takes; with `VideoInfo::video_duration` and `declared_fps`, what a host needs to pick frames by time itself (`tests/video_dynamo_parity.rs` does it by Dynamo's rule) |
 | per video | `video::resolve_num_frames` | request `VideoOptions` (`fps` / `max_frames` / `num_frames`) + duration + frame count → frames to keep |
 | per video | `Video::decode` (`decode_with` takes an `RgbConversion`) | indices (display order, non-decreasing) + `Option<&dyn Fit>` + limits → `VideoFrames` |
+| per video, partial results | `Video::decode_lenient` (after `Video::open_lenient` for an MP4 that may be cut short) | the same arguments as `decode_with` → `LenientFrames`: the frames that decoded, their indices, how many were dropped and the first failure. A packet that fails drops the frames asked for up to the next key frame; a strict decode (`decode`) fails instead |
 | per video, no rule | `Video::decode_sampled` | `num_frames` + limits → evenly spaced frames at source size (`sample_indices` gives the same indices for `decode`) |
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
@@ -333,6 +335,15 @@ the decode. NVDEC needs the driver's `libnvcuvid.so.1`: in a container,
 `NVIDIA_DRIVER_CAPABILITIES` must include `video` (the NVIDIA Container
 Toolkit's default, for an image that does not set it, is `compute,utility`),
 e.g. `-e NVIDIA_DRIVER_CAPABILITIES=compute,utility,video`.
+
+A host that must not use the GPU sets `VideoDecodeLimits::backend` to
+`VideoBackend::Cpu`: VP8 and VP9 decode through libvpx, every other codec is
+`MmError::Unsupported`, and the NVIDIA driver libraries are never loaded, so
+no CUDA context is created (`tests/video_cpu_only.rs`). `VideoBackend::Hardware`
+is NVDEC without the move to libvpx. `VideoDecodeLimits::codecs` refuses a
+codec outside the set when the container is read, before any decoder exists:
+`Video::open` and every decode return `MmError::Unsupported` naming the codec
+and the set. `probe` is not bound by it.
 
 A successful decode keeps its NVDEC decoder on that GPU for the next video
 with the same codec, size and number of decode surfaces, because destroying a
@@ -564,6 +575,8 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `fetch::fetch_bytes` *(signatures only so far)* | `transformers.image_utils.load_image` (`requests` proxy + `NO_PROXY` semantics, source precedence) | optional trusted-source compatibility behavior, plus streaming byte caps; the protected untrusted-URL path is `fetch::MediaFetcher` |
 | `content_hash_bytes` | SGLang Rust tokenizer fallback | BLAKE3 over encoded bytes |
 | `content_hash_canonical_image` | Dynamo decoded-image identity | XXH3-64 over rank, dimensions, dtype, and contiguous RGB bytes |
+| `content_hash_canonical_video` | Dynamo decoded-video identity (`hash_video_content`) | XXH3-64 over the tag `video`, rank, dimensions, dtype, the caller's metadata bytes and the contiguous RGB frames; pinned to a value computed with python-xxhash |
+| `video::source_frame_indices` | Dynamo's `VideoRoutingInput::frame_indices` | `round(timestamp * source_fps)`, ties to even, with its checks |
 | `token_layout::apply_layout` + `layout_by_placeholder` | HF `Qwen2VLProcessor`'s own `<|image_pad|>` expansion / SGLang `_expand_input_ids` + `get_mm_items_offset` | exact ids/offsets, plus full-coverage validation |
 | `models::qwen_vl::QwenVlProcessor::process_item` | HF `Qwen2VLImageProcessor(Fast)` / `Qwen2VLImageProcessorPil` `__call__` → `pixel_values`, `image_grid_thw` | **bitwise** |
 | `models::qwen_vl::smart_resize` | HF/SGLang `smart_resize` (incl. Python banker's rounding) | exact, including thin-image clamping |
