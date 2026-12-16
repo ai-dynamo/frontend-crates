@@ -325,8 +325,6 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             config,
             sources.image_knobs()?,
         )?)),
-        #[cfg(feature = "audio")]
-        Some("qwen3_asr") => Ok(ProcessorSpec::Qwen3Asr(resolve_qwen3_asr(config, sources)?)),
         Some("deepseek_v4" | "deepseek_v41") => Ok(ProcessorSpec::DeepseekV41(
             resolve_deepseek_v41(config, sources.image.as_ref().unwrap_or(&json!({})))?,
         )),
@@ -2068,8 +2066,6 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// `vision_config`) also needs `tokenizer.json`: the image token that
 /// `HYV4VLProcessor` takes from the tokenizer must have the `config.json` id, which
 /// [`spec_from_hf_configs`] takes as it is.
-/// A `qwen3_asr` directory reads the audio ids of `config.json` `thinker_config` and
-/// the feature extractor of `preprocessor_config.json`.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
 /// resolves from `params.json` (`vision_encoder`) when it holds one. That spec
 /// mirrors the HF `PixtralProcessor`, not an engine that runs mistral-common
@@ -4659,81 +4655,6 @@ fn hy_v4_vl_named_token(
                 })
         })
         .transpose()
-}
-
-/// Feature extractor knobs with the one value that the Qwen3-ASR profile runs.
-/// `WhisperFeatureExtractor` takes that value for a missing knob, except for the
-/// class and `feature_size`.
-#[cfg(feature = "audio")]
-const QWEN3_ASR_PINNED: &[(&str, Predicate)] = &[
-    ("feature_extractor_type", |v| {
-        v.as_str() == Some("WhisperFeatureExtractor")
-    }),
-    ("feature_size", |v| v.as_u64() == Some(128)),
-    ("sampling_rate", |v| v.as_u64() == Some(16_000)),
-    ("hop_length", |v| v.as_u64() == Some(160)),
-    ("n_fft", |v| v.as_u64() == Some(400)),
-    ("chunk_length", |v| v.as_u64() == Some(30)),
-    ("padding_value", |v| v.as_f64() == Some(0.0)),
-    ("padding_side", |v| v.as_str() == Some("right")),
-    ("dither", |v| v.as_f64() == Some(0.0)),
-];
-
-/// `qwen3_asr`: the audio ids of `config.json` `thinker_config`, and the feature
-/// extractor of `preprocessor_config.json`. `WhisperFeatureExtractor` derives
-/// `n_samples` and `nb_max_frames` from the pinned knobs, and the processor sets
-/// `return_attention_mask` on each call.
-#[cfg(feature = "audio")]
-fn resolve_qwen3_asr(config: &Value, sources: &ProcessorSources) -> Result<Qwen3AsrSpec> {
-    let config = auto_config("qwen3_asr", config)?;
-    if let Some((key, value)) = (sources.processor.iter())
-        .find(|(key, value)| *key != "processor_class" && !value.is_null())
-    {
-        return Err(MmError::unsupported(format!(
-            "qwen3_asr: processor_config.json {key} = {value} cannot be honored"
-        )));
-    }
-    let knobs = (sources.image.as_ref().and_then(Value::as_object))
-        .ok_or_else(|| MmError::invalid_input("qwen3_asr: no feature extractor object"))?;
-    const FREE: &[&str] = &[
-        "processor_class",
-        "n_samples",
-        "nb_max_frames",
-        "return_attention_mask",
-    ];
-    for (knob, value) in knobs {
-        let honored = match QWEN3_ASR_PINNED.iter().find(|(name, _)| name == knob) {
-            Some((_, honored)) => honored(value),
-            None => FREE.contains(&knob.as_str()) || value.is_null(),
-        };
-        if !honored {
-            return Err(MmError::unsupported(format!(
-                "qwen3_asr: feature extractor knob {knob} = {value} cannot be honored"
-            )));
-        }
-    }
-    if let Some(knob) = ["feature_extractor_type", "feature_size"]
-        .into_iter()
-        .find(|knob| !knobs.contains_key(*knob))
-    {
-        return Err(MmError::unsupported(format!(
-            "qwen3_asr: the feature extractor has no {knob}"
-        )));
-    }
-    let id = |key: &str| {
-        (config["thinker_config"][key].as_i64())
-            .and_then(|id| i32::try_from(id).ok())
-            .ok_or_else(|| {
-                MmError::invalid_input(format!(
-                    "qwen3_asr: config.json thinker_config {key} is not a token id"
-                ))
-            })
-    };
-    Ok(Qwen3AsrSpec {
-        audio_token_id: id("audio_token_id")?,
-        audio_start_id: id("audio_start_token_id")?,
-        audio_end_id: id("audio_end_token_id")?,
-    })
 }
 
 /// `hy_v4_vl`: the ids from `config.json`, with the defaults of `HYV4VLConfig`, and

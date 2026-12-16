@@ -825,12 +825,10 @@ fn every_model_dir_family_gives_its_facts() {
     }
 }
 
-/// Qwen/Qwen3-ASR-0.6B: the audio ids of `thinker_config`, and the Whisper feature
-/// extractor of `preprocessor_config.json`. A feature size that the crate does not
-/// extract is refused.
-#[cfg(feature = "audio")]
+/// Qwen/Qwen3-ASR-0.6B: the profile counts `ceil(samples / 160)` frames, as SGLang
+/// does, and vLLM counts `floor`, so a loader does not select it for every engine.
 #[test]
-fn qwen3_asr_resolves_from_its_files() {
+fn qwen3_asr_needs_an_explicit_spec() {
     let config = json!({
         "model_type": "qwen3_asr",
         "thinker_config": {
@@ -848,21 +846,16 @@ fn qwen3_asr_resolves_from_its_files() {
         ("config.json", config.clone()),
         ("preprocessor_config.json", extractor.clone()),
     ]);
-    let resolved = spec_from_model_dir(&dir.0);
-    let Ok(ProcessorSpec::Qwen3Asr(spec)) = &resolved else {
-        panic!("{resolved:?}");
-    };
-    assert_eq!(
-        (spec.audio_token_id, spec.audio_start_id, spec.audio_end_id),
-        (151676, 151669, 151670)
-    );
-    let mut other = extractor;
-    other["feature_size"] = json!(80);
-    let refused = spec_from_hf_configs(&config.to_string(), &other.to_string());
-    assert!(
-        matches!(&refused, Err(MmError::Unsupported { .. })),
-        "{refused:?}"
-    );
+    for result in [
+        spec_from_model_dir(&dir.0),
+        spec_from_hf_configs(&config.to_string(), &extractor.to_string()),
+    ] {
+        assert!(
+            matches!(&result, Err(MmError::Unsupported { message, .. })
+                if message == r#"no native processor for model_type "qwen3_asr""#),
+            "{result:?}"
+        );
+    }
 }
 
 #[test]
