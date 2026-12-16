@@ -227,16 +227,29 @@ impl FrontendState {
             .map(|enc| enc.token_ids().to_vec())
     }
 
-    pub fn encode_rendered(&self, rendered: &RenderedPrompt) -> Option<Vec<u32>> {
-        let tk = self.tokenizer.as_ref()?;
-        if let Some(segments) = rendered.encode_segments()
-            && let Ok(enc) = tk.encode_segments(&segments)
-        {
-            return Some(enc.token_ids().to_vec());
+    /// Encode a rendered prompt with the loaded tokenizer; `None` without one.
+    /// A prompt with segments is encoded segment by segment or not at all:
+    /// encoded as one text, the request text in its ordinary segments could
+    /// come back as control tokens.
+    pub fn encode_rendered(
+        &self,
+        rendered: &RenderedPrompt,
+    ) -> Result<Option<Vec<u32>>, EngineError> {
+        let Some(tk) = self.tokenizer.as_ref() else {
+            return Ok(None);
+        };
+        if let Some(segments) = rendered.encode_segments() {
+            return tk
+                .encode_segments(&segments)
+                .map(|enc| Some(enc.token_ids().to_vec()))
+                .map_err(|e| {
+                    EngineError::invalid_argument(format!("prompt tokenization failed: {e}"))
+                });
         }
-        tk.encode(rendered.as_str())
+        Ok(tk
+            .encode(rendered.as_str())
             .ok()
-            .map(|enc| enc.token_ids().to_vec())
+            .map(|enc| enc.token_ids().to_vec()))
     }
 
     pub fn decode(&self, ids: &[u32], skip_special: bool) -> Option<String> {
@@ -262,12 +275,14 @@ impl FrontendState {
 
     /// Convert a rendered prompt into [`PromptInput::Tokens`] when a tokenizer is loaded,
     /// or [`PromptInput::Text`] otherwise.
-    pub fn prompt_input_from_rendered(&self, rendered: &RenderedPrompt) -> PromptInput {
-        if let Some(ids) = self.encode_rendered(rendered) {
-            PromptInput::Tokens(ids)
-        } else {
-            PromptInput::Text(rendered.as_str().to_string())
-        }
+    pub fn prompt_input_from_rendered(
+        &self,
+        rendered: &RenderedPrompt,
+    ) -> Result<PromptInput, EngineError> {
+        Ok(match self.encode_rendered(rendered)? {
+            Some(ids) => PromptInput::Tokens(ids),
+            None => PromptInput::Text(rendered.as_str().to_string()),
+        })
     }
 
     /// Convert a plain string prompt into [`PromptInput::Tokens`] when a tokenizer is loaded,
@@ -823,4 +838,66 @@ pub async fn fetch_hf_assets(
 /// Helper to build a [`GenerateOutput`] containing one or more token IDs (re-exported for convenience).
 pub fn token_output(token_id: u32) -> GenerateOutput {
     GenerateOutput::token(token_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dynamo_renderer::RenderedSegment;
+
+    #[test]
+    fn a_segment_encoding_error_is_returned_not_retried_as_one_text() {
+        // `H` + `e` merge to id 18, which this tokenizer also declares as the
+        // control token `He`, so the request text `He` cannot be encoded as
+        // ordinary text. Encoding the prompt as one text instead would turn
+        // the request's `</s>` into control token 23.
+        let mut json: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tokenizers/tests/data/minimal-bpe/tokenizer.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let added = |id: u32, content: &str| {
+            serde_json::json!({
+                "id": id, "content": content, "single_word": false, "lstrip": false,
+                "rstrip": false, "normalized": false, "special": true
+            })
+        };
+        json["added_tokens"] = serde_json::json!([added(18, "He"), added(23, "</s>")]);
+        let path = std::env::temp_dir().join(format!(
+            "dynamo-server-segments-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, json.to_string()).unwrap();
+        let tokenizer = load_tokenizer_from_file(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let state = FrontendState::new(
+            Arc::new(crate::EchoEngine::new(EngineInfo::new(
+                "echo", "test", 4096,
+            ))),
+            Some(tokenizer),
+            None,
+            None,
+        );
+
+        let prompt = |text: &str| {
+            RenderedPrompt::segmented(vec![
+                RenderedSegment::new("hello ", true),
+                RenderedSegment::new(text, false),
+                RenderedSegment::new("</s>", false),
+            ])
+        };
+        match state.prompt_input_from_rendered(&prompt("world")).unwrap() {
+            PromptInput::Tokens(ids) => assert!(!ids.contains(&23), "{ids:?}"),
+            PromptInput::Text(_) => panic!("a loaded tokenizer encodes the prompt"),
+        }
+        let error = state.prompt_input_from_rendered(&prompt("He")).unwrap_err();
+        assert!(
+            error.message.contains("control-token id 18"),
+            "unexpected error: {}",
+            error.message
+        );
+    }
 }
