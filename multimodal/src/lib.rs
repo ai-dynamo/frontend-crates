@@ -11,7 +11,8 @@
 //! over pre-resolved, with the facts a host reads around the processor
 //! ([`registry::ProcessorSpec::model_facts`]). The crate also carries what
 //! routers and engines must agree on: token accounting and content-hash identity
-//! ([`content_hash_bytes`], [`content_hash_canonical_image`]). The
+//! ([`content_hash_bytes`], [`content_hash_canonical_image`],
+//! [`content_hash_canonical_video`]). The
 //! feature-gated `fetch` module offers `MediaFetcher`, a protected http(s)/data:
 //! fetcher with the SSRF policy and byte caps; its trusted-source `fetch_bytes*`
 //! helpers are still stubs that return [`MmError::Unsupported`]. Request
@@ -162,7 +163,8 @@ pub enum MediaDtype {
 ///
 /// Hashes tensor rank, dimensions, dtype, and contiguous RGB bytes. Other
 /// modalities have separate identity contracts; in particular, Dynamo's
-/// video identity also covers decoded metadata.
+/// video identity also covers decoded metadata
+/// ([`content_hash_canonical_video`]).
 pub fn content_hash_canonical_image(shape: &[usize], dtype: MediaDtype, data: &[u8]) -> u64 {
     let mut hasher = xxhash_rust::xxh3::Xxh3::new();
     // Rank and dimensions are fixed-width so distinct shapes cannot alias
@@ -176,6 +178,46 @@ pub fn content_hash_canonical_image(shape: &[usize], dtype: MediaDtype, data: &[
     };
     hasher.update(&[dtype_byte]);
     hasher.update(data);
+    hasher.digest()
+}
+
+/// Dynamo's canonical XXH3-64 identity for a decoded video
+/// (`hash_video_content` in its frontend's `media::rdma`).
+///
+/// Hashes, in this order: the tag `video`; the tensor rank and dimensions
+/// (`shape`, `[frames, height, width, 3]` for RGB frames); the dtype; the
+/// caller's `metadata`; and the contiguous frame bytes. The tag, the metadata
+/// and the frames each follow their length, and every length, the rank and
+/// each dimension is a little-endian `u64`, so no two inputs concatenate to
+/// the same bytes.
+///
+/// `metadata` is whatever the caller says decides, next to the pixels, what
+/// the model sees, as bytes: Dynamo passes the JSON of its video metadata
+/// (source frame rate, source duration, sampled timestamps), so the same
+/// frames sampled at other times are another video. The bytes are hashed as
+/// given; the caller keeps their serialization stable.
+pub fn content_hash_canonical_video(
+    shape: &[usize],
+    dtype: MediaDtype,
+    metadata: &[u8],
+    data: &[u8],
+) -> u64 {
+    fn length_prefixed(hasher: &mut xxhash_rust::xxh3::Xxh3, bytes: &[u8]) {
+        hasher.update(&(bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+    length_prefixed(&mut hasher, b"video");
+    hasher.update(&(shape.len() as u64).to_le_bytes());
+    for &dim in shape {
+        hasher.update(&(dim as u64).to_le_bytes());
+    }
+    let dtype_byte: u8 = match dtype {
+        MediaDtype::U8 => 0,
+    };
+    hasher.update(&[dtype_byte]);
+    length_prefixed(&mut hasher, metadata);
+    length_prefixed(&mut hasher, data);
     hasher.digest()
 }
 
@@ -195,6 +237,66 @@ mod tests {
         );
         // SGLang's fallback: BLAKE3 of b"abc", first 8 bytes big-endian.
         assert_eq!(content_hash_bytes(b"abc"), 0x6437_b3ac_3846_5133);
+    }
+
+    /// Dynamo's `hash_video_content`, on the inputs of its own test: two 1x2
+    /// frames, with the JSON `serde_json` writes for its video metadata.
+    #[test]
+    fn canonical_video_identity_matches_dynamo() {
+        let metadata =
+            br#"{"source_fps":24.0,"source_duration":10.0,"sampled_timestamps":[0.0,5.0]}"#;
+        let data: Vec<u8> = (0..12).collect();
+        let hash = content_hash_canonical_video(&[2, 1, 2, 3], MediaDtype::U8, metadata, &data);
+        // Computed outside this crate: python-xxhash 4.1.0 (xxHash 0.8.4),
+        // `xxh3_64_intdigest` of the 155 bytes laid out below. The same
+        // script gives the image identity pinned above.
+        assert_eq!(hash, 0x7e4b_54c4_6acd_410c);
+        // The construction, written out and hashed in one call.
+        let mut bytes = Vec::new();
+        bytes.extend(5u64.to_le_bytes());
+        bytes.extend(b"video");
+        bytes.extend(4u64.to_le_bytes());
+        for dim in [2u64, 1, 2, 3] {
+            bytes.extend(dim.to_le_bytes());
+        }
+        bytes.push(0);
+        bytes.extend((metadata.len() as u64).to_le_bytes());
+        bytes.extend(metadata);
+        bytes.extend(12u64.to_le_bytes());
+        bytes.extend(&data);
+        assert_eq!(bytes.len(), 155);
+        assert_eq!(hash, xxhash_rust::xxh3::xxh3_64(&bytes));
+        // One 1x1 frame without metadata, from the same script.
+        assert_eq!(
+            content_hash_canonical_video(&[1, 1, 1, 3], MediaDtype::U8, b"", &[7, 8, 9]),
+            0xbd1a_9f30_c59b_f834
+        );
+    }
+
+    /// As Dynamo's `video_hash_covers_metadata_shape_and_rgb_bytes`; and the
+    /// lengths keep the metadata and the frames apart.
+    #[test]
+    fn canonical_video_identity_covers_metadata_geometry_and_pixels() {
+        let data: Vec<u8> = (0..12).collect();
+        let hash = |shape: &[usize], metadata: &[u8], data: &[u8]| {
+            content_hash_canonical_video(shape, MediaDtype::U8, metadata, data)
+        };
+        let expected = hash(&[2, 1, 2, 3], b"[0.0,5.0]", &data);
+        assert_eq!(hash(&[2, 1, 2, 3], b"[0.0,5.0]", &data), expected);
+        assert_ne!(hash(&[2, 1, 2, 3], b"[0.0,5.1]", &data), expected);
+        assert_ne!(hash(&[1, 2, 2, 3], b"[0.0,5.0]", &data), expected);
+        let mut changed = data.clone();
+        changed[0] = 42;
+        assert_ne!(hash(&[2, 1, 2, 3], b"[0.0,5.0]", &changed), expected);
+        assert_ne!(
+            hash(&[1, 1, 1, 3], b"ab", b"cde"),
+            hash(&[1, 1, 1, 3], b"abc", b"de")
+        );
+        // A video is never the image of the same tensor.
+        assert_ne!(
+            hash(&[2, 1, 2, 3], b"", &data),
+            content_hash_canonical_image(&[2, 1, 2, 3], MediaDtype::U8, &data)
+        );
     }
 
     /// Shape and dtype are hashed alongside the pixels, so two buffers that
