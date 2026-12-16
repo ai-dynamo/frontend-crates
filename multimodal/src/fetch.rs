@@ -20,7 +20,9 @@
 //! Nothing here reads environment variables, the HTTP client included: the
 //! on-prem opt-ins and the proxy are plain [`FetchPolicy`] fields
 //! ([`FetchPolicy::with_internal_access`], [`FetchPolicy::proxy`]) that the
-//! consumer sets from its own configuration. The exception is the system TLS
+//! consumer sets from its own configuration. There are two exceptions. A
+//! consumer that sets [`FetchPolicy::env_proxy`] asks for the proxy
+//! environment variables to be read. The other is the system TLS
 //! library: OpenSSL on Linux reads `SSL_CERT_FILE` and `SSL_CERT_DIR`, and the
 //! macOS and Windows certificate checks can download missing intermediate
 //! certificates outside the fetch policy. `fetch-native-tls` selects that
@@ -346,8 +348,39 @@ pub struct FetchPolicy {
     /// still apply. Only the proxy's own hostname is resolved without the
     /// private-range filter, since a proxy usually sits on a private address.
     /// Set it only for a proxy you trust to enforce its own destination
-    /// policy. The proxy environment variables are never read.
+    /// policy. With `proxy` set the proxy environment variables are not read,
+    /// whatever `env_proxy` says.
     pub proxy: Option<String>,
+    /// Take proxies from the environment, as a reqwest client does unless it
+    /// is told not to: `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` name the
+    /// proxy for a scheme, and a host that `NO_PROXY` matches is fetched
+    /// directly. The lowercase names work too. reqwest reads them once, when
+    /// the fetcher is built, and ignores them all when `REQUEST_METHOD` is set
+    /// (a CGI process). On macOS and Windows it also reads the system proxy
+    /// settings if a crate in the build turns on its `system-proxy` feature.
+    /// `false` (the default) reads none of this. `proxy` wins over it.
+    ///
+    /// What it changes for the SSRF policy:
+    ///
+    /// * The URL policy checks (scheme, credentials, IP literal, port, blocked
+    ///   names and literal addresses, allowlist) still run on the request and
+    ///   on every redirect hop, proxied or not.
+    /// * A request that a proxy carries is resolved by the proxy. The fetcher
+    ///   does not see the address the proxy connects to, so a name that
+    ///   resolves there to a private address is not refused, and DNS rebinding
+    ///   is the proxy's to stop. Set this only when every proxy the
+    ///   environment can name enforces its own destination policy.
+    /// * A request that goes direct, because `NO_PROXY` matches its host or
+    ///   no variable covers its scheme, keeps the DNS filter in full.
+    ///
+    /// Unlike `proxy`, this leaves the local DNS checks as they are, for every
+    /// request. The fetcher still resolves the destination itself before the
+    /// request, so a name that only the proxy can resolve fails. The proxy's
+    /// own hostname goes through the DNS filter like any other, so a proxy
+    /// that resolves to a private address is refused unless
+    /// `allow_private_ips` is set or the variable names it by IP address.
+    /// Use `proxy` for either case.
+    pub env_proxy: bool,
 }
 
 impl std::fmt::Debug for FetchPolicy {
@@ -363,6 +396,7 @@ impl std::fmt::Debug for FetchPolicy {
             max_bytes,
             max_data_url_bytes,
             proxy,
+            env_proxy,
         } = self;
         f.debug_struct("FetchPolicy")
             .field("user_agent", user_agent)
@@ -374,6 +408,7 @@ impl std::fmt::Debug for FetchPolicy {
             .field("max_bytes", max_bytes)
             .field("max_data_url_bytes", max_data_url_bytes)
             .field("proxy", &proxy.as_ref().map(|_| "<redacted>"))
+            .field("env_proxy", env_proxy)
             .finish()
     }
 }
@@ -390,6 +425,7 @@ impl Default for FetchPolicy {
             max_bytes: MAX_FETCH_BYTES,
             max_data_url_bytes: DEFAULT_MAX_DATA_URL_BYTES,
             proxy: None,
+            env_proxy: false,
         }
     }
 }
@@ -688,8 +724,9 @@ impl MediaFetcher {
 
     /// The checks before a request is sent to `url`.
     async fn admit(&self, url: &url::Url) -> crate::Result<()> {
-        // Behind a proxy the proxy resolves the destination; a local lookup
-        // would refuse hosts only it can resolve.
+        // Behind the policy's proxy the proxy resolves the destination; a
+        // local lookup would refuse hosts only it can resolve. A proxy from
+        // the environment may not carry this request, so the lookup stays.
         if self.policy.proxy.is_some() {
             Ok(self.policy.check(url)?)
         } else {
@@ -853,7 +890,7 @@ fn over_cap(cap: u64) -> crate::MmError {
 
 /// The reqwest client that enforces `policy`: redirect revalidation, a DNS
 /// resolver that drops blocked addresses, the user agent, the request timeout
-/// and the policy's proxy (system proxies are never used). No `Referer` is
+/// and the policy's proxy (the environment's only with `env_proxy`). No `Referer` is
 /// sent on redirects: reqwest's would carry the previous URL's query string,
 /// which can hold a presigned token, to the redirect target.
 fn client_builder(policy: &FetchPolicy) -> crate::Result<reqwest::ClientBuilder> {
@@ -885,6 +922,8 @@ fn client_builder(policy: &FetchPolicy) -> crate::Result<reqwest::ClientBuilder>
     // `Proxy::all` has no `NO_PROXY` exceptions.
     Ok(match proxy {
         Some((_, proxy)) => builder.proxy(proxy),
+        // reqwest's own lookup of the proxy variables stays on.
+        None if policy.env_proxy => builder,
         None => builder.no_proxy(),
     })
 }
@@ -2209,6 +2248,7 @@ mod fetcher_tests {
         let p = FetchPolicy::default();
         assert!(!p.allow_direct_ip && !p.allow_direct_port && !p.allow_private_ips);
         assert!(p.proxy.is_none());
+        assert!(!p.env_proxy, "the environment is read only on request");
         assert_eq!(p.timeout, Some(Duration::from_secs(30)));
         assert_eq!(p.max_bytes, MAX_FETCH_BYTES);
         assert!(p.user_agent.starts_with("dynamo-multimodal/"));
