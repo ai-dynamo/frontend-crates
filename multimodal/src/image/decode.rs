@@ -304,13 +304,19 @@ fn jpeg_exif(data: &[u8]) -> Option<&[u8]> {
 }
 
 fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
-    jpeg_pixels(data, false, None)
+    jpeg_pixels(data, false, None, None)
 }
 
 /// The pixels of a JPEG: RGB, or one gray byte per pixel for a grayscale file
 /// when `keep_gray`. `LimitExceeded` when the buffer that libjpeg-turbo
-/// decodes into is over `budget` bytes.
-fn jpeg_pixels(data: &[u8], keep_gray: bool, budget: Option<u64>) -> Result<Vec<u8>> {
+/// decodes into is over `budget` bytes, or the file has more than
+/// `scan_limit` scans.
+fn jpeg_pixels(
+    data: &[u8],
+    keep_gray: bool,
+    budget: Option<u64>,
+    scan_limit: Option<std::num::NonZeroU32>,
+) -> Result<Vec<u8>> {
     use turbojpeg::{Colorspace, PixelFormat};
     let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
     let format = match header.colorspace {
@@ -323,6 +329,11 @@ fn jpeg_pixels(data: &[u8], keep_gray: bool, budget: Option<u64>) -> Result<Vec<
     let len = pitch.checked_mul(header.height).ok_or_else(overflow)?;
     within_budget("jpeg", len as u64, budget)?;
     let mut decompressor = turbojpeg::Decompressor::new().map_err(invalid("jpeg decode failed"))?;
+    if let Some(limit) = scan_limit {
+        decompressor
+            .set_scan_limit(limit.get())
+            .map_err(invalid("jpeg decode failed"))?;
+    }
     let mut pixels = zeroed_pixels(len, JPEG_ALLOCATION)?;
     let output = turbojpeg::Image {
         pixels: pixels.as_mut_slice(),
@@ -333,7 +344,18 @@ fn jpeg_pixels(data: &[u8], keep_gray: bool, budget: Option<u64>) -> Result<Vec<
     };
     decompressor
         .decompress(data, output)
-        .map_err(invalid("jpeg decode failed"))?;
+        .map_err(|error| match (&error, scan_limit) {
+            // libjpeg-turbo names its scan limit only in the text of the error.
+            (turbojpeg::Error::TurboJpegError(text), Some(limit))
+                if text.contains("has more than") =>
+            {
+                MmError::LimitExceeded {
+                    message: format!("jpeg: more than {limit} scans"),
+                    source: Some(Box::new(error)),
+                }
+            }
+            _ => invalid("jpeg decode failed")(error),
+        })?;
     if format != PixelFormat::CMYK {
         return Ok(pixels);
     }
