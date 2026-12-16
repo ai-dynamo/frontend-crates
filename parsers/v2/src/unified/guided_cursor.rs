@@ -639,6 +639,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "harmony")]
     fn segmented_checkpoint_matches_contiguous_cursor_at_every_character() {
         use super::super::shared_input::SharedInput;
         let payload = r#"[{"na\u006de":"f漢","arguments":{"text":"🙂\\\"tail"}}]"#;

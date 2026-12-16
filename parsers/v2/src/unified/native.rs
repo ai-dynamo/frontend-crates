@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::events::{
-    NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedParserEvent,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserStartingState,
-    UnifiedToolOutputMode,
+    NativeToolCompletion, ReasoningPrefillState, ResponseFraming, ToolCallPolicy,
+    UnifiedParserEvent, UnifiedParserInit, UnifiedParserInputCapabilities,
+    UnifiedParserStartingState, UnifiedToolOutputMode,
 };
 use super::guided_channel::GuidedReasoning;
 use super::guided_payload::{GuidedGrammar, GuidedPrefixFactory, GuidedPrefixPolicy, GuidedState};
@@ -86,6 +86,10 @@ impl<E: InvokeEmitter + Send> NativeUnified for ScannerUnified<E> {
         self.scanner.has_envelope()
     }
 
+    fn set_response_framing(&mut self, framing: ResponseFraming) {
+        self.scanner.set_response_framing(framing);
+    }
+
     fn apply_native_init(&mut self, init: &UnifiedParserInit) -> Result<()> {
         self.scanner.reset();
         self.restore_native_state(init.starting_state);
@@ -148,6 +152,7 @@ impl<E: InvokeEmitter + Send> NativeUnified for ScannerUnified<E> {
 /// tool grammar. Muse Glimmer is where the two came apart — its reasoning channel
 /// is routed by a dynamic header, so it has its own state machine, and the only
 /// way to serve it guided output was to copy the overlay beside it.
+#[cfg_attr(not(feature = "harmony"), allow(dead_code))]
 pub(crate) enum GuidedPrefilledHeader {
     Pending,
     Complete {
@@ -243,6 +248,10 @@ pub(crate) trait NativeUnified {
     fn set_tool_policy(&mut self, _policy: ToolCallPolicy) -> bool {
         false
     }
+
+    /// Take the request-scoped [`ResponseFraming`]. Required, so each native grammar
+    /// states how its visible answer keeps the markers inside a JSON document.
+    fn set_response_framing(&mut self, framing: ResponseFraming);
 
     /// Apply the non-guided half of `init`. Called only after EVERY prerequisite
     /// has been checked, so a rejected initialize stays a no-op.
@@ -599,6 +608,14 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         if !self.native.set_tool_policy(policy) && policy != ToolCallPolicy::default() {
             anyhow::bail!("this unified parser does not support a tool-call policy");
         }
+        Ok(())
+    }
+
+    fn set_response_framing(&mut self, framing: ResponseFraming) -> Result<()> {
+        if self.started || self.finished {
+            anyhow::bail!("cannot set the response framing after parsing has started");
+        }
+        self.native.set_response_framing(framing);
         Ok(())
     }
 

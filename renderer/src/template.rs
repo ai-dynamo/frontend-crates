@@ -7,6 +7,7 @@ use anyhow::{Ok, Result};
 use minijinja::Environment;
 
 use super::PromptContextMixin;
+use super::kimi_k3::KimiVersion;
 
 mod context;
 mod effort;
@@ -64,31 +65,8 @@ pub fn kimi_k3_formatter_for(
     display_name_lower: &str,
     exclude_tools_when_tool_choice_none: bool,
 ) -> Option<PromptFormatter> {
-    if !is_kimi_k3(model_type_lower, display_name_lower) {
-        return None;
-    }
-
-    // Configuration is authoritative; only infer the version from the display
-    // name when the model card does not provide a model type.
-    let is_k31 = match model_type_lower.as_deref() {
-        Some(model_type) => model_type == "kimi_k31",
-        None => [
-            "kimi-k3.1",
-            "kimi_k3.1",
-            "kimik3.1",
-            "kimi-k31",
-            "kimi_k31",
-            "kimik31",
-        ]
-        .iter()
-        .any(|needle| display_name_lower.contains(needle)),
-    };
-    let formatter = if is_k31 {
-        super::kimi_k3::KimiK3Formatter::new_k31(exclude_tools_when_tool_choice_none)
-    } else {
-        super::kimi_k3::KimiK3Formatter::new(exclude_tools_when_tool_choice_none)
-    };
-
+    let formatter = KimiVersion::detect(model_type_lower.as_deref(), display_name_lower)?
+        .formatter(exclude_tools_when_tool_choice_none);
     tracing::info!(
         model_type = ?model_type_lower,
         display_name = %display_name_lower,
@@ -97,13 +75,34 @@ pub fn kimi_k3_formatter_for(
     Some(PromptFormatter::OAI(Arc::new(formatter)))
 }
 
-fn is_kimi_k3(model_type_lower: &Option<String>, display_name_lower: &str) -> bool {
-    match model_type_lower.as_deref() {
-        Some("kimi_k3" | "kimi_k31") => true,
-        Some(_) => false,
-        None => ["kimi-k3", "kimi_k3", "kimik3"]
+impl KimiVersion {
+    /// Match lowercased identifiers. A configured model type takes precedence over aliases.
+    pub fn detect(model_type: Option<&str>, name: &str) -> Option<Self> {
+        match model_type {
+            Some("kimi_k3") => Some(Self::K3),
+            Some("kimi_k31") => Some(Self::K31),
+            Some(_) => None,
+            None if [
+                "kimi-k3.1",
+                "kimi_k3.1",
+                "kimik3.1",
+                "kimi-k31",
+                "kimi_k31",
+                "kimik31",
+            ]
             .iter()
-            .any(|needle| display_name_lower.contains(needle)),
+            .any(|needle| name.contains(needle)) =>
+            {
+                Some(Self::K31)
+            }
+            None if ["kimi-k3", "kimi_k3", "kimik3"]
+                .iter()
+                .any(|needle| name.contains(needle)) =>
+            {
+                Some(Self::K3)
+            }
+            None => None,
+        }
     }
 }
 
@@ -548,24 +547,45 @@ fn is_deepseek_v4_name(name_lower: &str) -> bool {
 
 #[cfg(test)]
 mod detection_tests {
-    use super::{is_deepseek_v3_2_non_exp, is_deepseek_v4, is_deepseek_v4_name, is_kimi_k3};
+    use super::{KimiVersion, is_deepseek_v3_2_non_exp, is_deepseek_v4, is_deepseek_v4_name};
 
     #[test]
     fn kimi_k3_detection_prefers_config_model_type() {
-        for model_type in ["kimi_k3", "kimi_k31"] {
-            assert!(is_kimi_k3(&Some(model_type.to_string()), "served-name"));
-            assert!(
-                super::kimi_k3_formatter_for(&Some(model_type.to_string()), "served-name", false)
-                    .is_some()
+        assert_eq!(
+            KimiVersion::detect(Some("kimi_k3"), "kimi-k3.1"),
+            Some(KimiVersion::K3)
+        );
+        assert_eq!(
+            KimiVersion::detect(Some("kimi_k31"), "served-name"),
+            Some(KimiVersion::K31)
+        );
+        assert_eq!(
+            KimiVersion::detect(Some("kimi_k2"), "moonshot-kimi-k3"),
+            None
+        );
+        assert_eq!(
+            KimiVersion::detect(None, "moonshot-kimi-k3"),
+            Some(KimiVersion::K3)
+        );
+        assert_eq!(
+            KimiVersion::detect(None, "kimi_k3-instruct"),
+            Some(KimiVersion::K3)
+        );
+        for name in [
+            "kimi-k3.1-pro",
+            "kimi_k3.1",
+            "kimik3.1",
+            "kimi-k31",
+            "kimi_k31",
+            "kimik31",
+        ] {
+            assert_eq!(
+                KimiVersion::detect(None, name),
+                Some(KimiVersion::K31),
+                "{name}"
             );
         }
-        assert!(!is_kimi_k3(
-            &Some("kimi_k2".to_string()),
-            "moonshot-kimi-k3"
-        ));
-        assert!(is_kimi_k3(&None, "moonshot-kimi-k3"));
-        assert!(is_kimi_k3(&None, "kimi_k3-instruct"));
-        assert!(!is_kimi_k3(&None, "kimi-k2.5"));
+        assert_eq!(KimiVersion::detect(None, "kimi-k2.5"), None);
     }
 
     #[test]

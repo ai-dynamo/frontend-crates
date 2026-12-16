@@ -35,14 +35,14 @@ use crate::tool_calling::arguments::{
     ParsedObject, ParsedValue, parsed_json_literal, parsed_json_prefix_end,
 };
 use crate::tool_calling::scan::{
-    InvokeEmitter, ProseControl, ProseControlState, ProseGrammarSpan, marker_prefix_suffix_len,
-    push_run, reorder_arguments,
+    InvokeEmitter, JsonAnswer, JsonAnswerScan, ProseControl, ProseControlState, ProseGrammarSpan,
+    marker_prefix_suffix_len, push_run, reorder_arguments,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
 use crate::tool_calling::v1core::ToolDefinition;
 use crate::unified::{
-    GuidedChannelState, GuidedReasoningFilter, Kind, MessagePhase, UnifiedParserEvent,
-    UnifiedParserStartingState,
+    GuidedChannelState, GuidedReasoningFilter, Kind, MessagePhase, ResponseFraming,
+    UnifiedParserEvent, UnifiedParserStartingState,
 };
 
 const START: &str = "<|start|>";
@@ -986,11 +986,6 @@ impl InvokeEmitter for MuseInvokeEmitter {
             source_names.push(key.to_string());
         }
 
-        // `serde_json::Map` serializes alphabetically when `preserve_order` is off, so
-        // restore the model-emitted order with the same helper the XML families use.
-        // The call stays even though every build of THIS workspace has the feature on:
-        // `openai-harmony` unifies it in, and whether that happens is a property of the
-        // dependent's graph, not of this crate.
         let arguments = reorder_arguments(&serde_json::to_string(&arguments)?, &source_names);
         Ok(Some(ToolCallDelta {
             tool_index,
@@ -1078,6 +1073,8 @@ pub(crate) struct MuseChannelScanner {
     /// Muse Spark treats native grammar examples as reserved even when the model
     /// narrates them inside a thought. Muse Glimmer keeps its historical behavior.
     reasoning_sanitizer: Option<MuseSparkReasoningSanitizer>,
+    response_framing: ResponseFraming,
+    json_answer: JsonAnswer,
 }
 
 /// Build the scan core for the Muse Glimmer grammar.
@@ -1115,10 +1112,18 @@ fn channel_scanner(tools: &[Tool], commentary_is_content: bool) -> MuseChannelSc
         preserve_phases: false,
         open_message: false,
         reasoning_sanitizer: commentary_is_content.then(MuseSparkReasoningSanitizer::default),
+        response_framing: ResponseFraming::default(),
+        json_answer: JsonAnswer::default(),
     }
 }
 
 impl MuseChannelScanner {
+    /// Request-scoped answer framing. Survives a stream reset.
+    pub(crate) fn set_response_framing(&mut self, framing: ResponseFraming) {
+        self.response_framing = framing;
+        self.json_answer.reset(framing);
+    }
+
     pub(crate) fn set_message_phases(&mut self, enabled: bool) {
         // Glimmer must retain its existing event stream when Responses opts in.
         self.preserve_phases = enabled && self.commentary_is_content;
@@ -1282,6 +1287,7 @@ impl MuseChannelScanner {
         if text.is_empty() {
             return;
         }
+        self.json_answer.note_text(&text);
         push_run(out, Kind::Text, &text);
         self.pending_reasoning_join = false;
         self.reasoning_join_armed = false;
@@ -1334,6 +1340,24 @@ impl MuseChannelScanner {
     /// multi-channel delta emits every complete call before the terminal chunk.
     fn drain(&mut self, flush: bool, out: &mut Vec<UnifiedParserEvent>) -> anyhow::Result<()> {
         loop {
+            // See [`JsonAnswer`]: also read in prose between messages; a thought and
+            // a tool body are never scanned.
+            if matches!(self.state, State::Idle | State::InContent) && self.prose_invoke_depth == 0
+            {
+                match self.json_answer.scan(&self.buffer, flush) {
+                    JsonAnswerScan::Pending => return Ok(()),
+                    JsonAnswerScan::Text(length) if length > 0 => {
+                        let text: String = self.buffer.drain(..length).collect();
+                        self.last_body_char = text.chars().next_back();
+                        push_run(out, Kind::Text, &text);
+                        self.prose.clear();
+                        self.pending_reasoning_join = false;
+                        self.reasoning_join_armed = false;
+                        continue;
+                    }
+                    JsonAnswerScan::Text(_) | JsonAnswerScan::Inactive => {}
+                }
+            }
             if self.state != State::InToolChannel && self.prose_invoke_depth == 0 {
                 let control = self.prose.classify(
                     &self.buffer,
@@ -1384,6 +1408,7 @@ impl MuseChannelScanner {
                         push_run(out, Kind::Reasoning, &text);
                         self.reasoning_body_emitted = true;
                     } else {
+                        self.json_answer.note_text(&text);
                         push_run(out, Kind::Text, &text);
                         self.pending_reasoning_join = false;
                         self.reasoning_join_armed = false;
@@ -1559,7 +1584,12 @@ impl MuseChannelScanner {
             {
                 self.state = State::InToolChannel
             }
-            _ => self.state = State::InContent,
+            _ => {
+                // Each visible message is read on its own: progress text in an
+                // earlier one must not leave a later one's document unread.
+                self.json_answer.reset(self.response_framing);
+                self.state = State::InContent
+            }
         }
         true
     }
@@ -1608,6 +1638,7 @@ impl MuseChannelScanner {
         self.reasoning_body_emitted = false;
         self.prose_invoke_depth = 0;
         self.next_index = 0;
+        self.json_answer.reset(self.response_framing);
         (
             std::mem::take(&mut self.buffer),
             std::mem::replace(&mut self.state, State::Idle),
@@ -2332,14 +2363,6 @@ mod tests {
             r#"{"path":"/app/x.go","command":"str_replace"}"#
         );
 
-        // That half cannot fail here. `openai-harmony` unifies
-        // `serde_json/preserve_order` into every build of this workspace, so the map
-        // already keeps insertion order and the assertion above stays green with the
-        // `reorder_arguments` call deleted outright. Only a consumer whose graph lacks
-        // that feature gets the alphabetical map the call exists for, and no test in
-        // this workspace can reach that build, so the call site is uncovered by
-        // construction. Cover the HELPER instead, which had no direct test at all
-        // although six families route their arguments through it.
         assert_eq!(
             reorder_arguments(
                 r#"{"command":"str_replace","path":"/app/x.go"}"#,

@@ -43,10 +43,21 @@ const END_OF_MSG_TOKEN: &str = "<|end_of_msg|>";
 const MEDIA_PAD: &str = "<|media_pad|>";
 const VALID_THINKING_EFFORTS: &[&str] = &["low", "high", "max"];
 
-#[derive(Debug, Clone, Copy)]
-enum KimiVersion {
+/// Native Kimi checkpoint encoding selected from the model identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KimiVersion {
     K3,
     K31,
+}
+
+impl KimiVersion {
+    /// Construct a formatter without repeating model detection.
+    pub fn formatter(self, exclude_tools_when_tool_choice_none: bool) -> KimiK3Formatter {
+        KimiK3Formatter {
+            version: self,
+            exclude_tools_when_tool_choice_none,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -57,18 +68,12 @@ pub struct KimiK3Formatter {
 
 impl KimiK3Formatter {
     pub fn new(exclude_tools_when_tool_choice_none: bool) -> Self {
-        Self {
-            exclude_tools_when_tool_choice_none,
-            version: KimiVersion::K3,
-        }
+        KimiVersion::K3.formatter(exclude_tools_when_tool_choice_none)
     }
 
-    /// K3.1 shares the K3 encoding and thinking-effort values.
+    /// K3.1 permits BPE merges across adjacent text parts without reasoning.
     pub fn new_k31(exclude_tools_when_tool_choice_none: bool) -> Self {
-        Self {
-            version: KimiVersion::K31,
-            ..Self::new(exclude_tools_when_tool_choice_none)
-        }
+        KimiVersion::K31.formatter(exclude_tools_when_tool_choice_none)
     }
 
     fn build_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
@@ -76,7 +81,12 @@ impl KimiK3Formatter {
         let Value::Array(messages) = messages else {
             anyhow::bail!("Kimi K3 messages must be an array");
         };
-        let messages = normalize_tool_result_messages(messages)?;
+        let mut messages = normalize_tool_result_messages(messages)?;
+        if self.version == KimiVersion::K31 {
+            for message in &mut messages {
+                join_text_parts(message)?;
+            }
+        }
 
         let tool_choice = req.tool_choice().map(json_value).transpose()?;
         let (tool_choice_kind, named_tool) = resolve_tool_choice(tool_choice.as_ref())?;
@@ -508,6 +518,41 @@ fn value_as_body_text(value: &Value) -> Result<String> {
             .join("\n")),
         other => compact_json(other),
     }
+}
+
+/// K3.1's encoding_k3.py joins all-text content unless the turn carries
+/// reasoning. Keep mixed media and reasoning turns segmented as in K3.
+fn join_text_parts(message: &mut Value) -> Result<()> {
+    let Some(parts) = message.get("content").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    if parts.len() < 2
+        || ["reasoning_content", "reasoning"]
+            .iter()
+            .any(|key| message[*key].as_str().is_some_and(|text| !text.is_empty()))
+    {
+        return Ok(());
+    }
+    let mut joined = String::new();
+    let mut parts = parts.iter();
+    while let Some(part) = parts.next() {
+        if part["type"] != "text" {
+            return Ok(());
+        }
+        let Some(text) = part["text"].as_str() else {
+            // Mixed content uses the per-part renderer even if media comes last.
+            if parts.any(|part| part["type"] != "text") {
+                return Ok(());
+            }
+            return Err(PromptRenderError::invalid_request(
+                "Kimi K3.1 text part requires a string",
+            )
+            .into());
+        };
+        joined.push_str(text);
+    }
+    message["content"] = joined.into();
+    Ok(())
 }
 
 fn render_content_segments(
@@ -2302,6 +2347,55 @@ mod tests {
             Some(PromptRenderError::InvalidRequest(message))
                 if message.contains("get_weather") && message.contains("not present in tools")
         ));
+    }
+
+    #[test]
+    fn k31_joins_text_only_without_reasoning() {
+        for (field, reasoning) in [
+            ("reasoning", ""),
+            ("reasoning", "why"),
+            ("reasoning_content", "why"),
+        ] {
+            let req = Request::new(json!([{"role":"user", (field):reasoning, "content":[
+                {"type":"text", "text":"hel"}, {"type":"text", "text":"lo"}
+            ]}]));
+            for formatter in [fmt(), KimiK3Formatter::new_k31(true)] {
+                let rendered = formatter.render_prompt(&req).unwrap();
+                let segments = rendered.segments().unwrap();
+                let joined = formatter.version == KimiVersion::K31 && reasoning.is_empty();
+                assert_eq!(
+                    segments
+                        .iter()
+                        .any(|s| !s.allow_special && s.text == "hello"),
+                    joined
+                );
+                assert_eq!(
+                    segments.iter().any(|s| !s.allow_special && s.text == "hel"),
+                    !joined
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn k31_keeps_mixed_content_segmented() {
+        let req = Request::new(json!([{"role":"user", "content":[
+            {"type":"text", "text":"hel"}, {"type":"text", "text":"lo"}, {"type":"image_url", "image_url":{"url":"https://example.com/a"}}
+        ]}]));
+        assert_eq!(
+            image_segments(&fmt(), &req),
+            image_segments(&KimiK3Formatter::new_k31(true), &req)
+        );
+    }
+
+    #[test]
+    fn k31_validates_text_only_when_joining() {
+        let mut message = json!({"content": [{"type": "text"}, {"type": "image"}]});
+        let original = message.clone();
+        join_text_parts(&mut message).unwrap();
+        assert_eq!(message, original);
+        message["content"][1] = json!({"type": "text", "text": "ok"});
+        assert!(join_text_parts(&mut message).is_err());
     }
 
     #[test]

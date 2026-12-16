@@ -49,10 +49,11 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::tool_calling::debug::is_truthy;
+use crate::tool_calling::json_prefix::{JsonPrefixState, is_json_whitespace};
 use crate::tool_calling::traits::{ToolCallDelta, ToolParseResult};
 use crate::unified::{
     GuidedChannel, GuidedChannelState, GuidedTurnScope, Kind, MalformedToolCall,
-    MalformedToolCallPolicy, ToolCallPolicy, UnifiedParserEvent,
+    MalformedToolCallPolicy, ResponseFraming, ToolCallPolicy, UnifiedParserEvent,
 };
 
 /// Declarative channel envelope for grammars whose messages are framed as
@@ -90,7 +91,8 @@ pub(crate) struct ChannelEnvelope {
     /// inside it literal (`"<|return|>"` stays text until the quote closes). `false`
     /// for a grammar whose markers are special tokens: a terminator ends its body
     /// wherever it stands, so an unbalanced quote can never hold a body open, swallow
-    /// the next message, or stall streaming until the stream ends.
+    /// the next message, or stall streaming until the stream ends. A JSON answer body
+    /// ([`EnvelopeChannel::json_body`]) is the exception.
     pub quote_aware: bool,
     /// Control tokens that are debris BETWEEN messages: a terminator with no open
     /// channel is stripped there, while inside a body only that channel's own
@@ -112,8 +114,9 @@ pub(crate) struct EnvelopeChannel {
     /// Whether a body that opens with `{` or `[` is read as a JSON answer: a terminator
     /// inside one of its open strings is data, not the end of the body. The reference
     /// serving layer keeps closers inside content literal under constrained decoding
-    /// (`response_format` JSON answers), and the request does not tell the parser when
-    /// that is, so the body's own shape decides.
+    /// (`response_format` JSON answers), and the body's own shape decides, with or
+    /// without [`ResponseFraming::ConstrainedJson`]. A body that is one JSON string
+    /// has no such shape, so it is read this way only under that framing.
     pub json_body: bool,
 }
 
@@ -123,10 +126,21 @@ pub(crate) struct EnvelopeChannel {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct JsonBodyState {
     /// `Some(true)` once the body's first non-blank byte is `{` or `[`, `Some(false)`
-    /// once it is anything else, `None` while the body is still blank.
+    /// once it is anything else, `None` while the body is still blank. With
+    /// `string_root`, a first `"` is `Some(true)` as well, until that string ends.
     shape: Option<bool>,
+    /// The request constrains the answer to JSON, so a body that opens with a quote
+    /// is one string. Cleared by any other first byte.
+    string_root: bool,
     in_string: bool,
     escaped: bool,
+    /// Hex digits still owed to a `\u` escape of a `string_root` body.
+    unicode_digits: u8,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static JSON_BODY_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl JsonBodyState {
@@ -134,17 +148,59 @@ impl JsonBodyState {
         *self = Self::default();
     }
 
+    /// Start a body of a request with this framing.
+    pub(crate) fn reset_for(&mut self, framing: ResponseFraming) {
+        *self = Self {
+            string_root: framing == ResponseFraming::ConstrainedJson,
+            ..Self::default()
+        };
+    }
+
     /// Advance over body bytes that were emitted (or are about to be).
     pub(crate) fn advance(&mut self, text: &str) {
+        #[cfg(test)]
+        JSON_BODY_BYTES.with(|bytes| bytes.set(bytes.get() + text.len()));
+        // Between adjacent literal markers the string state usually cannot
+        // change. An unfinished escape still needs the full JSON rules.
+        if self.in_string
+            && !self.escaped
+            && self.unicode_digits == 0
+            && text
+                .bytes()
+                .all(|b| b >= b' ' && !matches!(b, b'"' | b'\\'))
+        {
+            return;
+        }
         for c in text.chars() {
             if self.shape.is_none() {
                 if matches!(c, ' ' | '\t' | '\n' | '\r') {
                     continue;
                 }
-                self.shape = Some(matches!(c, '{' | '['));
+                self.string_root &= c == '"';
+                self.shape = Some(self.string_root || matches!(c, '{' | '['));
             }
             if self.shape != Some(true) {
                 return;
+            }
+            if self.string_root && self.in_string {
+                // The string is the whole document. It ends at its closing quote or
+                // at the first byte a JSON string cannot hold, and the rest of the
+                // body is not JSON.
+                let open = if self.unicode_digits > 0 {
+                    self.unicode_digits -= 1;
+                    c.is_ascii_hexdigit()
+                } else if self.escaped {
+                    self.escaped = false;
+                    self.unicode_digits = if c == 'u' { 4 } else { 0 };
+                    matches!(c, '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' | 'u')
+                } else {
+                    self.escaped = c == '\\';
+                    c != '"' && c > '\u{1f}'
+                };
+                if !open {
+                    self.shape = Some(false);
+                }
+                continue;
             }
             if self.escaped {
                 self.escaped = false;
@@ -155,12 +211,137 @@ impl JsonBodyState {
             }
         }
     }
+}
 
-    /// Whether byte `at` of `buffer` (the unemitted rest of the body) falls inside an
-    /// open JSON string of a JSON-shaped body.
-    pub(crate) fn inside_string_at(mut self, buffer: &str, at: usize) -> bool {
-        self.advance(&buffer[..at]);
-        self.shape == Some(true) && self.in_string
+/// The JSON document a request with [`ResponseFraming::ConstrainedJson`] answers with.
+///
+/// Unlike [`JsonBodyState`], which lets a channel body's shape decide for an object or
+/// an array, this is armed by the request: outside a channel envelope a quoted marker in an ordinary answer is
+/// structural, so the document's strings are kept only when the request constrains the
+/// answer to JSON. The owning state machine calls [`Self::scan`] on its unconsumed bytes
+/// only while it is in the visible answer (outside a thought and outside a tool call),
+/// so the family's own reasoning boundary decides where the answer starts.
+#[derive(Default)]
+pub(crate) struct JsonAnswer {
+    phase: JsonAnswerPhase,
+    json: JsonPrefixState,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum JsonAnswerPhase {
+    /// The request does not constrain the answer, or this answer is settled.
+    #[default]
+    Off,
+    /// No visible answer text yet apart from blanks.
+    Waiting,
+    /// Inside the document.
+    Open,
+}
+
+pub(crate) enum JsonAnswerScan {
+    /// Nothing here belongs to a document; parse the bytes as usual.
+    Inactive,
+    /// The opener is the last byte so far; the next one decides.
+    Pending,
+    /// This many leading bytes are the document (and the blanks before it): visible
+    /// text, with every marker in them data.
+    Text(usize),
+}
+
+impl JsonAnswer {
+    /// Start a stream, or a new visible message of one: wait for the answer when the
+    /// request constrains it to JSON.
+    pub(crate) fn reset(&mut self, framing: ResponseFraming) {
+        *self = Self {
+            phase: match framing {
+                ResponseFraming::Lenient => JsonAnswerPhase::Off,
+                ResponseFraming::ConstrainedJson => JsonAnswerPhase::Waiting,
+            },
+            json: JsonPrefixState::default(),
+        };
+    }
+
+    /// Visible answer text left through the ordinary path. Once it holds anything
+    /// but blanks the answer has started without a document, at every chunking.
+    pub(crate) fn note_text(&mut self, text: &str) {
+        if self.phase == JsonAnswerPhase::Waiting
+            && !text.trim_matches(is_json_whitespace).is_empty()
+        {
+            self.phase = JsonAnswerPhase::Off;
+        }
+    }
+
+    /// Classify the unconsumed bytes of the visible answer.
+    pub(crate) fn scan(&mut self, text: &str, flush: bool) -> JsonAnswerScan {
+        let mut cursor = 0;
+        if self.phase == JsonAnswerPhase::Waiting {
+            let lead = text.len() - text.trim_start_matches(is_json_whitespace).len();
+            let mut rest = text[lead..].chars();
+            match rest.next() {
+                Some(opener @ ('{' | '[')) => {
+                    // The byte after the opener separates a document from markup
+                    // that shares its first byte, such as a `[`-led control token.
+                    // Until it arrives nothing is known, and at the end of the
+                    // stream nothing follows.
+                    let Some(next) = rest.next() else {
+                        return if flush {
+                            JsonAnswerScan::Inactive
+                        } else {
+                            JsonAnswerScan::Pending
+                        };
+                    };
+                    let mut json = JsonPrefixState::new(opener);
+                    json.consume(next);
+                    if json.invalid {
+                        return JsonAnswerScan::Inactive;
+                    }
+                    self.json = JsonPrefixState::new(opener);
+                }
+                // A string is a whole document, and no markup starts with a quote.
+                Some('"') => {
+                    self.json = JsonPrefixState::default();
+                    self.json.start_value('"');
+                }
+                // Blank so far, or a marker or prose: the ordinary path owns it and
+                // reports prose through `note_text`.
+                _ => return JsonAnswerScan::Inactive,
+            }
+            self.phase = JsonAnswerPhase::Open;
+            cursor = lead + 1;
+        }
+        if self.phase != JsonAnswerPhase::Open {
+            return JsonAnswerScan::Inactive;
+        }
+        // A nested opener is held the same way as the first: where JSON accepts it
+        // (an array element, an object value) it can still be the first byte of
+        // markup, so it leaves only with the byte after it.
+        let mut opener_at = None;
+        for (at, c) in text[cursor..].char_indices() {
+            let at = cursor + at;
+            let opener = matches!(c, '{' | '[') && !self.json.in_string();
+            if opener && !flush && at + 1 == text.len() {
+                return if at == 0 {
+                    JsonAnswerScan::Pending
+                } else {
+                    JsonAnswerScan::Text(at)
+                };
+            }
+            self.json.consume(c);
+            if self.json.invalid {
+                // Not JSON: the document ends before this byte, or before the
+                // opener it follows, and the ordinary path reads the rest, markup
+                // included.
+                self.phase = JsonAnswerPhase::Off;
+                return JsonAnswerScan::Text(opener_at.unwrap_or(at));
+            }
+            if self.json.complete {
+                // Closed: whatever follows is parsed as usual.
+                self.phase = JsonAnswerPhase::Off;
+                return JsonAnswerScan::Text(at + c.len_utf8());
+            }
+            opener_at = opener.then_some(at);
+        }
+        JsonAnswerScan::Text(text.len())
     }
 }
 
@@ -634,6 +815,25 @@ pub(crate) fn envelope_guided_routing(
         .map(|h| (h.start, h.len))
 }
 
+/// A speculative scan of one marker's matches, in increasing byte order.
+/// The next span includes the previous match, which was literal data.
+struct JsonBodyCursor {
+    state: JsonBodyState,
+    offset: usize,
+}
+
+impl JsonBodyCursor {
+    fn new(state: JsonBodyState) -> Self {
+        Self { state, offset: 0 }
+    }
+
+    fn inside_string_at(&mut self, text: &str, at: usize) -> bool {
+        self.state.advance(&text[self.offset..at]);
+        self.offset = at;
+        self.state.shape == Some(true) && self.state.in_string
+    }
+}
+
 /// Earliest occurrence of any of `markers` outside every native body.
 fn envelope_free_marker<'a>(
     haystack: &str,
@@ -643,12 +843,15 @@ fn envelope_free_marker<'a>(
 ) -> Option<(usize, usize)> {
     markers
         .filter_map(|m| {
+            let mut scan = json.map(JsonBodyCursor::new);
             haystack
                 .match_indices(m)
                 .map(|(at, _)| at)
                 .find(|&at| {
                     resolved.free(at)
-                        && json.is_none_or(|state| !state.inside_string_at(haystack, at))
+                        && scan
+                            .as_mut()
+                            .is_none_or(|cursor| !cursor.inside_string_at(haystack, at))
                 })
                 .map(|at| (at, m.len()))
         })
@@ -1076,10 +1279,12 @@ pub(crate) struct JsonValueBoundary {
 }
 
 impl JsonValueBoundary {
+    #[cfg(feature = "harmony")]
     pub(crate) fn invalidate(&mut self) {
         self.invalid = true;
     }
 
+    #[cfg(feature = "harmony")]
     pub(crate) fn inside_json_string(&self) -> bool {
         !self.invalid && !self.complete && self.inside_string()
     }
@@ -2171,6 +2376,8 @@ pub(crate) struct WrappedBlockScanner<E: InvokeEmitter> {
     /// so a prompt-consumed `role NAME` lead must be held, not emitted.
     header_slot: bool,
     policy: ToolCallPolicy,
+    response_framing: ResponseFraming,
+    json_answer: JsonAnswer,
     finish_at_eos: bool,
     dropped_incomplete_call: bool,
     #[cfg(test)]
@@ -2223,6 +2430,8 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             env_json: JsonBodyState::default(),
             header_slot: true,
             policy: ToolCallPolicy::default(),
+            response_framing: ResponseFraming::default(),
+            json_answer: JsonAnswer::default(),
             finish_at_eos: false,
             dropped_incomplete_call: false,
             #[cfg(test)]
@@ -2280,6 +2489,15 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         if let Some(boundary) = self.invoke_boundary.as_mut() {
             boundary.configure(policy);
         }
+    }
+
+    /// Request-scoped answer framing. Survives `reset`. A channel envelope already
+    /// reads a JSON-shaped body's strings as data, so it consults the framing only
+    /// for a body that is one string.
+    pub(crate) fn set_response_framing(&mut self, framing: ResponseFraming) {
+        self.response_framing = framing;
+        self.env_json.reset_for(framing);
+        self.json_answer.reset(framing);
     }
 
     /// Consume one template separator before native tool openers, retaining it
@@ -2521,7 +2739,8 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         // The JSON-body string state belongs to the stream too: left over from a
         // reply that ended inside a string, it made the next reply's terminator
         // read as string data (or a quoted marker read as the terminator).
-        self.env_json.reset();
+        self.env_json.reset_for(self.response_framing);
+        self.json_answer.reset(self.response_framing);
         pending
     }
 
@@ -3238,17 +3457,25 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
     ) -> bool {
         // The first marker that is not data: inside a JSON answer's open string a
         // marker is literal (`{"value":"<|return|>"}<|return|>` ends at the second).
-        let mut candidates: Vec<(usize, &'static str)> = markers
+        // One forward pass per marker. Taking the minimum preserves the
+        // (offset, marker) tie break without collecting or sorting matches.
+        let mut checked = JsonBodyCursor::new(self.env_json);
+        let found = markers
             .iter()
-            .flat_map(|m| self.buffer.match_indices(m).map(move |(at, _)| (at, *m)))
-            .collect();
-        candidates.sort_unstable();
-        let found = candidates.into_iter().find(|(at, _)| {
-            !(channel.json_body && self.env_json.inside_string_at(&self.buffer, *at))
-        });
+            .filter_map(|&marker| {
+                let mut scan = JsonBodyCursor::new(self.env_json);
+                let found = self.buffer.match_indices(marker).find(|&(at, _)| {
+                    !channel.json_body || !scan.inside_string_at(&self.buffer, at)
+                });
+                if scan.offset > checked.offset {
+                    checked = scan;
+                }
+                found.map(|(at, _)| (at, marker))
+            })
+            .min();
         if let Some((at, marker)) = found {
             push_run(out, kind, &self.buffer[..at]);
-            self.env_json.reset();
+            self.env_json.reset_for(self.response_framing);
             let consumed = at + envelope_close_len(env, marker);
             self.buffer.drain(..consumed);
             self.prose.clear();
@@ -3265,7 +3492,13 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         let emit = self.buffer.len() - keep;
         if emit > 0 {
             push_run(out, kind, &self.buffer[..emit]);
-            self.env_json.advance(&self.buffer[..emit]);
+            // A possible split marker can hold back bytes we inspected.
+            // Commit only the prefix that is actually leaving the buffer.
+            if checked.offset > emit {
+                checked = JsonBodyCursor::new(self.env_json);
+            }
+            checked.state.advance(&self.buffer[checked.offset..emit]);
+            self.env_json = checked.state;
             self.prose.consume(&self.buffer[..emit]);
             self.buffer.drain(..emit);
         }
@@ -3471,7 +3704,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         self.reset_invoke_boundary();
                     }
                     None => {
-                        self.env_json.reset();
+                        self.env_json.reset_for(self.response_framing);
                         self.env_mode = EnvMode::Channel(index);
                     }
                 }
@@ -3701,6 +3934,26 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             return self.drain_envelope(env, flush, out);
         }
         loop {
+            // A JSON-constrained request's answer document comes before every marker
+            // search: its strings are data. This runs only in the visible answer, so
+            // an open thought still ends at its own closer and nowhere else.
+            if !self.in_block
+                && !self.in_reasoning
+                && !self.anchored_invoke
+                && !self.suppress_normal_text
+            {
+                match self.json_answer.scan(&self.buffer, flush) {
+                    JsonAnswerScan::Pending => break,
+                    JsonAnswerScan::Text(length) if length > 0 => {
+                        push_run(out, Kind::Text, &self.buffer[..length]);
+                        self.prose.clear();
+                        self.consume_buffer_prefix(length);
+                        continue;
+                    }
+                    JsonAnswerScan::Text(_) | JsonAnswerScan::Inactive => {}
+                }
+            }
+
             if !self.in_block && !self.anchored_invoke && !self.special_token_markers {
                 let control = self.prose.classify(
                     &self.buffer,
@@ -3733,6 +3986,9 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     let prose = self.buffer[..length].to_owned();
                     self.consume_buffer_prefix(length);
                     self.prose.consume(&prose);
+                    if !self.in_reasoning && !self.suppress_normal_text {
+                        self.json_answer.note_text(&prose);
+                    }
                     if self.in_reasoning || !self.suppress_normal_text {
                         push_run(
                             out,
@@ -4013,6 +4269,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 if next_open.is_none_or(|open| pos < open) {
                     if !self.suppress_normal_text && pos > 0 {
                         push_run(out, Kind::Text, &self.buffer[..pos]);
+                        self.json_answer.note_text(&self.buffer[..pos]);
                     }
                     self.prose
                         .consume_recovery(&self.buffer[..pos], &self.spec.invoke_start);
@@ -4046,6 +4303,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 if emit_len > 0 {
                     if !self.suppress_normal_text {
                         push_run(out, Kind::Text, &self.buffer[..emit_len]);
+                        self.json_answer.note_text(&self.buffer[..emit_len]);
                     }
                     self.prose
                         .consume_recovery(&self.buffer[..emit_len], &self.spec.invoke_start);
@@ -4058,6 +4316,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 let emit_len = start - self.tool_separator_len_at(start);
                 if !self.suppress_normal_text {
                     push_run(out, Kind::Text, &self.buffer[..emit_len]);
+                    self.json_answer.note_text(&self.buffer[..emit_len]);
                 }
                 self.uncommitted_block
                     .push_str(&self.buffer[emit_len..start]);
@@ -4359,6 +4618,29 @@ mod tests {
             state.consume(&escaped);
             state.resolve_apostrophe(None);
             assert_eq!(state.quote, Some('\''), "{escaped:?}");
+        }
+    }
+
+    #[test]
+    fn beam_repeated_terminators_in_one_push_take_linear_json_work() {
+        use crate::{UnifiedEvent, UnifiedParserExt, assemble, create_unified_parser_for_family};
+
+        for (count, closer) in [(2048, "<|return|>"), (8192, "")] {
+            let answer = format!(r#""{}""#, "<|end|>".repeat(count));
+            let input = format!("<|channel|>final<|message|>{answer}{closer}");
+            let mut parser = create_unified_parser_for_family("beam", &[]).unwrap();
+            parser
+                .set_response_framing(ResponseFraming::ConstrainedJson)
+                .unwrap();
+            JSON_BODY_BYTES.with(|bytes| bytes.set(0));
+            let mut events = parser.push(&input).unwrap();
+            events.extend(parser.finish().unwrap().events);
+            assert_eq!(assemble(&events), [UnifiedEvent::Text { text: answer }]);
+            let scanned = JSON_BODY_BYTES.with(std::cell::Cell::get);
+            assert!(
+                scanned <= 32 * input.len(),
+                "{scanned} bytes for {count} markers"
+            );
         }
     }
 
