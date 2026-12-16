@@ -1005,10 +1005,12 @@ can stay longer than the context. With `request_budget = per_image`, the patch
 budget of each image depends on the number of images in the call. As a result:
 
 - An engine calls `process_items(input_ids, media)` with the ids of the
-  request. It sizes the items it gets, as vLLM does with the items that its
-  processor cache lacks. The layout refuses a placeholder count that differs
-  from the item count (`InvalidInput`). `process_item` returns
-  `Unsupported`: one image alone has no request to size it by.
+  request. More items than placeholders is `InvalidInput`. With
+  `request_budget = strict`, it sizes the items it gets, as vLLM does with the
+  items that its processor cache lacks, and the layout refuses a placeholder
+  count that differs from the item count. The other profiles need one item
+  per placeholder (`InvalidInput`). `process_item` returns `Unsupported`:
+  one image alone has no request to size it by.
 - With videos, the host first calls `rewrite_prompt(input_ids, modalities,
   text)` and expands the ids it returns. The chat template writes
   `video_context_token` (`<video>`) as text, not as one token. The family
