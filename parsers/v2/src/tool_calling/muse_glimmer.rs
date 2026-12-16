@@ -986,11 +986,6 @@ impl InvokeEmitter for MuseInvokeEmitter {
             source_names.push(key.to_string());
         }
 
-        // `serde_json::Map` serializes alphabetically when `preserve_order` is off, so
-        // restore the model-emitted order with the same helper the XML families use.
-        // The call stays even though every build of THIS workspace has the feature on:
-        // `openai-harmony` unifies it in, and whether that happens is a property of the
-        // dependent's graph, not of this crate.
         let arguments = reorder_arguments(&serde_json::to_string(&arguments)?, &source_names);
         Ok(Some(ToolCallDelta {
             tool_index,
@@ -2368,14 +2363,6 @@ mod tests {
             r#"{"path":"/app/x.go","command":"str_replace"}"#
         );
 
-        // That half cannot fail here. `openai-harmony` unifies
-        // `serde_json/preserve_order` into every build of this workspace, so the map
-        // already keeps insertion order and the assertion above stays green with the
-        // `reorder_arguments` call deleted outright. Only a consumer whose graph lacks
-        // that feature gets the alphabetical map the call exists for, and no test in
-        // this workspace can reach that build, so the call site is uncovered by
-        // construction. Cover the HELPER instead, which had no direct test at all
-        // although six families route their arguments through it.
         assert_eq!(
             reorder_arguments(
                 r#"{"command":"str_replace","path":"/app/x.go"}"#,
