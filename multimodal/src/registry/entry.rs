@@ -50,8 +50,9 @@ impl ProcessorSpec {
     /// `Err(Unsupported)` otherwise: the spec takes no `modality`, no one id
     /// marks its items (a video id that equals the image id marks no video apart
     /// from the images, and GLM-5.3-Flash's layout reads that id as video), the
-    /// family names no fields for it, or the profile has no pixel path for it
-    /// (Nemotron VL images under `closest_patch` with `per_image`).
+    /// family names no fields for it, the profile has no pixel path for it
+    /// (Nemotron VL images under `closest_patch` with `per_image`), or an
+    /// Inkling 2 spec has other cells or marker ids than vLLM's worker fixes.
     pub fn entry(&self, modality: Modality) -> Result<ModalityEntry> {
         use Modality::{Audio, Image, Video};
         let id = |id| ModalityEntry {
@@ -117,7 +118,13 @@ impl ProcessorSpec {
                 Audio => None,
             },
             ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
-            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id),
+            // vLLM's worker fixes 40x40 cells, the marker 200005 and the placeholder
+            // 200054. A negative placeholder is the host's own (SGLang's -101).
+            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id).filter(|_| {
+                (spec.patch_height, spec.patch_width) == (40, 40)
+                    && (spec.image_token_id == 200054 || spec.image_token_id < 0)
+                    && spec.content_image_id.is_none_or(|id| id == 200005)
+            }),
             ProcessorSpec::NemotronVl(spec) => image(spec.image_token_id)
                 .filter(|_| {
                     spec.vllm_profile() || spec.tile_rule == NemotronVlTileRule::NativeRound

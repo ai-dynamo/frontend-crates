@@ -148,7 +148,9 @@ fn image_entries_mark_and_bind_the_reference_cases() {
 /// an image at an image entry's marker lays out, by item and by metadata. A
 /// spec has no entry for a modality that its processor does not take, nor a
 /// video entry when its video id equals its image id. GLM-5.3-Flash then has
-/// no image entry either. HY4-VL marks a video with its own id.
+/// no image entry either. HY4-VL marks a video with its own id. Inkling 2 has
+/// an image entry only at the 40x40 cells and the marker ids of vLLM's worker,
+/// or at a negative placeholder.
 #[test]
 fn entries_mark_what_the_processor_reads() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -168,6 +170,13 @@ fn entries_mark_what_the_processor_reads() {
     let muse_image = serde_json::from_value(muse_image).unwrap();
     let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/checkpoints.json"));
     let hy4: ProcessorSpec = serde_json::from_value(hy4["spec"].clone()).unwrap();
+    let inkling2 = |image_token_id: i32, cell: u32| {
+        serde_json::from_value(serde_json::json!({
+            "family": "inkling2", "image_token_id": image_token_id,
+            "content_image_id": 200005, "patch_height": cell, "patch_width": cell,
+        }))
+        .unwrap()
+    };
     let specs = [
         ("qwen3_5", qwen),
         ("qwen3_5 same ids", qwen_same_ids),
@@ -183,6 +192,8 @@ fn entries_mark_what_the_processor_reads() {
             ProcessorSpec::MuseSparkOmni(common::muse_spark_audio_spec()),
         ),
         ("hy4", hy4),
+        ("inkling2 marker ids", inkling2(200005, 40)),
+        ("inkling2 32px", inkling2(200054, 32)),
     ];
     let mut entries = Vec::new();
     for (label, spec) in specs {
@@ -245,7 +256,14 @@ fn entries_mark_what_the_processor_reads() {
             "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, sample_rate: Some(24000), count_depends_on_request: false }",
             "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
             "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "inkling2 marker ids Image: none",
+            "inkling2 32px Image: none",
         ]
+    );
+    let negative: ProcessorSpec = inkling2(-101, 40);
+    assert_eq!(
+        negative.entry(Modality::Image).unwrap().marker,
+        Marker::Id(-101)
     );
 }
 
