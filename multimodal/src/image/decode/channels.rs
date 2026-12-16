@@ -5,10 +5,11 @@
 //! a worker and lets the worker convert them: gray, gray and alpha, RGB or RGBA.
 
 use super::{
-    DEFAULT_DECODE_BUDGET, DecodeLimits, GifImage, dimensions, format, invalid, jpeg_pixels, webp,
-    within_budget,
+    DEFAULT_DECODE_BUDGET, DecodeLimits, ExifOptions, GifImage, dimensions, exif, format, invalid,
+    jpeg_pixels, oriented_dimensions, webp, within_budget,
 };
 use crate::{MmError, Result};
+use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader};
 use std::io::Cursor;
 use std::num::NonZeroU32;
@@ -114,6 +115,10 @@ pub struct DecodeOptions {
     /// with many scans keeps a decoder busy for a long time. `None` is
     /// unbounded, as in the `decode_rgb` functions.
     pub jpeg_scan_limit: Option<NonZeroU32>,
+    /// Turn the image by its EXIF orientation, read as these options say.
+    /// `None`, the default, keeps the stored orientation. With `Some`, the
+    /// caps of `limits` apply to the turned image.
+    pub exif: Option<ExifOptions>,
 }
 
 impl DecodeOptions {
@@ -134,6 +139,7 @@ impl Default for DecodeOptions {
             max_output_bytes: Some(Self::DEFAULT_MAX_OUTPUT_BYTES),
             decode_budget: Some(Self::DEFAULT_DECODE_BUDGET),
             jpeg_scan_limit: Some(Self::DEFAULT_JPEG_SCAN_LIMIT),
+            exif: None,
         }
     }
 }
@@ -145,6 +151,8 @@ pub struct DecodedImage {
     /// `height * width * pixel_format.channels()` bytes: rows from the top,
     /// pixels from the left, the channels of a pixel together (HWC).
     pub pixels: Vec<u8>,
+    /// The height and the width of `pixels`: of the turned image when
+    /// [`DecodeOptions::exif`] is set.
     pub height: usize,
     pub width: usize,
     pub pixel_format: PixelFormat,
@@ -152,8 +160,9 @@ pub struct DecodedImage {
 }
 
 /// Decode encoded image bytes (JPEG, PNG, WebP, GIF, BMP) to 8-bit samples in
-/// the channels the file stores, with no EXIF transpose and no alpha
-/// compositing. `Unsupported` for another format.
+/// the channels the file stores, with no alpha compositing, and with no EXIF
+/// transpose unless [`DecodeOptions::exif`] asks for one. `Unsupported` for
+/// another format.
 ///
 /// | source | `pixel_format` |
 /// | --- | --- |
@@ -182,7 +191,12 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
     let format = format(data)?;
     let source_format = SourceFormat::of(format)?;
     let budget = options.decode_budget;
-    let (height, width, pixel_format) = probe(data, format, budget)?;
+    let (stored_height, stored_width, pixel_format) = probe(data, format, budget)?;
+    let orientation = match &options.exif {
+        Some(options) => exif::complete(exif::read(data, format, options)?, options)?,
+        None => Orientation::NoTransforms,
+    };
+    let (height, width) = oriented_dimensions(stored_height, stored_width, orientation);
     options.limits.check(height, width)?;
     let bytes = (height as u64)
         .saturating_mul(width as u64)
@@ -200,7 +214,9 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
             within_budget("gif", bytes, budget)?;
             GifImage::new(data)?.decode_rgba()?
         }
-        ImageFormat::WebP => webp::decode_within(data, height, width, true, budget)?.into_bytes(),
+        ImageFormat::WebP => {
+            webp::decode_within(data, stored_height, stored_width, true, budget)?.into_bytes()
+        }
         format => {
             let image = image_reader(data, format, budget)
                 .decode()
@@ -214,11 +230,13 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
             pixels
         }
     };
-    if pixels.len() != height * width * pixel_format.channels() {
-        return Err(MmError::internal(
-            "image decode: the pixels disagree with the image size",
-        ));
-    }
+    let pixels = transpose(
+        pixels,
+        stored_height,
+        stored_width,
+        pixel_format,
+        orientation,
+    )?;
     Ok(DecodedImage {
         pixels,
         height,
@@ -226,6 +244,33 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
         pixel_format,
         source_format,
     })
+}
+
+/// `pixels` of the stored size, turned by `orientation`.
+fn transpose(
+    pixels: Vec<u8>,
+    height: usize,
+    width: usize,
+    pixel_format: PixelFormat,
+    orientation: Orientation,
+) -> Result<Vec<u8>> {
+    let disagree = || MmError::internal("image decode: the pixels disagree with the image size");
+    if pixels.len() != height * width * pixel_format.channels() {
+        return Err(disagree());
+    }
+    if orientation == Orientation::NoTransforms {
+        return Ok(pixels);
+    }
+    let (width, height) = (width as u32, height as u32);
+    let image = match pixel_format {
+        PixelFormat::L8 => image::GrayImage::from_raw(width, height, pixels).map(Into::into),
+        PixelFormat::La8 => image::GrayAlphaImage::from_raw(width, height, pixels).map(Into::into),
+        PixelFormat::Rgb8 => image::RgbImage::from_raw(width, height, pixels).map(Into::into),
+        PixelFormat::Rgba8 => image::RgbaImage::from_raw(width, height, pixels).map(Into::into),
+    };
+    let mut image: DynamicImage = image.ok_or_else(disagree)?;
+    image.apply_orientation(orientation);
+    Ok(image.into_bytes())
 }
 
 /// The image crate's reader of `data` with `budget` as its allocation limit
@@ -331,7 +376,7 @@ fn image_error(context: &'static str) -> impl Fn(ImageError) -> MmError {
 
 #[cfg(test)]
 mod tests {
-    use super::super::decode_rgb;
+    use super::super::{ExifSources, decode_rgb};
     use super::*;
     use std::path::{Path, PathBuf};
 
@@ -970,6 +1015,157 @@ mod tests {
         }
         assert!(matches!(
             decode_rgb(&many, &DecodeLimits::default()),
+            Err(MmError::InvalidInput { .. })
+        ));
+    }
+
+    fn with_exif(sources: ExifSources, ignore_unreadable: bool) -> DecodeOptions {
+        DecodeOptions {
+            exif: Some(ExifOptions {
+                sources,
+                ignore_unreadable,
+            }),
+            ..DecodeOptions::default()
+        }
+    }
+
+    /// The case of Dynamo's `test_exif_orientation_is_applied_only_when_enabled`:
+    /// a 3x2 image with one red pixel at the top left and orientation 6.
+    #[test]
+    fn exif_orientation_is_applied_only_when_asked_for() {
+        use image::ImageEncoder;
+        let mut source = image::RgbImage::new(3, 2);
+        source.put_pixel(0, 0, image::Rgb([255, 0, 0]));
+        let (mut png, mut webp) = (Vec::new(), Vec::new());
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+        encoder.set_exif_metadata(tiff(6)).unwrap();
+        encoder
+            .write_image(source.as_raw(), 3, 2, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut webp);
+        encoder.set_exif_metadata(tiff(6)).unwrap();
+        encoder
+            .write_image(source.as_raw(), 3, 2, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        for data in [png, webp] {
+            let stored = decode(&data).unwrap();
+            assert_eq!((stored.height, stored.width), (2, 3));
+            assert_eq!(stored.pixels[..6], [255, 0, 0, 0, 0, 0]);
+            for sources in [ExifSources::Pillow, ExifSources::ImageCrate] {
+                let turned = decode_channels(&data, &with_exif(sources, true)).unwrap();
+                // Upright: 2 wide, 3 high, and the red pixel at the top right.
+                assert_eq!((turned.height, turned.width), (3, 2));
+                assert_eq!(turned.pixels[..6], [0, 0, 0, 255, 0, 0]);
+                assert_eq!(turned.pixel_format, PixelFormat::Rgb8);
+            }
+        }
+        // The 13x9 JPEG fixture with the same tag, against `decode_rgb_exif_transposed`.
+        let jpeg = include_bytes!("../../../tests/fixtures/decode/pillow_noise_13x9.jpg");
+        let mut tagged = jpeg[..2].to_vec();
+        tagged.extend([0xff, 0xe1, 0, 34]);
+        tagged.extend(b"Exif\0\0");
+        tagged.extend(tiff(6));
+        tagged.extend(&jpeg[2..]);
+        let (rgb, height, width) =
+            super::super::decode_rgb_exif_transposed(&tagged, &DecodeLimits::default()).unwrap();
+        assert_eq!((height, width), (13, 9));
+        for sources in [ExifSources::Pillow, ExifSources::ImageCrate] {
+            let turned = decode_channels(&tagged, &with_exif(sources, false)).unwrap();
+            assert_eq!((turned.height, turned.width), (13, 9));
+            assert_eq!(turned.pixels, rgb);
+        }
+        assert_eq!(
+            decode(&tagged).unwrap().pixels,
+            decode(jpeg).unwrap().pixels
+        );
+    }
+
+    /// A little-endian TIFF block with the orientation tag alone.
+    fn tiff(orientation: u8) -> Vec<u8> {
+        let mut tiff = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+        tiff.extend([orientation, 0, 0, 0, 0, 0, 0, 0]);
+        tiff
+    }
+
+    /// Orientation 3 turns a 2x1 image by a half turn: its two pixels swap,
+    /// in every channel layout.
+    #[test]
+    fn every_channel_layout_turns() {
+        use image::ExtendedColorType::{L8, La8, Rgb8, Rgba8};
+        use image::ImageEncoder;
+        let cases: [(_, &[u8], &[u8]); 4] = [
+            (L8, &[10, 20], &[20, 10]),
+            (La8, &[10, 1, 20, 2], &[20, 2, 10, 1]),
+            (Rgb8, &[10, 11, 12, 20, 21, 22], &[20, 21, 22, 10, 11, 12]),
+            (
+                Rgba8,
+                &[10, 11, 12, 1, 20, 21, 22, 2],
+                &[20, 21, 22, 2, 10, 11, 12, 1],
+            ),
+        ];
+        for (color, stored, turned) in cases {
+            let mut png = Vec::new();
+            let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+            encoder.set_exif_metadata(tiff(3)).unwrap();
+            encoder.write_image(stored, 2, 1, color).unwrap();
+            assert_eq!(decode(&png).unwrap().pixels, stored);
+            let image = decode_channels(&png, &with_exif(ExifSources::ImageCrate, true)).unwrap();
+            assert_eq!((image.height, image.width), (1, 2));
+            assert_eq!(image.pixels, turned);
+            assert_eq!(image.pixel_format.channels(), stored.len() / 2);
+        }
+    }
+
+    /// The source set decides the turn of the pixels as it decides the size.
+    #[test]
+    fn the_exif_sources_decide_the_turn() {
+        // A legacy text profile: Pillow's source alone.
+        let png =
+            include_bytes!("../../../tests/fixtures/decode/pillow_raw_exif_tEXt_before_idat.png");
+        let stored = decode(png).unwrap();
+        assert_eq!((stored.height, stored.width), (4, 6));
+        let pillow = decode_channels(png, &with_exif(ExifSources::Pillow, false)).unwrap();
+        assert_eq!((pillow.height, pillow.width), (6, 4));
+        let (rgb, _, _) =
+            super::super::decode_rgb_exif_transposed(png, &DecodeLimits::default()).unwrap();
+        assert_eq!(pillow.pixels, rgb);
+        let image_crate = decode_channels(png, &with_exif(ExifSources::ImageCrate, false));
+        assert_eq!(image_crate.unwrap(), stored);
+    }
+
+    /// The caps apply to the turned image, before its pixels are decoded.
+    #[test]
+    fn limits_apply_to_the_turned_image() {
+        use image::ImageEncoder;
+        let mut png = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+        encoder.set_exif_metadata(tiff(6)).unwrap();
+        encoder
+            .write_image(&[0; 72], 6, 4, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let options = |max_width, max_height| DecodeOptions {
+            limits: DecodeLimits {
+                max_width: Some(max_width),
+                max_height: Some(max_height),
+                max_pixels: None,
+            },
+            ..with_exif(ExifSources::ImageCrate, true)
+        };
+        // The stored width is six and the turned width is four.
+        let image = decode_channels(&png, &options(4, 6)).unwrap();
+        assert_eq!((image.height, image.width), (6, 4));
+        assert!(matches!(
+            decode_channels(&png, &options(6, 4)),
+            Err(MmError::LimitExceeded { .. })
+        ));
+        let idat = png.windows(4).position(|chunk| chunk == b"IDAT").unwrap();
+        png[idat + 4] = 0; // Broken compressed pixels; the header still reads.
+        assert!(matches!(
+            decode_channels(&png, &options(6, 4)),
+            Err(MmError::LimitExceeded { .. })
+        ));
+        assert!(matches!(
+            decode_channels(&png, &options(4, 6)),
             Err(MmError::InvalidInput { .. })
         ));
     }

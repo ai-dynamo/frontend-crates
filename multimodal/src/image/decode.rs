@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod channels;
+mod exif;
 mod native;
 mod smart;
 mod transparency;
 mod webp;
 
 pub use channels::{DecodeOptions, DecodedImage, PixelFormat, SourceFormat, decode_channels};
+pub use exif::{ExifOptions, ExifSources, OrientedDimensions, dimensions_exif_transposed_with};
 pub(crate) use native::decode_native;
 pub use smart::decode_rgb_smart;
 pub use transparency::decode_rgb_on_white;
@@ -174,7 +176,7 @@ fn exif_orientation(data: &[u8]) -> Result<Orientation> {
     let exif = match format(data)? {
         // Read APP1 without linking a second JPEG pixel decoder.
         ImageFormat::Jpeg => {
-            return Ok(jpeg_exif(data)
+            return Ok(jpeg_exif(data, false)
                 .and_then(Orientation::from_exif_chunk)
                 .unwrap_or(Orientation::NoTransforms));
         }
@@ -277,7 +279,11 @@ fn png_raw_profile(info: &png::Info<'_>) -> Result<Option<Vec<u8>>> {
     Ok(high.is_none().then_some(exif))
 }
 
-fn jpeg_exif(data: &[u8]) -> Option<&[u8]> {
+/// The EXIF of an APP1 segment before the scan: of the first one, as Pillow
+/// reads it, or with `last` of the last one that is not empty, as zune-jpeg
+/// (the JPEG decoder of the image crate) keeps it.
+fn jpeg_exif(data: &[u8], last: bool) -> Option<&[u8]> {
+    let mut found = None;
     let mut remaining = data.strip_prefix(&[0xff, 0xd8])?;
     loop {
         // JPEG allows repeated 0xff fill bytes before a marker.
@@ -288,7 +294,7 @@ fn jpeg_exif(data: &[u8]) -> Option<&[u8]> {
         let (&marker, rest) = remaining.split_first()?;
         remaining = rest;
         match marker {
-            0xda | 0xd9 => return None, // SOS/EOI: never inspect compressed pixels.
+            0xda | 0xd9 => return found, // SOS/EOI: never inspect compressed pixels.
             0x01 | 0xd0..=0xd8 => continue, // Standalone markers have no length.
             _ => {}
         }
@@ -297,7 +303,12 @@ fn jpeg_exif(data: &[u8]) -> Option<&[u8]> {
         if marker == 0xe1
             && let Some(exif) = payload.strip_prefix(b"Exif\0\0")
         {
-            return Some(exif);
+            if !last {
+                return Some(exif);
+            }
+            if !exif.is_empty() {
+                found = Some(exif);
+            }
         }
         remaining = remaining.get(len..)?;
     }
@@ -834,7 +845,7 @@ mod tests {
         assert!(decode_rgb(JPEG, &exact).is_ok());
     }
 
-    fn exif(orientation: u16, big_endian: bool) -> Vec<u8> {
+    pub(super) fn exif(orientation: u16, big_endian: bool) -> Vec<u8> {
         let mut tiff = if big_endian {
             b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec()
         } else {
@@ -849,7 +860,7 @@ mod tests {
         tiff
     }
 
-    fn with_exif(fmt: ImageFormat, exif: Vec<u8>) -> Vec<u8> {
+    pub(super) fn with_exif(fmt: ImageFormat, exif: Vec<u8>) -> Vec<u8> {
         let pixels = (0..4)
             .flat_map(|y| (0..6).flat_map(move |x| [x * 40, y * 60, x + y * 10]))
             .collect::<Vec<u8>>();
@@ -992,7 +1003,7 @@ mod tests {
         );
     }
 
-    fn png_with_profile(
+    pub(super) fn png_with_profile(
         text: &str,
         compressed: bool,
         direct: bool,
