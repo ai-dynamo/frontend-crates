@@ -226,7 +226,13 @@ fn is_end(rest: &[u8]) -> bool {
 
 /// Read the first video track of the MP4 in `source`. The caller marks which
 /// samples display a frame, then calls [`Movie::finish`].
-pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
+///
+/// `cut_short` reads a file whose end is missing, as far as its index
+/// survived: a media data box that runs past the end of the file ends there,
+/// any other box that does (but `moov`) is left out with what follows it, and
+/// the samples the index lists past the end of the file stay in the track,
+/// for the caller to find unreadable. Nothing else is relaxed.
+pub(super) fn read(source: &dyn ByteSource, cut_short: bool) -> Result<Movie> {
     let len = source.len();
     let mut movie: Option<Movie> = None;
     // The media data boxes' bodies, in file order.
@@ -247,7 +253,8 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
             // `remaining < 8`, so it fits in usize.
             let tail = &mut head[..remaining as usize];
             header_read(pos, tail)?;
-            if is_end(tail) {
+            // The start of a box that did not arrive, in a file cut short.
+            if is_end(tail) || cut_short {
                 break;
             }
             return Err(malformed("bytes after the last box"));
@@ -265,13 +272,20 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
                 header_read(pos + 8, &mut head[8..16])?;
                 (16, u64::from_be_bytes(bytes(&head, 8)?))
             }
+            // A 64-bit size that did not arrive, in a file cut short.
+            1 if cut_short => break,
             1 => return Err(malformed("box size")),
             n => (8, u64::from(n)),
+        };
+        let kind = [head[4], head[5], head[6], head[7]];
+        let size = match (cut_short && size > remaining, &kind) {
+            (true, b"mdat") => remaining,
+            (true, kind) if kind != b"moov" => break,
+            _ => size,
         };
         if size < header || size > remaining {
             return Err(malformed("box size"));
         }
-        let kind = [head[4], head[5], head[6], head[7]];
         if &kind == b"mdat" {
             media.push((pos + header, pos + size));
         }
@@ -307,7 +321,13 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
             .and_then(|i| media.get(i))
             .zip(sample.offset.checked_add(u64::from(sample.size)))
             .is_some_and(|(&(_, end), sample_end)| sample_end <= end);
-        if !inside {
+        // Past the end of a file cut short: the bytes that did not arrive.
+        let missing = cut_short
+            && sample
+                .offset
+                .checked_add(u64::from(sample.size))
+                .is_some_and(|sample_end| sample_end > len);
+        if !inside && !missing {
             return Err(malformed("sample lies outside the media data"));
         }
     }

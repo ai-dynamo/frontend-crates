@@ -18,8 +18,9 @@
 
 #![cfg(all(target_os = "linux", feature = "video-decode"))]
 
+use dynamo_multimodal::MmError;
 use dynamo_multimodal::video_decode::{
-    Video, VideoBackend, VideoCodec, VideoCodecs, VideoDecodeLimits, VideoInfo,
+    RgbConversion, Video, VideoBackend, VideoCodec, VideoCodecs, VideoDecodeLimits, VideoInfo,
 };
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -149,4 +150,38 @@ fn audio_that_outlasts_the_video_does_not_stretch_the_selection() {
     // only four of the six frames are picked.
     let stretched = target_times(6, info.duration, info.fps);
     assert!(stretched[4] > 2.5, "{stretched:?}");
+}
+
+/// Dynamo's `test_sample_error_respects_strict_mode`: two 16x16 frames, then
+/// two of 32x32. Not strict (Dynamo's default), the first two come back,
+/// `[2, 16, 16, 3]` at 0 and 0.5 s; strict, the decode fails.
+#[test]
+fn a_resolution_change_keeps_the_frames_before_it_unless_strict() {
+    let bytes = fixture("dynamic_resolution_4.mp4");
+    let limits = limits();
+    let video = Video::open_lenient(&bytes, &limits).unwrap();
+    let info = video.info();
+    let picked = select(&video, &info, 4);
+    assert_eq!(picked.indices, [0, 1, 2, 3]);
+
+    let kept = video
+        .decode_lenient(&picked.indices, None, &limits, RgbConversion::Float)
+        .unwrap();
+    assert_eq!(
+        (
+            kept.frames.frame_count(),
+            kept.frames.height(),
+            kept.frames.width()
+        ),
+        (2, 16, 16)
+    );
+    assert_eq!(kept.indices, [0, 1]);
+    assert_eq!(kept.dropped, 2);
+    let from_start: Vec<f64> = (kept.frames.timestamps().iter())
+        .map(|t| t - info.start_time)
+        .collect();
+    assert_eq!(from_start, [0.0, 0.5]);
+
+    let strict = video.decode(&picked.indices, None, &limits);
+    assert!(strict.is_err_and(|e| !matches!(e, MmError::Internal { .. })));
 }

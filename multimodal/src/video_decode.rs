@@ -64,6 +64,12 @@
 //! video track itself lasts ([`VideoInfo::video_duration`]), and turns the
 //! times it picks into frame indices.
 //!
+//! A decode fails as a whole when a frame the caller asked for cannot be
+//! decoded. [`Video::decode_lenient`] is the other choice: it returns the
+//! frames that did decode, with their indices, and says how many it dropped
+//! and why; [`Video::open_lenient`] also opens an MP4 whose media data is cut
+//! short. See [`LenientFrames`] for which frames are kept.
+//!
 //! Decoding blocks the calling thread. Frames depend on earlier frames, so a
 //! sampled frame is decoded from the last keyframe before it; groups of
 //! pictures that hold no sampled frame are skipped, never read or decoded
@@ -428,6 +434,14 @@ impl Track<'_> {
         match &packet.payload {
             Payload::Owned(data) => Ok(data),
             Payload::Source { offset, len } => {
+                // Only a video opened leniently lists a packet the source
+                // does not hold: bad input, whatever the source's own error
+                // for a read past its end would be.
+                if offset.saturating_add(*len as u64) > self.source.len() {
+                    return Err(MmError::invalid_input(
+                        "a video packet lies outside the video",
+                    ));
+                }
                 buffer.resize(*len, 0);
                 self.source
                     .read_at(*offset, buffer)
@@ -506,7 +520,27 @@ impl<'a> Video<'a> {
     /// Matroska file over `limits.max_input_bytes`
     /// [`MmError::LimitExceeded`].
     pub fn open(source: &'a dyn ByteSource, limits: &VideoDecodeLimits) -> Result<Self> {
-        let track = demux_with(source, limits.max_input_bytes)?;
+        let track = demux_with(source, limits.max_input_bytes, false)?;
+        check_codec(track.codec, limits)?;
+        Ok(Self { track })
+    }
+
+    /// [`Self::open`] that also opens an MP4 whose media data is cut short,
+    /// as a download that stopped early leaves it, when the file's index
+    /// survived (a `moov` box before the media data, or fragments).
+    ///
+    /// The video is then what the index says, whole: [`Self::info`] and
+    /// [`Self::frame_times`] include the frames whose bytes are missing, and
+    /// decoding one of them fails. [`Self::decode_lenient`] returns the
+    /// frames before the cut. Of a fragmented MP4, a last fragment whose
+    /// `moof` box is cut is left out.
+    ///
+    /// Everything else is refused as by `open`: an MP4 cut inside its `moov`
+    /// box, or with the `moov` box after media data that is cut (it is
+    /// gone), a sample that lies anywhere else outside the media data, and
+    /// any truncated WebM / Matroska file.
+    pub fn open_lenient(source: &'a dyn ByteSource, limits: &VideoDecodeLimits) -> Result<Self> {
+        let track = demux_with(source, limits.max_input_bytes, true)?;
         check_codec(track.codec, limits)?;
         Ok(Self { track })
     }
@@ -553,6 +587,30 @@ impl<'a> Video<'a> {
         decode_indices(&self.track, indices, fit, limits, conversion, backend)
     }
 
+    /// [`Self::decode_with`] that returns the frames that decoded when some
+    /// did not, instead of failing: see [`LenientFrames`] for which are kept.
+    ///
+    /// What is wrong before any frame is decoded still fails, with the errors
+    /// of [`decode_frames`]: the indices, the limits, a refused codec, a
+    /// missing decoder, what `fit` returns. So does a failure that is not the
+    /// video's ([`MmError::Internal`]: the source's reads, memory, the
+    /// driver). When no frame at all decodes, the error is the first frame's
+    /// failure. `fit` is asked with the number of frames asked for, and the
+    /// output limit counts them all.
+    pub fn decode_lenient(
+        &self,
+        indices: &[u64],
+        fit: Option<&dyn Fit>,
+        limits: &VideoDecodeLimits,
+        conversion: RgbConversion,
+    ) -> Result<LenientFrames> {
+        check_indices(indices)?;
+        let frame_count = self.track.info().frame_count;
+        check_last_index(indices, frame_count)?;
+        let backend = backend_of(limits);
+        decode_demuxed_as(&self.track, indices, fit, limits, conversion, backend, true)
+    }
+
     /// [`decode_sampled`] of this video.
     pub fn decode_sampled(
         &self,
@@ -576,6 +634,36 @@ pub enum RgbConversion {
     /// Swscale converts frames of odd height with its generic scaler instead,
     /// which is not reproduced: those are refused.
     Swscale,
+}
+
+/// What [`Video::decode_lenient`] kept of the frames it was asked for.
+///
+/// A frame is kept when its packet, and every packet before it back to its
+/// key frame, decoded without a failure, and it has the size the container
+/// declares: it is the frame a strict decode returns for that index. So when
+/// a packet fails (a sample that does not decode, a frame of another size, a
+/// packet the source does not hold), the frames asked for from that packet up
+/// to the next key frame are dropped, and decoding goes on from that key
+/// frame. Frames before the failure, and frames in later groups of pictures,
+/// are kept. At least one frame is kept: when none is,
+/// [`Video::decode_lenient`] returns the failure.
+///
+/// This is how a CPU (libvpx) decode behaves. A decode on NVDEC stops at its
+/// first failure: it keeps the frames delivered before it and drops the rest.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct LenientFrames {
+    /// The frames that decoded, in the order asked for. Their timestamps are
+    /// [`VideoFrames::timestamps`].
+    pub frames: VideoFrames,
+    /// The frame index of each frame in `frames`: the indices asked for,
+    /// without the dropped ones (an index asked for twice is kept or dropped
+    /// twice).
+    pub indices: Vec<u64>,
+    /// How many of the frames asked for were dropped.
+    pub dropped: usize,
+    /// Why the first dropped frame was dropped; `None` when none was.
+    pub first_failure: Option<MmError>,
 }
 
 /// Decode `bytes` and keep the shown frames at `indices` (counted from 0 in
@@ -718,7 +806,7 @@ fn decode_sampled_with(
 ) -> Result<VideoFrames> {
     // Checked before the container is read: a bad count is a cheap error.
     check_count(num_frames)?;
-    let track = demux_with(source, limits.max_input_bytes)?;
+    let track = demux_with(source, limits.max_input_bytes, false)?;
     decode_count(&track, num_frames, limits, backend)
 }
 
@@ -756,7 +844,7 @@ fn decode_frames_with(
 ) -> Result<VideoFrames> {
     // Checked before the container is read: a bad list is a cheap error.
     check_indices(indices)?;
-    let track = demux_with(source, limits.max_input_bytes)?;
+    let track = demux_with(source, limits.max_input_bytes, false)?;
     decode_indices(&track, indices, fit, limits, RgbConversion::Float, backend)
 }
 
@@ -790,7 +878,12 @@ fn decode_indices(
     conversion: RgbConversion,
     backend: Backend,
 ) -> Result<VideoFrames> {
-    let frame_count = track.info().frame_count;
+    check_last_index(indices, track.info().frame_count)?;
+    decode_demuxed(track, indices, fit, limits, conversion, backend)
+}
+
+/// Refuse indices (non-decreasing) that name a frame the video does not have.
+fn check_last_index(indices: &[u64], frame_count: u64) -> Result<()> {
     if let Some(&last) = indices.last()
         && last >= frame_count
     {
@@ -798,7 +891,7 @@ fn decode_indices(
             "frame index {last} is past the last frame of a video with {frame_count}"
         )));
     }
-    decode_demuxed(track, indices, fit, limits, conversion, backend)
+    Ok(())
 }
 
 /// Decode `track` and keep the shown frames at `targets`, resized if asked.
@@ -810,6 +903,23 @@ fn decode_demuxed(
     conversion: RgbConversion,
     backend: Backend,
 ) -> Result<VideoFrames> {
+    decode_demuxed_as(track, targets, fit, limits, conversion, backend, false).map(|kept| {
+        debug_assert_eq!(kept.dropped, 0);
+        kept.frames
+    })
+}
+
+/// [`decode_demuxed`], failing on the first frame that does not decode or,
+/// when `lenient`, keeping the frames that do (see [`LenientFrames`]).
+fn decode_demuxed_as(
+    track: &Track<'_>,
+    targets: &[u64],
+    fit: Option<&dyn Fit>,
+    limits: &VideoDecodeLimits,
+    conversion: RgbConversion,
+    backend: Backend,
+    lenient: bool,
+) -> Result<LenientFrames> {
     // From the container alone, before any decoder or driver is touched.
     check_codec(track.codec, limits)?;
     // Refused once here rather than by each decoder in turn.
@@ -878,16 +988,32 @@ fn decode_demuxed(
         appended: 0,
         in_flight: 0,
         results: std::sync::mpsc::channel(),
+        lenient,
+        indices: Vec::new(),
+        dropped: 0,
+        failure: None,
     };
-    backend(track, &mut sampler)?;
-    sampler.flush();
+    let decoded = backend(track, &mut sampler);
+    if lenient || decoded.is_ok() {
+        sampler.flush();
+    }
+    // A decoder that stops at a failure leaves the rest undecoded.
+    if let Err(error) = decoded {
+        sampler.fail(error, Some(u64::MAX))?;
+    }
     if let Some(missing) = sampler.targets.get(sampler.next) {
-        return Err(MmError::invalid_input(format!(
+        let error = MmError::invalid_input(format!(
             "frame {missing} of the {} the video declares did not decode",
             info.frame_count
-        )));
+        ));
+        sampler.fail(error, Some(u64::MAX))?;
     }
-    VideoFrames::new(
+    if sampler.timestamps.is_empty()
+        && let Some(error) = sampler.failure.take()
+    {
+        return Err(error);
+    }
+    let frames = VideoFrames::new(
         out_width as usize,
         out_height as usize,
         sampler.rgb,
@@ -897,7 +1023,13 @@ fn decode_demuxed(
             source_start: info.start_time,
             source_duration: info.duration,
         },
-    )
+    )?;
+    Ok(LenientFrames {
+        frames,
+        indices: sampler.indices,
+        dropped: sampler.dropped,
+        first_failure: sampler.failure,
+    })
 }
 
 fn check_size(width: u32, height: u32, limits: &VideoDecodeLimits) -> Result<()> {
@@ -959,6 +1091,16 @@ struct Sampler<'t> {
     appended: usize,
     in_flight: usize,
     results: (mpsc::Sender<Converted>, mpsc::Receiver<Converted>),
+    /// Whether a frame that fails to decode is dropped rather than failing
+    /// the decode (see [`LenientFrames`]). A decoder that can go on after a
+    /// failure reports it with [`Self::fail`]; one that returns the error
+    /// has stopped there.
+    lenient: bool,
+    /// The frame index of each kept frame, one per timestamp.
+    indices: Vec<u64>,
+    /// Sampled frames dropped by [`Self::fail`], and the first failure.
+    dropped: usize,
+    failure: Option<MmError>,
 }
 
 /// A frame converted on the pool: its index in `Sampler::sent` and its RGB.
@@ -977,6 +1119,26 @@ impl Sampler<'_> {
         self.timestamps.clear();
         self.sent.clear();
         self.appended = 0;
+        self.indices.clear();
+        self.dropped = 0;
+        self.failure = None;
+    }
+
+    /// Take a failure to decode: drop the sampled frames not yet kept, up to
+    /// shown frame `through` (none for `None`), and remember the first
+    /// failure. Returns the error instead when the decode is not lenient, or
+    /// when the failure is not the video's ([`MmError::Internal`]), which
+    /// fails any decode.
+    fn fail(&mut self, error: MmError, through: Option<u64>) -> Result<()> {
+        if !self.lenient || matches!(error, MmError::Internal { .. }) {
+            return Err(error);
+        }
+        while (self.targets.get(self.next)).is_some_and(|t| Some(*t) <= through) {
+            self.next += 1;
+            self.dropped += 1;
+        }
+        self.failure.get_or_insert(error);
+        Ok(())
     }
 
     /// Whether shown frame `index` is the next sampled one.
@@ -1052,6 +1214,7 @@ impl Sampler<'_> {
         let mut copies = 0;
         while self.targets.get(self.next) == Some(&index) {
             self.timestamps.push(pts);
+            self.indices.push(index);
             self.next += 1;
             copies += 1;
         }
@@ -1197,19 +1360,25 @@ fn read_error(e: std::io::Error, what: &str) -> MmError {
 /// [`demux_with`] under the default input limit.
 #[cfg(test)]
 fn demux(source: &dyn ByteSource) -> Result<Track<'_>> {
-    demux_with(source, VideoDecodeLimits::default().max_input_bytes)
+    demux_with(source, VideoDecodeLimits::default().max_input_bytes, false)
 }
 
 /// Read the container's video track. A WebM / Matroska file, whose packets
 /// are held in memory, must be at most `max_input_bytes`; MP4 holds none.
-fn demux_with(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'_>> {
+/// `cut_short` also reads an MP4 whose media data ends early (see
+/// [`Video::open_lenient`]).
+fn demux_with(
+    source: &dyn ByteSource,
+    max_input_bytes: usize,
+    cut_short: bool,
+) -> Result<Track<'_>> {
     let mut magic = [0u8; 8];
     let magic = &mut magic[..source.len().min(8) as usize];
     source
         .read_at(0, magic)
         .map_err(|e| read_error(e, "the container header"))?;
     let track = if magic.get(4..8) == Some(b"ftyp") {
-        demux_mp4(source)?
+        demux_mp4(source, cut_short)?
     } else if magic.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         demux_matroska(source, max_input_bytes)?
     } else {
@@ -1239,8 +1408,8 @@ fn packet_displays(codec: VideoCodec, packet: &[u8], vp9_colour: &mut Vp9Colour)
     }
 }
 
-fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
-    let mut movie = mp4::read(source)?;
+fn demux_mp4(source: &dyn ByteSource, cut_short: bool) -> Result<Track<'_>> {
+    let mut movie = mp4::read(source, cut_short)?;
     let codec = movie.codec;
     // Only VP8 and VP9 need a look inside the packets, for hidden frames and
     // colour, before the edit list is applied; the other codecs' packets are
@@ -1249,6 +1418,11 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
     if matches!(codec, VideoCodec::Vp8 | VideoCodec::Vp9) {
         let mut scratch = Vec::new();
         for sample in &mut movie.samples {
+            // A sample past the end of a file cut short (only `cut_short`
+            // lists one) is taken to show a frame, as the index implies.
+            if sample.offset.saturating_add(u64::from(sample.size)) > source.len() {
+                continue;
+            }
             scratch.resize(sample.size as usize, 0);
             source
                 .read_at(sample.offset, &mut scratch)
@@ -2313,6 +2487,48 @@ mod tests {
     }
 
     #[test]
+    fn a_fragmented_mp4_cut_short_opens_with_the_fragments_that_arrived() {
+        // gop_frag.mp4: `moov`, five fragments (`moof`, `mdat`) of eight
+        // frames, then `mfra`.
+        let bytes = fixture("gop_frag.mp4");
+        let limits = VideoDecodeLimits::default();
+        let frames = |cut: usize| {
+            let short = &bytes[..cut];
+            let r = Video::open(&short, &limits).map(drop);
+            assert!(
+                matches!(r, Err(MmError::InvalidInput { .. })),
+                "{cut}: {r:?}"
+            );
+            Video::open_lenient(&short, &limits).map(|video| video.info().frame_count)
+        };
+        let (mfra, _) = mp4_box_range(&bytes, b"mfra");
+        let last_mdat = mfra as usize - 8;
+        // In the last `mdat`, or in `mfra`, which is not read: every frame.
+        assert_eq!(frames(last_mdat - 700).unwrap(), 40);
+        assert_eq!(frames(last_mdat + 50).unwrap(), 40);
+        // In the last `moof`, or in its header: the four fragments before it.
+        let last_moof = bytes.windows(4).rposition(|w| w == b"moof").unwrap() - 4;
+        for cut in [last_moof + 100, last_moof + 9, last_moof + 3] {
+            assert_eq!(frames(cut).unwrap(), 32, "{cut}");
+        }
+        // The same when the box that is cut has a 64-bit size that did not
+        // arrive whole.
+        let mut wide = bytes[..last_moof + 12].to_vec();
+        wide[last_moof..last_moof + 4].copy_from_slice(&1u32.to_be_bytes());
+        let video = Video::open_lenient(&wide, &limits).unwrap();
+        assert_eq!(video.info().frame_count, 32);
+        assert!(Video::open(&wide, &limits).is_err());
+        // In `moov`: no index.
+        let r = frames(400);
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+        // A truncated WebM is refused either way.
+        let webm = fixture("vp9.webm");
+        let short = &webm[..webm.len() - 40];
+        let r = Video::open_lenient(&short, &limits).map(drop);
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+    }
+
+    #[test]
     fn hidden_vp9_frames_do_not_count_as_displayed() {
         // Profile 0 headers: frame marker 10, profile 00, show_existing 0,
         // frame_type, show_frame, error_resilient.
@@ -2608,6 +2824,10 @@ mod tests {
             appended: 0,
             in_flight: 0,
             results: mpsc::channel(),
+            lenient: false,
+            indices: Vec::new(),
+            dropped: 0,
+            failure: None,
         }
     }
 
@@ -3611,6 +3831,272 @@ mod tests {
             }
         }
 
+        // -- lenient decodes ------------------------------------------------
+
+        /// A lenient decode of `targets` on the CPU.
+        fn lenient(track: &Track<'_>, targets: &[u64]) -> Result<LenientFrames> {
+            let limits = VideoDecodeLimits::default();
+            let float = RgbConversion::Float;
+            decode_demuxed_as(track, targets, None, &limits, float, vpx::decode, true)
+        }
+
+        /// The same decode, failing on the first frame that does not decode.
+        fn strict(track: &Track<'_>, targets: &[u64]) -> Result<VideoFrames> {
+            let limits = VideoDecodeLimits::default();
+            decode_demuxed(track, targets, None, &limits, RgbConversion::Float, {
+                vpx::decode
+            })
+        }
+
+        /// That `kept` holds exactly frames `indices` of `whole`, a decode of
+        /// every frame of the undamaged clip.
+        fn assert_kept(kept: &LenientFrames, whole: &VideoFrames, indices: &[u64], why: &str) {
+            assert_eq!(kept.indices, indices, "{why}");
+            assert_eq!(kept.frames.frame_count(), indices.len(), "{why}");
+            for (at, &index) in indices.iter().enumerate() {
+                assert!(
+                    kept.frames.frame(at) == whole.frame(index as usize),
+                    "{why}: kept frame {at} is not frame {index}"
+                );
+                assert_eq!(
+                    kept.frames.timestamps()[at],
+                    whole.timestamps()[index as usize],
+                    "{why}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_lenient_decode_of_a_sound_video_is_the_strict_decode() {
+            for name in ["vp8.webm", "gop_vp8.webm", "gop_vp9.webm", "gop_vp9.mp4"] {
+                let bytes = fixture(name);
+                let track = demux(&bytes).unwrap();
+                let n = track.info().frame_count;
+                for targets in [(0..n).collect(), vec![2, 5, 5, n - 1], vec![n - 1]] {
+                    let want = strict(&track, &targets).unwrap();
+                    let got = lenient(&track, &targets).unwrap();
+                    assert!(got.frames.rgb() == want.rgb(), "{name} {targets:?}");
+                    assert_eq!(got.frames.timestamps(), want.timestamps(), "{name}");
+                    assert_eq!(got.indices, targets, "{name}");
+                    assert_eq!(got.dropped, 0, "{name}");
+                    assert!(got.first_failure.is_none(), "{name}");
+                }
+            }
+        }
+
+        /// Packet `index` of `track`, held in memory, for a test to damage.
+        fn owned<'t>(track: &'t mut Track<'_>, index: usize) -> &'t mut Vec<u8> {
+            let data = packet_data(track, index);
+            track.packets[index].payload = Payload::Owned(data);
+            match &mut track.packets[index].payload {
+                Payload::Owned(data) => data,
+                Payload::Source { .. } => unreachable!(),
+            }
+        }
+
+        #[test]
+        fn a_packet_that_fails_drops_the_frames_up_to_the_next_key_frame() {
+            // Forty frames with a key frame every eight. Packet 11 is cut to
+            // its first byte, which is refused before libvpx sees it, or to
+            // half its bytes, which libvpx refuses.
+            for name in ["gop_vp9.webm", "gop_vp9.mp4", "gop_vp8.webm"] {
+                let bytes = fixture(name);
+                let source = bytes.as_slice();
+                let all: Vec<u64> = (0..40).collect();
+                let whole = strict(&demux(&source).unwrap(), &all).unwrap();
+                for keep in [1, usize::MAX] {
+                    let mut track = demux(&source).unwrap();
+                    let data = owned(&mut track, 11);
+                    data.truncate(keep.min(data.len() / 2));
+                    let why = format!("{name} cut to {} bytes", data.len());
+
+                    let r = strict(&track, &all);
+                    assert!(
+                        matches!(r, Err(MmError::InvalidInput { .. })),
+                        "{why}: {r:?}"
+                    );
+
+                    // Frames 11 to 15 are gone; 16 is the next key frame.
+                    let got = lenient(&track, &all).unwrap();
+                    let kept: Vec<u64> = (0..11).chain(16..40).collect();
+                    assert_kept(&got, &whole, &kept, &why);
+                    assert_eq!(got.dropped, 5, "{why}");
+                    let failure = got.first_failure.as_ref().unwrap();
+                    assert!(
+                        matches!(failure, MmError::InvalidInput { .. }),
+                        "{why}: {failure:?}"
+                    );
+
+                    // A frame asked for twice is dropped twice; frames before
+                    // the failure in its group are kept.
+                    let got = lenient(&track, &[3, 9, 12, 12, 20]).unwrap();
+                    assert_kept(&got, &whole, &[3, 9, 20], &why);
+                    assert_eq!(got.dropped, 2, "{why}");
+                    // A decode that needs no packet of the damaged group never
+                    // reads it.
+                    let got = lenient(&track, &[7, 20, 39]).unwrap();
+                    assert_kept(&got, &whole, &[7, 20, 39], &why);
+                    assert_eq!((got.dropped, got.first_failure.is_none()), (0, true));
+                    // Nothing kept: the failure itself.
+                    let r = lenient(&track, &[11, 13]);
+                    assert!(
+                        matches!(r, Err(MmError::InvalidInput { .. })),
+                        "{why}: {r:?}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn a_frame_of_another_size_is_dropped() {
+            // Dynamo's clip: two 16x16 frames, then two of 32x32 behind a
+            // second key frame, in a container that declares 16x16.
+            let bytes = fixture("dynamo/dynamic_resolution_4.mp4");
+            let track = demux(&bytes).unwrap();
+            let r = strict(&track, &[0, 1, 2, 3]);
+            assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
+            let got = lenient(&track, &[0, 1, 2, 3]).unwrap();
+            assert_eq!((got.frames.width(), got.frames.height()), (16, 16));
+            assert_eq!(got.indices, [0, 1]);
+            assert_eq!(got.frames.timestamps(), [0.0, 0.5]);
+            assert_eq!(got.dropped, 2);
+            let failure = got.first_failure.unwrap();
+            assert!(
+                matches!(failure, MmError::LimitExceeded { .. }),
+                "{failure:?}"
+            );
+            // The public call, on the CPU.
+            let limits = VideoDecodeLimits {
+                backend: VideoBackend::Cpu,
+                ..VideoDecodeLimits::default()
+            };
+            let video = Video::open(&bytes, &limits).unwrap();
+            let got = video
+                .decode_lenient(&[0, 1, 2, 3], None, &limits, RgbConversion::Float)
+                .unwrap();
+            assert_eq!((got.indices, got.dropped), (vec![0, 1], 2));
+            // The checks made before decoding are the strict decode's.
+            for indices in [&[][..], &[3, 1], &[4]] {
+                let r = video.decode_lenient(indices, None, &limits, RgbConversion::Float);
+                assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+            }
+            let tight = VideoDecodeLimits {
+                max_output_bytes: 16 * 16 * 3,
+                ..limits
+            };
+            let r = video.decode_lenient(&[0, 1], None, &tight, RgbConversion::Float);
+            assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
+        }
+
+        #[test]
+        fn a_source_failure_fails_a_lenient_decode() {
+            // Not the video's fault: no frames are returned for it.
+            struct FailsWhenArmed<'a>(&'a [u8], std::cell::Cell<bool>);
+            impl ByteSource for FailsWhenArmed<'_> {
+                fn len(&self) -> u64 {
+                    self.0.len() as u64
+                }
+                fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+                    if self.1.get() && offset > 3000 {
+                        return Err(std::io::Error::other("disk on fire"));
+                    }
+                    self.0.read_at(offset, buf)
+                }
+            }
+            let bytes = fixture("gop_vp9.mp4");
+            let source = FailsWhenArmed(&bytes, std::cell::Cell::new(false));
+            let track = demux(&source).unwrap();
+            source.1.set(true);
+            let r = lenient(&track, &(0..40).collect::<Vec<_>>());
+            assert!(matches!(r, Err(MmError::Internal { .. })), "{r:?}");
+        }
+
+        /// `bytes` (`ftyp`, `free`, `mdat`, `moov`) with the `moov` box moved
+        /// before the media data, where `-movflags faststart` puts it.
+        fn moov_first(bytes: &[u8]) -> Vec<u8> {
+            let (mdat, _) = mp4_box_range(bytes, b"mdat");
+            let (moov, end) = mp4_box_range(bytes, b"moov");
+            let (mdat, moov, end) = (mdat as usize - 8, moov as usize - 8, end as usize);
+            assert!(mdat < moov && end == bytes.len());
+            let mut out = [&bytes[..mdat], &bytes[moov..], &bytes[mdat..moov]].concat();
+            // One chunk: its offset moves by the size of the `moov` box.
+            let stco = out.windows(4).position(|w| w == b"stco").unwrap();
+            assert_eq!(out[stco + 8..stco + 12], 1u32.to_be_bytes());
+            let offset = u32::from_be_bytes(out[stco + 12..stco + 16].try_into().unwrap());
+            let moved = offset + (end - moov) as u32;
+            out[stco + 12..stco + 16].copy_from_slice(&moved.to_be_bytes());
+            out
+        }
+
+        #[test]
+        fn an_mp4_cut_short_decodes_up_to_the_cut() {
+            let limits = VideoDecodeLimits {
+                backend: VideoBackend::Cpu,
+                ..VideoDecodeLimits::default()
+            };
+            let float = RgbConversion::Float;
+            let all: Vec<u64> = (0..40).collect();
+            let full = moov_first(&fixture("gop_vp9.mp4"));
+            let whole = Video::open(&full, &limits).unwrap();
+            let frames = whole.decode(&all, None, &limits).unwrap();
+            assert!(frames.rgb() == cpu("gop_vp9.mp4", 40).unwrap().rgb());
+            let (media, _) = mp4_box_range(&full, b"mdat");
+            // Whole, it opens the same either way.
+            let lenient = Video::open_lenient(&full, &limits).unwrap();
+            assert_eq!(lenient.info(), whole.info());
+
+            // Cut in the media data: the index is whole, so the video is.
+            for cut in [full.len() - 1, full.len() - 100, full.len() - 2000] {
+                let short = &full[..cut];
+                let r = Video::open(&short, &limits).map(drop);
+                assert!(
+                    matches!(r, Err(MmError::InvalidInput { .. })),
+                    "{cut}: {r:?}"
+                );
+                let video = Video::open_lenient(&short, &limits).unwrap();
+                assert_eq!(video.info(), whole.info(), "{cut}");
+                assert_eq!(video.frame_times(), whole.frame_times(), "{cut}");
+                // The frames whose packets arrived whole, and of those the
+                // ones before the first that did not.
+                let arrived = (video.track.packets.iter())
+                    .take_while(|p| match p.payload {
+                        Payload::Source { offset, len } => offset + len as u64 <= cut as u64,
+                        Payload::Owned(_) => unreachable!(),
+                    })
+                    .count() as u64;
+                assert!((1..40).contains(&arrived), "{cut}: {arrived}");
+                let got = video.decode_lenient(&all, None, &limits, float).unwrap();
+                let kept: Vec<u64> = (0..arrived).collect();
+                assert_kept(&got, &frames, &kept, &format!("cut at {cut}"));
+                assert_eq!(got.dropped as u64, 40 - arrived, "{cut}");
+                let failure = got.first_failure.unwrap();
+                assert!(
+                    matches!(failure, MmError::InvalidInput { .. }),
+                    "{failure:?}"
+                );
+                // Without leniency in the decode, the missing packet fails it.
+                let r = video.decode(&all, None, &limits);
+                assert!(
+                    matches!(r, Err(MmError::InvalidInput { .. })),
+                    "{cut}: {r:?}"
+                );
+                let first = video.decode(&[0], None, &limits).unwrap();
+                assert!(first.frame(0) == frames.frame(0), "{cut}");
+            }
+            // No media data at all: nothing to keep.
+            let short = &full[..media as usize];
+            let video = Video::open_lenient(&short, &limits).unwrap();
+            let r = video.decode_lenient(&all, None, &limits, float);
+            assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+            // Cut in the index, or before an index that follows the media
+            // data: there is no video to open.
+            let original = fixture("gop_vp9.mp4");
+            for short in [&full[..media as usize - 100], &original[..5000]] {
+                let r = Video::open_lenient(&short, &limits).map(drop);
+                assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+            }
+        }
+
         #[test]
         fn frame_indices_are_checked_before_decoding() {
             let many = vec![0u64; MAX_PACKETS + 1];
@@ -3857,6 +4343,11 @@ mod tests {
                         appended: 0,
                         in_flight: 0,
                         results: std::sync::mpsc::channel(),
+                        // Half the decodes go on after a failure.
+                        lenient: seed % 2 == 1,
+                        indices: Vec::new(),
+                        dropped: 0,
+                        failure: None,
                     };
                     let _ = vpx::decode(&track, &mut sampler);
                 }

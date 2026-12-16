@@ -306,6 +306,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | per video, frames picked by time | `Video::frame_times` | → the presentation time of every shown frame, in the order of the frame indices `decode` takes; with `VideoInfo::video_duration` and `declared_fps`, what a host needs to pick frames by time itself (`tests/video_dynamo_parity.rs` does it by Dynamo's rule) |
 | per video | `video::resolve_num_frames` | request `VideoOptions` (`fps` / `max_frames` / `num_frames`) + duration + frame count → frames to keep |
 | per video | `Video::decode` (`decode_with` takes an `RgbConversion`) | indices (display order, non-decreasing) + `Option<&dyn Fit>` + limits → `VideoFrames` |
+| per video, partial results | `Video::decode_lenient` (after `Video::open_lenient` for an MP4 that may be cut short) | the same arguments as `decode_with` → `LenientFrames`: the frames that decoded, their indices, how many were dropped and the first failure. A packet that fails drops the frames asked for up to the next key frame; a strict decode (`decode`) fails instead |
 | per video, no rule | `Video::decode_sampled` | `num_frames` + limits → evenly spaced frames at source size (`sample_indices` gives the same indices for `decode`) |
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
