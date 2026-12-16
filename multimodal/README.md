@@ -443,6 +443,24 @@ lets the worker convert them, as the Dynamo frontend does. It does no EXIF
 transpose and composites no alpha. Its rustdoc has the channel rule of each
 format. The `decode_rgb*` functions keep their Pillow contract.
 
+`DecodeOptions` holds the caps. Each is checked from the header, before any
+pixel is decoded, and a file over a cap is `LimitExceeded`:
+
+| field | default | caps |
+| --- | --- | --- |
+| `limits` (`DecodeLimits`) | none | the width, the height and the pixel count of the returned image |
+| `max_output_bytes` | 128 MiB | the returned buffer: `height * width * channels` bytes |
+| `decode_budget` | 512 MiB | the pixel memory of the decode: the `image::ImageReader` budget for PNG and BMP (two bytes per sample of a 16-bit PNG), three RGBA canvases for an animated WebP, four bytes per pixel for a CMYK JPEG, else the returned buffer |
+
+A host with one byte limit, such as Dynamo's `max_alloc`, sets both byte
+fields to it. `decode_budget` replaces the fixed 512 MiB that the
+`decode_rgb*` functions keep for PNG, BMP and WebP.
+
+A JPEG or WebP pixel buffer that the host cannot allocate is `Internal`, in
+`decode_rgb*` too: the file is within the caps, so the input is not at fault.
+The JPEG buffer was an abort before. The buffers that the `image`, `png` and
+`gif` crates allocate for PNG, BMP and GIF still abort.
+
 The reference is the Dynamo frontend's decoder at ai-dynamo/dynamo
 `046c4ba8e555`, which is Rust, so this path has no table under
 `tests/fixtures/mm_parity`. The unit tests of
