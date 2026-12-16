@@ -2375,27 +2375,29 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 token_id(content)
             };
             let mut config = config.clone();
-            for (field, key) in [
-                ("image_token_id", "image_token"),
-                ("boi_token_id", "boi_token"),
-                ("eoi_token_id", "eoi_token"),
+            let mut wrappers_agree = true;
+            for (field, key, default) in [
+                ("image_token_id", "image_token", 258_880),
+                ("boi_token_id", "boi_token", 255_999),
+                ("eoi_token_id", "eoi_token", 258_882),
             ] {
                 let id = json!(token(key)?);
-                // The model finds image slots by config.json's image_token_id, which
-                // Gemma4Config sets to 258880 when absent.
-                let model_id = config.get(field).cloned().unwrap_or_else(|| json!(258_880));
+                // The model reads config.json's ids, which Gemma4Config defaults when absent:
+                // image slots by image_token_id, and vLLM's frame wrappers by boi and eoi.
+                let model_id = config.get(field).cloned().unwrap_or_else(|| json!(default));
                 if field == "image_token_id" && !model_id.is_null() && model_id != id {
                     return Err(MmError::invalid_input(format!(
                         "gemma4: the model's image_token_id {model_id} is not the tokenizer's image_token {id}"
                     )));
                 }
+                wrappers_agree &= field == "image_token_id" || model_id == id;
                 config[field] = id;
             }
             // Gemma4Processor names <|video|> itself, and the model finds video slots by
             // config.json's video_token_id: unless both name one token, the video stays off.
             let video = (token_id("<|video|>").ok())
                 .map(|id| json!(id))
-                .filter(|id| *id == config["video_token_id"]);
+                .filter(|id| wrappers_agree && *id == config["video_token_id"]);
             config["video_token_id"] = video.unwrap_or(Value::Null);
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
@@ -7084,22 +7086,28 @@ mod tests {
             in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
             expected
         );
-        // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
-        let boi_42 = GEMMA4_CONFIG.replace("255999", "42");
-        assert_eq!(
-            in_dir(&boi_42, GEMMA4_PROCESSOR, &json!({})).unwrap(),
-            expected
-        );
+        // Gemma4Processor takes its tokens from the tokenizer, not from config.json. vLLM
+        // wraps each frame in config.json's boi and eoi ids, so a mismatch leaves video off.
+        for config in [
+            GEMMA4_CONFIG.replace("255999", "42"),
+            GEMMA4_CONFIG.replace("258882", "42"),
+        ] {
+            assert_eq!(
+                in_dir(&config, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                image_only,
+                "{config}"
+            );
+        }
         let mut absent: Value = serde_json::from_str(GEMMA4_CONFIG).unwrap();
         let mut null = absent.clone();
         for key in ["image_token_id", "boi_token_id", "eoi_token_id"] {
             absent.as_object_mut().unwrap().remove(key);
             null[key] = Value::Null;
         }
-        for config in [absent, null] {
+        for (config, want) in [(absent, &expected), (null, &image_only)] {
             assert_eq!(
                 in_dir(&config.to_string(), GEMMA4_PROCESSOR, &json!({})).unwrap(),
-                expected,
+                *want,
                 "{config}"
             );
         }
@@ -7164,8 +7172,12 @@ mod tests {
             ),
             (json!({"extra_special_tokens": ["<|video|>"]}), 255999),
         ] {
-            let resolved = in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &tokenizer);
-            assert_eq!(resolved.unwrap().boi_token_id, boi, "{tokenizer}");
+            let resolved = in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &tokenizer).unwrap();
+            assert_eq!(
+                (resolved.boi_token_id, resolved.video.is_some()),
+                (boi, boi == 255999),
+                "{tokenizer}"
+            );
         }
         assert!(matches!(
             in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({"boi_token": null})),
