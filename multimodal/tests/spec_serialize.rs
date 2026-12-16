@@ -9,6 +9,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use dynamo_multimodal::models::nemotron_vl::NemotronVlProcessor;
 use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs, spec_from_model_dir,
 };
@@ -101,6 +102,31 @@ fn every_fixture_spec_round_trips() {
     eprintln!("round trips per family: {counts:?}");
     eprintln!("fixtures that resolve to no spec: {unresolved:#?}");
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// 4/11 writes as 0.36363636363636365, and the planned count depends on its
+/// last bit: 2,816 video tokens times 7/11 is 1,792 only at the exact value.
+#[test]
+fn a_pruning_rate_keeps_its_video_token_count_through_json_text() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/nemotron_vl/nano_omni_sizes.json");
+    let mut spec = common::read_json(&path)["vllm_spec"].clone();
+    spec["video"] = json!({
+        "temporal_patch_size": 2, "target_num_patches": 1024, "maintain_aspect_ratio": true,
+        "image_size": 0, "pruning_rate": 4.0_f64 / 11.0
+    });
+    let json = serde_json::to_string(&parse(common::nemotron_vl_spec(&spec)).unwrap()).unwrap();
+    let Ok(ProcessorSpec::NemotronVl(back)) = serde_json::from_str(&json) else {
+        panic!("{json} does not read back as a nemotron_vl spec");
+    };
+    let plan = NemotronVlProcessor::new(back).unwrap();
+    let tokens: u32 = plan
+        .plan_video(224, 224, 22)
+        .unwrap()
+        .group_tokens
+        .iter()
+        .sum();
+    assert_eq!(tokens, 1792);
 }
 
 /// Every `*.json` in `mm_parity` but the decode stage tables.
