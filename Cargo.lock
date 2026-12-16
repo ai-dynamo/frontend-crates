@@ -1475,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-renderer"
-version = "12.0.1"
+version = "12.0.2"
 dependencies = [
  "aho-corasick",
  "anyhow",
