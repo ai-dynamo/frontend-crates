@@ -1231,10 +1231,11 @@ impl MmFamilyProcessor for NemotronVlProcessor {
     }
 
     /// The strict profile's image is its flat patches, and its tile size and
-    /// token count as plain ints on the CPU. The other profiles' items are their
-    /// flat patches alone.
+    /// token count as plain ints on the CPU. The other profiles give each image
+    /// as one `[3, H, W]` value, because the images of a request differ in size,
+    /// and a video's frames flat.
     fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
-        use crate::engine_fields::{batched, flat, ints, list, scalar, take_aux};
+        use crate::engine_fields::{batched, flat, ints, list, scalar, take_aux, unbatch};
         match (item.modality, &item.feature.shape[..]) {
             (Modality::Image, _) if self.spec.vllm_profile() => Ok(vec![
                 list("imgs_sizes", true, take_aux(&mut item, "imgs_sizes")?),
@@ -1245,6 +1246,7 @@ impl MmFamilyProcessor for NemotronVlProcessor {
                 ),
                 flat("pixel_values_flat", false, item.feature),
             ]),
+            (Modality::Image, _) => Ok(vec![batched("pixel_values", false, unbatch(item.feature))]),
             (Modality::Video, &[frames, _, height, width]) if self.video_rules.float_frames => {
                 let duration = take_aux(&mut item, "frame_duration_ms")?;
                 let indices = take_aux(&mut item, "frames_indices")?;

@@ -9,7 +9,7 @@ mod common;
 
 use std::path::Path;
 
-use dynamo_multimodal::engine_fields::EngineField;
+use dynamo_multimodal::engine_fields::{EngineField, FieldLayout};
 use dynamo_multimodal::image::decode::DecodeLimits;
 use dynamo_multimodal::models::glm5_next::{Glm5NextImageSpec, Glm5NextVideoBudget};
 use dynamo_multimodal::processor::{
@@ -21,7 +21,9 @@ use dynamo_multimodal::registry::{Marker, ProcessorSpec, build_processor, spec_f
 /// once per image. The layout of each table's first decoded case finds no
 /// image once the markers are gone, and the first item of that case binds
 /// the fields in the golden list. An image decodes to RGBA only when the entry
-/// reads alpha. A family with no image entry binds no field.
+/// reads alpha. A family with no image entry binds no field. In a case of two
+/// or more images, each `Flat` field has one shape past axis 0 in every item,
+/// so an engine can join the items.
 #[test]
 fn image_entries_mark_and_bind_the_reference_cases() {
     let mut bound = Vec::new();
@@ -76,6 +78,21 @@ fn image_entries_mark_and_bind_the_reference_cases() {
                 continue;
             };
             rgba |= (media.iter()).any(|media| matches!(media, DecodedMedia::ImageRgba { .. }));
+            if images.len() > 1 {
+                let flat: Vec<Vec<_>> = (family.process_items(&input_ids, &media).unwrap())
+                    .into_iter()
+                    .map(|item| {
+                        (family.engine_fields(item).unwrap().into_iter())
+                            .filter(|field| field.layout == FieldLayout::Flat)
+                            .map(|field| (field.name, field.value.shape[1..].to_vec()))
+                            .collect()
+                    })
+                    .collect();
+                assert!(
+                    flat.windows(2).all(|pair| pair[0] == pair[1]),
+                    "{label}: {flat:?}"
+                );
+            }
             if std::mem::replace(&mut laid_out, true) {
                 continue;
             }
@@ -117,7 +134,7 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             "llava-v1.6-mistral-7b Id(32000): image_sizes Batched cpu i64[2] = [80, 96], pixel_values Batched f32[3, 3, 336, 336]",
             "mistral-large-4 Id(10): pixel_values Batched f32[3, 84, 112]",
             "nemotron-3-nano-omni Id(18): imgs_sizes List cpu i64[2] = [512, 512], num_tokens_per_image List cpu i64[] = [256], pixel_values_flat Flat bf16[1024, 768]",
-            "nemotron-3.5-super-vl Id(18): pixel_values Flat bf16[1, 3, 448, 640]",
+            "nemotron-3.5-super-vl Id(18): pixel_values Batched bf16[3, 448, 640]",
             "phi-3.5-vision Ordinal(32044): image_sizes Batched cpu i64[2] = [672, 672], pixel_values Batched f32[5, 3, 336, 336]",
             "qwen2-vl Id(900): image_grid_thw Batched cpu i64[3] = [1, 6, 8], patches_per_image Batched i64[] = [48], pixel_values Flat f32[48, 1176]",
             "qwen3-omni Id(151655): image_grid_thw Batched cpu i64[3] = [1, 4, 6], patches_per_image Batched i64[] = [24], pixel_values Flat f32[24, 1536]",
