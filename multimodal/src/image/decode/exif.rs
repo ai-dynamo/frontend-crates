@@ -27,6 +27,7 @@ pub enum ExifSources {
     /// - WebP: the first `EXIF` chunk.
     ///
     /// A PNG or WebP block may start with the `Exif\0\0` of a JPEG segment.
+    /// No other format has an orientation in this set.
     #[default]
     Pillow,
     /// What the decoders of the `image` crate (0.25) read, which is what the
@@ -36,6 +37,7 @@ pub enum ExifSources {
     ///   `Exif\0\0` and holds more than the prefix.
     /// - PNG: the `eXIf` chunk before the pixel data. No legacy text profile.
     /// - WebP: the first `EXIF` chunk.
+    /// - TIFF: its Orientation tag. No format past these four has one.
     ///
     /// A PNG or WebP block that starts with `Exif\0\0` gives no orientation.
     ImageCrate,
@@ -121,6 +123,18 @@ pub(super) fn read(data: &[u8], format: ImageFormat, options: &ExifOptions) -> R
             WebpExif::Found(exif) => Ok(Some(Cow::Borrowed(exif))),
             WebpExif::None => Ok(None),
         },
+        // The Orientation tag of a TIFF, the one format past the five whose
+        // image crate decoder reports an orientation.
+        ImageFormat::Tiff if !pillow => {
+            return match image_crate_orientation(data, format) {
+                Ok(orientation) => Ok(ExifRead {
+                    orientation,
+                    ..none
+                }),
+                Err(_) if options.ignore_unreadable => Ok(none),
+                Err(error) => Err(error),
+            };
+        }
         // GIF and BMP have no EXIF.
         _ => Ok(None),
     };
@@ -149,6 +163,15 @@ pub(super) fn complete(exif: ExifRead, options: &ExifOptions) -> Result<Orientat
         return Err(MmError::invalid_input("image ends inside its EXIF data"));
     }
     Ok(exif.orientation)
+}
+
+/// The orientation that the image crate's decoder of `format` reports.
+fn image_crate_orientation(data: &[u8], format: ImageFormat) -> Result<Orientation> {
+    ImageReader::with_format(Cursor::new(data), format)
+        .into_decoder()
+        .map_err(invalid("image metadata probe failed"))?
+        .orientation()
+        .map_err(invalid("image EXIF probe failed"))
 }
 
 /// The EXIF that the image crate's decoder of `format` reports.
