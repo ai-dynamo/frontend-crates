@@ -240,9 +240,60 @@ impl std::error::Error for Rejected {}
 
 impl From<Rejected> for crate::MmError {
     fn from(r: Rejected) -> Self {
-        crate::MmError::invalid_input(r.0)
+        crate::MmError::invalid_input_with_source(r.0, FetchFailure::PolicyRefused)
     }
 }
+
+/// Why a [`MediaFetcher`] call failed, for a caller that must branch on the
+/// cause without reading the message.
+///
+/// The fetcher sets it as the [`source`](std::error::Error::source) of the
+/// [`MmError`](crate::MmError) it returns, and [`FetchFailure::of`] finds it.
+/// The `MmError` variant does not change: a policy refusal and an HTTP 3xx or
+/// 4xx are still `InvalidInput`, an HTTP 5xx is still `Internal`. Every other
+/// failure carries no `FetchFailure`: a malformed or over-long URL, a bad
+/// `data:` URL, an empty or over-cap body, a timeout, a DNS lookup failure and
+/// a transport error, which keeps its `reqwest` and `std::io` source chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FetchFailure {
+    /// The [`FetchPolicy`] refused the URL, a redirect target, or the
+    /// addresses its host resolves to: a scheme other than `http`, `https` or
+    /// `data`, embedded credentials, an IP literal or a port the policy does
+    /// not allow, a blocked name or address, a host outside the allowlist, or
+    /// one redirect too many. The refused target received no request.
+    PolicyRefused,
+    /// The server answered the final request, after any redirects, with this
+    /// status code, which is not a 2xx.
+    HttpStatus(u16),
+}
+
+impl FetchFailure {
+    /// The `FetchFailure` in `error` or in its source chain, if there is one.
+    /// Pass the `MmError` a [`MediaFetcher`] call returned, or an error that
+    /// wraps it.
+    pub fn of(error: &(dyn std::error::Error + 'static)) -> Option<Self> {
+        let mut cause = Some(error);
+        while let Some(e) = cause {
+            if let Some(failure) = e.downcast_ref::<Self>() {
+                return Some(*failure);
+            }
+            cause = e.source();
+        }
+        None
+    }
+}
+
+impl std::fmt::Display for FetchFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PolicyRefused => f.write_str("refused by the fetch policy"),
+            Self::HttpStatus(code) => write!(f, "HTTP status {code}"),
+        }
+    }
+}
+
+impl std::error::Error for FetchFailure {}
 
 fn rejected(message: impl Into<String>) -> Rejected {
     Rejected(message.into())
@@ -439,7 +490,9 @@ impl FetchPolicy {
 /// Policy refusals are [`MmError::InvalidInput`](crate::MmError::InvalidInput);
 /// an over-cap payload is [`MmError::LimitExceeded`](crate::MmError::LimitExceeded);
 /// transport failures, timeouts and HTTP 5xx are
-/// [`MmError::Internal`](crate::MmError::Internal).
+/// [`MmError::Internal`](crate::MmError::Internal). [`FetchFailure::of`] tells
+/// a policy refusal from other invalid input and gives the HTTP status of a
+/// failed response.
 ///
 /// Build one fetcher and reuse it: the connection pool stays warm, and the
 /// policy it was built with is applied to the request, to every redirect hop
@@ -560,12 +613,13 @@ impl MediaFetcher {
         let status = response.status();
         if !status.is_success() {
             let message = format!("media url returned HTTP {status}");
+            let cause = FetchFailure::HttpStatus(status.as_u16());
             // A 3xx here is a redirect reqwest declined to follow (a target it
             // cannot request); like a 4xx it is about the URL, not our server.
             return Err(if status.is_client_error() || status.is_redirection() {
-                crate::MmError::invalid_input(message)
+                crate::MmError::invalid_input_with_source(message, cause)
             } else {
-                crate::MmError::internal(message)
+                crate::MmError::internal_with_source(message, cause)
             });
         }
         let cap = self.policy.max_bytes;
@@ -731,7 +785,7 @@ fn map_reqwest(error: reqwest::Error) -> crate::MmError {
     let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&error);
     while let Some(e) = cause {
         if let Some(r) = e.downcast_ref::<Rejected>() {
-            return crate::MmError::invalid_input(r.0.clone());
+            return rejected(r.0.clone()).into();
         }
         cause = e.source();
     }
@@ -827,6 +881,11 @@ mod fetcher_tests {
 
     fn internal() -> MediaFetcher {
         fetcher(FetchPolicy::with_internal_access(true))
+    }
+
+    /// The typed cause of a failed call, read the way a caller reads it.
+    fn cause<T>(r: &crate::Result<T>) -> Option<FetchFailure> {
+        FetchFailure::of(r.as_ref().err().expect("the call must fail"))
     }
 
     /// Serve `handler(request_path)` as the raw bytes of an HTTP response to
@@ -1206,6 +1265,146 @@ mod fetcher_tests {
             matches!(r, Err(MmError::InvalidInput { .. })),
             "empty: {r:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_response_carries_its_http_status() {
+        let (addr, _) = serve(|path| match path {
+            "/forbidden" => status("403 Forbidden"),
+            "/missing" => status("404 Not Found"),
+            "/busy" => status("503 Service Unavailable"),
+            // reqwest does not follow this one and hands back the 302.
+            "/moved" => redirect("data:image/png;base64,dGVzdA=="),
+            _ => ok(b"payload"),
+        })
+        .await;
+        let f = internal();
+        for (path, code, invalid_input) in [
+            ("/forbidden", 403, true),
+            ("/missing", 404, true),
+            ("/moved", 302, true),
+            ("/busy", 503, false),
+        ] {
+            let r = f.fetch(format!("http://{addr}{path}")).await;
+            assert_eq!(
+                cause(&r),
+                Some(FetchFailure::HttpStatus(code)),
+                "{path}: {r:?}"
+            );
+            // The variant is the one these statuses had before the cause.
+            assert_eq!(
+                matches!(r, Err(MmError::InvalidInput { .. })),
+                invalid_input,
+                "{path}: {r:?}"
+            );
+            assert_eq!(
+                matches!(r, Err(MmError::Internal { .. })),
+                !invalid_input,
+                "{path}: {r:?}"
+            );
+        }
+        // The cause is found through an error that wraps the fetcher's.
+        let inner = f.fetch(format!("http://{addr}/missing")).await.unwrap_err();
+        let outer = MmError::internal_with_source("image part 2", inner);
+        assert_eq!(
+            FetchFailure::of(&outer),
+            Some(FetchFailure::HttpStatus(404))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_policy_refusal_is_told_from_other_failures() {
+        // Refused before any request, by `fetch` and by `check_url` alike.
+        let strict = fetcher(FetchPolicy::default());
+        for refused in [
+            "http://localhost/a",
+            "http://db.corp.internal/a",
+            "http://user:pw@example.com/a",
+            "http://203.0.113.5/a",
+            "http://example.com:8080/a",
+            "ftp://example.com/a",
+        ] {
+            let r = strict.fetch(refused.to_string()).await;
+            assert_eq!(
+                cause(&r),
+                Some(FetchFailure::PolicyRefused),
+                "{refused}: {r:?}"
+            );
+            assert!(
+                matches!(r, Err(MmError::InvalidInput { .. })),
+                "{refused}: {r:?}"
+            );
+            assert_eq!(
+                cause(&strict.check_url(refused)),
+                Some(FetchFailure::PolicyRefused),
+                "{refused}"
+            );
+        }
+
+        // Refused by the redirect hook: a target off the allowlist, and one
+        // redirect too many.
+        let (addr, _) = serve(|path| match path {
+            "/out" => redirect("http://elsewhere.example/x"),
+            "/loop" => redirect("/loop"),
+            "/empty" => ok(b""),
+            _ => ok(&[7u8; 64]),
+        })
+        .await;
+        let guarded = fetcher(FetchPolicy {
+            allowed_media_domains: Some(["127.0.0.1".to_string()].into()),
+            max_bytes: 16,
+            ..FetchPolicy::with_internal_access(true)
+        });
+        let get = |p: &str| format!("http://{addr}{p}");
+        for path in ["/out", "/loop"] {
+            let r = guarded.fetch(get(path)).await;
+            assert_eq!(
+                cause(&r),
+                Some(FetchFailure::PolicyRefused),
+                "{path}: {r:?}"
+            );
+            assert!(
+                matches!(r, Err(MmError::InvalidInput { .. })),
+                "{path}: {r:?}"
+            );
+        }
+
+        // Other failures, invalid input included, are not policy refusals.
+        let long = format!("http://example.com/{}", "a".repeat(MAX_URL_BYTES));
+        for other in [
+            "not a url".to_string(),
+            long,
+            "data:image/png,hello".to_string(),
+            "data:image/png;base64,!!!!".to_string(),
+            get("/empty"),
+            get("/over-the-cap"),
+        ] {
+            let r = guarded.fetch(other.clone()).await;
+            assert_eq!(cause(&r), None, "{other:.40}: {r:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_transport_failure_keeps_its_io_source() {
+        let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let err = internal()
+            .fetch(format!("http://127.0.0.1:{port}/m"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, MmError::Internal { .. }), "{err:?}");
+        assert_eq!(FetchFailure::of(&err), None);
+        // A caller classifies the operating system's error from the chain.
+        let mut cause = std::error::Error::source(&err);
+        let mut io = None;
+        while let Some(c) = cause {
+            io = io.or(c.downcast_ref::<std::io::Error>());
+            cause = c.source();
+        }
+        let io = io.expect("no std::io::Error in the source chain");
+        assert_eq!(io.kind(), std::io::ErrorKind::ConnectionRefused, "{io:?}");
+        assert!(io.raw_os_error().is_some(), "{io:?}");
     }
 
     #[tokio::test]
@@ -1607,6 +1806,7 @@ mod fetcher_tests {
             .map_err(map_reqwest)
             .unwrap_err();
         assert!(matches!(err, MmError::InvalidInput { .. }), "{err:?}");
+        assert_eq!(FetchFailure::of(&err), Some(FetchFailure::PolicyRefused));
         assert!(
             format!("{err:?}").contains("no non-blocked addresses"),
             "{err:?}"
