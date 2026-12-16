@@ -1,0 +1,718 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Decode to the channels a file stores, for a host that hands the pixels to
+//! a worker and lets the worker convert them: gray, gray and alpha, RGB or RGBA.
+
+use super::{DecodeLimits, GifImage, decode_jpeg, dimensions, format, invalid, webp};
+use crate::{MmError, Result};
+use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader};
+use std::io::Cursor;
+
+/// The channels of a [`DecodedImage`]. Each sample is one byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PixelFormat {
+    /// Gray.
+    L8,
+    /// Gray, then straight alpha.
+    La8,
+    /// Red, green, blue.
+    Rgb8,
+    /// Red, green, blue, then straight alpha.
+    Rgba8,
+}
+
+impl PixelFormat {
+    /// Bytes per pixel: 1, 2, 3 or 4.
+    pub const fn channels(self) -> usize {
+        match self {
+            Self::L8 => 1,
+            Self::La8 => 2,
+            Self::Rgb8 => 3,
+            Self::Rgba8 => 4,
+        }
+    }
+
+    fn of_channels(channels: u8) -> Result<Self> {
+        Ok(match channels {
+            1 => Self::L8,
+            2 => Self::La8,
+            3 => Self::Rgb8,
+            4 => Self::Rgba8,
+            other => {
+                return Err(MmError::unsupported(format!(
+                    "image decode: {other} channels"
+                )));
+            }
+        })
+    }
+}
+
+/// The container of a [`DecodedImage`], which the first bytes of the input name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SourceFormat {
+    Jpeg,
+    Png,
+    WebP,
+    Gif,
+    Bmp,
+}
+
+impl SourceFormat {
+    fn of(format: ImageFormat) -> Result<Self> {
+        Ok(match format {
+            ImageFormat::Jpeg => Self::Jpeg,
+            ImageFormat::Png => Self::Png,
+            ImageFormat::WebP => Self::WebP,
+            ImageFormat::Gif => Self::Gif,
+            ImageFormat::Bmp => Self::Bmp,
+            other => {
+                return Err(MmError::unsupported(format!(
+                    "{other:?} images are not decoded"
+                )));
+            }
+        })
+    }
+}
+
+/// What [`decode_channels`] accepts. `DecodeOptions::default()` sets no cap;
+/// set the fields that the host limits.
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct DecodeOptions {
+    /// Caps on the returned image, checked from the header before any pixel
+    /// is decoded.
+    pub limits: DecodeLimits,
+}
+
+/// An image in the channels its file stores.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DecodedImage {
+    /// `height * width * pixel_format.channels()` bytes: rows from the top,
+    /// pixels from the left, the channels of a pixel together (HWC).
+    pub pixels: Vec<u8>,
+    pub height: usize,
+    pub width: usize,
+    pub pixel_format: PixelFormat,
+    pub source_format: SourceFormat,
+}
+
+/// Decode encoded image bytes (JPEG, PNG, WebP, GIF, BMP) to 8-bit samples in
+/// the channels the file stores, with no EXIF transpose and no alpha
+/// compositing. `Unsupported` for another format.
+///
+/// | source | `pixel_format` |
+/// | --- | --- |
+/// | JPEG | `L8` for a grayscale file, else `Rgb8`; CMYK and YCCK convert to RGB as in [`decode_rgb`](super::decode_rgb) |
+/// | PNG | `L8` for gray, `La8` for gray with alpha or with a `tRNS` key, `Rgb8` for RGB or a palette, `Rgba8` for RGBA, or for RGB or a palette with `tRNS` |
+/// | BMP | `Rgb8`, or `Rgba8` with an alpha mask |
+/// | GIF | `Rgba8` always: the first frame on the canvas of `decode_rgb`, and alpha 0 where a pixel has the transparent index |
+/// | WebP | `Rgba8` when libwebp reports alpha, else `Rgb8`; the first frame of an animation |
+///
+/// PNG samples of 1, 2 and 4 bits scale to 8 bits. A 16-bit PNG narrows as
+/// Pillow's `convert("RGB")` does: gray clips at 255 and the other samples
+/// keep the high byte. Its `tRNS` key stays as alpha 0 on the pixels whose
+/// 16-bit samples equal the key, and 255 on the others.
+///
+/// The color samples are those of `decode_rgb`: dropping alpha and repeating
+/// gray three times gives its bytes. JPEG, WebP and GIF use the decoders of
+/// `decode_rgb`. PNG and BMP pixels come from `image::ImageReader::decode`.
+pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage> {
+    let format = format(data)?;
+    let source_format = SourceFormat::of(format)?;
+    let (height, width, pixel_format) = probe(data, format)?;
+    options.limits.check(height, width)?;
+    let pixels = match format {
+        ImageFormat::Jpeg if pixel_format == PixelFormat::L8 => {
+            turbojpeg::decompress(data, turbojpeg::PixelFormat::GRAY)
+                .map_err(invalid("jpeg decode failed"))?
+                .pixels
+        }
+        ImageFormat::Jpeg => decode_jpeg(data)?,
+        ImageFormat::Gif => GifImage::new(data)?.decode_rgba()?,
+        ImageFormat::WebP => webp::decode(data, height, width, true)?.into_bytes(),
+        format => {
+            let image = ImageReader::with_format(Cursor::new(data), format)
+                .decode()
+                .map_err(image_error("image decode failed"))?;
+            let (pixels, decoded) = narrow(image, png_is_gray(data, format))?;
+            if decoded != pixel_format {
+                return Err(MmError::internal(
+                    "image decode: the header and the pixels disagree on the channels",
+                ));
+            }
+            pixels
+        }
+    };
+    if pixels.len() != height * width * pixel_format.channels() {
+        return Err(MmError::internal(
+            "image decode: the pixels disagree with the image size",
+        ));
+    }
+    Ok(DecodedImage {
+        pixels,
+        height,
+        width,
+        pixel_format,
+        source_format,
+    })
+}
+
+/// `(height, width, channels)` from the header, before any pixel is decoded.
+fn probe(data: &[u8], format: ImageFormat) -> Result<(usize, usize, PixelFormat)> {
+    Ok(match format {
+        ImageFormat::Jpeg => {
+            let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
+            let pixel_format = match header.colorspace {
+                turbojpeg::Colorspace::Gray => PixelFormat::L8,
+                _ => PixelFormat::Rgb8,
+            };
+            (header.height, header.width, pixel_format)
+        }
+        ImageFormat::Gif => {
+            let (height, width) = GifImage::new(data)?.dimensions();
+            (height, width, PixelFormat::Rgba8)
+        }
+        ImageFormat::WebP => {
+            let (height, width) = dimensions(data)?;
+            let pixel_format = match webp::has_alpha(data)? {
+                true => PixelFormat::Rgba8,
+                false => PixelFormat::Rgb8,
+            };
+            (height, width, pixel_format)
+        }
+        format => {
+            let decoder = ImageReader::with_format(Cursor::new(data), format)
+                .into_decoder()
+                .map_err(image_error("image probe failed"))?;
+            let (width, height) = decoder.dimensions();
+            let pixel_format = PixelFormat::of_channels(decoder.color_type().channel_count())?;
+            (height as usize, width as usize, pixel_format)
+        }
+    })
+}
+
+/// A PNG of color type 0. With a `tRNS` key, the image crate decodes it to
+/// gray and alpha.
+fn png_is_gray(data: &[u8], format: ImageFormat) -> bool {
+    format == ImageFormat::Png && data.get(25) == Some(&0)
+}
+
+/// 8-bit samples in the channels of `image`. Gray of a 16-bit image clips at
+/// 255, and so does the gray of a gray PNG with a `tRNS` key (`png_gray`);
+/// every other 16-bit sample keeps its high byte.
+fn narrow(image: DynamicImage, png_gray: bool) -> Result<(Vec<u8>, PixelFormat)> {
+    let clip = |sample: &u16| (*sample).min(255) as u8;
+    let high = |sample: &u16| (*sample >> 8) as u8;
+    Ok(match image {
+        DynamicImage::ImageLuma16(wide) => (wide.iter().map(clip).collect(), PixelFormat::L8),
+        DynamicImage::ImageLumaA16(wide) if png_gray => {
+            let pixels = wide.chunks_exact(2);
+            let pixels = pixels.flat_map(|pixel| [clip(&pixel[0]), high(&pixel[1])]);
+            (pixels.collect(), PixelFormat::La8)
+        }
+        DynamicImage::ImageLumaA16(wide) => (wide.iter().map(high).collect(), PixelFormat::La8),
+        DynamicImage::ImageRgb16(wide) => (wide.iter().map(high).collect(), PixelFormat::Rgb8),
+        DynamicImage::ImageRgba16(wide) => (wide.iter().map(high).collect(), PixelFormat::Rgba8),
+        image => match PixelFormat::of_channels(image.color().channel_count())? {
+            PixelFormat::L8 => (image.into_luma8().into_raw(), PixelFormat::L8),
+            PixelFormat::La8 => (image.into_luma_alpha8().into_raw(), PixelFormat::La8),
+            PixelFormat::Rgb8 => (image.into_rgb8().into_raw(), PixelFormat::Rgb8),
+            PixelFormat::Rgba8 => (image.into_rgba8().into_raw(), PixelFormat::Rgba8),
+        },
+    })
+}
+
+/// `LimitExceeded` for a limit of the image crate, `Unsupported` for a form
+/// that it does not decode, else `InvalidInput`.
+fn image_error(context: &'static str) -> impl Fn(ImageError) -> MmError {
+    move |error| {
+        let message = context.to_owned();
+        let limit = matches!(error, ImageError::Limits(_));
+        let unsupported = matches!(error, ImageError::Unsupported(_));
+        let source = Some(Box::new(error) as Box<dyn std::error::Error + Send + Sync>);
+        if limit {
+            MmError::LimitExceeded { message, source }
+        } else if unsupported {
+            MmError::Unsupported { message, source }
+        } else {
+            MmError::InvalidInput { message, source }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::decode_rgb;
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn decode(data: &[u8]) -> Result<DecodedImage> {
+        decode_channels(data, &DecodeOptions::default())
+    }
+
+    /// The shared parity corpus: one file per format, mode and transparency form.
+    fn corpus() -> Vec<(String, Vec<u8>)> {
+        let images = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mm_parity/images");
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(images)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        paths.sort();
+        let name = |path: &PathBuf| path.file_name().unwrap().to_str().unwrap().to_owned();
+        paths
+            .iter()
+            .map(|path| (name(path), std::fs::read(path).unwrap()))
+            .collect()
+    }
+
+    fn corpus_image(name: &str) -> Vec<u8> {
+        let images = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mm_parity/images");
+        std::fs::read(images.join(name)).unwrap()
+    }
+
+    /// Pillow's `convert("RGB")` of these channels: gray three times, no alpha.
+    fn rgb(image: &DecodedImage) -> Vec<u8> {
+        let pixels = image.pixels.chunks_exact(image.pixel_format.channels());
+        match image.pixel_format {
+            PixelFormat::L8 | PixelFormat::La8 => pixels.flat_map(|p| [p[0]; 3]).collect(),
+            PixelFormat::Rgb8 | PixelFormat::Rgba8 => {
+                pixels.flat_map(|p| &p[..3]).copied().collect()
+            }
+        }
+    }
+
+    /// Dynamo's `narrow_sixteen_bit` at ai-dynamo/dynamo 046c4ba8e555
+    /// (`lib/frontend/preprocessor/src/media/decoders/image/backends/image_reader.rs`),
+    /// with this crate's `PixelFormat` in place of Dynamo's.
+    fn narrow_sixteen_bit(image: &DynamicImage, bytes: &[u8]) -> Option<(Vec<u8>, PixelFormat)> {
+        const PNG_COLOUR_TYPE_GREYSCALE: u8 = 0;
+        const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+        let png_colour_type = |bytes: &[u8]| {
+            (bytes.starts_with(SIGNATURE) && bytes.get(12..16) == Some(b"IHDR".as_slice()))
+                .then(|| bytes.get(25).copied())
+                .flatten()
+        };
+        let clip = |sample: &u16| (*sample).min(255) as u8;
+        let high_byte = |sample: &u16| (*sample >> 8) as u8;
+        Some(match image {
+            DynamicImage::ImageLuma16(wide) => (wide.iter().map(clip).collect(), PixelFormat::L8),
+            DynamicImage::ImageLumaA16(wide)
+                if png_colour_type(bytes) == Some(PNG_COLOUR_TYPE_GREYSCALE) =>
+            {
+                let pixels = wide
+                    .chunks_exact(2)
+                    .flat_map(|pixel| [clip(&pixel[0]), high_byte(&pixel[1])])
+                    .collect();
+                (pixels, PixelFormat::La8)
+            }
+            DynamicImage::ImageLumaA16(wide) => {
+                (wide.iter().map(high_byte).collect(), PixelFormat::La8)
+            }
+            DynamicImage::ImageRgb16(wide) => {
+                (wide.iter().map(high_byte).collect(), PixelFormat::Rgb8)
+            }
+            DynamicImage::ImageRgba16(wide) => {
+                (wide.iter().map(high_byte).collect(), PixelFormat::Rgba8)
+            }
+            _ => return None,
+        })
+    }
+
+    /// Dynamo's `ImageReaderBackend::try_decode` in the same file, restated
+    /// call for call: `ImageReader::decode` under `limits`, `narrow_sixteen_bit`,
+    /// then the channel count.
+    fn dynamo_image_reader(
+        data: &[u8],
+        format: ImageFormat,
+        limits: image::Limits,
+    ) -> Option<(Vec<u8>, PixelFormat)> {
+        let mut reader = ImageReader::with_format(Cursor::new(data), format);
+        reader.limits(limits);
+        let image = reader.decode().ok()?;
+        let channels = image.color().channel_count();
+        Some(match narrow_sixteen_bit(&image, data) {
+            Some(narrowed) => narrowed,
+            None => match channels {
+                1 => (image.into_luma8().into_raw(), PixelFormat::L8),
+                2 => (image.into_luma_alpha8().into_raw(), PixelFormat::La8),
+                3 => (image.into_rgb8().into_raw(), PixelFormat::Rgb8),
+                4 => (image.into_rgba8().into_raw(), PixelFormat::Rgba8),
+                _ => return None,
+            },
+        })
+    }
+
+    /// The corpus files of the five formats that no decode entry point reads:
+    /// two broken files and a palette image of 546 MB.
+    const REFUSED: [&str; 3] = [
+        "corrupt.png",
+        "huge_palette_14000x13000.png",
+        "truncated_96x80.png",
+    ];
+
+    /// PNG and BMP go through the decoder that Dynamo's frontend uses, so the
+    /// bytes and the channels are Dynamo's on every corpus file.
+    #[test]
+    fn png_and_bmp_are_byte_identical_to_dynamos_image_reader() {
+        let (mut compared, mut refused) = (0, Vec::new());
+        for (name, data) in corpus() {
+            let Ok(format @ (ImageFormat::Png | ImageFormat::Bmp)) = image::guess_format(&data)
+            else {
+                continue;
+            };
+            let expected = dynamo_image_reader(&data, format, image::Limits::default());
+            let actual = decode(&data).ok();
+            assert_eq!(actual.is_some(), expected.is_some(), "{name}");
+            let (Some(actual), Some((pixels, pixel_format))) = (actual, expected) else {
+                refused.push(name);
+                continue;
+            };
+            assert_eq!(actual.pixel_format, pixel_format, "{name}");
+            assert!(actual.pixels == pixels, "{name}: other bytes than Dynamo");
+            compared += 1;
+        }
+        // 46 PNG and 9 BMP files.
+        assert_eq!(compared, 55);
+        assert_eq!(refused, REFUSED);
+    }
+
+    /// The color samples are those of `decode_rgb`, which the decode table
+    /// compares with Pillow, on every corpus file of the five formats.
+    #[test]
+    fn the_color_samples_are_those_of_decode_rgb() {
+        let (mut compared, mut refused) = (0, Vec::new());
+        for (name, data) in corpus() {
+            let five =
+                image::guess_format(&data).is_ok_and(|format| SourceFormat::of(format).is_ok());
+            if !five {
+                continue;
+            }
+            let expected = decode_rgb(&data, &DecodeLimits::default()).ok();
+            let actual = decode(&data).ok();
+            assert_eq!(actual.is_some(), expected.is_some(), "{name}");
+            let (Some(actual), Some((pixels, height, width))) = (actual, expected) else {
+                refused.push(name);
+                continue;
+            };
+            assert_eq!((actual.height, actual.width), (height, width), "{name}");
+            assert!(
+                rgb(&actual) == pixels,
+                "{name}: other colors than decode_rgb"
+            );
+            compared += 1;
+        }
+        // Every corpus file but `garbage.bin`, the TIFF and the refused three.
+        assert_eq!(compared, 77);
+        assert_eq!(refused, REFUSED);
+    }
+
+    /// The channel rule of each source form, on the corpus file that has it.
+    #[test]
+    fn channels_follow_the_source() {
+        use PixelFormat::{L8, La8, Rgb8, Rgba8};
+        use SourceFormat::{Bmp, Gif, Jpeg, Png, WebP};
+        for (name, source_format, pixel_format, size) in [
+            ("gray_90x70.jpg", Jpeg, L8, (70, 90)),
+            ("rgb_333x251.jpg", Jpeg, Rgb8, (251, 333)),
+            ("progressive_200x150.jpg", Jpeg, Rgb8, (150, 200)),
+            ("cmyk_80x64.jpg", Jpeg, Rgb8, (64, 80)),
+            ("gray_64x64.png", Png, L8, (64, 64)),
+            ("gray4_64x48.png", Png, L8, (48, 64)),
+            ("bilevel_64x48.png", Png, L8, (48, 64)),
+            ("gray16_40x30.png", Png, L8, (30, 40)),
+            ("gray_trns_64x48.png", Png, La8, (48, 64)),
+            ("gray4_trns_64x48.png", Png, La8, (48, 64)),
+            ("bilevel_trns_64x48.png", Png, La8, (48, 64)),
+            ("gray16_trns_40x30.png", Png, La8, (30, 40)),
+            ("la_40x30.png", Png, La8, (30, 40)),
+            ("la16_40x30.png", Png, La8, (30, 40)),
+            ("rgb_3x5.png", Png, Rgb8, (5, 3)),
+            ("rgb48_40x30.png", Png, Rgb8, (30, 40)),
+            ("palette_64x48.png", Png, Rgb8, (48, 64)),
+            ("rgb_trns_64x48.png", Png, Rgba8, (48, 64)),
+            ("rgb48_trns_40x30.png", Png, Rgba8, (30, 40)),
+            ("palette_transparency_70x50.png", Png, Rgba8, (50, 70)),
+            ("rgba_80x60.png", Png, Rgba8, (60, 80)),
+            ("rgba64_40x30.png", Png, Rgba8, (30, 40)),
+            ("rgb_50x40.bmp", Bmp, Rgb8, (40, 50)),
+            ("palette_64x48.bmp", Bmp, Rgb8, (48, 64)),
+            ("rgbx_56x40.bmp", Bmp, Rgb8, (40, 56)),
+            ("rgba_bitfields_56x56.bmp", Bmp, Rgba8, (56, 56)),
+            ("animated_48x40.gif", Gif, Rgba8, (40, 48)),
+            ("transparent_56x56.gif", Gif, Rgba8, (56, 56)),
+            ("lossy_90x70.webp", WebP, Rgb8, (70, 90)),
+            ("lossy_alpha_60x40.webp", WebP, Rgba8, (40, 60)),
+            ("lossless_alpha_60x40.webp", WebP, Rgba8, (40, 60)),
+            ("animated_48x40.webp", WebP, Rgb8, (40, 48)),
+            ("animated_alpha_blend_48x40.webp", WebP, Rgba8, (40, 48)),
+        ] {
+            let image = decode(&corpus_image(name)).unwrap();
+            assert_eq!(
+                (image.source_format, image.pixel_format),
+                (source_format, pixel_format),
+                "{name}"
+            );
+            assert_eq!((image.height, image.width), size, "{name}");
+            assert_eq!(
+                image.pixels.len(),
+                size.0 * size.1 * pixel_format.channels(),
+                "{name}"
+            );
+        }
+    }
+
+    /// The 16-bit PNG files of Dynamo's decoder tests, and the bytes those
+    /// tests expect (`test_sixteen_bit_png_matches_pillow_rgb` gives Pillow's
+    /// RGB, `test_sixteen_bit_grey_png_keeps_trns_key_as_alpha` the channels).
+    #[test]
+    fn sixteen_bit_png_narrows_as_dynamo_does() {
+        use PixelFormat::{L8, La8, Rgb8, Rgba8};
+        // The file, its channels, its bytes, and Pillow's `convert("RGB")`.
+        type Case = (&'static [u8], PixelFormat, &'static [u8], &'static [u8]);
+        let cases: [Case; 6] = [
+            // Samples 0, 255, 256, 30000, 65535.
+            (
+                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_gray.png"),
+                L8,
+                &[0, 255, 255, 255, 255],
+                &[
+                    0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+                ],
+            ),
+            // Samples 30000, 200, 65535 and a key of 200.
+            (
+                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_gray_trns.png"),
+                La8,
+                &[255, 255, 200, 0, 255, 255],
+                &[255, 255, 255, 200, 200, 200, 255, 255, 255],
+            ),
+            // Gray and alpha (30000, 0), (200, 65535), (256, 32768).
+            (
+                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_gray_alpha.png"),
+                La8,
+                &[117, 0, 0, 255, 1, 128],
+                &[117, 117, 117, 0, 0, 0, 1, 1, 1],
+            ),
+            // (511, 65280, 255), (60000, 32767, 128).
+            (
+                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_rgb.png"),
+                Rgb8,
+                &[1, 255, 0, 234, 127, 0],
+                &[1, 255, 0, 234, 127, 0],
+            ),
+            // The same colors with alpha 32768 and 65535.
+            (
+                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_rgba.png"),
+                Rgba8,
+                &[1, 255, 0, 128, 234, 127, 0, 255],
+                &[1, 255, 0, 234, 127, 0],
+            ),
+            // Samples 100, 0 and a key of 0.
+            (
+                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_gray_trns_key0.png"),
+                La8,
+                &[100, 255, 0, 0],
+                &[100, 100, 100, 0, 0, 0],
+            ),
+        ];
+        for (png, pixel_format, pixels, pillow_rgb) in cases {
+            let image = decode(png).unwrap();
+            assert_eq!(image.source_format, SourceFormat::Png);
+            assert_eq!(image.pixel_format, pixel_format);
+            assert_eq!(image.pixels, pixels);
+            assert_eq!(rgb(&image), pillow_rgb);
+        }
+    }
+
+    /// The key is a whole 16-bit sample. Pillow, and so the crate's alpha
+    /// compositing decodes, compare its low byte with the 8-bit pixel.
+    #[test]
+    fn a_sixteen_bit_key_matches_whole_samples() {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 2, 1);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        // The key is 300, and its low byte is 44.
+        encoder.set_trns(vec![1, 44]);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0, 44, 1, 44]).unwrap();
+        writer.finish().unwrap();
+        let image = decode(&png).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::La8);
+        assert_eq!(image.pixels, [44, 255, 255, 0]);
+        let pillow = super::super::decode_native(&png, &DecodeLimits::default()).unwrap();
+        assert_eq!(pillow.pixels, [44, 44, 44, 0, 255, 255, 255, 255]);
+    }
+
+    /// Dynamo's JPEG fixture (`pil_parity_17x11.jpg`, baseline 4:2:0) and the
+    /// Pillow RGB that its libjpeg-turbo test expects.
+    #[test]
+    fn baseline_jpeg_gives_the_bytes_dynamos_test_expects() {
+        let jpeg = include_bytes!("../../../tests/fixtures/decode/dynamo_pil_parity_17x11.jpg");
+        let expected = include_bytes!("../../../tests/fixtures/decode/dynamo_pil_parity_17x11.rgb");
+        let image = decode(jpeg).unwrap();
+        assert_eq!(
+            (image.height, image.width, image.pixel_format),
+            (11, 17, PixelFormat::Rgb8)
+        );
+        assert_eq!(image.source_format, SourceFormat::Jpeg);
+        assert_eq!(image.pixels, expected);
+    }
+
+    /// One byte per pixel, and the gray that libjpeg-turbo repeats for RGB.
+    #[test]
+    fn grayscale_jpeg_keeps_one_channel() {
+        let jpeg = corpus_image("gray_90x70.jpg");
+        let image = decode(&jpeg).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::L8);
+        assert_eq!(image.pixels.len(), 70 * 90);
+        let (rgb, _, _) = decode_rgb(&jpeg, &DecodeLimits::default()).unwrap();
+        assert!(
+            rgb.chunks_exact(3)
+                .map(|pixel| pixel[0])
+                .eq(image.pixels.iter().copied())
+        );
+    }
+
+    /// The canvas, the fill and the transparent index of `decode_rgb`'s GIF
+    /// rule, with the alpha that `decode_rgb` drops.
+    #[test]
+    fn gif_is_rgba_on_the_first_frame_canvas() {
+        // A 4x4 frame at (2, 2) of an 8x8 screen; index 2 is transparent.
+        let gif =
+            include_bytes!("../../../tests/fixtures/decode/pillow_transparent_offset_8x8.gif");
+        let image = decode(gif).unwrap();
+        assert_eq!(
+            (image.height, image.width, image.pixel_format),
+            (8, 8, PixelFormat::Rgba8)
+        );
+        let pixel = |x: usize, y: usize| &image.pixels[(y * 8 + x) * 4..][..4];
+        // Outside the frame: the color of the transparent index, alpha 0.
+        assert_eq!(pixel(0, 0), [40, 60, 240, 0]);
+        assert_eq!(pixel(2, 2), [200, 100, 50, 255]);
+        assert_eq!(pixel(4, 2), [40, 60, 240, 0]);
+        assert_eq!(pixel(5, 5), [180, 90, 20, 255]);
+
+        // No transparent index: the fill is index 0, opaque.
+        let gif = include_bytes!("../../../tests/fixtures/decode/pillow_offset_8x8.gif");
+        let image = decode(gif).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::Rgba8);
+        assert_eq!(&image.pixels[..4], [200, 100, 50, 255]);
+        assert!(image.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+
+        // The frame extends past a 1x1 screen: the canvas grows to hold it.
+        let gif = include_bytes!("../../../tests/fixtures/decode/pillow_expanded_6x6.gif");
+        let image = decode(gif).unwrap();
+        assert_eq!((image.height, image.width), (6, 6));
+    }
+
+    /// GIF and WebP do not go through the decoders of Dynamo's frontend (the
+    /// image crate's GIF reader and image-webp). Measured on the corpus and on
+    /// the offset GIF fixtures: the files where the bytes or the channels differ.
+    #[test]
+    fn gif_and_webp_measured_against_dynamos_image_reader() {
+        let mut files = corpus();
+        for name in [
+            "pillow_offset_8x8.gif",
+            "pillow_transparent_offset_8x8.gif",
+            "pillow_local_offset_8x8.gif",
+            "pillow_expanded_6x6.gif",
+        ] {
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/decode");
+            files.push((name.to_owned(), std::fs::read(fixtures.join(name)).unwrap()));
+        }
+        let (mut compared, mut different) = (0, Vec::new());
+        for (name, data) in files {
+            let Ok(format @ (ImageFormat::Gif | ImageFormat::WebP)) = image::guess_format(&data)
+            else {
+                continue;
+            };
+            let (pixels, pixel_format) =
+                dynamo_image_reader(&data, format, image::Limits::default()).unwrap();
+            let actual = decode(&data).unwrap();
+            compared += 1;
+            if (actual.pixel_format, &actual.pixels) != (pixel_format, &pixels) {
+                different.push(name);
+            }
+        }
+        assert_eq!(compared, 18);
+        assert_eq!(
+            different,
+            [
+                // Other bytes by at most 1: the first frame of an animation
+                // with alpha, and of a lossless one.
+                "animated_alpha_blend_48x40.webp",
+                "animated_lossless_blend_48x40.webp",
+                // Other bytes by at most 7: a VP8 loop-filter level below 0.
+                "libvpx_filter_below0_96x80.webp",
+                // RGBA here and RGB there: an ALPH chunk that VP8X does not flag.
+                "vp8x_unflagged_alpha_60x40.webp",
+                // A first frame smaller than the screen: the fill around it.
+                "pillow_offset_8x8.gif",
+                "pillow_transparent_offset_8x8.gif",
+                "pillow_local_offset_8x8.gif",
+                // A first frame larger than the screen: 6x6 here, 1x1 there.
+                "pillow_expanded_6x6.gif",
+            ]
+        );
+    }
+
+    #[test]
+    fn limits_are_checked_before_the_pixel_decode() {
+        let jpeg = include_bytes!("../../../tests/fixtures/decode/pillow_noise_13x9.jpg");
+        let options = |limits: DecodeLimits| DecodeOptions { limits };
+        let exact = DecodeLimits {
+            max_width: Some(13),
+            max_height: Some(9),
+            max_pixels: Some(9 * 13),
+        };
+        assert!(decode_channels(jpeg, &options(exact)).is_ok());
+        // The file cut after its scan header: a size, and no pixels to decode.
+        let sos = jpeg.windows(2).position(|m| m == [0xff, 0xda]).unwrap();
+        let scan_header = usize::from(u16::from_be_bytes([jpeg[sos + 2], jpeg[sos + 3]]));
+        let header = &jpeg[..sos + 2 + scan_header];
+        assert!(matches!(
+            decode_channels(header, &options(exact)),
+            Err(MmError::InvalidInput { .. })
+        ));
+        for limits in [
+            DecodeLimits {
+                max_width: Some(12),
+                ..exact
+            },
+            DecodeLimits {
+                max_height: Some(8),
+                ..exact
+            },
+            DecodeLimits {
+                max_pixels: Some(9 * 13 - 1),
+                ..exact
+            },
+        ] {
+            for data in [jpeg.as_slice(), header] {
+                assert!(matches!(
+                    decode_channels(data, &options(limits)),
+                    Err(MmError::LimitExceeded { .. })
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn other_formats_and_broken_files_are_refused() {
+        let tiff = corpus_image("rgb_32x24.tiff");
+        assert!(matches!(decode(&tiff), Err(MmError::Unsupported { .. })));
+        for name in ["garbage.bin", "corrupt.png", "truncated_96x80.png"] {
+            assert!(
+                matches!(
+                    decode(&corpus_image(name)),
+                    Err(MmError::InvalidInput { .. })
+                ),
+                "{name}"
+            );
+        }
+    }
+}

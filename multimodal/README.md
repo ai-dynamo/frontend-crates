@@ -76,7 +76,7 @@ prompt length (token costs)         │
 | `processor` | the model-family seam: `MmFamilyProcessor` trait + data carriers |
 | `registry` | family selection from a typed/JSON spec, or resolved straight from the HF config files (the `AutoProcessor` entry) |
 | `models/` | one module per family — `models::qwen_vl` first |
-| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
+| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching, or in the channels of the file), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
 | `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
 | `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget`; `video::sample`: a model's `FrameRule` → `plan_frames` |
@@ -432,6 +432,41 @@ capture scripts. PCM imported from a future SHM snapshot enters at stage 1
 and bypasses container decoding; mapping validation and read receipts stay
 with the host. No SHM transport changes are part of this crate.
 
+### 2.6 A frontend that decodes for its workers: the channels of the file
+
+| when | call | data |
+| --- | --- | --- |
+| per image | `image::decode::decode_channels` | bytes + `DecodeOptions` → `DecodedImage`: HWC `u8` pixels in the channels the file stores (`PixelFormat`: `L8`, `La8`, `Rgb8` or `Rgba8`) and the container (`SourceFormat`) |
+
+`decode_channels` is for a host that sends decoded pixels to a worker and
+lets the worker convert them, as the Dynamo frontend does. It does no EXIF
+transpose and composites no alpha. Its rustdoc has the channel rule of each
+format. The `decode_rgb*` functions keep their Pillow contract.
+
+The reference is the Dynamo frontend's decoder at ai-dynamo/dynamo
+`046c4ba8e555`, which is Rust, so this path has no table under
+`tests/fixtures/mm_parity`. The unit tests of
+`src/image/decode/channels.rs` hold the evidence:
+
+- PNG and BMP use the `image::ImageReader::decode` call and the 16-bit
+  narrowing of Dynamo. The bytes and the channels are the same on the 55 PNG
+  and BMP corpus files that decode, and on the six 16-bit PNG files of
+  Dynamo's own tests.
+- JPEG uses libjpeg-turbo, linked statically. A grayscale file gives `L8`.
+  Dynamo's baseline JPEG fixture gives the Pillow bytes that Dynamo's test
+  expects. Dynamo loads the system libturbojpeg at run time and decodes with
+  the `image` crate without it; this crate has no second decoder, so a CMYK
+  or YCCK file converts as in `decode_rgb`, and a file that makes libjpeg
+  warn is `InvalidInput`.
+- GIF and WebP use the decoders of `decode_rgb` (Pillow's first-frame canvas,
+  libwebp), not the `image` crate's. Of 18 measured files, 10 give the bytes
+  of the `image` crate. The 8 others are 4 GIF files whose first frame is not
+  the screen, 2 animated WebP files and 1 lossy WebP file with other bytes,
+  and 1 WebP file with an `ALPH` chunk that `VP8X` does not flag (`Rgba8`
+  here, `Rgb8` there).
+- On the 77 corpus files of the five formats that decode, dropping alpha and
+  repeating gray gives the bytes of `decode_rgb`.
+
 ## 3. Python-parity map
 
 Each item reproduces a specific Python behavior, most of them **bit-exactly**:
@@ -451,6 +486,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
 | `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
+| `image::decode::decode_channels` | the Dynamo frontend's image decoder (ai-dynamo/dynamo `046c4ba8e555`): gray, gray and alpha, RGB or RGBA | the same bytes for PNG and BMP; JPEG, GIF and WebP use this crate's decoders (§2.6) |
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
