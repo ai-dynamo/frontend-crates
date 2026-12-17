@@ -463,6 +463,25 @@ pub(crate) fn resize_rgb_f32_bilinear(
     execution::in_pool(move || f32_passes(src, (h, w), (out_h, out_w), F32Filter::Bilinear, true))
 }
 
+/// [`Resample::AtenF32Bicubic`] with no clamp and round to u8: torch's float32
+/// antialias bicubic `interpolate` of a uint8 image cast to float.
+pub(crate) fn resize_rgb_f32_bicubic(
+    src: &[u8],
+    h: usize,
+    w: usize,
+    out_h: usize,
+    out_w: usize,
+) -> Result<Vec<f32>> {
+    execution::in_pool(move || {
+        let mut plane = try_filled(Some(src.len()), 0.0f32, ALLOCATION_FAILED)?;
+        plane
+            .iter_mut()
+            .zip(src)
+            .for_each(|(p, &v)| *p = f32::from(v));
+        f32_passes(plane, (h, w), (out_h, out_w), F32Filter::Bicubic, true)
+    })
+}
+
 fn f32_passes(
     mut plane: Vec<f32>,
     (h, w): (usize, usize),

@@ -8,10 +8,11 @@
 //! `Glm4vImageProcessor` over transformers' `Glm5NextImageProcessor`.
 
 use crate::MmError;
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_smart};
 use crate::image::resize::{Resample, try_resize_rgb};
 use crate::models::glm5_next::video::{self, VideoStage};
-use crate::models::glm5_next::{Glm5NextProcessor, Glm5NextSpec};
+use crate::models::glm5_next::{Glm5NextProcessor, Glm5NextSpec, Glm5NextVideoBudget};
 use crate::models::qwen_vl::{MropeItem, Resampler, mrope_image_only, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
@@ -132,6 +133,10 @@ impl Glm5NextImageProcessor {
 }
 
 impl MmFamilyProcessor for Glm5NextImageProcessor {
+    fn engine_fields(&self, item: ProcessedItem) -> crate::Result<Vec<EngineField>> {
+        crate::engine_fields::grid_patches(item)
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(true, self.spec.planner.video.is_some(), false)
     }
@@ -169,9 +174,11 @@ impl MmFamilyProcessor for Glm5NextImageProcessor {
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem, MmError> {
-        if media.modality() == Modality::Video {
+        let split = (self.spec.planner.video.as_ref())
+            .is_some_and(|video| video.budget == Glm5NextVideoBudget::Split);
+        if media.modality() == Modality::Video && split {
             return Err(MmError::unsupported(
-                "glm5_next sizes a video by its request; call process_items",
+                "glm5_next splits the video budget across the request; call process_items",
             ));
         }
         self.process_media(media, 1)

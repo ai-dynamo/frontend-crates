@@ -19,7 +19,7 @@ use dynamo_multimodal::models::nemotron_vl::{
     NemotronVlVideoSpec,
 };
 use dynamo_multimodal::processor::{
-    DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, TextEncoder,
+    DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, TensorData, TextEncoder,
 };
 use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs, spec_from_model_dir,
@@ -140,14 +140,15 @@ fn parsed() -> [Value; 3] {
 }
 
 #[test]
-fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_four_fields() {
+fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_five_fields() {
     let fixture = sizes_fixture();
     let [config, pre, tokenizer] = parsed();
     let spec = resolve("hf", &config, &pre, &tokenizer).unwrap();
     assert_eq!(spec, with_video(&fixture["hf_spec"], video()));
 
-    // What SGLang's processor resolved under `--context-length 16384`: config.json
-    // has no `video_target_num_patches`, and its `video_pruning_rate` is 0.7.
+    // What SGLang resolved under `--context-length 16384`: config.json has no
+    // `video_target_num_patches`, its `video_pruning_rate` is 0.7, and the loader
+    // applies the EXIF orientation.
     let sglang_video = NemotronVlVideoSpec {
         target_num_patches: 0,
         pruning_rate: 0.7,
@@ -159,6 +160,7 @@ fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_four_fields()
         request_budget: NemotronVlBudget::TextAware,
         max_model_len: 16384,
         video: Some(sglang_video.clone()),
+        exif_transpose: true,
         ..spec.clone()
     };
     assert_eq!(sglang, with_video(&fixture["sglang_spec"], sglang_video));
@@ -770,7 +772,7 @@ fn refuses_the_sizing_key() {
         "unknown field `sizing`, expected one of `image_token_id`, `image_start_token_id`, \
          `image_end_token_id`, `patch_size`, `downsample_factor`, `min_num_patches`, \
          `max_num_patches`, `max_model_len`, `image_mean`, `image_std`, `tile_rule`, \
-         `request_budget`, `video`"
+         `request_budget`, `video`, `exif_transpose`"
     );
     // Without `sizing` and the rule fields, a spec is the HF profile.
     let mut bare = fixture["hf_spec"].clone();
@@ -970,6 +972,30 @@ fn nano_omni_fixture() -> Value {
 
 fn nano_parsed() -> [Value; 3] {
     [NANO_CONFIG, NANO_PREPROCESSOR, TOKENIZER].map(|json| serde_json::from_str(json).unwrap())
+}
+
+/// vLLM's processor cache passes the whole prompt with only the items that it
+/// lacks. An item then sizes as in a prompt that holds it alone.
+#[test]
+fn process_items_sizes_the_items_it_gets() {
+    let processor = NemotronVlProcessor::new(nano_spec()).unwrap();
+    let image = DecodedMedia::Image {
+        rgb: (0..96 * 64 * 3).map(|i| (i % 251) as u8).collect(),
+        height: 64,
+        width: 96,
+    };
+    let [whole, alone] = [&[IMAGE, TEXT, IMAGE][..], &[IMAGE, TEXT]].map(|ids| {
+        let mut items = processor
+            .process_items(ids, std::slice::from_ref(&image))
+            .unwrap();
+        let item = items.remove(0);
+        let TensorData::Bf16(pixels) = item.feature.data else {
+            unreachable!("Nemotron pixels are bf16")
+        };
+        (item.feature_token_count, item.feature.shape, pixels)
+    });
+    assert_eq!((whole.0, &whole.1[..]), (280, &[1120, 768][..]));
+    assert_eq!(whole, alone);
 }
 
 fn nano_spec() -> NemotronVlSpec {
@@ -1273,7 +1299,7 @@ fn context_per_call_matches_a_rebuilt_spec() {
 }
 
 /// A router plans the whole request: `request_budget = strict` has no per-item
-/// count and no pixel path, and plans video only with the spec's video settings.
+/// count, makes image pixels, and plans video only with the spec's video settings.
 #[test]
 fn strict_budget_plans_the_request_from_metadata() {
     let spec = nano_spec();
@@ -1296,10 +1322,9 @@ fn strict_budget_plans_the_request_from_metadata() {
         height: 4,
         width: 4,
     };
-    assert!(matches!(
-        processor.process_items(&[IMAGE], &[pixels]),
-        Err(MmError::Unsupported { .. })
-    ));
+    // 4x4 grows to `min_num_patches`: a 512x512 tile of 1024 patches.
+    let items = processor.process_items(&[IMAGE], &[pixels]).unwrap();
+    assert_eq!(items[0].feature.shape, [1024, 768]);
     let images_only = NemotronVlProcessor::new(NemotronVlSpec {
         video: None,
         ..spec.clone()

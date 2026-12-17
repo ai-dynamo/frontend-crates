@@ -11,17 +11,26 @@
 //! ends with a newline token, so an image takes `rows * (cols + 1)`
 //! placeholders. In M-RoPE, an image takes a block of `max(rows, cols + 1)`
 //! positions, newline column included.
+//!
+//! A video follows vLLM 0.35.0, the engine that serves Hy4: every frame of a
+//! clip resizes to one `adaptive_resize` size under the clip's budget and
+//! patchifies as an image. Each frame expands to its `<t seconds>` label, the
+//! image start token, `rows * (cols + 1)` video tokens and the image end
+//! token, and takes an image's block of M-RoPE positions.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_on_white};
 use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{
-    MropeItem, Resampler, mrope_image_only, normalize_lut, patchify, smart_resize,
+    MropeItem, NoTextEncoder, Resampler, bf16_bits, mrope_image_only, normalize_lut, patchify,
+    smart_resize,
 };
 use crate::processor::{
-    DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, Modality,
-    PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TokenLayout,
+    Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
+    Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
 };
 use crate::{MmError, Result};
 
@@ -45,6 +54,37 @@ pub struct HyV4VlSpec {
     pub image_std: [f32; 3],
     #[serde(default)]
     pub resample: Resampler,
+    /// The video processor, which vLLM builds from the image processor's
+    /// settings. `None` takes images only.
+    #[serde(default)]
+    pub video: Option<HyV4VlVideoSpec>,
+}
+
+/// The knobs of vLLM's `HYV4VLVideoProcessor`. A frame takes the image's
+/// patch size, merge size, mean and std.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct HyV4VlVideoSpec {
+    /// `<｜hy_video▁pad:opensource｜>`: the prompt's video placeholder and
+    /// every feature position of a frame.
+    pub video_token_id: i32,
+    /// The ids that the chat template puts around each video placeholder.
+    #[serde(default)]
+    pub video_start_token_id: Option<i32>,
+    #[serde(default)]
+    pub video_end_token_id: Option<i32>,
+    /// The rate at which the frame rule samples a clip that vLLM's loader
+    /// keeps whole.
+    pub fps: f64,
+    pub min_frames: u64,
+    /// A clip with more frames is `InvalidInput`.
+    pub max_frames: u64,
+    /// The label tokens that the clip's budget reserves per frame and in all.
+    pub timestamp_token_per_frame: usize,
+    pub timestamp_token_reserve: usize,
+    /// The largest frame area within the budget is this side squared.
+    pub video_max_image_size: usize,
+    /// The pixel budget of the whole clip.
+    pub max_pixels: usize,
 }
 
 /// HY4-VL processor: HF `HYV4VLProcessor` pixels, prompt layout and M-RoPE.
@@ -98,6 +138,19 @@ impl HyV4VlProcessor {
                 "hy_v4_vl spec: resample must be aten_u8, the torchvision kernel of vLLM",
             ));
         }
+        if let Some(video) = &spec.video
+            && (spec.image_start_token_id.is_none()
+                || spec.image_end_token_id.is_none()
+                || !(video.fps.is_finite() && video.fps > 0.0)
+                || video.min_frames == 0
+                || video.max_frames == 0
+                || video.max_pixels == 0)
+        {
+            return Err(MmError::invalid_input(
+                "hy_v4_vl spec: video needs the image start and end ids, and a positive fps, \
+                 min_frames, max_frames and max_pixels",
+            ));
+        }
         let lut = core::array::from_fn(|c| {
             normalize_lut(spec.resample, spec.image_mean[c], spec.image_std[c])
         });
@@ -134,13 +187,13 @@ impl HyV4VlProcessor {
         Ok((th, tw))
     }
 
-    fn item(
+    fn resized<'a>(
         &self,
-        rgb: &[u8],
+        rgb: &'a [u8],
         (h, w): (usize, usize),
         (th, tw): (usize, usize),
-    ) -> Result<ProcessedItem> {
-        let resized = if (th, tw) == (h, w) {
+    ) -> Result<Cow<'a, [u8]>> {
+        Ok(if (th, tw) == (h, w) {
             Cow::Borrowed(rgb)
         } else {
             Cow::Owned(try_resize_rgb(
@@ -151,7 +204,16 @@ impl HyV4VlProcessor {
                 tw,
                 self.spec.resample.into(),
             )?)
-        };
+        })
+    }
+
+    fn item(
+        &self,
+        rgb: &[u8],
+        (h, w): (usize, usize),
+        (th, tw): (usize, usize),
+    ) -> Result<ProcessedItem> {
+        let resized = self.resized(rgb, (h, w), (th, tw))?;
         let ps = self.spec.patch_size;
         let grid = [1, th / ps, tw / ps].map(|side| side as u32);
         Ok(ProcessedItem {
@@ -173,26 +235,49 @@ impl HyV4VlProcessor {
         })
     }
 
-    fn expand(&self, input_ids: &[i32], counts: &[usize]) -> Result<TokenLayout> {
+    fn image_expansion(&self, n: usize) -> (Modality, Vec<ExpansionPart>) {
         let id = self.spec.image_token_id;
-        let placeholders: Vec<usize> = (input_ids.iter().enumerate())
-            .filter_map(|(pos, &token)| (token == id).then_some(pos))
+        (Modality::Image, vec![ExpansionPart::Feature { id, n }])
+    }
+
+    fn placeholder_modality(&self, id: i32) -> Option<Modality> {
+        if id == self.spec.image_token_id {
+            return Some(Modality::Image);
+        }
+        (self.spec.video.as_ref()?.video_token_id == id).then_some(Modality::Video)
+    }
+
+    /// Replaces each placeholder, in prompt order, with its item's expansion.
+    fn expand(
+        &self,
+        input_ids: &[i32],
+        items: Vec<(Modality, Vec<ExpansionPart>)>,
+    ) -> Result<TokenLayout> {
+        let placeholders: Vec<(usize, Modality)> = (input_ids.iter().enumerate())
+            .filter_map(|(pos, &token)| Some((pos, self.placeholder_modality(token)?)))
             .collect();
-        if placeholders.len() != counts.len() {
+        if placeholders.len() != items.len() {
             return Err(MmError::invalid_input(format!(
                 "prompt has {} media placeholder(s) but {} media item(s)",
                 placeholders.len(),
-                counts.len()
+                items.len()
             )));
         }
         let mut segments = Vec::new();
         let mut text_start = 0;
-        for (item, (&pos, &n)) in placeholders.iter().zip(counts).enumerate() {
+        for (item, (&(pos, modality), (kind, expansion))) in
+            placeholders.iter().zip(items).enumerate()
+        {
             // `get_rope_index` reads adjacent placeholders as one item.
-            if item > 0 && placeholders[item - 1] == pos - 1 {
+            if item > 0 && placeholders[item - 1].0 == pos - 1 {
                 return Err(MmError::invalid_input(format!(
                     "media placeholders {} and {item} are adjacent",
                     item - 1
+                )));
+            }
+            if modality != kind {
+                return Err(MmError::invalid_input(format!(
+                    "hy_v4_vl: media placeholder {item} is {modality:?} but its item is {kind:?}"
                 )));
             }
             if text_start < pos {
@@ -201,7 +286,7 @@ impl HyV4VlProcessor {
             segments.push(Segment::Media {
                 item,
                 src: pos..pos + 1,
-                expansion: vec![ExpansionPart::Feature { id, n }],
+                expansion,
             });
             text_start = pos + 1;
         }
@@ -210,17 +295,222 @@ impl HyV4VlProcessor {
         }
         Ok(TokenLayout { segments })
     }
+
+    /// vLLM's `adaptive_resize`: one size for every frame of a clip. The
+    /// clip's budget is `max_pixels` in cells, less the label tokens, and
+    /// counts `max(h, w) / cell` newline tokens per frame. Within the budget, a
+    /// frame keeps its size up to `video_max_image_size` squared pixels. Each
+    /// side then floors to a whole cell, at least one.
+    fn video_size(
+        &self,
+        video: &HyV4VlVideoSpec,
+        (h, w): (usize, usize),
+        frames: usize,
+    ) -> (usize, usize) {
+        let cell = self.cell();
+        let frame_tokens = (h * w / (cell * cell) + h.max(w) / cell) as u128;
+        let budget = (video.max_pixels / (cell * cell))
+            .saturating_sub(video.timestamp_token_reserve)
+            .saturating_sub(video.timestamp_token_per_frame.saturating_mul(frames))
+            .max(1) as u128;
+        let tokens = frame_tokens * frames as u128;
+        let area = h as u128 * w as u128;
+        let scale = if tokens > budget {
+            (budget as f64 / tokens as f64).sqrt()
+        } else if area > (video.video_max_image_size as u128).pow(2) {
+            video.video_max_image_size as f64 / (area as f64).sqrt()
+        } else {
+            1.0
+        };
+        let side = |n: usize| ((n as f64 * scale) as usize / cell * cell).max(cell);
+        (side(h), side(w))
+    }
+
+    fn video_item(
+        &self,
+        video: &HyV4VlVideoSpec,
+        rgb: &[u8],
+        (h, w): (usize, usize),
+        frame_indices: &[u64],
+        fps: f64,
+    ) -> Result<ProcessedItem> {
+        let frames = frame_indices.len();
+        let frame_len = (h.checked_mul(w))
+            .and_then(|n| n.checked_mul(3))
+            .filter(|&n| n > 0);
+        let Some(frame_len) = frame_len.filter(|n| n.checked_mul(frames) == Some(rgb.len())) else {
+            return Err(MmError::invalid_input(
+                "hy_v4_vl: video rgb length does not match frames * height * width * 3",
+            ));
+        };
+        if frames == 0 || !(fps.is_finite() && fps > 0.0) {
+            return Err(MmError::invalid_input(
+                "hy_v4_vl: a video needs a frame and a positive finite fps",
+            ));
+        }
+        if frames as u64 > video.max_frames {
+            return Err(MmError::invalid_input(format!(
+                "hy_v4_vl: {frames} video frames exceed max_frames {}",
+                video.max_frames
+            )));
+        }
+        let (th, tw) = self.video_size(video, (h, w), frames);
+        if frames as u128 * th as u128 * tw as u128 > video.max_pixels as u128 {
+            return Err(MmError::invalid_input(format!(
+                "hy_v4_vl: {frames} video frames of {tw}x{th} exceed max_pixels {}",
+                video.max_pixels
+            )));
+        }
+        let resized = (rgb.chunks_exact(frame_len))
+            .map(|frame| self.resized(frame, (h, w), (th, tw)))
+            .collect::<Result<Vec<_>>>()?;
+        let resized: Vec<&[u8]> = resized.iter().map(|frame| &**frame).collect();
+        let t = u32::try_from(frames)
+            .map_err(|_| MmError::limit_exceeded("hy_v4_vl: frame count exceeds u32"))?;
+        let ps = self.spec.patch_size;
+        let grid = [t, (th / ps) as u32, (tw / ps) as u32];
+        let feature_token_count = (self.image_tokens(th, tw)?.checked_mul(frames))
+            .ok_or_else(|| MmError::limit_exceeded("hy_v4_vl: token count exceeds usize"))?;
+        // vLLM casts the timestamps to the model dtype, bfloat16 for Hy4, before it
+        // writes the labels.
+        let timestamps: Vec<f32> = (frame_indices.iter())
+            .map(|&index| f32::from_bits(u32::from(bf16_bits((index as f64 / fps) as f32)) << 16))
+            .collect();
+        Ok(ProcessedItem {
+            modality: Modality::Video,
+            feature_token_count,
+            feature: Tensor {
+                shape: vec![frames * (th / ps) * (tw / ps), 3 * ps * ps],
+                data: TensorData::F32(patchify(&resized, (th, tw), (ps, 1, 1), &self.lut)),
+            },
+            aux: vec![
+                (
+                    "video_grid_thw".to_string(),
+                    Tensor {
+                        shape: vec![3],
+                        data: TensorData::I64(grid.map(i64::from).to_vec()),
+                    },
+                ),
+                (
+                    "video_timestamps".to_string(),
+                    Tensor {
+                        shape: vec![frames],
+                        data: TensorData::F32(timestamps.clone()),
+                    },
+                ),
+            ],
+            geometry: Some(Geometry::TimedGrid {
+                grid,
+                timestamps: timestamps.into_iter().map(f64::from).collect(),
+            }),
+        })
+    }
+
+    /// Per frame: the `<t seconds>` label, which vLLM also encodes alone, the
+    /// image start token, the frame's video tokens and the image end token.
+    fn video_expansion(
+        &self,
+        video: &HyV4VlVideoSpec,
+        [t, grid_h, grid_w]: [u32; 3],
+        timestamps: &[f64],
+        text: &dyn TextEncoder,
+    ) -> Result<Vec<ExpansionPart>> {
+        let ids = self
+            .spec
+            .image_start_token_id
+            .zip(self.spec.image_end_token_id);
+        let Some((start, end)) = ids.filter(|_| timestamps.len() == t as usize) else {
+            return Err(MmError::invalid_input(
+                "hy_v4_vl: a video needs one timestamp per frame and the image start and end ids",
+            ));
+        };
+        let m = self.spec.merge_size;
+        let n = (grid_h as usize / m) * (grid_w as usize / m + 1);
+        let mut parts = Vec::with_capacity(4 * timestamps.len());
+        for seconds in timestamps {
+            parts.push(ExpansionPart::Literal(
+                text.encode(&format!("<{seconds:.1} seconds>"))?,
+            ));
+            parts.push(ExpansionPart::Literal(vec![start]));
+            parts.push(ExpansionPart::Feature {
+                id: video.video_token_id,
+                n,
+            });
+            parts.push(ExpansionPart::Literal(vec![end]));
+        }
+        Ok(parts)
+    }
+
+    /// The M-RoPE block of one image or video frame: `rows` x `(cols + 1)`
+    /// cells at `range`, newline column included.
+    fn block(&self, range: &Range<u32>, grid: [u32; 3], input_len: usize) -> Result<MropeItem> {
+        let [t, grid_h, grid_w] = grid;
+        let (start, end) = (range.start, range.end.wrapping_sub(1));
+        let width = || {
+            let m = u32::try_from(self.spec.merge_size).ok()?;
+            let cols = (grid_w / m).checked_add(1)?;
+            let count = (grid_h / m).checked_mul(cols).filter(|&count| count > 0)?;
+            let fits = t == 1
+                && range.end > 0
+                && end.checked_sub(start) == Some(count - 1)
+                && (end as usize) < input_len;
+            fits.then_some(cols.checked_mul(m)?)
+        };
+        let Some(width) = width() else {
+            return Err(MmError::invalid_input(format!(
+                "hy_v4_vl: the span {start}..={end} of {input_len} tokens does not hold the {t}x{grid_h}x{grid_w} grid"
+            )));
+        };
+        Ok(MropeItem {
+            start,
+            end,
+            grid: [1, grid_h, width],
+        })
+    }
 }
 
 impl MmFamilyProcessor for HyV4VlProcessor {
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, rows, scalar, take_aux};
+        if item.modality == Modality::Video {
+            let patches = scalar(rows(&item.feature));
+            let grid = take_aux(&mut item, "video_grid_thw")?;
+            let timestamps = take_aux(&mut item, "video_timestamps")?;
+            return Ok(vec![
+                flat("pixel_values_videos", false, item.feature),
+                batched("video_grid_thw", true, grid),
+                batched("video_patch_counts", true, patches),
+                batched("video_timestamp_counts", true, scalar(rows(&timestamps))),
+                flat("video_timestamps", true, timestamps),
+            ]);
+        }
+        Ok(vec![
+            batched(
+                "image_grid_thw",
+                true,
+                take_aux(&mut item, "image_grid_thw")?,
+            ),
+            batched("image_patch_counts", true, scalar(rows(&item.feature))),
+            flat("pixel_values", false, item.feature),
+        ])
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::new(true, self.spec.video.is_some(), false)
+    }
+
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
         let (rgb, height, width) = decode_rgb_on_white(data, limits)?;
         Ok(DecodedMedia::Image { rgb, height, width })
     }
 
+    /// Images only: a video's expansion needs its frame times and a text
+    /// encoder.
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         let MediaMetadata::Image { width, height } = *media else {
-            return Err(MmError::unsupported("hy_v4_vl supports only images"));
+            return Err(MmError::unsupported(
+                "hy_v4_vl: metadata covers images only",
+            ));
         };
         let (th, tw) = self.image_size(height as usize, width as usize)?;
         self.image_tokens(th, tw)
@@ -231,13 +521,26 @@ impl MmFamilyProcessor for HyV4VlProcessor {
         input_ids: &[i32],
         media: &[MediaMetadata],
     ) -> Result<TokenLayout> {
-        let counts = (media.iter())
-            .map(|item| self.num_media_tokens(item))
+        let items = (media.iter())
+            .map(|item| Ok(self.image_expansion(self.num_media_tokens(item)?)))
             .collect::<Result<Vec<_>>>()?;
-        self.expand(input_ids, &counts)
+        self.expand(input_ids, items)
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
+        if let (
+            Some(video),
+            DecodedMedia::Video {
+                rgb,
+                height,
+                width,
+                frame_indices,
+                fps,
+            },
+        ) = (&self.spec.video, media)
+        {
+            return self.video_item(video, rgb, (*height, *width), frame_indices, *fps);
+        }
         let DecodedMedia::Image { rgb, height, width } = media else {
             return Err(MmError::unsupported("hy_v4_vl: expects an RGB image"));
         };
@@ -252,58 +555,92 @@ impl MmFamilyProcessor for HyV4VlProcessor {
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
-        let counts = (items.iter())
-            .map(|item| match item.modality {
-                Modality::Image => Ok(item.feature_token_count),
-                _ => Err(MmError::unsupported("hy_v4_vl supports only images")),
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.expand(input_ids, &counts)
+        self.layout_with_text(input_ids, items, &NoTextEncoder)
     }
 
-    /// `HYV4VLModel.get_rope_index`: an image of `rows` x `(cols + 1)` cells,
-    /// newline column included.
+    fn placeholder_modalities(&self, input_ids: &[i32]) -> Result<Vec<Modality>> {
+        Ok((input_ids.iter())
+            .filter_map(|&id| self.placeholder_modality(id))
+            .collect())
+    }
+
+    fn layout_with_text(
+        &self,
+        input_ids: &[i32],
+        items: &[ProcessedItem],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
+        let mut expansions = Vec::with_capacity(items.len());
+        for item in items {
+            expansions.push(match (item.modality, &self.spec.video, &item.geometry) {
+                (Modality::Image, ..) => self.image_expansion(item.feature_token_count),
+                (Modality::Video, Some(video), Some(Geometry::TimedGrid { grid, timestamps })) => (
+                    Modality::Video,
+                    self.video_expansion(video, *grid, timestamps, text)?,
+                ),
+                (Modality::Video, Some(_), _) => {
+                    return Err(MmError::invalid_input(
+                        "hy_v4_vl: video item is missing its timed grid",
+                    ));
+                }
+                _ => return Err(MmError::unsupported("hy_v4_vl supports only images")),
+            });
+        }
+        self.expand(input_ids, expansions)
+    }
+
+    /// `HYV4VLModel.get_rope_index` and vLLM's `get_mrope_input_positions`:
+    /// an image is one block of `rows` x `(cols + 1)` cells, newline column
+    /// included, and so is each frame of a video, with the label between two
+    /// frames as text.
+    fn positions_with_features(
+        &self,
+        input_len: usize,
+        _offsets: &[(u32, u32)],
+        feature_ranges: &[Vec<Range<u32>>],
+        items: &[ProcessedItem],
+    ) -> Result<PositionOutput> {
+        if feature_ranges.len() != items.len() {
+            return Err(MmError::invalid_input(
+                "hy_v4_vl: feature range and item counts differ",
+            ));
+        }
+        let mut blocks = Vec::with_capacity(items.len());
+        for (ranges, item) in feature_ranges.iter().zip(items) {
+            let (grid, frames) = match (item.modality, &self.spec.video, &item.geometry) {
+                (Modality::Image, _, Some(Geometry::Grid(grid))) => (*grid, 1),
+                (Modality::Video, Some(_), Some(Geometry::TimedGrid { grid, .. })) => {
+                    ([1, grid[1], grid[2]], grid[0] as usize)
+                }
+                (Modality::Image, ..) | (Modality::Video, Some(_), _) => {
+                    return Err(MmError::invalid_input("hy_v4_vl: item is missing its grid"));
+                }
+                _ => return Err(MmError::unsupported("hy_v4_vl supports only images")),
+            };
+            if ranges.len() != frames {
+                return Err(MmError::invalid_input(format!(
+                    "hy_v4_vl: an item of {frames} frame(s) has {} feature range(s)",
+                    ranges.len()
+                )));
+            }
+            for range in ranges {
+                blocks.push(self.block(range, grid, input_len)?);
+            }
+        }
+        let (positions, delta) = mrope_image_only(input_len, &blocks, self.spec.merge_size)?;
+        Ok(PositionOutput::MRope { positions, delta })
+    }
+
     fn positions(
         &self,
         input_len: usize,
         offsets: &[(u32, u32)],
         items: &[ProcessedItem],
     ) -> Result<PositionOutput> {
-        if offsets.len() != items.len() {
-            return Err(MmError::invalid_input(
-                "hy_v4_vl: offset and item counts differ",
-            ));
-        }
-        let mut images = Vec::with_capacity(items.len());
-        for (&(start, end), item) in offsets.iter().zip(items) {
-            if item.modality != Modality::Image {
-                return Err(MmError::unsupported("hy_v4_vl supports only images"));
-            }
-            let Some(Geometry::Grid([t, grid_h, grid_w])) = item.geometry else {
-                return Err(MmError::invalid_input("hy_v4_vl: item is missing its grid"));
-            };
-            let width = || {
-                let m = u32::try_from(self.spec.merge_size).ok()?;
-                let cols = (grid_w / m).checked_add(1)?;
-                let count = (grid_h / m).checked_mul(cols).filter(|&count| count > 0)?;
-                let fits = t == 1
-                    && end.checked_sub(start) == Some(count - 1)
-                    && (end as usize) < input_len;
-                fits.then_some(cols.checked_mul(m)?)
-            };
-            let Some(width) = width() else {
-                return Err(MmError::invalid_input(format!(
-                    "hy_v4_vl: the span {start}..={end} of {input_len} tokens does not hold the {t}x{grid_h}x{grid_w} grid"
-                )));
-            };
-            images.push(MropeItem {
-                start,
-                end,
-                grid: [1, grid_h, width],
-            });
-        }
-        let (positions, delta) = mrope_image_only(input_len, &images, self.spec.merge_size)?;
-        Ok(PositionOutput::MRope { positions, delta })
+        let ranges: Vec<_> = (offsets.iter())
+            .map(|&(start, end)| std::iter::once(start..end.saturating_add(1)).collect())
+            .collect();
+        self.positions_with_features(input_len, offsets, &ranges, items)
     }
 }
 
@@ -323,6 +660,7 @@ mod tests {
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
             resample: Resampler::AtenU8,
+            video: None,
         }
     }
 
