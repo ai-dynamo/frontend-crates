@@ -10,7 +10,9 @@
 //!   destinations, revalidates every redirect hop, filters DNS answers so a
 //!   rebinding hostname cannot reach a blocked address, and caps the number of
 //!   bytes read. The policy is a [`FetchPolicy`] fixed when the fetcher is built, and the fetcher owns the
-//!   HTTP client that enforces it, so the two cannot drift apart.
+//!   HTTP client that enforces it, so the two cannot drift apart. A caller
+//!   that only validates a URL, and leaves the fetch to another process,
+//!   needs no fetcher: [`FetchPolicy::check_url`].
 //! * [`fetch_bytes`] and friends: a planned trusted-source helper (parity
 //!   anchor: `transformers.image_utils.load_image`, which also reads local
 //!   files). These are **still stubs**: they always return
@@ -251,6 +253,7 @@ impl From<Rejected> for crate::MmError {
 ///
 /// The fetcher sets it as the [`source`](std::error::Error::source) of the
 /// [`MmError`](crate::MmError) it returns, and [`FetchFailure::of`] finds it.
+/// [`FetchPolicy::check_url`] reports a refusal the same way.
 /// The `MmError` variant does not change: a policy refusal and an HTTP 3xx or
 /// 4xx are still `InvalidInput`, an HTTP 5xx is still `Internal`. Every other
 /// failure carries no `FetchFailure`: a malformed or over-long URL, a bad
@@ -448,6 +451,40 @@ impl FetchPolicy {
         }
     }
 
+    /// Check one URL against this policy, without a [`MediaFetcher`] and so
+    /// without an HTTP client. For a caller that validates a URL which another
+    /// process will fetch.
+    ///
+    /// It checks the scheme, credentials, host form, port, blocked hostnames
+    /// and IP literals, and the domain allowlist. It is synchronous and does
+    /// not resolve DNS, so a hostname that resolves to a blocked address
+    /// passes; [`MediaFetcher::check_url_with_dns`] and the fetch itself
+    /// refuse that one. A `data:` URL passes without a look at its payload.
+    /// [`MediaFetcher::check_url`] is this check on the fetcher's policy.
+    ///
+    /// The check reads `url` as the `url` crate does, by the WHATWG URL rules,
+    /// and another parser can find another host in the same string. In
+    /// `http://example.com\@169.254.169.254/x` this check finds the host
+    /// `example.com`; Python's `urllib.parse` and `httpx` find
+    /// `169.254.169.254`. So hand the other process the URL as the `url` crate
+    /// writes it (`Url::as_str`, here `http://example.com/@169.254.169.254/x`),
+    /// not the string that was checked.
+    ///
+    /// # Errors
+    ///
+    /// [`MmError::InvalidInput`](crate::MmError::InvalidInput). When the
+    /// policy refuses the URL, [`FetchFailure::of`] gives
+    /// [`FetchFailure::PolicyRefused`]. A string that is not a URL, an
+    /// `http(s)` URL over 16 KiB, and a `data:` URL that the URL parser
+    /// accepts only because it drops a tab or a newline inside the scheme
+    /// carry no `FetchFailure`.
+    pub fn check_url(&self, url: &str) -> crate::Result<()> {
+        match Source::read(url)? {
+            Source::Data(_) => Ok(()),
+            Source::Url(url) => Ok(self.check(&url)?),
+        }
+    }
+
     fn check(&self, url: &url::Url) -> std::result::Result<(), Rejected> {
         if !matches!(url.scheme(), "http" | "https" | "data") {
             return Err(rejected("Only HTTP(S) and data URLs are allowed"));
@@ -568,12 +605,10 @@ impl MediaFetcher {
 
     /// Synchronous policy check of one URL: scheme, credentials, host form,
     /// port, blocked hostnames and IP literals, domain allowlist. Does not
-    /// resolve DNS.
+    /// resolve DNS. The same as [`FetchPolicy::check_url`] on
+    /// [`policy`](Self::policy).
     pub fn check_url(&self, url: &str) -> crate::Result<()> {
-        match Source::read(url)? {
-            Source::Data(_) => Ok(()),
-            Source::Url(url) => Ok(self.policy.check(&url)?),
-        }
+        self.policy.check_url(url)
     }
 
     /// [`check_url`](Self::check_url), then, for hostnames, resolve DNS and
@@ -2329,6 +2364,33 @@ mod fetcher_tests {
         assert!(
             on_prem.proxy.is_none(),
             "internal access does not imply a proxy"
+        );
+    }
+
+    #[test]
+    fn a_policy_checks_a_url_without_a_fetcher() {
+        let strict = FetchPolicy::default();
+        // Nothing is looked up and no runtime runs, so a name that cannot
+        // resolve passes. A `data:` URL passes without a look at its payload.
+        assert!(strict.check_url("http://no-such-host.invalid/a").is_ok());
+        assert!(strict.check_url("data:image/png;base64,AAAA").is_ok());
+        // A refusal carries its cause. Other invalid input carries none.
+        let r = strict.check_url("http://localhost/a");
+        assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused));
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+        let r = strict.check_url("not a url");
+        assert_eq!(cause(&r), None);
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+        // The policy's fields decide, as they do for a fetch.
+        let on_prem = FetchPolicy::with_internal_access(true);
+        assert!(on_prem.check_url("http://localhost/a").is_ok());
+        // The host is the one the `url` crate finds, and the URL as that
+        // crate writes it holds no other.
+        let two_hosts = r"http://example.com\@169.254.169.254/x";
+        assert!(strict.check_url(two_hosts).is_ok());
+        assert_eq!(
+            url(two_hosts).as_str(),
+            "http://example.com/@169.254.169.254/x"
         );
     }
 
