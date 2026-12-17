@@ -242,6 +242,10 @@ pub struct DecodedImage {
 /// (libjpeg-turbo, libwebp, the gif crate), and PNG and BMP pixels come from
 /// `image::ImageReader::decode`.
 ///
+/// `tests/fixtures/mm_parity/decode_channels.json` holds Pillow's output for
+/// a file of each form, and names the forms where this function gives
+/// something else.
+///
 /// A format that `other_formats` admits also decodes with
 /// `image::ImageReader::decode`, to the channel count of its decoder. Its
 /// 16-bit samples narrow as those of a PNG do: gray clips at 255 (Pillow's

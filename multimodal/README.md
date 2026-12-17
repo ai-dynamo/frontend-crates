@@ -463,7 +463,8 @@ A `transparency` entry is the key of a PNG `tRNS` chunk or the transparent
 index of a GIF. The four formats have no place for it but the alpha channel,
 so it becomes alpha as Pillow's conversion makes it. A loader that converts
 to RGB, or that pastes on a background color as vLLM's `convert_image_mode`
-does, then gets from the pixels what it gets from the file. The mode, and
+does, then gets from the pixels what it gets from the file;
+`decode_channels.py` checks this for each file of the table. The mode, and
 whether alpha was a key, are not carried: a loader that treats a keyed RGB
 file otherwise than an RGBA file cannot tell them apart.
 
@@ -472,6 +473,24 @@ its color table is the gray ramp; a 16-bit gray and alpha PNG is `Rgba8`,
 because Pillow has no 16-bit mode for it; and a BMP whose palette is black
 and white or the gray ramp is `L8`. The rustdoc of `decode_channels` has the
 mode that each source opens in.
+
+The gate is `tests/fixtures/mm_parity/decode_channels.json`, which
+`decode_channels.py` records from Pillow 12.3.0 and
+`src/image/decode_channels_table.rs` replays, without and with
+`ExifOptions::default()`. Its rows are the parity corpus, the image files of
+`tests/fixtures/decode`, and one file per form that these lack. The forms
+where the crate gives something else have a row and a reason
+(`tests/fixtures/mm_parity/README.md`, "The decode_channels table"):
+
+- BMP: 16-bit fields, which the `image` crate rounds where Pillow truncates,
+  and whose alpha mask Pillow ignores; gaps in RLE data; an 8-bit file with a
+  black and white palette, which Pillow reads one bit per pixel. A 4-bit file
+  with the gray ramp decodes, and Pillow refuses it.
+- PNG: a text chunk named `interlace`; palette alpha `FF* 00 FF* 0A`; a
+  palette `tRNS` chunk after IDAT.
+- PNM: RGB samples over 8 bits, which Pillow scales by `255 / maxval`.
+- Refused where Pillow decodes: a GIF frame with no color table; TIFF with
+  float gray, gray and alpha, or a palette; DDS, AVIF and TGA.
 
 `DecodeOptions` holds the caps. A file over a cap is `LimitExceeded`. The
 size and byte caps are checked from the header, before any pixel is decoded:
@@ -516,9 +535,10 @@ and for `dimensions_exif_transposed_with`:
 
 - `sources` names the EXIF data that counts. `ExifSources::Pillow`, the
   default, is what Pillow's `ImageOps.exif_transpose` reads, but for an XMP
-  packet, from which Pillow takes an orientation when the EXIF data has none.
-  The `*_exif_transposed` functions read the same, but for an `eXIf` chunk
-  after the pixel data and for a JPEG whose first EXIF segment is empty.
+  packet, from which Pillow takes an orientation when the EXIF data has none:
+  the table's `decode_channels_exif` column gates it. The
+  `*_exif_transposed` functions read the same, but for an `eXIf` chunk after
+  the pixel data and for a JPEG whose first EXIF segment is empty.
   `ExifSources::VllmRs` is what vllm-rs reads, the Rust frontend that vLLM
   ships: at vLLM 0.35.0 it loads an image with llm-multimodal 1.16.0, which
   takes the orientation that the `image` crate's decoder reports
@@ -568,6 +588,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
 | `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
+| `image::decode::decode_channels` | `PIL.Image.open(...)` after `load()`, in its own mode: `im.tobytes()` for `L`, `LA`, `RGB` and `RGBA`, and a named conversion for the other modes (§2.6) | **bitwise** on the rows of `tests/fixtures/mm_parity/decode_channels.json` (Pillow 12.3.0) but those it marks `diverges`, `known_gap` or `accepted` |
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |

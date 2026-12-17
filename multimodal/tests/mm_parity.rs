@@ -44,6 +44,7 @@ fn tables_match_their_reference() {
 fn tables_name_a_mirrored_pillow() {
     let mut paths = tables();
     paths.push(common::mm_parity().join("decode.json"));
+    paths.push(common::mm_parity().join("decode_channels.json"));
     let failures: Vec<String> = paths
         .iter()
         .filter_map(|path| {
@@ -52,7 +53,7 @@ fn tables_name_a_mirrored_pillow() {
             if table["replay"] == "metadata" {
                 return None;
             }
-            // `decode.json` holds Pillow's own output, so it has no target column.
+            // A decode table holds Pillow's own output, so it has no target column.
             let pillow = match table["target"].as_str() {
                 Some(target) => &table["frameworks"][target]["versions"]["pillow"],
                 None => &table["pillow"],
@@ -65,12 +66,20 @@ fn tables_name_a_mirrored_pillow() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// The decode stage tables, which hold Pillow's output and the crate's own.
+const DECODE_TABLES: [&str; 4] = [
+    "decode.json",
+    "decode_crate.json",
+    "decode_channels.json",
+    "decode_channels_crate.json",
+];
+
 /// Every `*.json` but the decode stage tables.
 fn tables() -> Vec<PathBuf> {
     let mut tables: Vec<PathBuf> = (std::fs::read_dir(common::mm_parity()).unwrap())
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .filter(|path| !path.ends_with("decode.json") && !path.ends_with("decode_crate.json"))
+        .filter(|path| !DECODE_TABLES.iter().any(|name| path.ends_with(name)))
         .collect();
     tables.sort();
     tables
