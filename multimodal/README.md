@@ -437,14 +437,15 @@ with the host. No SHM transport changes are part of this crate.
 | when | call | data |
 | --- | --- | --- |
 | per image | `image::decode::decode_channels` | bytes + `DecodeOptions` → `DecodedImage`: what Pillow's `Image.open` holds after it loads the file, as HWC `u8` pixels in one of four formats (`PixelFormat`: `L8`, `La8`, `Rgb8` or `Rgba8`), and the container (`SourceFormat`) |
+| per image part, routing | `image::decode::dimensions_exif_transposed_with` | bytes or a prefix of them + `ExifOptions` → `OrientedDimensions`: the size after the EXIF orientation, and `exif_cut_off` when the prefix ends inside the EXIF block |
 
 `decode_channels` is for a host that sends decoded pixels to a worker whose
 engine would otherwise load the file itself. Its reference is the first step
 of that loader: `Image.open(f)` and `load()` of Pillow (vLLM 0.35.0,
 `ImageMediaIO.load_bytes` in `vllm/multimodal/media/image.py`). The worker
 applies the rest of its loader to the pixels: the conversion to RGB and the
-paste of alpha on a background color. `decode_channels` composites no alpha
-and does no EXIF transpose.
+paste of alpha on a background color. `decode_channels` composites no alpha,
+and does an EXIF transpose only when `DecodeOptions::exif` is set.
 
 The pixel format follows the mode of the loaded image `im`:
 
@@ -479,6 +480,7 @@ size and byte caps are checked from the header, before any pixel is decoded:
 | `limits` (`DecodeLimits`) | none | the width, the height and the pixel count of the returned image |
 | `max_output_bytes` | 128 MiB | the returned buffer: `height * width * channels` bytes |
 | `decode_budget` | 512 MiB | the pixel memory of the decode: the `image::ImageReader` budget for PNG and BMP (two bytes per sample of a 16-bit PNG), three RGBA canvases for an animated WebP, four bytes per pixel for a CMYK JPEG and for a gray GIF, else the returned buffer |
+| `exif` (`ExifOptions`) | off | not a cap: turns the image by its EXIF orientation. The caps of `limits` apply to the turned image |
 | `jpeg_scan_limit` | 500 | the scans of a JPEG, read while libjpeg-turbo decodes: a small progressive file with many scans costs one pass over the image per scan. 500 is the limit of libjpeg-turbo's `TJFLAG_LIMITSCANS`. The `decode_rgb*` functions set no limit |
 
 These defaults are this crate's own. A host with one byte limit sets both
@@ -489,6 +491,44 @@ A JPEG or WebP pixel buffer that the host cannot allocate is `Internal`, in
 `decode_rgb*` too: the file is within the caps, so the input is not at fault.
 The JPEG buffer was an abort before. The buffers that the `image`, `png` and
 `gif` crates allocate for PNG, BMP and GIF still abort.
+
+`ExifOptions` says how an EXIF orientation is read, for `decode_channels`
+and for `dimensions_exif_transposed_with`:
+
+- `sources` names the EXIF data that counts. `ExifSources::Pillow`, the
+  default, is what Pillow's `ImageOps.exif_transpose` reads, but for an XMP
+  packet, from which Pillow takes an orientation when the EXIF data has none.
+  The `*_exif_transposed` functions read the same, but for an `eXIf` chunk
+  after the pixel data and for a JPEG whose first EXIF segment is empty.
+  `ExifSources::VllmRs` is what vllm-rs reads, the Rust frontend that vLLM
+  ships: at vLLM 0.35.0 it loads an image with llm-multimodal 1.16.0, which
+  takes the orientation that the `image` crate's decoder reports
+  (`encoded_image_size` and `decode_frame_bytes` in
+  `crates/multimodal/src/media.rs` of smg-project/smg `f23bf087be27`). The
+  sets differ in four places:
+
+  | | `Pillow` | `VllmRs` |
+  | --- | --- | --- |
+  | JPEG with several EXIF segments | all, joined: the first that holds data decides | the last that is not empty |
+  | PNG `eXIf` chunk after the pixel data | read, and the last `eXIf` chunk wins | not read |
+  | PNG legacy `Raw profile type exif` text | read, before or after the pixel data | not read |
+  | PNG or WebP block that starts with `Exif\0\0` | read | no orientation |
+
+  Neither reads XMP.
+- `ignore_unreadable` makes EXIF that cannot be read count as no
+  orientation, as vLLM's loader and vllm-rs both take it. Without it, such
+  EXIF is an error, as in the `*_exif_transposed` functions.
+
+Both functions read a WebP `EXIF` chunk in place, so a chunk that declares
+4 GiB costs no allocation. The `*_exif_transposed` functions read it through
+image-webp, which allocates the declared size first.
+
+`dimensions_exif_transposed_with` takes a prefix of an image, such as the
+first 4 KiB of a ranged fetch. When the prefix ends inside a WebP `EXIF`
+chunk, it returns the stored size with `exif_cut_off` set, so a router can
+fetch more or settle for the stored size. `dimensions_exif_transposed`
+returns an error there that looks like a broken file. A JPEG or a PNG that
+ends before its pixel data has no size, which is an error from both.
 
 ## 3. Python-parity map
 
@@ -512,6 +552,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
+| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`, but for XMP; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
 | `fetch::fetch_bytes` *(signatures only so far)* | `transformers.image_utils.load_image` (`requests` proxy + `NO_PROXY` semantics, source precedence) | optional trusted-source compatibility behavior, plus streaming byte caps; the protected untrusted-URL path is `fetch::MediaFetcher` |
 | `content_hash_bytes` | SGLang Rust tokenizer fallback | BLAKE3 over encoded bytes |
 | `content_hash_canonical_image` | Dynamo decoded-image identity | XXH3-64 over rank, dimensions, dtype, and contiguous RGB bytes |
