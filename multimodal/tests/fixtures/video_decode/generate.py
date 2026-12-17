@@ -44,6 +44,9 @@ Clips:
 * vp9_odd.webm is one 130x129 frame of the quadrants (NVDEC must decode an
   odd height one row taller and crop it); vp9_odd.rgb is its exact RGB,
   computed like h264_quad.rgb;
+* vp9_odd_width.webm is two 17x16 frames of FFmpeg's `testsrc2` (see
+  `write_odd_width`): FFmpeg converts a frame of odd width as one of even
+  width, and one of odd height (vp9_odd.webm) with its scaler;
 * vp9_altref.webm is twenty 128x128 frames of a moving texture, encoded in
   two passes with alternate reference frames: hidden frames packed into
   superframes with a shown one. Frame i has its left 32 columns at grey level
@@ -289,6 +292,17 @@ def write_container_counts(here: Path) -> None:
              "-g", "5", "-keyint_min", "5", str(here / name)],
             check=True,
         )
+
+
+def write_odd_width(here: Path) -> None:
+    """vp9_odd_width.webm: two 17x16 frames at 10 fps, FFmpeg's 64x64
+    `testsrc2` scaled down by the ffmpeg CLI, each a key frame."""
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=64x64:rate={FPS}",
+         "-vf", "scale=17:16", "-frames:v", "2", "-c:v", "libvpx-vp9", "-g", "1",
+         "-pix_fmt", "yuv420p", "-an", "-fflags", "+bitexact", str(here / "vp9_odd_width.webm")],
+        check=True,
+    )
 
 
 def gop_grey(i: int) -> int:
@@ -592,6 +606,7 @@ def main() -> None:
     write(here / "av1_odd.mp4", "mp4", "libsvtav1", CLIPS[3][3], frames=quadrant_frame(130, 129))
     write_edit_lists(here)
     write_container_counts(here)
+    write_odd_width(here)
     write_gops(here)
     for path in sorted(here.glob("*.*")):
         if path.suffix in (".mp4", ".webm"):
