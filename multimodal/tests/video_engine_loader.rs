@@ -46,26 +46,12 @@ type Clock = (
 /// Clips for which the crate does not report what the library does, each
 /// with what it reports instead and why. A clip that starts to agree fails
 /// the test, so the list cannot go stale.
-const DIFFERENT: &[Difference] = &[
-    (
-        "vp9_invisible.webm",
-        "opencv",
-        Some((9, 10.0, 0.9)),
-        "FFmpeg shows a Matroska frame that is marked invisible; the crate does not count it",
-    ),
-    (
-        "vp9_invisible.webm",
-        "torchcodec",
-        Some((9, 10.0, 1.0)),
-        "FFmpeg shows a Matroska frame that is marked invisible; the crate does not count it",
-    ),
-    (
-        "vp9_huge.webm",
-        "torchcodec",
-        Some((10, 10.0, 1.0)),
-        "torchcodec refuses the clip when it opens it; the crate when it decodes it",
-    ),
-];
+const DIFFERENT: &[Difference] = &[(
+    "vp9_huge.webm",
+    "torchcodec",
+    Some((10, 10.0, 1.0)),
+    "torchcodec refuses the clip when it opens it; the crate when it decodes it",
+)];
 
 #[test]
 fn loader_facts_are_what_the_engines_libraries_report() {
