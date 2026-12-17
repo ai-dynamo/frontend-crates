@@ -35,6 +35,8 @@ workspace_crate(
 workspace_crate(
     path = "parsers/v2",
     crate_name = "dynamo_parsers_v2",
+    # Cargo's default features.
+    crate_features = ["harmony"],
     deps = [":parsers_structural-tag"],
     rustc_flags = ["-Copt-level=2"],
     binaries = {"dynamo-parsers-v2": "src/main.rs"},
