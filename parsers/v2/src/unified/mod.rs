@@ -3252,6 +3252,17 @@ mod initialize_preflight_tests {
                 "",
             ),
             (
+                "nemotron_v4",
+                Reasoning,
+                "Plan.</think>\n\n",
+                [
+                    "</think>",
+                    "<think>",
+                    "<tool_call><function=get_weather></function></tool_call>",
+                ],
+                "",
+            ),
+            (
                 "hermes",
                 None,
                 "<think>Plan.</think>",
@@ -3733,11 +3744,11 @@ mod initialize_preflight_tests {
         }
     }
 
-    /// The three scanners that read the document, one family each.
+    /// One family for each scanner that reads the document.
     fn constrained_json_scanner_families() -> impl Iterator<Item = ConstrainedJsonFamily> {
         constrained_json_families()
             .into_iter()
-            .filter(|row| ["qwen3", "kimi_k3", "muse_spark"].contains(&row.0))
+            .filter(|row| ["qwen3", "nemotron_v4", "kimi_k3", "muse_spark"].contains(&row.0))
     }
 
     #[test]

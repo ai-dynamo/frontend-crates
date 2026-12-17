@@ -68,7 +68,7 @@ use serde_json::Value;
 
 use crate::tool_calling::arguments::schema::scope::RefScope;
 use crate::tool_calling::qwen3_coder::Qwen3Emitter;
-use crate::tool_calling::scan::marker_prefix_suffix_len;
+use crate::tool_calling::scan::{JsonAnswer, JsonAnswerScan, marker_prefix_suffix_len};
 use crate::tool_calling::traits::{Result, Tool, ToolCallDelta};
 use crate::tool_calling::v1core::{QwenToolTypes, qwen_value_is_raw_string, type_qwen_arguments};
 use crate::unified::blank_tool_turn::MAX_HELD_BLANK_BYTES;
@@ -77,8 +77,8 @@ use crate::unified::guided_payload::GuidedGrammar;
 use crate::unified::native::NativeUnified;
 use crate::unified::qwen3::qwen3_think_scanner;
 use crate::unified::{
-    GuidedRouted, NativeToolCompletion, ScannerUnified, UnifiedParser, UnifiedParserInit,
-    UnifiedParserOutput, UnifiedParserStartingState,
+    GuidedRouted, NativeToolCompletion, ResponseFraming, ScannerUnified, UnifiedParser,
+    UnifiedParserInit, UnifiedParserOutput, UnifiedParserStartingState,
 };
 
 const THINK: &str = "<think>";
@@ -237,6 +237,8 @@ pub(crate) struct NemotronV4Native {
     held: String,
     /// The current content region (before the first call, or after it) has visible text.
     visible: bool,
+    response_framing: ResponseFraming,
+    json_answer: JsonAnswer,
     at_eos: bool,
     dropped_incomplete: bool,
     /// Arguments JSON streamed for the call in progress, and how many of its
@@ -269,6 +271,8 @@ impl NemotronV4Native {
             next_index: 0,
             held: String::new(),
             visible: false,
+            response_framing: ResponseFraming::default(),
+            json_answer: JsonAnswer::default(),
             at_eos: false,
             dropped_incomplete: false,
             streamed: String::new(),
@@ -303,6 +307,7 @@ impl NemotronV4Native {
         self.run = RunScan::default();
         self.next_index = 0;
         self.visible = false;
+        self.json_answer.reset(self.response_framing);
         self.at_eos = false;
         self.dropped_incomplete = false;
         self.end_streamed();
@@ -471,6 +476,15 @@ impl NemotronV4Native {
             self.expect_close = false;
             return Ok(true);
         }
+        match self.json_answer.scan(&self.buf, eof) {
+            JsonAnswerScan::Pending => return Ok(false),
+            JsonAnswerScan::Text(length) if length > 0 => {
+                let text = self.take(length);
+                self.emit_content(out, text);
+                return Ok(true);
+            }
+            JsonAnswerScan::Text(_) | JsonAnswerScan::Inactive => {}
+        }
         let prov = self.prov();
         let Some(at) = prov.find(&self.buf, 0, CALL) else {
             let keep = if eof {
@@ -561,6 +575,7 @@ impl NemotronV4Native {
             text.insert_str(0, &std::mem::take(&mut self.held));
             self.visible = true;
         }
+        self.json_answer.note_text(&text);
         emit_text(out, text);
     }
 
@@ -1210,6 +1225,11 @@ fn value_bounds(s: &str, start: usize, from: &mut usize, eof: bool, prov: &Prove
 }
 
 impl NativeUnified for NemotronV4Native {
+    fn set_response_framing(&mut self, framing: ResponseFraming) {
+        self.response_framing = framing;
+        self.json_answer.reset(framing);
+    }
+
     fn preserve_special_tokens(&self) -> bool {
         self.guided.preserve_special_tokens()
     }
