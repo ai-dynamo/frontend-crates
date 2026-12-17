@@ -498,17 +498,19 @@ fn jpeg_exif(data: &[u8]) -> Option<&[u8]> {
 }
 
 fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
-    jpeg_pixels(data, false, None, jpeg_over_limit)
+    jpeg_pixels(data, false, None, None, jpeg_over_limit)
 }
 
 /// The pixels of a JPEG: RGB, or one gray byte per pixel for a grayscale file
 /// when `keep_gray`. `LimitExceeded` when the buffer that libjpeg-turbo
-/// decodes into is over `budget` bytes. A buffer that the allocator refuses
-/// gives `refused` of its message.
+/// decodes into is over `budget` bytes, or the file has more than
+/// `scan_limit` scans. A buffer that the allocator refuses gives `refused`
+/// of its message.
 fn jpeg_pixels(
     data: &[u8],
     keep_gray: bool,
     budget: Option<u64>,
+    scan_limit: Option<std::num::NonZeroU32>,
     refused: fn(&'static str) -> MmError,
 ) -> Result<Vec<u8>> {
     use turbojpeg::{Colorspace, Decompressor, Image, PixelFormat};
@@ -525,6 +527,11 @@ fn jpeg_pixels(
     let len = (header.height.checked_mul(pitch))
         .ok_or_else(|| MmError::limit_exceeded("jpeg: pixel buffer allocation failed"))?;
     within_budget("jpeg", len as u64, budget)?;
+    if let Some(limit) = scan_limit {
+        decompressor
+            .set_scan_limit(limit.get())
+            .map_err(invalid("jpeg decode failed"))?;
+    }
     let mut pixels = (len.checked_add(16))
         .and_then(|padded| buffers::try_dirty(padded).ok())
         .ok_or_else(|| refused("jpeg: pixel buffer allocation failed"))?;
@@ -545,7 +552,18 @@ fn jpeg_pixels(
     };
     decompressor
         .decompress(data, image)
-        .map_err(invalid("jpeg decode failed"))?;
+        .map_err(|error| match (&error, scan_limit) {
+            // libjpeg-turbo names its scan limit only in the text of the error.
+            (turbojpeg::Error::TurboJpegError(text), Some(limit))
+                if text.contains("has more than") =>
+            {
+                MmError::LimitExceeded {
+                    message: format!("jpeg: more than {limit} scans"),
+                    source: Some(Box::new(error)),
+                }
+            }
+            _ => invalid("jpeg decode failed")(error),
+        })?;
     if skip > 0 {
         pixels.copy_within(skip..skip + len, 0);
     }
