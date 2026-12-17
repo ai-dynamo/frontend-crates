@@ -154,6 +154,18 @@ impl UnifiedParser for DebugUnifiedParser {
         result
     }
 
+    fn parse_decoded_pieces_into(
+        &mut self,
+        pieces: &[super::DecodedPiece<'_>],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        let mut mine = UnifiedParserOutput::default();
+        let result = self.inner.parse_decoded_pieces_into(pieces, &mut mine);
+        self.log("push_pieces", &mine.events);
+        output.append(&mut mine);
+        result
+    }
+
     fn finish(&mut self) -> Result<UnifiedParserOutput> {
         let out = self.inner.finish()?;
         self.log("finish", &out.events);

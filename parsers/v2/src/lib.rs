@@ -39,7 +39,7 @@ pub use unified::{
     ArgumentFraming, MalformedToolCall, MalformedToolCallPolicy, ResponseFraming, ToolCallPolicy,
 };
 pub use unified::{
-    CommittedCall, GuidedJsonCursor, InvalidGuidedPayload, InvalidGuidedPayloadKind,
+    CommittedCall, DecodedPiece, GuidedJsonCursor, InvalidGuidedPayload, InvalidGuidedPayloadKind,
     InvalidGuidedPayloadPolicy, REGISTERED_UNIFIED_FAMILIES, TOKEN_NATIVE_UNIFIED_FAMILIES,
     UnifiedEvent, UnifiedParser, UnifiedParserContinuation, UnifiedParserEvent, UnifiedParserExt,
     UnifiedParserFactory, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,

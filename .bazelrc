@@ -1,0 +1,31 @@
+# Keep developer and CI actions under the same sandbox contract.
+common --enable_bzlmod
+common --lockfile_mode=error
+build --incompatible_strict_action_env
+build --spawn_strategy=sandboxed
+build --symlink_prefix=/
+test --test_output=errors
+test --sandbox_default_allow_network=false
+test --sandbox_tmpfs_path=/tmp
+
+# CI and Linux developers with user namespaces use this config for tests.
+# Bazel's shell test runner and the Linux C toolchain need the platform runtime.
+test:hermetic-linux --spawn_strategy=linux-sandbox
+test:hermetic-linux --experimental_use_hermetic_linux_sandbox
+test:hermetic-linux --sandbox_add_mount_pair=/bin
+test:hermetic-linux --sandbox_add_mount_pair=/usr/bin
+test:hermetic-linux --sandbox_add_mount_pair=/lib
+test:hermetic-linux --sandbox_add_mount_pair=/usr/lib
+test:hermetic-linux --sandbox_add_mount_pair=/lib64
+test:hermetic-linux --sandbox_add_mount_pair=/usr/lib64
+test:hermetic-linux --sandbox_add_mount_pair=/usr/libexec
+test:hermetic-linux --sandbox_add_mount_pair=/usr/include
+test:hermetic-linux --sandbox_add_mount_pair=/etc/alternatives
+# Do not accept test results produced under the old sandbox policy.
+test:hermetic-linux --test_env=BAZEL_SANDBOX_POLICY=hermetic-linux-v1
+
+# CI runs clippy on every Bazel Rust target. The cargo_fmt test covers
+# formatting for the whole workspace, including Cargo-only crates.
+build:ci --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:ci --output_groups=+clippy_checks
+build:ci --@rules_rust//rust/settings:clippy_flag=-Dwarnings
