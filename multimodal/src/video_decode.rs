@@ -303,6 +303,9 @@ pub enum LoaderLibrary {
 /// [`plan_frames`](crate::video::sample::plan_frames) with the loader's frame
 /// rule, and report them to the worker with the kept frame indices, as the
 /// loader's metadata does (`total_num_frames`, `fps`, `duration`).
+///
+/// `total_frames` is the loader's count, which is not always
+/// [`VideoInfo::frame_count`]: see [`VideoInfo::loader_facts`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LoaderFacts {
     pub total_frames: u64,
@@ -360,7 +363,11 @@ pub struct VideoInfo {
     /// are not reproduced, and packets that span no time give [`Self::fps`],
     /// not the header rate.
     pub average_fps: f64,
-    /// Frames in the first video track the container marks for display.
+    /// Frames in the first video track the container marks for display: the
+    /// frames a player built on FFmpeg shows. An MP4 edit list cuts frames,
+    /// and a VP8 or VP9 packet can hold only hidden frames. The invisible
+    /// flag of a Matroska block does not hide its frame, because FFmpeg does
+    /// not read the flag.
     pub frame_count: u64,
     /// Seconds per tick of the track's clock, in which [`Video::frame_ticks`]
     /// and [`Self::duration_ticks`] count: for MP4, 1 over the media
@@ -390,6 +397,9 @@ pub struct VideoInfo {
     /// torchcodec's `duration_seconds` after its scan, when the packet times
     /// give [`Self::average_fps`]: the span that rate is counted over.
     packet_span: Option<f64>,
+    /// The frame count of [`LoaderLibrary::OpenCv`]; see
+    /// `Track::opencv_frames`.
+    opencv_frames: u64,
 }
 
 impl VideoInfo {
@@ -397,14 +407,38 @@ impl VideoInfo {
     /// from `library` for this video, before it picks frames.
     ///
     /// [`LoaderLibrary::OpenCv`], as vLLM v0.35.0's
-    /// `OpenCVVideoBackendMixin.get_video_metadata` computes them: the shown
-    /// frames, [`Self::frame_rate`] as a float, and their quotient. Two
-    /// limits. Where `frame_rate` is `None`, FFmpeg estimates the rate and
-    /// this reports [`Self::fps`]. And vLLM takes OpenCV's
-    /// `CAP_PROP_FRAME_COUNT` (the container's sample count, or its duration
-    /// times the rate), which it replaces by the count of presentable frames
-    /// only when the two differ by two or more; this always reports the
-    /// shown frames, so the count can be one below vLLM's.
+    /// `OpenCVVideoBackendMixin.get_video_metadata` computes them on OpenCV
+    /// 5.1.0: a frame count, [`Self::frame_rate`] as a float, and their
+    /// quotient.
+    ///
+    /// The frame count is the container's, not [`Self::frame_count`]. vLLM
+    /// starts from OpenCV's `CAP_PROP_FRAME_COUNT`: for MP4 the samples the
+    /// sample tables list, shown or not; for WebM / Matroska the Segment's
+    /// `Duration` times the frame rate, rounded half up (the `Duration`
+    /// counts from 0, also when the first frame comes later). It replaces
+    /// that count by the frames it can present only when the count is above
+    /// them by two or more, and a file without a count (a WebM / Matroska
+    /// file without a `Duration`) has as many frames as the video track has
+    /// packets. So `total_frames` equals `frame_count` for most files, and is
+    /// one above it for an MP4 whose edit list cuts one frame and for a WebM
+    /// whose first frame comes half a frame or more after 0. It is below
+    /// `frame_count` when a WebM's `Duration` ends before its last frame.
+    ///
+    /// A frame rule over `total_frames` can then pick a frame that the video
+    /// does not have. vLLM's reader skips a frame it cannot read and leaves
+    /// it out of `frames_indices`; [`Video::decode_lenient`] drops such an
+    /// index the same way, and a strict decode refuses it.
+    ///
+    /// The frames vLLM can present are where OpenCV's seek to the end of the
+    /// video leaves it, a number OpenCV takes from a timestamp and the frame
+    /// rate. For evenly spaced frames that is `frame_count`. For a video with
+    /// uneven frame times it can be another number, above or below
+    /// `frame_count`, and `total_frames` follows it as vLLM does.
+    ///
+    /// Two limits. Where `frame_rate` is `None`, FFmpeg estimates the rate,
+    /// and this reports [`Self::fps`] and counts the shown frames. For a
+    /// fragmented MP4 FFmpeg estimates the count, and this counts the shown
+    /// frames.
     ///
     /// [`LoaderLibrary::TorchCodec`], as SGLang v1.0.0's `VideoDecoderWrapper`
     /// (`len`, `avg_fps`) and vLLM v0.35.0's
@@ -417,9 +451,9 @@ impl VideoInfo {
             LoaderLibrary::OpenCv => {
                 let fps = self.frame_rate.map_or(self.fps, Rational::as_f64);
                 LoaderFacts {
-                    total_frames: self.frame_count,
+                    total_frames: self.opencv_frames,
                     fps,
-                    duration: self.frame_count as f64 / fps,
+                    duration: self.opencv_frames as f64 / fps,
                 }
             }
             LoaderLibrary::TorchCodec => LoaderFacts {
@@ -548,9 +582,10 @@ struct Packet {
     /// Whether the decoder will output a frame for this packet. `false` only
     /// for a VP8 or VP9 packet whose frames are all hidden (`show_frame = 0`).
     displays: bool,
-    /// Whether the output frame belongs to the video: `false` for a Matroska
-    /// frame marked invisible and for a packet that displays nothing. Every
-    /// packet a decode passes is decoded, since later frames may reference it.
+    /// Whether the output frame belongs to the video: `false` for an MP4
+    /// sample that an edit list cuts and for a packet that displays nothing.
+    /// Every packet a decode passes is decoded, since later frames may
+    /// reference it.
     shown: bool,
     /// Whether the container marks the packet a keyframe, where a decode may
     /// start. Unchecked until a decode starts there (see `seek`).
@@ -562,7 +597,7 @@ impl Packet {
         payload: Payload,
         (pts, ticks): (f64, i64),
         displays: bool,
-        invisible: bool,
+        cut: bool,
         sync: bool,
     ) -> Self {
         Self {
@@ -570,8 +605,44 @@ impl Packet {
             pts,
             ticks,
             displays,
-            shown: displays && !invisible,
+            shown: displays && !cut,
             sync,
+        }
+    }
+}
+
+/// The frame count a container gives for its video track, as OpenCV 5.1.0
+/// reports it in `CAP_PROP_FRAME_COUNT` (`CvCapture_FFMPEG::get_total_frames`
+/// in `cap_ffmpeg_impl.hpp`: the stream's `nb_frames`, else the file's
+/// duration times the frame rate, rounded half up).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContainerFrames {
+    /// The count, at least 1.
+    Count(u64),
+    /// The container gives none (OpenCV reports 0 or less).
+    Missing,
+    /// FFmpeg estimates what the count is made of, which is not reproduced.
+    Estimated,
+}
+
+impl ContainerFrames {
+    /// A WebM / Matroska file's count: its Segment `Duration` (in
+    /// `timestamp_scale` ns) times the frame rate. FFmpeg n6.1.1 keeps the
+    /// `Duration` in whole microseconds, truncated (`matroska_read_header`),
+    /// and reports no duration for 0; OpenCV takes a duration under 25 us
+    /// for none.
+    fn matroska(duration: Option<f64>, timestamp_scale: u64, rate: Option<Rational>) -> Self {
+        let micros = duration.map_or(0, |d| (d * timestamp_scale as f64 * 1000.0 / 1e6) as i64);
+        let seconds = micros as f64 / 1e6;
+        if seconds < 0.000_025 {
+            return Self::Missing;
+        }
+        let Some(rate) = rate else {
+            return Self::Estimated;
+        };
+        match (seconds * rate.as_f64() + 0.5).floor() {
+            count if count >= 1.0 => Self::Count(count as u64),
+            _ => Self::Missing,
         }
     }
 }
@@ -606,6 +677,8 @@ struct Track<'a> {
     duration_ticks: Option<u64>,
     /// [`VideoInfo::frame_rate`].
     frame_rate: Option<Rational>,
+    /// The frame count the container gives.
+    container_frames: ContainerFrames,
     source: &'a dyn ByteSource,
 }
 
@@ -650,6 +723,55 @@ impl Track<'_> {
             duration_ticks: self.duration_ticks,
             frame_rate: self.frame_rate,
             packet_span: self.average_fps.map(|(_, span)| span),
+            opencv_frames: self.opencv_frames(frame_count),
+        }
+    }
+
+    /// The frames vLLM v0.35.0's `OpenCVVideoBackendMixin.get_video_metadata`
+    /// takes the video to have, on OpenCV 5.1.0; `shown` is the frame count.
+    ///
+    /// It keeps the container's count unless OpenCV can present fewer frames
+    /// by two or more ("a one-frame tolerance keeps mere header miscounts
+    /// from being corrected"), and counts the packets of a container that
+    /// gives no count. The frames OpenCV can present are where a seek to the
+    /// end of the video leaves it (`CvCapture_FFMPEG::seek` in
+    /// `cap_ffmpeg_impl.hpp`): it seeks 16 frames before the end, by the
+    /// frame rate, to the key frame at or before that time, numbers that
+    /// frame by its timestamp and the frame rate, and reads on, counting,
+    /// until the count is reached or the video ends. For evenly spaced
+    /// frames that is the shown frames. For uneven ones it is not, and vLLM
+    /// then takes that number, or keeps the container's count when the read
+    /// stopped before the end of the video.
+    fn opencv_frames(&self, shown: u64) -> u64 {
+        let (count, fps) = match (self.container_frames, self.frame_rate) {
+            (ContainerFrames::Missing, _) => return self.packets.len() as u64,
+            (ContainerFrames::Count(count), Some(rate)) if count > 1 => (count, rate.as_f64()),
+            (ContainerFrames::Count(count), Some(_)) => return count,
+            // FFmpeg estimates the rate or the count.
+            (ContainerFrames::Count(_) | ContainerFrames::Estimated, _) => return shown,
+        };
+        let tick = self.time_base.as_f64();
+        let frames = || (self.packets.iter().filter(|p| p.shown)).map(|p| (p.ticks, p.sync));
+        let Some(first) = frames().map(|(ticks, _)| ticks).min() else {
+            return count;
+        };
+        // The key frame at or before the time of frame `count - 16`.
+        let before = (count.saturating_sub(16) as f64 / fps / tick + 0.5) as i64;
+        let limit = first.saturating_add(before);
+        let key = frames()
+            .filter(|(ticks, sync)| *sync && *ticks <= limit)
+            .map(|(ticks, _)| ticks)
+            .max()
+            .unwrap_or(first);
+        let at_key = (fps * (key.abs_diff(first) as f64 * tick) + 0.5) as u64;
+        // The frames after it, read until frame `count - 1`.
+        let after = frames().filter(|(ticks, _)| *ticks > key).count() as u64;
+        let read = after.min((count - 1).saturating_sub(at_key));
+        let presentable = at_key + read + 1;
+        if read == after && presentable < count - 1 {
+            presentable
+        } else {
+            count
         }
     }
 
@@ -813,8 +935,15 @@ impl<'a> Video<'a> {
     /// data of some does not decode, instead of failing: see
     /// [`LenientFrames`] for which are kept.
     ///
+    /// An index at or past [`VideoInfo::frame_count`] names a frame the video
+    /// does not have. It is dropped like a frame that cannot be read, as
+    /// vLLM's reader skips a frame it cannot grab: the frame count of
+    /// [`VideoInfo::loader_facts`] for [`LoaderLibrary::OpenCv`] can be above
+    /// `frame_count`, and a frame rule over it then picks such a frame.
+    ///
     /// What is wrong before any frame is decoded still fails, with the errors
-    /// of [`decode_frames`]: the indices, the limits, a refused codec, a
+    /// of [`decode_frames`]: the indices (none given, out of order, or none
+    /// that names a frame of the video), the limits, a refused codec, a
     /// missing decoder, what `fit` returns. During the decode, only data that
     /// does not decode ([`MmError::InvalidInput`]) drops frames. A frame over
     /// a limit or larger than the container declares
@@ -832,8 +961,9 @@ impl<'a> Video<'a> {
         conversion: RgbConversion,
     ) -> Result<LenientFrames> {
         check_indices(indices)?;
-        let frame_count = self.track.info().frame_count;
-        check_last_index(indices, frame_count)?;
+        // Past the last frame: refused when the first index is, else dropped
+        // by the decode.
+        check_last_index(&indices[..1], self.track.info().frame_count)?;
         let backend = backend_of(limits);
         decode_demuxed_as(&self.track, indices, fit, limits, conversion, backend, true)
     }
@@ -855,11 +985,19 @@ impl<'a> Video<'a> {
 pub enum RgbConversion {
     /// The BT.601 / BT.709 equations in f32, chroma by nearest neighbour.
     Float,
-    /// FFmpeg 6.1 swscale's x86 SIMD converter (`yuv420_rgb24_ssse3`), as
-    /// torchcodec 0.17's CPU decoder returns frames on x86-64 for widths that
-    /// are multiples of 32: 16-bit fixed point, chroma by nearest neighbour.
-    /// Swscale converts frames of odd height with its generic scaler instead,
-    /// which is not reproduced: those are refused.
+    /// FFmpeg 6.1 swscale's x86 SIMD converter (`yuv420_rgb24_ssse3`): 16-bit
+    /// fixed point, chroma by nearest neighbour. These are the frames the
+    /// engines' loader libraries return on x86-64 for a video of even height
+    /// and any width, odd widths included: torchcodec 0.17's CPU decoder, and
+    /// OpenCV 5.1.0's `VideoCapture` (in BGR order, which vLLM's loader
+    /// swaps).
+    ///
+    /// A video of odd height is refused ([`MmError::Unsupported`], before
+    /// anything is decoded, by a lenient decode too). Swscale converts such
+    /// frames with its scaler instead, which interpolates the chroma, and
+    /// that is not reproduced. It is not one result either: OpenCV and
+    /// torchcodec ask the scaler for different filters and return different
+    /// pixels for the same odd-height frame.
     Swscale,
 }
 
@@ -878,7 +1016,9 @@ pub enum RgbConversion {
 /// frames asked for from that packet up to the next key frame are dropped,
 /// and decoding goes on from that key frame. Frames before the failure, and
 /// frames in later groups of pictures, are kept. At least one frame is kept:
-/// when none is, [`Video::decode_lenient`] returns the failure.
+/// when none is, [`Video::decode_lenient`] returns the failure. A frame asked
+/// for past the last frame of the video is dropped too, as a frame vLLM's
+/// reader cannot grab.
 ///
 /// vLLM's loader keeps the same frames where FFmpeg refuses the packet: run
 /// on `gop_vp9.mp4` (40 frames, a key frame every 8) with every byte of
@@ -1171,7 +1311,9 @@ fn decode_demuxed(
 }
 
 /// [`decode_demuxed`], failing on the first frame that does not decode or,
-/// when `lenient`, keeping the frames that do (see [`LenientFrames`]).
+/// when `lenient`, keeping the frames that do (see [`LenientFrames`]). Only a
+/// lenient decode may ask for frames past the last one (after one that the
+/// video has): they are dropped.
 fn decode_demuxed_as(
     track: &Track<'_>,
     targets: &[u64],
@@ -1189,7 +1331,7 @@ fn decode_demuxed_as(
     check_size(info.width, info.height, limits)?;
     if conversion == RgbConversion::Swscale && info.height % 2 == 1 {
         return Err(MmError::unsupported(format!(
-            "swscale converts {}x{} frames (odd height) with its generic scaler, which is not reproduced",
+            "{}x{} video has an odd height: FFmpeg's swscale converts such frames with its scaler, which is not reproduced",
             info.width, info.height
         )));
     }
@@ -1231,8 +1373,10 @@ fn decode_demuxed_as(
     let room =
         limits.max_output_bytes - out_width as usize * out_height as usize * 3 * targets.len();
 
+    // The frames asked for that the video has; the others are never decoded.
+    let have = targets.partition_point(|target| *target < info.frame_count);
     let mut sampler = Sampler {
-        targets,
+        targets: &targets[..have],
         next: 0,
         width: info.width,
         height: info.height,
@@ -1268,6 +1412,15 @@ fn decode_demuxed_as(
             info.frame_count
         ));
         sampler.fail(error, Some(u64::MAX))?;
+    }
+    if let Some(past) = targets.get(have) {
+        sampler.dropped += targets.len() - have;
+        sampler.failure.get_or_insert_with(|| {
+            MmError::invalid_input(format!(
+                "frame index {past} is past the last frame of a video with {}",
+                info.frame_count
+            ))
+        });
     }
     if sampler.timestamps.is_empty()
         && let Some(error) = sampler.failure.take()
@@ -1740,6 +1893,11 @@ fn demux_mp4(source: &dyn ByteSource, cut_short: bool) -> Result<Track<'_>> {
         frame_rate: video
             .frame_rate
             .map(|(num, den)| Rational::reduce(num, den, i32::MAX as u64)),
+        // FFmpeg's `nb_frames`: every sample of the tables, also in a file
+        // that is cut short.
+        container_frames: video
+            .table_samples
+            .map_or(ContainerFrames::Estimated, ContainerFrames::Count),
         source,
     })
 }
@@ -1805,7 +1963,8 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
     let default_duration = entry.default_duration().map(|ns| ns.get() as f64 / 1e9);
     let declared_fps = entry.default_duration().map(|ns| 1e9 / ns.get() as f64);
     let entry_default_duration = entry.default_duration().map(|ns| ns.get());
-    let declared = file.info().duration().map(|d| d * scale);
+    let segment_duration = file.info().duration();
+    let declared = segment_duration.map(|d| d * scale);
 
     let mut packets = Vec::new();
     let mut vp9_colour = Vp9Colour::default();
@@ -1858,7 +2017,9 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
             Payload::Owned(std::mem::take(&mut frame.data)),
             (pts, ticks),
             displays,
-            frame.is_invisible,
+            // A block's invisible flag hides nothing: FFmpeg's demuxer does
+            // not read it, so the engines' loaders show the frame.
+            false,
             // A Block in a BlockGroup has no keyframe flag: not a start.
             frame.is_keyframe == Some(true),
         );
@@ -1909,6 +2070,8 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
             .map(|end| end.abs_diff(first)),
         _ => None,
     };
+    // FFmpeg's `matroska_parse_tracks`: `av_reduce` within 30000.
+    let frame_rate = entry_default_duration.map(|ns| Rational::reduce(1_000_000_000, ns, 30_000));
     Ok(Track {
         codec,
         width,
@@ -1924,8 +2087,8 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         average_fps,
         time_base: Rational::reduce(timestamp_scale, 1_000_000_000, u64::MAX),
         duration_ticks,
-        // FFmpeg's `matroska_parse_tracks`: `av_reduce` within 30000.
-        frame_rate: entry_default_duration.map(|ns| Rational::reduce(1_000_000_000, ns, 30_000)),
+        frame_rate,
+        container_frames: ContainerFrames::matroska(segment_duration, timestamp_scale, frame_rate),
         source,
     })
 }
@@ -2663,15 +2826,16 @@ mod tests {
             }
         }
         // Player times: the first is the start time, and only shown frames
-        // have one (an edit list cuts 15 of cut.mp4's 120, and
-        // vp9_invisible.webm hides its third frame, at 0.2 s).
+        // have one (an edit list cuts 15 of cut.mp4's 120). The third block
+        // of vp9_invisible.webm, at 0.2 s, is flagged invisible, which hides
+        // nothing.
         for (name, start, count) in [
             ("vp9_offset.webm", 5.0, 10),
             ("delay.mp4", 1.5, 40),
             ("cut.mp4", 0.0, 105),
             ("gop_h264.mp4", 0.0, 40),
             ("gop_hevc.mp4", 0.0, 40),
-            ("vp9_invisible.webm", 0.0, 9),
+            ("vp9_invisible.webm", 0.0, 10),
         ] {
             let (info, times) = open(name);
             assert_eq!((times[0], info.start_time), (start, start), "{name}");
@@ -2679,7 +2843,7 @@ mod tests {
             assert!(times.windows(2).all(|w| w[0] < w[1]), "{name}: {times:?}");
         }
         let (_, times) = open("vp9_invisible.webm");
-        assert!((times[2] - 0.3).abs() < 1e-9, "{times:?}");
+        assert!((times[2] - 0.2).abs() < 1e-9, "{times:?}");
     }
 
     /// The decoders count shown frames with `seek::Order`; the times must be
@@ -3702,30 +3866,31 @@ mod tests {
         assert_bt709(auto, &["vp9_709.webm", "h264_709.mp4"]);
     }
 
-    fn assert_invisible_frames_hidden(decode: Decode) {
+    fn assert_frames_flagged_invisible_are_shown(decode: Decode) {
         // vp9_invisible.webm is vp9_texture.webm with its third block flagged
-        // invisible. The texture moves, so frames are predicted from their
-        // predecessor: the shown frames must equal the original clip's frames
-        // bit for bit, which only holds if the hidden frame was decoded.
+        // invisible. FFmpeg's Matroska demuxer does not read that flag, so
+        // the engines' loaders return the same ten frames for both clips:
+        // vLLM v0.35.0's on OpenCV 5.1.0 (`total_num_frames` 10,
+        // `frames_indices` 0 to 9) and torchcodec 0.17.0 (`len` 10), with
+        // identical frame bytes.
         let full = decode("vp9_texture.webm", 10).unwrap();
         assert_eq!(
             probe(&fixture("vp9_invisible.webm")).unwrap().frame_count,
-            9
+            10
         );
-        let hidden = decode("vp9_invisible.webm", 9).unwrap();
-        let shown: Vec<usize> = (0..10).filter(|i| *i != 2).collect();
-        for (at, index) in shown.into_iter().enumerate() {
+        let flagged = decode("vp9_invisible.webm", 10).unwrap();
+        for index in 0..10 {
             assert!(
-                hidden.frame(at) == full.frame(index),
-                "shown frame {at} differs from original frame {index}"
+                flagged.frame(index) == full.frame(index),
+                "frame {index} differs from the frame of the clip without the flag"
             );
         }
     }
 
     #[test]
     #[ignore = "needs an NVIDIA GPU and driver (NVDEC)"]
-    fn invisible_frames_are_decoded_but_not_shown() {
-        assert_invisible_frames_hidden(auto);
+    fn frames_flagged_invisible_are_shown() {
+        assert_frames_flagged_invisible_are_shown(auto);
     }
 
     fn assert_refused_before_allocation(decode: Decode, names: &[&str]) {
@@ -4037,8 +4202,34 @@ mod tests {
 
         #[test]
         fn the_cpu_keeps_hidden_frames_out_of_the_output() {
-            assert_invisible_frames_hidden(cpu);
             assert_alt_refs_in_step(cpu);
+        }
+
+        /// The ten frames that vLLM v0.35.0's default loader returns for
+        /// vp9_invisible.webm on OpenCV 5.1.0 (opencv-python-headless
+        /// 5.1.0.95), and torchcodec 0.17.0 on FFmpeg 6.1.1: the same bytes
+        /// from both, as `content_hash_bytes`.
+        #[test]
+        fn the_cpu_shows_a_frame_flagged_invisible_as_the_engines_do() {
+            assert_frames_flagged_invisible_are_shown(cpu);
+            let bytes = fixture("vp9_invisible.webm");
+            let limits = VideoDecodeLimits::default();
+            let video = Video::open(&bytes, &limits).unwrap();
+            let all: Vec<u64> = (0..video.info().frame_count).collect();
+            let frames = decode_demuxed(
+                &video.track,
+                &all,
+                None,
+                &limits,
+                RgbConversion::Swscale,
+                vpx::decode,
+            )
+            .unwrap();
+            assert_eq!(frames.frame_count(), 10);
+            assert_eq!(
+                crate::content_hash_bytes(frames.rgb()),
+                16_927_509_048_803_465_974
+            );
         }
 
         #[test]

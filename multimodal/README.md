@@ -315,7 +315,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | per video, exact times | `Video::frame_ticks` (`Video::frame_times` in `f64` seconds) | → the presentation time of every shown frame in ticks of `VideoInfo::time_base`, from the first shown frame, in the order of the frame indices `decode` takes |
 | per video | `video::resolve_num_frames` | request `VideoOptions` (`fps` / `max_frames` / `num_frames`) + duration + frame count → frames to keep |
 | per video | `Video::decode` (`decode_with` takes an `RgbConversion`) | indices (display order, non-decreasing) + `Option<&dyn Fit>` + limits → `VideoFrames` |
-| per video, partial results | `Video::decode_lenient` (after `Video::open_lenient` for an MP4 that may be cut short) | the same arguments as `decode_with` → `LenientFrames`: the frames that decoded, their indices, how many were dropped and the first failure, as vLLM's default loader skips a frame it cannot read. A packet whose data does not decode drops the frames asked for up to the next key frame; a strict decode (`decode`) fails instead, as SGLang's loader does. A cut MP4 opens as the samples that arrived whole |
+| per video, partial results | `Video::decode_lenient` (after `Video::open_lenient` for an MP4 that may be cut short) | the same arguments as `decode_with` → `LenientFrames`: the frames that decoded, their indices, how many were dropped and the first failure, as vLLM's default loader skips a frame it cannot read. A packet whose data does not decode drops the frames asked for up to the next key frame; a strict decode (`decode`) fails instead, as SGLang's loader does. A cut MP4 opens as the samples that arrived whole. A frame asked for past the last one is dropped too: vLLM's frame count (`loader_facts`) can be above the frames the video has |
 | boot | `video_decode::cpu_decoder_unavailable` | → `None` when libvpx is installed and creates VP8 and VP9 decoders, else the reason: tells a host's missing library from a video that is `Unsupported` |
 | per video, no rule | `Video::decode_sampled` | `num_frames` + limits → evenly spaced frames at source size (`sample_indices` gives the same indices for `decode`) |
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
@@ -494,6 +494,12 @@ because Pillow has no 16-bit mode for it; and a BMP whose palette is black
 and white or the gray ramp is `L8`. The rustdoc of `decode_channels` has the
 mode that each source opens in.
 
+One GIF form has another mode than Pillow reports: a frame whose own color
+table is the gray ramp, in a file with a global table of colors. Pillow
+reports mode `L` and paints the frame with the global table as it loads the
+pixels, so its loaders get those colors. `decode_channels` gives them:
+`Rgb8`, or `Rgba8` with a transparent index.
+
 The gate is `tests/fixtures/mm_parity/decode_channels.json`, which
 `decode_channels.py` records from Pillow 12.3.0 and
 `src/image/decode_channels_table.rs` replays, without and with
@@ -504,13 +510,35 @@ where the crate gives something else have a row and a reason
 
 - BMP: 16-bit fields, which the `image` crate rounds where Pillow truncates,
   and whose alpha mask Pillow ignores; gaps in RLE data; an 8-bit file with a
-  black and white palette, which Pillow reads one bit per pixel. A 4-bit file
-  with the gray ramp decodes, and Pillow refuses it.
-- PNG: a text chunk named `interlace`; palette alpha `FF* 00 FF* 0A`; a
-  palette `tRNS` chunk after IDAT.
+  black and white palette, which Pillow reads one bit per pixel.
 - PNM: RGB samples over 8 bits, which Pillow scales by `255 / maxval`.
-- Refused where Pillow decodes: a GIF frame with no color table; TIFF with
-  float gray, gray and alpha, or a palette; DDS, AVIF and TGA.
+- Refused: a 4-bit BMP whose palette is the gray ramp. Pillow opens it in
+  mode `L` with a decoder that takes a byte per pixel, so its `load()` fails,
+  or, for a file up to four pixels wide, gives other pixels.
+- Refused where Pillow decodes: a GIF frame with no color table; a palette
+  PNG whose last `tRNS` chunk follows IDAT or another `tRNS` chunk and has
+  more entries than the palette; a PNG with a text chunk named `interlace`
+  before IDAT; TIFF with float gray, gray and alpha, or a palette; DDS, AVIF
+  and TGA.
+
+A palette PNG takes its alpha from the last `tRNS` chunk of the file, before
+or after IDAT, as Pillow does.
+
+Two PNG forms that Pillow reads otherwise than the file says:
+
+- Palette alpha of the bytes `FF* 00 FF* 0A`. Pillow reads one transparent
+  entry and takes the last entry, whose alpha is 10, as opaque: its pattern
+  for a single transparent entry also matches before a final newline byte.
+  `decode_channels` gives what Pillow gives. The misreading is one alpha
+  value, the image is whole, and both Pillow 12.3.0 and 13.0.0 read it so. A
+  refusal would turn away a valid file that the engine's loader accepts.
+- A text chunk named `interlace` before IDAT. Pillow keeps a text chunk in
+  `info` under its keyword and reads `interlace` back as its switch for
+  interlaced rows. For a file whose rows are not interlaced it then fails
+  (`load()` raises), or, where the row sizes happen to fit, gives the rows
+  in another order. `decode_channels` refuses the file as `Unsupported`: it
+  gives neither the rows of the file, which no loader on Pillow sees, nor a
+  copy of the misreading, which is a broken image or an error.
 
 `DecodeOptions` holds the caps. A file over a cap is `LimitExceeded`. The
 size and byte caps are checked from the header, before any pixel is decoded:
@@ -554,18 +582,19 @@ on, and only with 8-bit samples.
 and for `dimensions_exif_transposed_with`:
 
 - `sources` names the EXIF data that counts. `ExifSources::Pillow`, the
-  default, is what Pillow's `ImageOps.exif_transpose` reads, but for an XMP
-  packet, from which Pillow takes an orientation when the EXIF data has none:
-  the table's `decode_channels_exif` column gates it. The
-  `*_exif_transposed` functions read the same, but for an `eXIf` chunk after
-  the pixel data and for a JPEG whose first EXIF segment is empty.
+  default, is what Pillow's `ImageOps.exif_transpose` reads, with the XMP
+  packet from which Pillow takes an orientation when the EXIF data holds
+  none: the table's `decode_channels_exif` column gates it. The
+  `*_exif_transposed` functions read the same, but for XMP, for an `eXIf`
+  chunk after the pixel data and for a JPEG whose first EXIF segment is
+  empty.
   `ExifSources::VllmRs` is what vllm-rs reads, the Rust frontend that vLLM
   ships: at vLLM 0.35.0 it loads an image with llm-multimodal 1.16.0, which
   takes the orientation that the `image` crate's decoder reports
   (`encoded_image_size` and `decode_frame_bytes` in
   `crates/multimodal/src/media.rs` of smg-project/smg `f23bf087be27`). A unit
   test compares the set with the `image` crate's decoders; llm-multimodal
-  itself was not run. The sets differ in four places:
+  itself was not run. The sets differ in five places:
 
   | | `Pillow` | `VllmRs` |
   | --- | --- | --- |
@@ -573,8 +602,27 @@ and for `dimensions_exif_transposed_with`:
   | PNG `eXIf` chunk after the pixel data | read, and the last `eXIf` chunk wins | not read |
   | PNG legacy `Raw profile type exif` text | read, before or after the pixel data | not read |
   | PNG or WebP block that starts with `Exif\0\0` | read | no orientation |
+  | XMP packet with `tiff:Orientation` | read, when the EXIF data holds no Orientation entry | not read |
 
-  Neither reads XMP. Both turn a TIFF by its Orientation tag.
+  Both turn a TIFF by its Orientation tag.
+
+  The XMP rule is Pillow's (`Image.getexif` of Pillow 12.3.0, the same in
+  13.0.0). The packet counts when the EXIF data is missing or empty, or is
+  TIFF data whose first directory holds no Orientation entry. EXIF data
+  with an entry decides alone, also when the entry is no valid orientation,
+  and so does EXIF data that is not TIFF data, which Pillow fails to read.
+  The orientation is the digit after the first `tiff:Orientation="` or
+  `tiff:Orientation>` of the packet. The packet is:
+
+  | | packet |
+  | --- | --- |
+  | JPEG | the last APP1 segment before the scan that starts with `http://ns.adobe.com/xap/1.0/\0` |
+  | PNG | the last text chunk with the keyword `XML:com.adobe.xmp` (iTXt or tEXt), before or after the pixel data |
+  | WebP | the first `XMP ` chunk of a file whose `VP8X` chunk flags XMP, as libwebp's demuxer gives it |
+
+  A PNG whose packet is a compressed text chunk (zTXt, or iTXt with its
+  compression flag) is `Unsupported` when the packet would decide, with or
+  without `ignore_unreadable`: Pillow inflates it, and this crate does not.
 - `ignore_unreadable` makes EXIF that cannot be read count as no
   orientation, as vLLM's loader and vllm-rs both take it. Without it, such
   EXIF is an error, as in the `*_exif_transposed` functions.
@@ -605,7 +653,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::resize::resize_rgb(AtenF32BilinearAvx2)` | the same torchvision v1 `transforms.functional.resize(BILINEAR)` on a uint8 tensor, under torch's x86 AVX2 or AVX-512 CPU dispatch | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide and downscales below 1,000,000x (a 43-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
 | `QwenVlProcessor::process_item(Video)` | `Qwen3VLVideoProcessor` with `do_sample_frames=False` (resize, or none with `pre_resized` as `do_resize=False`, normalize, last frame repeated to a whole temporal patch, patchify) | **bitwise** (transformers 5.19.0 goldens in `tests/fixtures/qwen3_vl_video`; the Qwen3.5-0.8B, Qwen3.8-Flash-Next and Qwen4-35B-A3B cases take their spec from `spec_from_model_dir`) |
 | `QwenVlProcessor::layout_with_text` / `positions_with_features` | `Qwen3VLProcessor.__call__` (`replace_video_token`, `_calculate_timestamps`), Qwen4-35B-A3B's remote `Qwen4VLProcessor` (the same rule on prompt ids), and `get_rope_index` of `Qwen3VLModel`, `Qwen3_5Model` and `Qwen4ExpModel` (one rule) | **bitwise** ids and positions when a special token precedes each video placeholder, as in Qwen's chat template (transformers 5.19.0 goldens with the model's tokenizer) |
-| `video_decode::Video::decode_with(.., RgbConversion::Swscale)` | torchcodec 0.17.0 `VideoDecoder` on an x86-64 CPU (FFmpeg 6.1 swscale) | **bitwise** on the BT.601 and BT.709 VP9 fixtures (`swscale_conversion_matches_torchcodec`); frames of odd height are refused |
+| `video_decode::Video::decode_with(.., RgbConversion::Swscale)` | torchcodec 0.17.0 `VideoDecoder` on an x86-64 CPU (FFmpeg 6.1 swscale), and OpenCV 5.1.0 `VideoCapture` as vLLM v0.35.0's loader reads it | **bitwise** on the BT.601 and BT.709 VP9 fixtures (`swscale_conversion_matches_torchcodec`) and on a frame of odd width (`tests/video_engine_loader.rs`); a video of odd height is refused, because the two libraries convert it with swscale's scaler, to different pixels |
 | `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
 | `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
@@ -613,7 +661,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
-| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`, but for XMP; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
+| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
 | `fetch::fetch_bytes` *(signatures only so far)* | `transformers.image_utils.load_image` (`requests` proxy + `NO_PROXY` semantics, source precedence) | optional trusted-source compatibility behavior, plus streaming byte caps; the protected untrusted-URL path is `fetch::MediaFetcher` |
 | `content_hash_bytes` | SGLang Rust tokenizer fallback | BLAKE3 over encoded bytes |
 | `content_hash_canonical_image` | Dynamo decoded-image identity | XXH3-64 over rank, dimensions, dtype, and contiguous RGB bytes |
@@ -625,7 +673,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video::sample::plan_frames` with `QWEN3_VL_FRAMES` | HF `Qwen3VLVideoProcessor.sample_frames` at its class defaults | exact frame indices (transformers 528c2671 goldens in `tests/fixtures/video/qwen3_vl_frames.txt`) |
 | `video::sample::plan_frames` with `FloorToFactor(2)` and `TruncF64Unique`, then `models::qwen_vl::VideoPreResize` | a pre-resize before `Qwen3VLVideoProcessor`: `smart_nframes`, `np.unique(np.linspace(..., dtype=np.int64))`, then `smart_resize` under the clip budget | exact kept frames and frame size (SGLang 1.0.0 `preprocess_video_sync` goldens in `tests/fixtures/video/even_frames_pre_resize.txt`) |
 | `LinspaceFrames::vllm`, `LinspaceFrames::sglang` (then `plan_frames`) | vLLM v0.35.0 `VideoMediaIO.merge_kwargs` and its default loader `VideoBackend`; SGLang v1.0.0 `sample_video_frames` | exact kept frame indices: 358 cases in `tests/fixtures/video/engine_loader_frames.txt`, recorded by running the engines' own functions (also `Qwen3VLVideoBackend` against `QWEN3_VL_FRAMES`) |
-| `VideoInfo::loader_facts` | vLLM v0.35.0 `get_video_metadata` on OpenCV and `get_torchcodec_metadata` on torchcodec 0.17 (which SGLang v1.0.0 also reads) | the frame count, rate and duration a loader plans from: equal on 67 of the 70 lines of `tests/fixtures/video_decode/loader_facts.txt`; the 3 others are pinned with their reason in `tests/video_engine_loader.rs` |
+| `VideoInfo::loader_facts` | vLLM v0.35.0 `get_video_metadata` on OpenCV and `get_torchcodec_metadata` on torchcodec 0.17 (which SGLang v1.0.0 also reads) | the frame count, rate and duration a loader plans from: equal on every line of `tests/fixtures/video_decode/loader_facts.txt` but one, which is pinned with its reason in `tests/video_engine_loader.rs` |
 | `video::sample::plan_frames` with `FrameRule::GlmWalk` and `SparseClip::Walk`, `models::glm5_next::plan_video_grid`, `Glm5NextImageProcessor` video | SGLang's GLM processor (`glm_sample_frame_indices`, the canvas pre-resize, then `Glm5NextVideoProcessor` and `Glm5NextProcessor`) | **bitwise** sampled frames, grids, `pixel_values_videos`, ids, feature spans and M-RoPE (SGLang 25c1c439 goldens in `tests/fixtures/glm5_next_video`, which also record where HF differs) |
 | the same, with `Glm5NextVideoSpec` `keep_all`, `replace`, `pad` and `per_video` | transformers 5.19.0 `Glm5NextProcessor` on the decoded frames | **bitwise** sampled frames, grids, `pixel_values_videos`, ids and feature spans on the same goldens, and `InvalidInput` where transformers keeps no frame; transformers computes no M-RoPE |
 | `image::resize::resize_rgb(AtenF32Bicubic)` | torchvision v1 `transforms.functional.resize(BICUBIC, antialias=True)` on a uint8 tensor (f32, then clamp and round) | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide (a 45-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
@@ -664,7 +712,8 @@ PNG EXIF includes `eXIf` chunks and legacy `Raw profile type exif` tEXt/zTXt
 profiles, including trailing text metadata, with a 1 MiB profile-text cap.
 The cap applies to both encodings; for plain tEXt it is stricter than Pillow.
 Competing tEXt/zTXt profiles are rejected. XMP-only orientation is outside
-these EXIF APIs; Pillow also supports that separate fallback.
+these EXIF APIs; Pillow also supports that separate fallback, and
+`ExifSources::Pillow` reads it (§2.6).
 
 
 ## 4. Testing
