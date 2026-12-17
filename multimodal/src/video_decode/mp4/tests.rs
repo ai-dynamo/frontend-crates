@@ -1301,3 +1301,22 @@ fn fragment_keyframes_come_from_sample_flags_as_ffmpeg_reads_them() {
         [true, false, false, true, false]
     );
 }
+
+#[test]
+fn a_frame_rate_is_declared_by_an_stts_of_one_sample_duration() {
+    let runs = |runs: &[(u32, u32)]| -> Vec<u8> {
+        runs.iter().flat_map(|&(n, d)| words(&[n, d])).collect()
+    };
+    let rate = |table: &[(u32, u32)]| constant_rate(&runs(table), 10240);
+    assert_eq!(rate(&[(10, 1024)]), Some(10.0));
+    // A last sample with its own duration, as muxers write it.
+    assert_eq!(rate(&[(9, 1024), (1, 2048)]), Some(10.0));
+    assert_eq!(rate(&[(5, 1024), (5, 2048)]), None);
+    assert_eq!(rate(&[(5, 1024), (1, 2048), (4, 1024)]), None);
+    assert_eq!(rate(&[(10, 0)]), None);
+    assert_eq!(rate(&[]), None);
+    // The parsed tables: one run of 1000 units at 30000 per second, and a
+    // fragmented file, whose `stts` is empty.
+    assert_eq!(parse(&plain()).unwrap().declared_fps, Some(30.0));
+    assert_eq!(parse(&fragmented().0).unwrap().declared_fps, None);
+}
