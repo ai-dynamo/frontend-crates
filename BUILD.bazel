@@ -264,6 +264,10 @@ workspace_crate(
     crate_name = "dynamo_parsers_v2",
     explicit_tests = _V2_EXPLICIT_TESTS,
     suffix = "_xgrammar",
+    # The Harmony contracts are #[cfg(feature = "harmony")], a default feature.
+    crate_features = ["harmony"],
+    deps = [":parsers_structural-tag"],
+    rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"],
     tests = ["structural_tag_xgrammar"],
     unit_test = False,
     doc_test = False,
@@ -280,6 +284,9 @@ workspace_crate(
     crate_name = "dynamo_parsers_v2",
     explicit_tests = _V2_EXPLICIT_TESTS,
     suffix = "_xgrammar_0_2_7",
+    crate_features = ["harmony"],
+    deps = [":parsers_structural-tag"],
+    rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"],
     tests = ["structural_tag_xgrammar"],
     unit_test = False,
     doc_test = False,
@@ -375,18 +382,17 @@ filegroup(
 
 filegroup(
     name = "cargo_job_inputs",
-    # `cargo publish --workspace --dry-run` packages every crate, so their
-    # sources select the job. Multimodal sources would select the Cargo-only
-    # multimodal fallback, which Bazel replaces; release and nightly runs
-    # package it. Cargo also builds multimodal entry points that Bazel does
-    # not declare, so those select the job.
+    # `cargo publish --workspace --dry-run` packages every published crate, so
+    # their sources select the job; server and the demo server are
+    # publish = false, so only their manifests do. Multimodal sources would
+    # select the Cargo-only multimodal fallback, which Bazel replaces; release
+    # and nightly runs package it. Cargo also builds multimodal entry points
+    # that Bazel does not declare, so those select the job.
     srcs = glob([
         "decisions/**",
-        "examples/dynamo-demo-server/**",
         "parsers/**",
         "protocols/**",
         "renderer/**",
-        "server/**",
         "tokenizers/**",
     ], exclude = [
         "parsers/v1/tests/**",
@@ -396,9 +402,11 @@ filegroup(
         "multimodal/build.rs",
         "multimodal/benches/**",
         "multimodal/examples/**",
-    ], allow_empty = True) + [
+    ], exclude = ["multimodal/examples/audio_preprocess.rs"], allow_empty = True) + [
         "//conformance:cargo_job_inputs",
+        "examples/dynamo-demo-server/Cargo.toml",
         "multimodal/Cargo.toml",
+        "server/Cargo.toml",
         "deny.toml",
         "tools/rust.sh",
         "tools/cargo-tools.env",

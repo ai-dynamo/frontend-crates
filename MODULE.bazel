@@ -29,11 +29,11 @@ use_repo(rust_host_tools, "frontend_host_tools")
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 
 # Match Cargo's test profile for the hot regex and tokenizer paths.
-crate.annotation(crate = "regex", repositories = ["crates"], rustc_flags = ["-Copt-level=3"])
-crate.annotation(crate = "regex-automata", repositories = ["crates"], rustc_flags = ["-Copt-level=3"])
-crate.annotation(crate = "regex-syntax", repositories = ["crates"], rustc_flags = ["-Copt-level=3"])
-crate.annotation(crate = "openai-harmony", repositories = ["crates"], rustc_flags = ["-Copt-level=2"])
-crate.annotation(crate = "tiktoken-rs", repositories = ["crates"], rustc_flags = ["-Copt-level=2"])
+crate.annotation(crate = "regex", repositories = ["crates"], rustc_flags = ["-Copt-level=3", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
+crate.annotation(crate = "regex-automata", repositories = ["crates"], rustc_flags = ["-Copt-level=3", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
+crate.annotation(crate = "regex-syntax", repositories = ["crates"], rustc_flags = ["-Copt-level=3", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
+crate.annotation(crate = "openai-harmony", repositories = ["crates"], rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
+crate.annotation(crate = "tiktoken-rs", repositories = ["crates"], rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
 cmake_build_env = {"CMAKE": "$(execpath @cmake//:bin/cmake)"}
 cmake_build_tools = ["@cmake//:bin/cmake", "@cmake//:modules"]
 cmake_labels = {"@cmake//:bin/cmake": "@cmake"}
