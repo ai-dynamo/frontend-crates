@@ -101,6 +101,10 @@ pub(super) struct Mp4Video {
     /// Frames per second, when `stts` gives every sample one duration; see
     /// [`constant_rate`].
     pub declared_fps: Option<f64>,
+    /// The frame rate as a fraction, not reduced; see [`average_rate`].
+    pub frame_rate: Option<(u64, u64)>,
+    /// `duration` in media timescale units, when it is a whole number of them.
+    pub duration_ticks: Option<u64>,
     pub samples: Vec<Sample>,
 }
 
@@ -443,6 +447,7 @@ pub(super) struct Movie {
     timescale: u32,
     duration: u64,
     declared_fps: Option<f64>,
+    frame_rate: Option<(u64, u64)>,
     default_duration: u32,
     default_size: u32,
     default_flags: u32,
@@ -513,6 +518,7 @@ impl Movie {
             timescale: trak.timescale,
             duration: trak.duration,
             declared_fps: None,
+            frame_rate: None,
             default_duration: 0,
             default_size: 0,
             default_flags: 0,
@@ -682,6 +688,7 @@ impl Movie {
         let (_, _, stts) = full_box(stts, &[0], "stts")?;
         let stts = table(stts, 8, "stts")?.1;
         self.declared_fps = constant_rate(stts, self.timescale);
+        self.frame_rate = average_rate(stts, self.timescale);
         let mut deltas = Runs::new(stts);
         // Offsets are read as signed in both versions, as FFmpeg reads them:
         // muxers write negative offsets into version 0, and an unsigned one
@@ -1053,7 +1060,8 @@ impl Movie {
                 sample.cts = sample.cts.checked_sub(first).ok_or_else(overflow)?;
                 sample.shown = sample.displays;
             }
-            return Ok(self.into_video(0.0, end as f64 / timescale));
+            let ticks = u64::try_from(end).ok();
+            return Ok(self.into_video(0.0, end as f64 / timescale, ticks));
         };
 
         // Each frame shows from its time until the next frame in display order
@@ -1109,12 +1117,17 @@ impl Movie {
             sample.cts = sample.cts.checked_sub(first).ok_or_else(overflow)?;
         }
         let start_time = window.delay as f64 / movie as f64 + first as f64 / media as f64;
-        let duration =
-            (end_shown - from - i128::from(first) * movie) as f64 / (movie * media) as f64;
-        Ok(self.into_video(start_time, duration))
+        // In media units times the movie timescale: a window can end between
+        // two media ticks.
+        let shown = end_shown - from - i128::from(first) * movie;
+        let duration = shown as f64 / (movie * media) as f64;
+        let ticks = (shown % movie == 0)
+            .then(|| u64::try_from(shown / movie).ok())
+            .flatten();
+        Ok(self.into_video(start_time, duration, ticks))
     }
 
-    fn into_video(self, start_time: f64, duration: f64) -> Mp4Video {
+    fn into_video(self, start_time: f64, duration: f64, duration_ticks: Option<u64>) -> Mp4Video {
         Mp4Video {
             width: self.width,
             height: self.height,
@@ -1124,6 +1137,8 @@ impl Movie {
             start_time,
             duration,
             declared_fps: self.declared_fps,
+            frame_rate: self.frame_rate,
+            duration_ticks,
             samples: self.samples,
         }
     }
@@ -1258,6 +1273,29 @@ fn constant_rate(stts: &[u8], timescale: u32) -> Option<f64> {
     };
     let (_, duration) = run(0)?;
     (constant && duration != 0).then(|| f64::from(timescale) / f64::from(duration))
+}
+
+/// The average frame rate an `stts` table gives, as the fraction FFmpeg's
+/// `mov_read_header` hands to `av_reduce` for the stream's `avg_frame_rate`
+/// (FFmpeg n6.1.1 and n8.0, `libavformat/mov.c`): the timescale times the
+/// table's sample count, over the sum of its sample durations. Every sample of
+/// the table counts, also one that an edit list hides. `None` when FFmpeg
+/// leaves the rate to be estimated from the packets: an empty table (a
+/// fragmented file), no duration, more than `i32::MAX` samples, or a sample
+/// duration that FFmpeg takes for a timestamp correction and clips (above its
+/// `max_stts_delta` default of `u32::MAX - 480000`).
+fn average_rate(stts: &[u8], timescale: u32) -> Option<(u64, u64)> {
+    let (mut samples, mut duration) = (0u64, 0u64);
+    for at in (0..stts.len() / 8).map(|i| i * 8) {
+        let (count, delta) = (be32(stts, at).ok()?, be32(stts, at + 4).ok()?);
+        if delta > u32::MAX - 480_000 {
+            return None;
+        }
+        samples += u64::from(count);
+        duration = duration.checked_add(u64::from(count) * u64::from(delta))?;
+    }
+    let counted = duration > 0 && duration <= i64::MAX as u64 && samples <= i32::MAX as u64;
+    counted.then(|| (u64::from(timescale) * samples, duration))
 }
 
 /// Chunk offsets: `stco` (32-bit entries) or `co64` (64-bit).
