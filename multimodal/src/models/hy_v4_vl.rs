@@ -62,7 +62,7 @@ pub struct HyV4VlSpec {
 
 /// The knobs of vLLM's `HYV4VLVideoProcessor`. A frame takes the image's
 /// patch size, merge size, mean and std.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct HyV4VlVideoSpec {
     /// `<｜hy_video▁pad:opensource｜>`: the prompt's video placeholder and
     /// every feature position of a frame.
