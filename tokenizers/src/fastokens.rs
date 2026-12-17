@@ -4,8 +4,8 @@
 //! Fastokens backend using the `fastokens` crate for high-performance BPE encoding.
 //!
 //! This module preserves the existing hybrid behavior: `fastokens` handles encoding and
-//! `HuggingFaceTokenizer` handles decoding. Both are loaded from the same `tokenizer.json`
-//! file.
+//! [`HuggingFaceTokenizer`] (the `tokenizers` 1.x pipeline) handles decoding. Both are loaded
+//! from the same `tokenizer.json` file.
 //!
 //! [`FastTikTokenTokenizer`] instead loads a bare `tiktoken.model` and decodes its ranks
 //! directly.
@@ -13,6 +13,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -73,11 +74,22 @@ impl FastTokenizer {
             .map_err(|e| Error::msg(format!("Error loading fastokens tokenizer: {e}")))?;
         fast_encoder.set_truncation(None);
         fast_encoder.set_padding(None);
-        let hf_decoder = HuggingFaceTokenizer::from_file(path)?;
+        let hf_decoder = HuggingFaceTokenizer::decoder_from_file(Path::new(path))?;
         Ok(Self {
             fast_encoder,
             hf_decoder,
         })
+    }
+
+    /// The contents of the added tokens marked `special`, sorted; see
+    /// [`HuggingFaceTokenizer::special_tokens`].
+    pub fn special_tokens(&self) -> &[String] {
+        self.hf_decoder.special_tokens()
+    }
+
+    /// One more than the largest token id; see [`HuggingFaceTokenizer::token_id_bound`].
+    pub fn token_id_bound(&self) -> Option<usize> {
+        self.hf_decoder.token_id_bound()
     }
 }
 
@@ -86,6 +98,7 @@ impl Encoder for FastTokenizer {
         fast_encode(&self.fast_encoder, input)
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         inputs.par_iter().map(|input| self.encode(input)).collect()
     }
@@ -230,6 +243,7 @@ impl Encoder for FastTikTokenTokenizer {
         fast_encode(&self.inner, input)
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         inputs.par_iter().map(|input| self.encode(input)).collect()
     }
@@ -531,6 +545,7 @@ mod tests {
         let fast = FastTokenizer::from_file(TOKENIZER_PATH).unwrap();
         let hf = HuggingFaceTokenizer::from_file(TOKENIZER_PATH).unwrap();
         assert_eq!(fast.vocab_size(), hf.vocab_size());
+        assert_eq!(fast.token_id_bound(), Some(23));
         assert_eq!(
             fast.token_to_id("Hello").unwrap(),
             hf.token_to_id("Hello").unwrap()

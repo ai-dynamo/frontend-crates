@@ -35,13 +35,11 @@
 //!
 //! # Storage normalization
 //!
-//! When L1 is enabled, **every** `encode` returns [`Encoding::Sp`] (token-ids only) —
+//! When L1 is enabled, **every** `encode` returns token ids only ([`Encoding::Sp`]) —
 //! hits merge cached prefix ids with a fresh suffix encode, and misses assemble the ids
-//! from the per-boundary segment encodes (see [`L1Cache::populate_and_encode`]) — even
-//! when the inner tokenizer would have produced [`Encoding::Hf`] (rich offsets/attention/
-//! etc). All current downstream consumers in Dynamo only call [`Encoding::token_ids`], so
-//! this lossy normalization is safe; revisit if a caller starts reading offsets or
-//! attention masks from encodings produced through the cache.
+//! from the per-boundary segment encodes (see [`L1Cache::populate_and_encode`]). No backend
+//! returns more than ids, so nothing is lost; revisit if an encoding ever carries offsets or
+//! attention masks.
 //!
 //! # Configuration
 //!
@@ -538,9 +536,11 @@ impl Tokenizer for CachedTokenizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "hf")]
     use crate::HuggingFaceTokenizer;
-    use std::sync::{Mutex, atomic::AtomicU64, atomic::Ordering};
-    use tokenizers::Tokenizer as HfTokenizer;
+    use std::sync::Mutex;
+    #[cfg(feature = "hf")]
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     struct FailingTokenizer;
 
@@ -610,11 +610,13 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hf")]
     const TINYLLAMA_PATH: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/data/sample-models/TinyLlama_v1.1/tokenizer.json"
     );
 
+    #[cfg(feature = "hf")]
     fn inner() -> Arc<dyn Tokenizer> {
         Arc::new(HuggingFaceTokenizer::from_file(TINYLLAMA_PATH).expect("load TinyLlama"))
     }
@@ -634,6 +636,7 @@ mod tests {
         (tokenizer, events)
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn rejects_hf_tokenizer_that_adds_special_tokens() {
         let tokenizer: Arc<dyn Tokenizer> = Arc::new(
@@ -654,6 +657,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn empty_specials_passes_through_correctly() {
         // Empty token strings carry no boundary information and must not make L1 active.
@@ -676,6 +680,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn laguna_overlapping_specials_bypass_cache() {
         const TOKENIZER_JSON: &str = r#"{
@@ -699,8 +704,9 @@ mod tests {
             }
         }"#;
 
-        let hf = HfTokenizer::from_bytes(TOKENIZER_JSON).expect("load test tokenizer");
-        let tok: Arc<dyn Tokenizer> = Arc::new(HuggingFaceTokenizer::from_tokenizer(hf));
+        let config = serde_json::from_str(TOKENIZER_JSON).expect("parse test tokenizer");
+        let tok: Arc<dyn Tokenizer> =
+            Arc::new(HuggingFaceTokenizer::from_json(config).expect("load test tokenizer"));
         let overlapping = vec!["〈|EOS|〉".into(), "〈|".into(), "|〉".into()];
         let (cached, events) = collect_token_usage(
             CachedTokenizer::new(tok.clone(), overlapping, 4096)
@@ -821,13 +827,19 @@ mod tests {
         }
     }
 
-    fn fast_inner() -> Arc<dyn Tokenizer> {
-        Arc::new(crate::FastTokenizer::from_file(TINYLLAMA_PATH).expect("load TinyLlama"))
+    #[cfg(feature = "hf")]
+    fn prefix_backends() -> Vec<Arc<dyn Tokenizer>> {
+        vec![
+            inner(),
+            #[cfg(feature = "fastokens")]
+            Arc::new(crate::FastTokenizer::from_file(TINYLLAMA_PATH).expect("load TinyLlama")),
+        ]
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn backends_that_share_prefixes_encode_a_special_segment_like_plain_text() {
-        for tokenizer in [inner(), fast_inner()] {
+        for tokenizer in prefix_backends() {
             tokenizer
                 .validate_segment_prefix_cache()
                 .expect("backend shares prefix entries with segments");
@@ -849,9 +861,10 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn growing_last_segment_reuses_its_prefix_and_matches_inner() {
-        for tokenizer in [inner(), fast_inner()] {
+        for tokenizer in prefix_backends() {
             for extend_on_hit in [false, true] {
                 let (cached, events) = collect_token_usage(
                     CachedTokenizer::new(tokenizer.clone(), specials(), 1 << 20)
@@ -895,9 +908,10 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn segment_continues_from_a_prefix_that_encode_cached() {
-        for tokenizer in [inner(), fast_inner()] {
+        for tokenizer in prefix_backends() {
             let (cached, events) = collect_token_usage(
                 CachedTokenizer::new(tokenizer.clone(), specials(), 1 << 20)
                     .expect("TinyLlama must support prefix caching"),
@@ -952,6 +966,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn token_observer_reports_full_miss_and_partial_hit_with_and_without_extension() {
         for extend_on_hit in [false, true] {
@@ -1012,6 +1027,7 @@ mod tests {
         assert!(events.lock().unwrap().is_empty());
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn split_rules_keep_cached_ids_exact() {
         let source: serde_json::Value =
@@ -1043,16 +1059,11 @@ mod tests {
         ];
 
         let temp = tempfile::tempdir().unwrap();
-        for (i, (json, input, fastokens)) in cases.into_iter().enumerate() {
+        for (i, (json, input, _fastokens)) in cases.into_iter().enumerate() {
             let path = temp.path().join(format!("{i}.json"));
             std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
             let path = path.to_str().unwrap();
-            let mut backends: Vec<Arc<dyn Tokenizer>> =
-                vec![Arc::new(HuggingFaceTokenizer::from_file(path).unwrap())];
-            if fastokens {
-                backends.push(Arc::new(crate::FastTokenizer::from_file(path).unwrap()));
-            }
-            for inner in backends {
+            let check = |inner: Arc<dyn Tokenizer>| {
                 let expected = inner.encode(input).unwrap();
                 let cached = CachedTokenizer::new(inner, specials(), 64 * 1024).unwrap();
                 // Cold, then warm.
@@ -1061,10 +1072,16 @@ mod tests {
                     assert_eq!(ids.token_ids(), expected.token_ids(), "{input:?}");
                 }
                 assert!(cached.cache_stats().hits > 0, "{input:?}");
+            };
+            check(Arc::new(HuggingFaceTokenizer::from_file(path).unwrap()));
+            #[cfg(feature = "fastokens")]
+            if _fastokens {
+                check(Arc::new(crate::FastTokenizer::from_file(path).unwrap()));
             }
         }
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn two_turn_chat_correctness_and_hit() {
         let tok = inner();
@@ -1091,6 +1108,7 @@ mod tests {
         assert!(stats.hits >= 1, "expected L1 hit on second request");
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn decode_passes_through() {
         let tok = inner();
@@ -1102,6 +1120,7 @@ mod tests {
         assert_eq!(direct, through);
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn encode_batch_uses_cache() {
         let tok = inner();
@@ -1132,6 +1151,7 @@ mod tests {
         assert!(cached.cache_stats().hits >= 2, "expected hits on q2 and q3");
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn vocab_introspection_forwards_to_inner() {
         let tok = inner();
@@ -1148,6 +1168,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "hf")]
     #[test]
     fn special_token_accounting_matches_cached_encoder_behavior() {
         let cached = CachedTokenizer::new(inner(), specials(), 4096)
@@ -1207,7 +1228,7 @@ mod tests {
         Arc::new(
             crate::TikTokenTokenizer::from_file(
                 path.to_str().unwrap(),
-                fastokens::tiktoken::KIMI_PATTERN,
+                crate::tiktoken::KIMI_PATTERN,
                 specials,
             )
             .unwrap(),

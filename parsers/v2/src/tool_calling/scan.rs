@@ -1279,10 +1279,12 @@ pub(crate) struct JsonValueBoundary {
 }
 
 impl JsonValueBoundary {
+    #[cfg(feature = "harmony")]
     pub(crate) fn invalidate(&mut self) {
         self.invalid = true;
     }
 
+    #[cfg(feature = "harmony")]
     pub(crate) fn inside_json_string(&self) -> bool {
         !self.invalid && !self.complete && self.inside_string()
     }
@@ -1697,6 +1699,10 @@ pub(crate) struct ReasoningSpec {
 /// owned field is the ordinary way to do that — no `RefCell` needed, since
 /// parsing and the later lookup never run at the same time.
 pub(crate) trait InvokeEmitter {
+    fn requires_wrapper(&self) -> bool {
+        false
+    }
+
     /// Forget active argument progress while retaining identities already published.
     fn abandon_invoke(&mut self) {}
 
@@ -2481,12 +2487,16 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
     }
 
     /// Request-scoped malformed-call and argument-framing policy. Survives `reset`.
-    pub(crate) fn set_tool_policy(&mut self, policy: ToolCallPolicy) {
+    pub(crate) fn set_tool_policy(&mut self, policy: ToolCallPolicy) -> bool {
+        if !self.has_envelope() && !self.emitter.requires_wrapper() {
+            return false;
+        }
         self.policy = policy;
         self.emitter.configure(policy);
         if let Some(boundary) = self.invoke_boundary.as_mut() {
             boundary.configure(policy);
         }
+        true
     }
 
     /// Request-scoped answer framing. Survives `reset`. A channel envelope already
@@ -2796,6 +2806,18 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             .min(self.buffer.len())
     }
 
+    fn check_malformed_wrapper(&self) -> anyhow::Result<()> {
+        if self.emitter.requires_wrapper()
+            && self.policy.malformed == MalformedToolCallPolicy::Reject
+        {
+            return Err(MalformedToolCall {
+                reason: "malformed or incomplete wrapped call",
+            }
+            .into());
+        }
+        Ok(())
+    }
+
     fn clear_uncommitted_block(&mut self) {
         if self.pending_parse_error.is_none() {
             self.uncommitted_block.clear();
@@ -2863,6 +2885,9 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
 
     /// Find the next real invoke opener, applying the family hook when present.
     fn find_invoke_start(&self, text: &str) -> Option<usize> {
+        if !self.in_block && self.emitter.requires_wrapper() {
+            return None;
+        }
         if self.block_is_invoke() && self.in_block {
             return Some(0);
         }
@@ -2928,7 +2953,12 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             Some(boundary) => {
                 let append = &self.buffer[self.invoke_boundary_len..];
                 self.invoke_boundary_len = self.buffer.len();
-                boundary.end_append(&self.buffer, append, flush, self.next_index)
+                boundary.end_append(
+                    &self.buffer,
+                    append,
+                    flush && !self.emitter.requires_wrapper(),
+                    self.next_index,
+                )
             }
             None => self
                 .buffer
@@ -4032,6 +4062,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     // keeping natural text (inter-block / trailing). Any later
                     // block re-enters `in_block` and re-suppresses its markup.
                     // Matches the v1 batch parsers (cases 8.b/8.c/8.d).
+                    self.check_malformed_wrapper()?;
                     self.consume_buffer_prefix(end_pos + end_len);
                     self.reset_invoke_boundary();
                     self.clear_uncommitted_block();
@@ -4050,6 +4081,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                             || !self.buffer.trim().is_empty()
                         {
                             self.dropped_incomplete_call = true;
+                            self.check_malformed_wrapper()?;
                         }
                         tracing::warn!(
                             why = %format!("{}_block_without_complete_invoke", self.spec.family),
@@ -4082,6 +4114,9 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     self.reset_invoke_boundary();
                 }
                 let Some(end) = self.invoke_end_at(flush) else {
+                    if flush {
+                        self.check_malformed_wrapper()?;
+                    }
                     if !flush
                         && let Some(delta) = self
                             .emitter
@@ -4092,6 +4127,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         break;
                     }
                     if let Some(next_block) = self.resync_block_start(flush) {
+                        self.check_malformed_wrapper()?;
                         self.dropped_incomplete_call = true;
                         tracing::warn!(
                             why = %format!("{}_resynchronized_after_incomplete_invoke", self.spec.family),
@@ -4213,6 +4249,9 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 // the buffer, so `reset` could no longer hand them back and the
                 // documented recovery contract was false for the only shipped family.
                 let emitted = self.parse_complete_invoke(&invoke, self.next_index)?;
+                if emitted.is_none() {
+                    self.check_malformed_wrapper()?;
+                }
                 self.consume_buffer_prefix(end);
                 self.reset_invoke_boundary();
                 let provisional = std::mem::take(&mut self.provisional_invoke);
@@ -4508,10 +4547,7 @@ mod tests {
     use super::*;
 
     mod quote_policy {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/shared/quote_policy.rs"
-        ));
+        include!("../../tests/shared/quote_policy.rs");
     }
 
     #[test]
