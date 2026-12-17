@@ -33,8 +33,15 @@ pub enum ExifSources {
     /// data has no orientation; this set does not.
     #[default]
     Pillow,
-    /// What the decoders of the `image` crate (0.25) read, which is what the
-    /// Dynamo frontend and vllm-rs read:
+    /// What vllm-rs reads, the Rust frontend that vLLM ships (`vllm-rs`,
+    /// `rust/` of vllm-project/vllm). At vLLM 0.35.0 (`4cc0dd4cb95e`) it
+    /// loads an image with llm-multimodal 1.16.0 (smg-project/smg
+    /// `f23bf087be27`, `crates/multimodal/src/media.rs`), whose
+    /// `encoded_image_size` and `decode_frame_bytes` take the orientation
+    /// that the decoder of the `image` crate reports
+    /// (`ImageDecoder::orientation` of image 0.25.10, with zune-jpeg 0.5.15,
+    /// png 0.18.1 and image-webp 0.2.4, the versions of this crate's lock
+    /// file too):
     ///
     /// - JPEG: the last APP1 segment before the scan that starts with
     ///   `Exif\0\0` and holds more than the prefix.
@@ -42,7 +49,15 @@ pub enum ExifSources {
     /// - WebP: the first `EXIF` chunk.
     ///
     /// A PNG or WebP block that starts with `Exif\0\0` gives no orientation.
-    ImageCrate,
+    /// vllm-rs takes an orientation that its decoder cannot read as none,
+    /// which is [`ExifOptions::ignore_unreadable`]. For an ICO file it reads
+    /// the `eXIf` chunk of a PNG entry; this set reads none there.
+    ///
+    /// PNG and TIFF go through the same `image` call here. JPEG and WebP are
+    /// read in place, by the rule of zune-jpeg and of image-webp; a test
+    /// compares all four with the `image` crate's decoders on the files of
+    /// the parity corpus. llm-multimodal itself was not run.
+    VllmRs,
 }
 
 /// How the EXIF orientation of an image is read.
@@ -55,7 +70,10 @@ pub struct ExifOptions {
     /// PNG chunk that breaks before the pixel data, two legacy PNG profiles,
     /// a legacy profile over 1 MiB, or an EXIF block that the input cuts off.
     /// EXIF that can be read and holds no valid orientation tag gives no
-    /// orientation in any case.
+    /// orientation in any case. Both loaders that the source sets mirror
+    /// ignore such EXIF: vLLM 0.35.0 suppresses an exception of
+    /// `exif_transpose` (`normalize_image` in `vllm/multimodal/image.py`),
+    /// and vllm-rs takes an orientation that it cannot read as none.
     pub ignore_unreadable: bool,
 }
 
@@ -214,8 +232,8 @@ enum WebpExif<'a> {
 /// allocates the size that the chunk declares, up to 4 GiB, before it reads.
 /// The scan is image-webp's: the chunks after `VP8X`, up to the end of that
 /// chunk plus the RIFF size minus 12, and the first `EXIF` chunk among them.
-/// After Dynamo's `webp_exif` (ai-dynamo/dynamo 046c4ba8e555,
-/// `lib/frontend/preprocessor/src/media/decoders/image.rs`).
+/// Adapted from `webp_exif` of ai-dynamo/dynamo 046c4ba8e555
+/// (`lib/frontend/preprocessor/src/media/decoders/image.rs`).
 fn webp_exif(data: &[u8]) -> WebpExif<'_> {
     let bytes = |at: u64, len: u64| {
         let start = usize::try_from(at).ok()?;
@@ -264,13 +282,13 @@ mod tests {
         sources: ExifSources::Pillow,
         ignore_unreadable: false,
     };
-    const IMAGE_CRATE: ExifOptions = ExifOptions {
-        sources: ExifSources::ImageCrate,
+    const VLLM_RS: ExifOptions = ExifOptions {
+        sources: ExifSources::VllmRs,
         ignore_unreadable: false,
     };
-    /// What the Dynamo frontend reads, and how it reads it.
-    const DYNAMO: ExifOptions = ExifOptions {
-        sources: ExifSources::ImageCrate,
+    /// What vllm-rs reads, and how it reads it: an error is no orientation.
+    const TOLERANT: ExifOptions = ExifOptions {
+        sources: ExifSources::VllmRs,
         ignore_unreadable: true,
     };
 
@@ -350,7 +368,7 @@ mod tests {
         for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
             let stored = dimensions(&with_exif(format, exif(1, false))).unwrap();
             let turned = (stored.1, stored.0);
-            for options in [STRICT, IMAGE_CRATE, DYNAMO] {
+            for options in [STRICT, VLLM_RS, TOLERANT] {
                 for (tag, expected) in [(1, stored), (3, stored), (6, turned), (8, turned)] {
                     for big_endian in [false, true] {
                         let data = with_exif(format, exif(tag, big_endian));
@@ -373,7 +391,7 @@ mod tests {
         for png in fixtures {
             assert_eq!(dimensions(png).unwrap(), (4, 6));
             assert_eq!(size(png, &STRICT), (6, 4));
-            assert_eq!(size(png, &IMAGE_CRATE), (4, 6));
+            assert_eq!(size(png, &VLLM_RS), (4, 6));
         }
     }
 
@@ -391,7 +409,7 @@ mod tests {
             .unwrap();
         writer.finish().unwrap();
         assert_eq!(size(&png, &STRICT), (6, 4));
-        assert_eq!(size(&png, &IMAGE_CRATE), (4, 6));
+        assert_eq!(size(&png, &VLLM_RS), (4, 6));
         assert_eq!(dimensions_exif_transposed(&png).unwrap(), (4, 6));
     }
 
@@ -400,37 +418,38 @@ mod tests {
     fn a_prefixed_webp_chunk_is_a_pillow_source() {
         let webp = webp_with_exif(exif_segment(6));
         assert_eq!(size(&webp, &STRICT), (2, 1));
-        assert_eq!(size(&webp, &IMAGE_CRATE), (1, 2));
+        assert_eq!(size(&webp, &VLLM_RS), (1, 2));
         let plain = webp_with_exif(exif(6, false));
-        assert_eq!(size(&plain, &IMAGE_CRATE), (2, 1));
+        assert_eq!(size(&plain, &VLLM_RS), (2, 1));
     }
 
     /// Pillow joins the EXIF segments, so the first that holds data decides,
     /// and zune-jpeg keeps the last one that is not empty.
     #[test]
-    fn jpeg_segments_joined_for_pillow_and_last_for_the_image_crate() {
+    fn jpeg_segments_joined_for_pillow_and_last_for_vllm_rs() {
         let (stored, turned) = ((9, 13), (13, 9));
         let two = jpeg_with_app1(&[&exif_segment(6), &exif_segment(3)]);
         assert_eq!(size(&two, &STRICT), turned);
-        assert_eq!(size(&two, &IMAGE_CRATE), stored);
+        assert_eq!(size(&two, &VLLM_RS), stored);
         let reversed = jpeg_with_app1(&[&exif_segment(3), &exif_segment(6)]);
         assert_eq!(size(&reversed, &STRICT), stored);
-        assert_eq!(size(&reversed, &IMAGE_CRATE), turned);
+        assert_eq!(size(&reversed, &VLLM_RS), turned);
         // An EXIF segment with nothing after its prefix adds nothing to the
         // joined data. The function without options stops at it.
         let empty_first = jpeg_with_app1(&[b"Exif\0\0", &exif_segment(6)]);
         assert_eq!(size(&empty_first, &STRICT), turned);
-        assert_eq!(size(&empty_first, &IMAGE_CRATE), turned);
+        assert_eq!(size(&empty_first, &VLLM_RS), turned);
         assert_eq!(dimensions_exif_transposed(&empty_first).unwrap(), stored);
         let empty_last = jpeg_with_app1(&[&exif_segment(6), b"Exif\0\0"]);
-        assert_eq!(size(&empty_last, &IMAGE_CRATE), turned);
+        assert_eq!(size(&empty_last, &VLLM_RS), turned);
         // Another APP1 segment (XMP) is not EXIF.
         let xmp = jpeg_with_app1(&[b"http://ns.adobe.com/xap/1.0/\0<x/>", &exif_segment(6)]);
         assert_eq!(size(&xmp, &STRICT), turned);
-        assert_eq!(size(&xmp, &IMAGE_CRATE), turned);
+        assert_eq!(size(&xmp, &VLLM_RS), turned);
     }
 
-    /// The cases of Dynamo's `test_webp_exif_is_read_where_image_webp_reads_it`.
+    /// The scan ends where image-webp's ends, and a chunk past the input is
+    /// told from a missing one.
     #[test]
     fn the_webp_scan_reads_where_image_webp_reads() {
         let stored = webp_with_exif(exif(6, false));
@@ -442,7 +461,7 @@ mod tests {
         past_riff[4..8].copy_from_slice(&(chunk as u32 - 18).to_le_bytes());
         past_riff[20] &= !0x08;
         assert!(matches!(webp_exif(&past_riff), WebpExif::None));
-        assert_eq!(size(&past_riff, &IMAGE_CRATE), (1, 2));
+        assert_eq!(size(&past_riff, &VLLM_RS), (1, 2));
         let mut oversized = stored.clone();
         oversized[chunk + 4..chunk + 8].copy_from_slice(&(1u32 << 30).to_le_bytes());
         assert!(matches!(webp_exif(&oversized), WebpExif::CutOff));
@@ -451,7 +470,7 @@ mod tests {
         assert!(matches!(webp_exif(b"RIFF\x04\0\0\0WEBP"), WebpExif::None));
     }
 
-    /// The case of Dynamo's router test: a 2x1 WebP whose 40 KiB EXIF block
+    /// A router's ranged fetch: a 2x1 WebP whose 40 KiB EXIF block
     /// (orientation 6) a 4 KiB prefix cuts off, and one that declares 4 GiB.
     #[test]
     fn a_cut_off_webp_exif_block_is_reported_with_the_stored_size() {
@@ -462,7 +481,7 @@ mod tests {
         let chunk = webp.windows(4).position(|w| w == b"EXIF").unwrap();
         let mut huge = webp[..chunk + 8].to_vec();
         huge[chunk + 4..].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
-        for options in [STRICT, IMAGE_CRATE, DYNAMO] {
+        for options in [STRICT, VLLM_RS, TOLERANT] {
             assert_eq!(size(&webp, &options), (2, 1));
             for prefix in [cut, &huge] {
                 let dimensions = dimensions_exif_transposed_with(prefix, &options).unwrap();
@@ -479,7 +498,7 @@ mod tests {
             orientation(&STRICT),
             Err(MmError::InvalidInput { .. })
         ));
-        assert_eq!(orientation(&DYNAMO).unwrap(), Orientation::NoTransforms);
+        assert_eq!(orientation(&TOLERANT).unwrap(), Orientation::NoTransforms);
     }
 
     /// A JPEG or a PNG cut before its pixel data has no size: an error, with
@@ -493,14 +512,57 @@ mod tests {
         let mut chunk = exif(6, false);
         chunk.resize(40 * 1024, 0);
         let png = with_exif(ImageFormat::Png, chunk);
-        assert_eq!(size(&png, &IMAGE_CRATE), (6, 4));
+        assert_eq!(size(&png, &VLLM_RS), (6, 4));
         for data in [jpeg, png] {
             let cut = &data[..4 * 1024];
             assert!(dimensions_exif_transposed(cut).is_err());
-            for options in [STRICT, IMAGE_CRATE, DYNAMO] {
+            for options in [STRICT, VLLM_RS, TOLERANT] {
                 assert!(dimensions_exif_transposed_with(cut, &options).is_err());
             }
         }
+    }
+
+    /// What vllm-rs runs (`encoded_image_size` of llm-multimodal 1.16.0):
+    /// the orientation that the image crate's decoder of the file reports,
+    /// and none when it reports an error. The vllm-rs set gives the same on
+    /// every file of the corpus and of the fixtures that the build has an
+    /// image crate decoder for.
+    #[test]
+    fn the_vllm_rs_set_reads_what_the_image_crates_decoders_report() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let (mut jpeg, mut png, mut webp, mut tiff) = (0, 0, 0, 0);
+        for directory in ["mm_parity/images", "decode", "mm_parity/decode_channels"] {
+            for entry in std::fs::read_dir(fixtures.join(directory)).unwrap() {
+                let path = entry.unwrap().path();
+                let data = std::fs::read(&path).unwrap();
+                let Ok(format) = image::guess_format(&data) else {
+                    continue;
+                };
+                let count = match format {
+                    ImageFormat::Jpeg => &mut jpeg,
+                    ImageFormat::Png => &mut png,
+                    ImageFormat::WebP => &mut webp,
+                    ImageFormat::Tiff => &mut tiff,
+                    _ => continue,
+                };
+                if !format.reading_enabled() {
+                    continue;
+                }
+                let expected = ImageReader::with_format(Cursor::new(&data), format)
+                    .into_decoder()
+                    .and_then(|mut decoder| decoder.orientation())
+                    .unwrap_or(Orientation::NoTransforms);
+                let actual = read(&data, format, &TOLERANT).unwrap();
+                assert_eq!(actual.orientation, expected, "{}", path.display());
+                *count += 1;
+            }
+        }
+        println!("compared: {jpeg} JPEG, {png} PNG, {webp} WebP, {tiff} TIFF");
+        // The tests build the image crate with its JPEG decoder (a
+        // dev-dependency), and with its TIFF decoder under
+        // `image-extra-formats`.
+        assert!(jpeg >= 29 && png >= 88 && webp >= 17, "{jpeg} {png} {webp}");
+        assert_eq!(tiff >= 14, ImageFormat::Tiff.reading_enabled());
     }
 
     #[test]
@@ -522,12 +584,12 @@ mod tests {
         ));
         assert_eq!(size(&competing, &tolerant), (4, 6));
         // The image crate reads no legacy profile, so it has nothing to refuse.
-        assert_eq!(size(&competing, &IMAGE_CRATE), (4, 6));
+        assert_eq!(size(&competing, &VLLM_RS), (4, 6));
         let oversized = png_with_profile(&"0".repeat(PNG_EXIF_TEXT_LIMIT + 1), true, false, None);
         assert!(dimensions_exif_transposed_with(&oversized, &STRICT).is_err());
         assert_eq!(size(&oversized, &tolerant), (4, 6));
         // EXIF that reads and has no valid tag was never an error.
-        for options in [STRICT, IMAGE_CRATE] {
+        for options in [STRICT, VLLM_RS] {
             for bad in [vec![], b"not TIFF".to_vec()] {
                 for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
                     let data = with_exif(format, bad.clone());

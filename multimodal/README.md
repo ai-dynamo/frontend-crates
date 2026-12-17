@@ -538,11 +538,16 @@ and for `dimensions_exif_transposed_with`:
   packet, from which Pillow takes an orientation when the EXIF data has none:
   the table's `decode_channels_exif` column gates it. The
   `*_exif_transposed` functions read the same, but for an `eXIf` chunk after
-  the pixel data and for a JPEG whose first EXIF segment is empty. `ExifSources::ImageCrate`
-  is what the decoders of the `image` crate read, and so what the Dynamo
-  frontend and vllm-rs read. They differ in four places:
+  the pixel data and for a JPEG whose first EXIF segment is empty.
+  `ExifSources::VllmRs` is what vllm-rs reads, the Rust frontend that vLLM
+  ships: at vLLM 0.35.0 it loads an image with llm-multimodal 1.16.0, which
+  takes the orientation that the `image` crate's decoder reports
+  (`encoded_image_size` and `decode_frame_bytes` in
+  `crates/multimodal/src/media.rs` of smg-project/smg `f23bf087be27`). A unit
+  test compares the set with the `image` crate's decoders; llm-multimodal
+  itself was not run. The sets differ in four places:
 
-  | | `Pillow` | `ImageCrate` |
+  | | `Pillow` | `VllmRs` |
   | --- | --- | --- |
   | JPEG with several EXIF segments | all, joined: the first that holds data decides | the last that is not empty |
   | PNG `eXIf` chunk after the pixel data | read, and the last `eXIf` chunk wins | not read |
@@ -551,8 +556,8 @@ and for `dimensions_exif_transposed_with`:
 
   Neither reads XMP. Both turn a TIFF by its Orientation tag.
 - `ignore_unreadable` makes EXIF that cannot be read count as no
-  orientation. Without it, such EXIF is an error, as in the
-  `*_exif_transposed` functions.
+  orientation, as vLLM's loader and vllm-rs both take it. Without it, such
+  EXIF is an error, as in the `*_exif_transposed` functions.
 
 Both functions read a WebP `EXIF` chunk in place, so a chunk that declares
 4 GiB costs no allocation. The `*_exif_transposed` functions read it through
@@ -588,7 +593,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
-| `image::decode::dimensions_exif_transposed_with` | the same with `ExifOptions::default()`; with `ExifSources::ImageCrate`, the orientation that the `image` crate's decoders report | the same, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
+| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`, but for XMP; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
 | `fetch::fetch_bytes` *(signatures only so far)* | `transformers.image_utils.load_image` (`requests` proxy + `NO_PROXY` semantics, source precedence) | optional trusted-source compatibility behavior, plus streaming byte caps; the protected untrusted-URL path is `fetch::MediaFetcher` |
 | `content_hash_bytes` | SGLang Rust tokenizer fallback | BLAKE3 over encoded bytes |
 | `content_hash_canonical_image` | Dynamo decoded-image identity | XXH3-64 over rank, dimensions, dtype, and contiguous RGB bytes |

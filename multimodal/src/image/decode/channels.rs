@@ -1084,7 +1084,7 @@ mod tests {
             let stored = decode(&data).unwrap();
             assert_eq!((stored.height, stored.width), (2, 3));
             assert_eq!(stored.pixels[..6], [255, 0, 0, 0, 0, 0]);
-            for sources in [ExifSources::Pillow, ExifSources::ImageCrate] {
+            for sources in [ExifSources::Pillow, ExifSources::VllmRs] {
                 let turned = decode_channels(&data, &with_exif(sources, true)).unwrap();
                 // Upright: 2 wide, 3 high, and the red pixel at the top right.
                 assert_eq!((turned.height, turned.width), (3, 2));
@@ -1102,7 +1102,7 @@ mod tests {
         let (rgb, height, width) =
             super::super::decode_rgb_exif_transposed(&tagged, &DecodeLimits::default()).unwrap();
         assert_eq!((height, width), (13, 9));
-        for sources in [ExifSources::Pillow, ExifSources::ImageCrate] {
+        for sources in [ExifSources::Pillow, ExifSources::VllmRs] {
             let turned = decode_channels(&tagged, &with_exif(sources, false)).unwrap();
             assert_eq!((turned.height, turned.width), (13, 9));
             assert_eq!(turned.pixels, rgb);
@@ -1142,7 +1142,7 @@ mod tests {
             encoder.set_exif_metadata(tiff(3)).unwrap();
             encoder.write_image(stored, 2, 1, color).unwrap();
             assert_eq!(decode(&png).unwrap().pixels, stored);
-            let image = decode_channels(&png, &with_exif(ExifSources::ImageCrate, true)).unwrap();
+            let image = decode_channels(&png, &with_exif(ExifSources::VllmRs, true)).unwrap();
             assert_eq!((image.height, image.width), (1, 2));
             assert_eq!(image.pixels, turned);
             assert_eq!(image.pixel_format.channels(), stored.len() / 2);
@@ -1162,8 +1162,8 @@ mod tests {
         let (rgb, _, _) =
             super::super::decode_rgb_exif_transposed(png, &DecodeLimits::default()).unwrap();
         assert_eq!(pillow.pixels, rgb);
-        let image_crate = decode_channels(png, &with_exif(ExifSources::ImageCrate, false));
-        assert_eq!(image_crate.unwrap(), stored);
+        let vllm_rs = decode_channels(png, &with_exif(ExifSources::VllmRs, false));
+        assert_eq!(vllm_rs.unwrap(), stored);
     }
 
     /// The caps apply to the turned image, before its pixels are decoded.
@@ -1182,7 +1182,7 @@ mod tests {
                 max_height: Some(max_height),
                 max_pixels: None,
             },
-            ..with_exif(ExifSources::ImageCrate, true)
+            ..with_exif(ExifSources::VllmRs, true)
         };
         // The stored width is six and the turned width is four.
         let image = decode_channels(&png, &options(4, 6)).unwrap();
@@ -1394,7 +1394,7 @@ mod tests {
         for options in [
             other_formats(),
             turn(ExifSources::Pillow),
-            turn(ExifSources::ImageCrate),
+            turn(ExifSources::VllmRs),
         ] {
             let image = decode_channels(&half_turn, &options).unwrap();
             assert_eq!((image.height, image.width), (1, 2));
@@ -1416,7 +1416,7 @@ mod tests {
                 Err(MmError::LimitExceeded { .. })
             ));
         }
-        for sources in [ExifSources::Pillow, ExifSources::ImageCrate] {
+        for sources in [ExifSources::Pillow, ExifSources::VllmRs] {
             let options = turn(sources).exif.unwrap();
             let size = super::super::dimensions_exif_transposed_with(&on_its_side, &options);
             let size = size.unwrap();
