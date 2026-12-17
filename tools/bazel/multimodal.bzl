@@ -13,6 +13,10 @@ _LIBVPX = [
 ]
 _CARGO_ENV = [":multimodal_cargo_env"]
 
+# Cargo's test profile keeps debug assertions and overflow checks; -Copt-level
+# alone turns them off.
+_OPTIMIZED_TEST_FLAGS = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"]
+
 def _fixtures(*patterns):
     return native.glob([_FIXTURES + pattern for pattern in patterns], allow_empty = False)
 
@@ -62,7 +66,7 @@ def multimodal_tests():
         path = "multimodal",
         crate_name = "dynamo_multimodal",
         crate_features = ["parallel"],
-        rustc_flags = ["-Copt-level=2"],
+        rustc_flags = _OPTIMIZED_TEST_FLAGS,
         cargo_env_files = _CARGO_ENV,
         include_package_fixtures = False,
         test_compile_data = compile_data,
@@ -82,7 +86,7 @@ def multimodal_tests():
             "@multimodal_feature_deps//:rubato",
             "@multimodal_feature_deps//:symphonia",
         ],
-        rustc_flags = ["-Copt-level=2"],
+        rustc_flags = _OPTIMIZED_TEST_FLAGS,
         cargo_env_files = _CARGO_ENV,
         include_package_fixtures = False,
         test_compile_data = compile_data,

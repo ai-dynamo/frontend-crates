@@ -385,7 +385,7 @@ run_tests() {
         fi
     fi
     if [[ "${GITHUB_ACTIONS:-}" == true ]] &&
-        grep -qE '^INFO: [0-9,]+ processes?:.*processwrapper-sandbox' "$log"; then
+        grep -qE '^INFO: [0-9,]+ process(es)?:.*processwrapper-sandbox' "$log"; then
         echo "Bazel used processwrapper-sandbox in CI; linux-sandbox is required." >&2
         status=1
     fi
@@ -401,7 +401,7 @@ run_tests() {
                 "--test_env=BAZEL_HOST_TMP_PROBE=$canary_tmp_probe" \
                 "--test_env=BAZEL_HOST_NETNS=$host_netns" \
                 "--test_env=BAZEL_CHECKOUT_PROBE=$canary_checkout_probe" 2>&1 | tee "$canary_log" || canary_status=$?
-        if ! grep -qE '^INFO: [0-9,]+ processes?:.*linux-sandbox' "$canary_log"; then
+        if ! grep -qE '^INFO: [0-9,]+ process(es)?:.*linux-sandbox' "$canary_log"; then
             echo "isolation canary did not run in linux-sandbox" >&2
             canary_status=1
         fi

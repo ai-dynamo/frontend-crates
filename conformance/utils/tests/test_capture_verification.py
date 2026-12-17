@@ -387,6 +387,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["clippy", "--all-targets", "--all-features", "--locked", "-p", "dynamo-parsers-v2-py",
              "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
             ["clippy", "--benches", "--all-features", "--locked", "-p", "dynamo-tokenizers", "--", "-D", "warnings"],
+            ["check", "--locked", "-p", "dynamo-multimodal", "--all-targets", "--all-features"],
             ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
             ["publish", "--workspace", "--dry-run", "--locked"],

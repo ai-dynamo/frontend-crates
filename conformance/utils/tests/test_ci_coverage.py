@@ -1168,7 +1168,7 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path,
         "if [[ \"$*\" == *\"info bazel-testlogs\"* ]]; then printf '%s\\n' \"$BAZEL_TESTLOGS\"; exit 0; fi\n"
         "printf '%s\\0' '--CALL--' \"$@\" >> \"$BAZEL_ARGS\"\n"
         "if [[ \"$*\" == *linux_sandbox_canary_test* ]]; then\n"
-        "  printf 'INFO: 1 processes: 1 linux-sandbox.\\nINFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
+        "  printf 'INFO: 1 process: 1 linux-sandbox.\\nINFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
         "else\n"
         "  printf 'INFO: 1 processes: 1 linux-sandbox.\\nINFO: Elapsed time: 1.0s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 2 out of 5 tests: 2 tests pass.\\n'\n"
         "fi\n"
@@ -1220,14 +1220,15 @@ def test_bazel_ci_requires_linux_sandbox_and_runs_the_isolation_canary(tmp_path,
     assert "### Linux sandbox isolation canary" in summary
 
 
-def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path, linux_ci_commands):
+@pytest.mark.parametrize("summary", ["3 processes: 3 processwrapper-sandbox.", "1 process: 1 processwrapper-sandbox."])
+def test_bazel_ci_fails_when_linux_sandbox_falls_back_to_processwrapper(tmp_path, linux_ci_commands, summary):
     root = Path(__file__).resolve().parents[3]
     commands = linux_ci_commands
     bazel = commands / "bazel"
     bazel.write_text(
         "#!/usr/bin/env bash\n"
         "if [[ \"$*\" == *\"info bazel-testlogs\"* ]]; then printf '%s\\n' \"$BAZEL_TESTLOGS\"; exit 0; fi\n"
-        "printf 'INFO: 3 processes: 3 processwrapper-sandbox.\\n'\n"
+        f"printf 'INFO: {summary}\\n'\n"
         "printf 'INFO: Elapsed time: 0.1s, Critical Path: 0.1s\\nBuild completed successfully\\nExecuted 1 out of 1 tests: 1 test passes.\\nlinux-sandbox isolation canary passed\\n'\n"
     )
     bazel.chmod(0o755)
