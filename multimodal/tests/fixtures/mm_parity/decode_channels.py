@@ -368,11 +368,11 @@ def bmp_file(width, height, bits, rows, palette=b"", colors=0, top_down=False):
     return b"BM" + struct.pack("<IHHI", offset + len(rows), 0, 0, offset) + header + palette + rows
 
 
-def palette_bmp(bits, seed, gray=False, colors=None):
+def palette_bmp(bits, seed, gray=False, colors=None, size=(12, 8)):
     """A palette BMP of `bits` per pixel. `gray` makes entry `i` the gray `i`
     (or black and white for 2 colors), which Pillow reads as mode L (or 1)."""
     colors = colors or 1 << bits
-    width, height = 12, 8
+    width, height = size
     index = np.random.default_rng(seed).integers(0, colors, (height, width), dtype=np.uint8)
     if gray:
         values = [0, 255] if colors == 2 else range(colors)
@@ -557,6 +557,9 @@ FILES = {
     "two_color_1bit_12x8.bmp": lambda: palette_bmp(1, 40),
     "palette4_12x8.bmp": lambda: palette_bmp(4, 41),
     "gray_palette4_12x8.bmp": lambda: palette_bmp(4, 42, gray=True),
+    # Three pixels in a row of four bytes: long enough for Pillow's decoder
+    # of a byte per pixel, which then reads two pixels as one.
+    "gray_palette4_3x2.bmp": lambda: palette_bmp(4, 68, gray=True, size=(3, 2)),
     "top_down_12x8.bmp": top_down_bmp,
     # JPEG EXIF: each orientation, both byte orders, two segments, XMP, and
     # the gray and CMYK color spaces.
@@ -682,6 +685,9 @@ REJECTED = {
     # Pillow reads the text chunk named interlace as its deinterlace switch,
     # and then finds no interlaced rows in the pixel data.
     "decode_channels/interlace_text_12x8.png": "Unsupported",
+    # Pillow opens a 4-bit BMP with the gray ramp in mode L and sets up a
+    # decoder that takes a byte per pixel, which the rows are too short for.
+    "decode_channels/gray_palette4_12x8.bmp": "Unsupported",
     # Formats that the first bytes name and Pillow does not open.
     "decode_channels/rgba_4x3.ff": "Unsupported",
     "decode_channels/rgbe_2x1.hdr": "Unsupported",
@@ -689,10 +695,7 @@ REJECTED = {
 }
 
 # Pillow refuses and the crate decodes: file -> reason.
-ACCEPTED = {
-    "decode_channels/gray_palette4_12x8.bmp": "Pillow has no decoder for a 4-bit BMP whose palette is the "
-    "gray ramp; the crate reads it as mode L, as it reads the 8-bit form",
-}
+ACCEPTED = {}
 
 PLAIN, EXIF = "decode_channels", "decode_channels_exif"
 BOTH = [PLAIN, EXIF]
@@ -742,6 +745,11 @@ KNOWN_GAPS = {
         "Unsupported",
         "the crate refuses every PNG with a text chunk named interlace before IDAT; Pillow reads an empty "
         "text as no switch, and decodes this file",
+    ),
+    "decode_channels/gray_palette4_3x2.bmp": (
+        "Unsupported",
+        "the crate refuses a 4-bit BMP whose palette is the gray ramp; Pillow reads a byte per pixel from "
+        "it, so two pixels as one, where its rows are long enough for that",
     ),
     "decode_channels/xmp6_compressed_12x8.png": (
         "Unsupported",
