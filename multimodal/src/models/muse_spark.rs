@@ -27,11 +27,14 @@
 //! fallback. Parity reference: SGLang's `MuseSpark1xOmniMultimodalProcessor` on
 //! the CPU (`muse_spark_omni.py` blob `bef644bb`).
 
+use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    decode_rgb_image,
 };
 use crate::{MmError, Result, execution};
 
@@ -59,6 +62,9 @@ pub struct MuseSparkSpec {
     pub max_image_tokens: u32,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+    /// Apply the EXIF orientation before `convert("RGB")`.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// A [`MuseSparkSpec`] with the checkpoint's video and audio settings, for
@@ -998,6 +1004,49 @@ fn cpython_set_order(items: [(u64, u64); 4]) -> Vec<(u64, u64)> {
 }
 
 impl MmFamilyProcessor for MuseSparkProcessor {
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, ints, scalar};
+        let mut values = item.feature;
+        let numel = values.shape.iter().product::<usize>();
+        let shape = std::mem::replace(&mut values.shape, vec![numel]);
+        let tokens = item.feature_token_count;
+        match item.modality {
+            Modality::Audio => Ok(vec![
+                batched("audio_sample_counts", true, scalar(numel)),
+                batched("audio_token_counts", true, scalar(tokens)),
+                flat("input_features", false, values),
+            ]),
+            Modality::Image => {
+                let [_, height, width] = shape[..] else {
+                    return Err(MmError::internal("muse_spark image is not CHW"));
+                };
+                let target = vec![height as i64, width as i64];
+                Ok(vec![
+                    batched("image_patch_counts", true, scalar(tokens)),
+                    batched("image_pixel_counts", true, scalar(numel)),
+                    batched("image_target_hw", true, ints(target)),
+                    flat("images", false, values),
+                ])
+            }
+            Modality::Video => {
+                let [frames, _, height, width] = shape[..] else {
+                    return Err(MmError::internal("muse_spark video is not TCHW"));
+                };
+                let target = vec![height as i64, width as i64];
+                Ok(vec![
+                    batched("video_frame_counts", true, scalar(frames)),
+                    batched("video_patch_counts", true, scalar(tokens)),
+                    batched("video_target_hw", true, ints(target)),
+                    flat("videos", false, values),
+                ])
+            }
+        }
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(true, self.video.is_some(), self.audio.is_some())
     }
@@ -1103,6 +1152,7 @@ mod tests {
             max_image_tokens: 4096,
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
+            exif_transpose: false,
         }
     }
 

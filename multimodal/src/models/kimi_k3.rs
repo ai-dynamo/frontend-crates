@@ -24,7 +24,8 @@
 
 use std::borrow::Cow;
 
-use crate::image::decode::{DecodeLimits, decode_native};
+use crate::engine_fields::EngineField;
+use crate::image::decode::{DecodeLimits, decode_native_image};
 use crate::image::resize::{self, Filter, Resample};
 use crate::models::moonvit::Navit;
 use crate::processor::{
@@ -104,6 +105,9 @@ pub struct KimiK3Spec {
     /// Must be null: a fixed token count is not mirrored.
     #[serde(default)]
     pub fixed_output_tokens: Option<u64>,
+    /// Apply the EXIF orientation before the alpha composite.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 impl KimiK3Spec {
@@ -225,8 +229,12 @@ fn control_id(text: &dyn TextEncoder, token: &str) -> Result<i32> {
 }
 
 impl MmFamilyProcessor for KimiK3Processor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        super::moonvit::engine_fields(item, "image_grid_thw")
+    }
+
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
-        let image = decode_native(data, limits)?;
+        let image = decode_native_image(data, limits, self.spec.exif_transpose)?;
         let (height, width) = (image.height, image.width);
         if !image.exact_resize {
             let plan = self.plan(self.navit.side(width)?, self.navit.side(height)?)?;
@@ -371,6 +379,7 @@ mod tests {
             },
             transparent_bg_fill_stage: FillStage::AfterResize,
             fixed_output_tokens: None,
+            exif_transpose: false,
         }
     }
 

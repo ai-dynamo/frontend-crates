@@ -9,7 +9,9 @@ use super::ProcessorSpec;
 use crate::models::gemma4::Gemma4FramePick;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
-use crate::video::sample::{FrameRule, GlmWalk, LinspaceFrames, SparseClip, StrideFrames};
+use crate::video::sample::{
+    FrameRule, GlmWalk, LinspaceFrames, Midpoints, SparseClip, StrideFrames,
+};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -170,6 +172,7 @@ impl ProcessorSpec {
                 MRope,
                 ImageProcessor,
                 MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
                     image_start: spec.image_start_token_id,
                     image_end: spec.image_end_token_id,
                     ..ids(spec.image_token_id)
@@ -194,6 +197,31 @@ impl ProcessorSpec {
             token_ids,
             resize,
         })
+    }
+
+    /// The family's decode applies the EXIF orientation, so a router sizes an
+    /// image by its oriented size.
+    pub fn exif_oriented(&self) -> bool {
+        match self {
+            ProcessorSpec::QwenVl(spec) => spec.exif_transpose,
+            ProcessorSpec::DeepseekV41(spec) => spec.exif_transpose,
+            ProcessorSpec::Inkling(spec) => spec.exif_transpose,
+            ProcessorSpec::KimiK3(spec) => spec.exif_transpose,
+            ProcessorSpec::KimiK25(spec) => spec.exif_transpose,
+            ProcessorSpec::MuseSpark(spec) => spec.exif_transpose,
+            ProcessorSpec::MuseSparkOmni(spec) => spec.image.exif_transpose,
+            ProcessorSpec::NemotronVl(spec) => spec.exif_transpose || spec.vllm_profile(),
+            ProcessorSpec::Pixtral(spec) => spec.exif_transpose,
+            ProcessorSpec::Glm5NextImage(_)
+            | ProcessorSpec::Gemma4(_)
+            | ProcessorSpec::HyV4Vl(_)
+            | ProcessorSpec::Llava(_)
+            | ProcessorSpec::LlavaNext(_)
+            | ProcessorSpec::Llama4(_)
+            | ProcessorSpec::Phi3V(_)
+            | ProcessorSpec::Step3Vl(_) => true,
+            _ => false,
+        }
     }
 
     /// The frame rule of the checkpoint's video processor. `Ok(None)` when the
@@ -239,6 +267,17 @@ impl ProcessorSpec {
                     }),
                 })
             }
+            ProcessorSpec::HyV4Vl(spec) => {
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                Some(FrameRule::Midpoints(Midpoints {
+                    // `VideoMediaIO`'s default `num_frames`.
+                    loader_frames: 32,
+                    loader_fps: None,
+                    fps: video.fps,
+                    min_frames: video.min_frames,
+                    max_frames: video.max_frames,
+                }))
+            }
             ProcessorSpec::KimiK3(_)
             | ProcessorSpec::KimiK25(_)
             | ProcessorSpec::Pixtral(_)
@@ -250,8 +289,7 @@ impl ProcessorSpec {
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Step3Vl(_)
             | ProcessorSpec::LlavaNext(_)
-            | ProcessorSpec::Llama4(_)
-            | ProcessorSpec::HyV4Vl(_) => return Err(no_video()),
+            | ProcessorSpec::Llama4(_) => return Err(no_video()),
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(_) => return Err(no_video()),
         })

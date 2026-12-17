@@ -334,7 +334,7 @@ fn inkling2() -> Checkpoint {
         files: ["config.json", "processor_config.json", "tokenizer.json"]
             .map(|name| (name, checkpoint[name].clone()))
             .into(),
-        facts: (Rope1D, Family, false, (200054, None, None, None)),
+        facts: (Rope1D, Family, true, (200054, None, None, None)),
     }
 }
 
@@ -673,7 +673,7 @@ fn hy_v4_vl() -> Checkpoint {
             MRope,
             ImageProcessor,
             true,
-            (120120, None, Some(120118), Some(120119)),
+            (120120, Some(120124), Some(120118), Some(120119)),
         ),
     }
 }
@@ -822,6 +822,39 @@ fn every_model_dir_family_gives_its_facts() {
         let spec = spec_from_model_dir(&checkpoint.dir().0).unwrap();
         let name = checkpoint.name;
         assert_eq!(checked_facts(name, &spec), checkpoint.facts, "{name}");
+    }
+}
+
+/// Qwen/Qwen3-ASR-0.6B: the profile counts `ceil(samples / 160)` frames, as SGLang
+/// does, and vLLM counts `floor`, so a loader does not select it for every engine.
+#[test]
+fn qwen3_asr_needs_an_explicit_spec() {
+    let config = json!({
+        "model_type": "qwen3_asr",
+        "thinker_config": {
+            "model_type": "qwen3_asr", "audio_token_id": 151676,
+            "audio_start_token_id": 151669, "audio_end_token_id": 151670
+        }
+    });
+    let extractor = json!({
+        "chunk_length": 30, "dither": 0.0, "feature_extractor_type": "WhisperFeatureExtractor",
+        "feature_size": 128, "hop_length": 160, "n_fft": 400, "n_samples": 480000,
+        "nb_max_frames": 3000, "padding_side": "right", "padding_value": 0.0,
+        "processor_class": "Qwen3ASRProcessor", "return_attention_mask": true
+    });
+    let dir = ModelDir::new(&[
+        ("config.json", config.clone()),
+        ("preprocessor_config.json", extractor.clone()),
+    ]);
+    for result in [
+        spec_from_model_dir(&dir.0),
+        spec_from_hf_configs(&config.to_string(), &extractor.to_string()),
+    ] {
+        assert!(
+            matches!(&result, Err(MmError::Unsupported { message, .. })
+                if message == r#"no native processor for model_type "qwen3_asr""#),
+            "{result:?}"
+        );
     }
 }
 

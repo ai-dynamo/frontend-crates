@@ -15,9 +15,9 @@ use crate::{MmError, Result};
 /// item, in layout order:
 /// * `offsets` — inclusive `(start, end)` of the item's whole expansion;
 /// * `feature_ranges` — where the engine puts the item's feature embeddings
-///   (the `Feature` parts). For a plain image placeholder this is the whole
-///   expansion; when the expansion also has `Literal` tokens (markers,
-///   timestamps), those are skipped.
+///   (the `Feature` and `Embedded` parts), with adjacent parts in one range.
+///   For a plain image placeholder this is the whole expansion; when the
+///   expansion also has `Literal` tokens (markers, timestamps), those are skipped.
 pub struct ExpandedPrompt {
     pub input_ids: Vec<i32>,
     pub offsets: Vec<(u32, u32)>,
@@ -52,17 +52,22 @@ pub fn apply_layout(
             Segment::Text(range) => out.extend_from_slice(&src[range.clone()]),
             Segment::Media { expansion, .. } => {
                 let start = out.len() as u32;
-                let mut ranges = Vec::new();
+                let mut ranges: Vec<std::ops::Range<u32>> = Vec::new();
                 for part in expansion {
+                    let part_start = out.len() as u32;
                     match part {
-                        ExpansionPart::Feature { id, n } => {
-                            let part_start = out.len() as u32;
-                            out.resize(out.len() + n, *id);
-                            if *n > 0 {
-                                ranges.push(part_start..out.len() as u32);
-                            }
+                        ExpansionPart::Feature { id, n } => out.resize(out.len() + n, *id),
+                        ExpansionPart::Embedded(ids) => out.extend_from_slice(ids),
+                        ExpansionPart::Literal(ids) => {
+                            out.extend_from_slice(ids);
+                            continue;
                         }
-                        ExpansionPart::Literal(ids) => out.extend_from_slice(ids),
+                    }
+                    let part_end = out.len() as u32;
+                    match ranges.last_mut() {
+                        _ if part_end == part_start => {}
+                        Some(last) if last.end == part_start => last.end = part_end,
+                        _ => ranges.push(part_start..part_end),
                     }
                 }
                 offsets.push((start, out.len() as u32 - 1));
@@ -143,7 +148,7 @@ fn validate_layout(
                             features = features.checked_add(*n).ok_or_else(length_error)?;
                             *n
                         }
-                        ExpansionPart::Literal(ids) => ids.len(),
+                        ExpansionPart::Literal(ids) | ExpansionPart::Embedded(ids) => ids.len(),
                     };
                     tokens = tokens.checked_add(n).ok_or_else(length_error)?;
                 }
