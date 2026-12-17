@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+mod channels;
 mod native;
 mod smart;
 mod transparency;
 mod webp;
 
+pub use channels::{DecodeOptions, DecodedImage, PixelFormat, SourceFormat, decode_channels};
 #[cfg(test)]
 pub(crate) use native::decode_native;
 pub(crate) use native::decode_native_image;
