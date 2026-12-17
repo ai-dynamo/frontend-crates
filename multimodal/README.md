@@ -247,6 +247,19 @@ template ids next to the placeholder with the item: at
 the two wrappers too (`tests/qwen3_vl_video_golden.rs` checks both forms on
 the HF goldens).
 
+`model_facts().image_marker` says how the unexpanded prompt marks each image,
+so a host builds an image's sequence from it and keeps no table of families.
+It is the `marker` of the spec's image entry (`ProcessorSpec::entry`, §2.6),
+given with the facts so that a router asks for no entry, and the id at the
+feature positions for a spec that has no image entry.
+`Marker::Id(id)`: the prompt holds `id` once per image. It is the id at the
+feature positions (`token_ids.image`) for every family but Llama 4, whose
+prompt holds `<|image|>` where the features sit at `<|patch|>` (§13).
+`Marker::Ordinal(id)`: the prompt holds `-k` for image `k`, and the model
+reads `id` at the feature positions (Phi-3 Vision, §14).
+`tests/image_marker.rs` checks the marker against the prompt of each parity
+table.
+
 ### 2.2 An inference engine (e.g. SGLang) — the full pixel path
 
 | when | API | in → out |
