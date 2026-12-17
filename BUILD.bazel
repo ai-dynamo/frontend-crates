@@ -200,6 +200,8 @@ workspace_crate(
     explicit_tests = _V2_EXPLICIT_TESTS,
     suffix = "_arbitrary_precision",
     crate_features = ["harmony", "arbitrary-precision"],
+    # A few slow cases dominate, so sharding does not shorten the longest run.
+    unit_size = "large",
     # Match Cargo feature unification, including serde_json used transitively.
     per_crate_rustc_flags = ['external/rules_rust++crate+crates__serde_json-@--cfg=feature="arbitrary_precision"'],
     rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"],
