@@ -66,6 +66,8 @@ vp9_late_start.webm opencv 7 10.0 0.7
 vp9_late_start.webm torchcodec 6 10.0 0.6
 vp9_odd.webm opencv 1 10.0 0.1
 vp9_odd.webm torchcodec 1 10.0 0.1
+vp9_odd_width.webm opencv 2 10.0 0.2
+vp9_odd_width.webm torchcodec 2 10.0 0.2
 vp9_offset.webm opencv 10 10.0 1.0
 vp9_offset.webm torchcodec 10 10.0 1.0
 vp9_sar.mp4 opencv 10 10.0 1.0
