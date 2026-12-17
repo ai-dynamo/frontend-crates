@@ -486,11 +486,15 @@ where the crate gives something else have a row and a reason
   and whose alpha mask Pillow ignores; gaps in RLE data; an 8-bit file with a
   black and white palette, which Pillow reads one bit per pixel. A 4-bit file
   with the gray ramp decodes, and Pillow refuses it.
-- PNG: a text chunk named `interlace`; palette alpha `FF* 00 FF* 0A`; a
-  palette `tRNS` chunk after IDAT.
+- PNG: a text chunk named `interlace`; palette alpha `FF* 00 FF* 0A`.
 - PNM: RGB samples over 8 bits, which Pillow scales by `255 / maxval`.
-- Refused where Pillow decodes: a GIF frame with no color table; TIFF with
-  float gray, gray and alpha, or a palette; DDS, AVIF and TGA.
+- Refused where Pillow decodes: a GIF frame with no color table; a palette
+  PNG whose last `tRNS` chunk follows IDAT or another `tRNS` chunk and has
+  more entries than the palette; TIFF with float gray, gray and alpha, or a
+  palette; DDS, AVIF and TGA.
+
+A palette PNG takes its alpha from the last `tRNS` chunk of the file, before
+or after IDAT, as Pillow does.
 
 `DecodeOptions` holds the caps. A file over a cap is `LimitExceeded`. The
 size and byte caps are checked from the header, before any pixel is decoded:
