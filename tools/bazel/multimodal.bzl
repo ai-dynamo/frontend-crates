@@ -39,7 +39,7 @@ def multimodal_tests():
         "media_file_types": _fixtures("file_types/hf.json"),
         "pixtral_planning": _fixtures("pixtral/geometry.json"),
         "pool_alloc": _fixtures("mm_parity/images/lossy_90x70.webp"),
-        "unit_test": _fixtures("decode/**", "hy_v4_vl/config.json", "hy_v4_vl/processor_config.json", "transforms/*.f32le", "video/glm_walk_frames.txt"),
+        "unit_test": _fixtures("decode/**", "hy_v4_vl/config.json", "hy_v4_vl/processor_config.json", "transforms/*.f32le", "video/engine_loader_frames.txt", "video/glm_walk_frames.txt"),
         "video_golden": _fixtures("video/qwen3_vl_frames.txt", "video/even_frames_pre_resize.txt", "video/round_f32_frames.txt"),
         "webp_threads": _fixtures("mm_parity/images/lossy_90x70.webp"),
     }
