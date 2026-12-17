@@ -977,4 +977,154 @@ mod tests {
         );
         assert!(positions(&[&[(1, 2)], &[(3, 4), (6, 7)]]).is_ok());
     }
+
+    /// A 4x4 clip of one temporal patch, labeled `<0.5 seconds>`, and a 4x4
+    /// image. Each takes one feature token.
+    fn clip_and_image() -> [QwenVlMedia<'static>; 2] {
+        let clip = QwenVlMedia::Video {
+            width: 4,
+            height: 4,
+            frame_indices: &[0, 2],
+            fps: 2.0,
+        };
+        let image = QwenVlMedia::Image {
+            width: 4,
+            height: 4,
+        };
+        [clip, image]
+    }
+
+    /// The expanded prompt of `layout`, with the feature counts that it holds.
+    fn expanded(
+        ids: &[i32],
+        layout: &crate::processor::TokenLayout,
+    ) -> crate::token_layout::ExpandedPrompt {
+        let counts: Vec<usize> = (layout.segments.iter())
+            .filter_map(|segment| match segment {
+                Segment::Media { expansion, .. } => Some(
+                    (expansion.iter())
+                        .map(|part| match part {
+                            ExpansionPart::Feature { n, .. } => *n,
+                            _ => 0,
+                        })
+                        .sum(),
+                ),
+                Segment::Text(_) => None,
+            })
+            .collect();
+        crate::token_layout::apply_layout(ids, layout, &counts, usize::MAX).unwrap()
+    }
+
+    /// At one id per item, `video_layout_at` is `video_layout`. At the three
+    /// ids of a wrapped video, the same expansion replaces the wrappers too.
+    #[test]
+    fn video_layout_at_replaces_the_named_ranges() {
+        let proc = QwenVlProcessor::new(video_spec()).unwrap();
+        let media = clip_and_image();
+        let at = |ids: &[i32], placeholders: &[std::ops::Range<usize>]| {
+            let layout = proc.video_layout_at(ids, placeholders, &media, &Bytes);
+            expanded(ids, &layout.unwrap())
+        };
+        // The video id 2 alone, and between `<|vision_start|>` 3 and `<|vision_end|>` 4.
+        let bare = [7, 2, 8, 1, 9];
+        let wrapped = [7, 3, 2, 4, 8, 1, 9];
+
+        let reference = expanded(&bare, &proc.video_layout(&bare, &media, &Bytes).unwrap());
+        let mut ids = vec![7];
+        ids.extend(Bytes.encode("<0.5 seconds>").unwrap());
+        ids.extend([3, 2, 4, 8, 1, 9]);
+        assert_eq!(reference.input_ids, ids);
+
+        let one_id = at(&bare, &[1..2, 3..4]);
+        assert_eq!(
+            (&one_id.input_ids, &one_id.offsets, &one_id.feature_ranges),
+            (
+                &reference.input_ids,
+                &reference.offsets,
+                &reference.feature_ranges
+            )
+        );
+        let three_ids = at(&wrapped, &[1..4, 5..6]);
+        assert_eq!(
+            (
+                &three_ids.input_ids,
+                &three_ids.offsets,
+                &three_ids.feature_ranges
+            ),
+            (
+                &reference.input_ids,
+                &reference.offsets,
+                &reference.feature_ranges
+            )
+        );
+        // `video_layout` replaces the video id of that prompt and keeps the wrappers.
+        let kept = expanded(
+            &wrapped,
+            &proc.video_layout(&wrapped, &media, &Bytes).unwrap(),
+        );
+        assert_eq!(kept.input_ids.len(), reference.input_ids.len() + 2);
+    }
+
+    /// An image id and a video id outside the named ranges are text.
+    #[test]
+    fn video_layout_at_copies_the_ids_outside_the_ranges() {
+        let proc = QwenVlProcessor::new(video_spec()).unwrap();
+        let [clip, _] = clip_and_image();
+        let clips = [clip, clip];
+        // The image id 1 and the video id 2, then two wrapped videos.
+        let ids = [1, 2, 7, 3, 2, 4, 8, 3, 2, 4];
+        let wrapped: &[i32] = &[3, 2, 4];
+        let positions =
+            crate::token_layout::placeholder_positions(&ids, &[wrapped, wrapped]).unwrap();
+        assert_eq!(positions, [3..6, 7..10]);
+        let layout = proc.video_layout_at(&ids, &positions, &clips, &Bytes);
+
+        let one = expanded(&[2], &proc.video_layout(&[2], &[clip], &Bytes).unwrap());
+        let mut want = vec![1, 2, 7];
+        want.extend(&one.input_ids);
+        want.push(8);
+        want.extend(&one.input_ids);
+        assert_eq!(expanded(&ids, &layout.unwrap()).input_ids, want);
+        // `video_layout` reads four placeholders there.
+        assert!(proc.video_layout(&ids, &clips, &Bytes).is_err());
+    }
+
+    #[test]
+    fn video_layout_at_checks_the_ranges_before_planning() {
+        // Planning this video fails: its fps is zero.
+        let video = QwenVlMedia::Video {
+            width: 4,
+            height: 4,
+            frame_indices: &[0, 1],
+            fps: 0.0,
+        };
+        let proc = QwenVlProcessor::new(video_spec()).unwrap();
+        let message = |placeholders: &[std::ops::Range<usize>]| {
+            let videos = [video, video];
+            match proc.video_layout_at(&[7, 2, 8, 2], placeholders, &videos, &Bytes) {
+                Err(MmError::InvalidInput { message, .. }) => message,
+                _ => panic!("expected InvalidInput"),
+            }
+        };
+        assert_eq!(
+            message(&[]),
+            "prompt has 0 media placeholder(s) but 2 media item(s)"
+        );
+        let refused = |item: usize, range: std::ops::Range<usize>| {
+            format!(
+                "media placeholder {item} at {range:?} is empty, ends past the prompt, or \
+                 starts before the end of the one before it"
+            )
+        };
+        // An empty range, one past the prompt, one that overlaps the range
+        // before it, and one that comes before it.
+        assert_eq!(message(&[1..2, 3..3]), refused(1, 3..3));
+        assert_eq!(message(&[1..2, 3..5]), refused(1, 3..5));
+        assert_eq!(message(&[0..2, 1..4]), refused(1, 1..4));
+        assert_eq!(message(&[3..4, 1..2]), refused(1, 1..2));
+        assert_eq!(
+            message(&[1..2, 3..4]),
+            "qwen_vl: video fps must be a positive finite number"
+        );
+    }
 }

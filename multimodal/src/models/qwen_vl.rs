@@ -236,6 +236,44 @@ impl QwenVlProcessor {
         media: &[QwenVlMedia<'_>],
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
+        self.media_layout(input_ids, None, media, text)
+    }
+
+    /// [`Self::video_layout`] at the placeholders that the host names: item
+    /// `i` replaces the ids at `placeholders[i]`, with the expansion that
+    /// `video_layout` gives it. A range can hold several ids, for an engine
+    /// that replaces template ids next to the placeholder id with the item,
+    /// such as `<|vision_start|><|video_pad|><|vision_end|>` for a video.
+    /// Every id outside the ranges is text and is copied, an image id or a
+    /// video id too. The ids inside a range are not read.
+    /// [`placeholder_positions`](crate::token_layout::placeholder_positions)
+    /// gives the ranges from each item's id sequence.
+    ///
+    /// With the position of every image id and video id of the prompt, the
+    /// layout is the one of `video_layout`.
+    ///
+    /// `InvalidInput` when the ranges and the items differ in count, or when
+    /// a range is empty, ends past the prompt, or starts before the end of
+    /// the range before it. The ranges are checked before any item is
+    /// planned.
+    pub fn video_layout_at(
+        &self,
+        input_ids: &[i32],
+        placeholders: &[std::ops::Range<usize>],
+        media: &[QwenVlMedia<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
+        self.media_layout(input_ids, Some(placeholders), media, text)
+    }
+
+    /// `placeholders`: `None` takes every image id and video id of the prompt.
+    fn media_layout(
+        &self,
+        input_ids: &[i32],
+        placeholders: Option<&[std::ops::Range<usize>]>,
+        media: &[QwenVlMedia<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
         let items = media.iter().map(|item| {
             let modality = match item {
                 QwenVlMedia::Image { .. } => Modality::Image,
@@ -258,7 +296,27 @@ impl QwenVlProcessor {
             };
             (modality, expansion)
         });
-        self.layout_items(input_ids, items, text)
+        let Some(placeholders) = placeholders else {
+            return self.layout_items(input_ids, items, text);
+        };
+        if placeholders.len() != media.len() {
+            return Err(MmError::invalid_input(format!(
+                "prompt has {} media placeholder(s) but {} media item(s)",
+                placeholders.len(),
+                media.len()
+            )));
+        }
+        let mut text_start = 0;
+        for (item, range) in placeholders.iter().enumerate() {
+            if range.start < text_start || range.is_empty() || range.end > input_ids.len() {
+                return Err(MmError::invalid_input(format!(
+                    "media placeholder {item} at {range:?} is empty, ends past the prompt, or \
+                     starts before the end of the one before it"
+                )));
+            }
+            text_start = range.end;
+        }
+        self.layout_at(input_ids, placeholders.iter().cloned(), items, text)
     }
 
     /// Each item gives its modality and a closure for its expansion, so every
@@ -266,7 +324,7 @@ impl QwenVlProcessor {
     fn layout_items<'a, F>(
         &self,
         input_ids: &[i32],
-        mut items: impl ExactSizeIterator<Item = (Modality, F)> + Clone,
+        items: impl ExactSizeIterator<Item = (Modality, F)> + Clone,
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout>
     where
@@ -289,32 +347,49 @@ impl QwenVlProcessor {
                 "media placeholder {next} is {modality:?} but its item is {item_modality:?}"
             )));
         }
+        let sources = (input_ids.iter().enumerate())
+            .filter(|&(_, &id)| modality_of(id).is_some())
+            .map(|(pos, _)| pos..pos + 1);
+        self.layout_at(input_ids, sources, items, text)
+    }
+
+    /// Item `i` replaces the ids at the `i`-th range of `sources`. The ranges
+    /// are in prompt order and do not overlap.
+    fn layout_at<'a, F>(
+        &self,
+        input_ids: &[i32],
+        sources: impl Iterator<Item = std::ops::Range<usize>>,
+        items: impl Iterator<Item = (Modality, F)>,
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout>
+    where
+        F: FnOnce() -> Result<ItemExpansion<'a>>,
+    {
         let mut segments = Vec::new();
         let mut text_start = 0;
-        let mut next = 0;
-        for (pos, &id) in input_ids.iter().enumerate() {
-            if modality_of(id).is_none() {
-                continue;
-            }
-            let Some((_, expansion)) = items.next() else {
-                break;
-            };
-            if text_start < pos {
-                segments.push(Segment::Text(text_start..pos));
+        for (item, (src, (modality, expansion))) in sources.zip(items).enumerate() {
+            if text_start < src.start {
+                segments.push(Segment::Text(text_start..src.start));
             }
             let expansion = match expansion()? {
                 ItemExpansion::Timed(grid, timestamps) => {
                     self.video_expansion(&grid, &timestamps, text)?
                 }
-                ItemExpansion::Count(n) => vec![ExpansionPart::Feature { id, n }],
+                ItemExpansion::Count(n) => {
+                    // The placeholder id of the item's modality.
+                    let id = match (modality, &self.spec.video) {
+                        (Modality::Video, Some(video)) => video.video_token_id,
+                        _ => self.spec.image_token_id,
+                    };
+                    vec![ExpansionPart::Feature { id, n }]
+                }
             };
+            text_start = src.end;
             segments.push(Segment::Media {
-                item: next,
-                src: pos..pos + 1,
+                item,
+                src,
                 expansion,
             });
-            next += 1;
-            text_start = pos + 1;
         }
         if text_start < input_ids.len() {
             segments.push(Segment::Text(text_start..input_ids.len()));

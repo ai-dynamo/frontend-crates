@@ -218,6 +218,16 @@ these sequences is text, also the placeholder id of a modality that the host
 names no item for. A prompt that holds the sequences in another order than
 the items, or more or fewer of them, is `InvalidInput`.
 
+`QwenVlProcessor::video_layout_at(input_ids, placeholders, media, text)` is
+`video_layout` at such ranges: item `i` replaces the ids at `placeholders[i]`
+with the expansion that `video_layout` gives it, and every other id is
+copied. With the position of each image id and video id it gives the layout
+of `video_layout`. A range of several ids serves an engine that replaces the
+template ids next to the placeholder with the item: at
+`<|vision_start|><|video_pad|><|vision_end|>`, the video's expansion replaces
+the two wrappers too (`tests/qwen3_vl_video_golden.rs` checks both forms on
+the HF goldens).
+
 ### 2.2 An inference engine (e.g. SGLang) — the full pixel path
 
 | when | API | in → out |
