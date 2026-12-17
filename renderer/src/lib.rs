@@ -481,6 +481,14 @@ pub trait OAIPromptFormatter: Send + Sync + 'static {
         self.render(req).map(RenderedPrompt::text)
     }
 
+    /// The prompt as one text, for a caller that tokenizes that text instead of
+    /// encoding [`RenderedPrompt::encode_segments`]. An error means the text cannot
+    /// stand in for the segments, for example because request text spells an image
+    /// token that the tokenizer would then read as an image.
+    fn whole_text<'a>(&self, prompt: &'a RenderedPrompt) -> Result<&'a str> {
+        Ok(prompt.as_str())
+    }
+
     /// Whether this formatter leaves a final assistant turn open by itself
     /// when [`OAIChatLikeRequest::should_add_generation_prompt`] is false.
     /// Callers must then skip their marker-and-truncate emulation of
