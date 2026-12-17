@@ -308,6 +308,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | per video | `video::resolve_num_frames` | request `VideoOptions` (`fps` / `max_frames` / `num_frames`) + duration + frame count → frames to keep |
 | per video | `Video::decode` (`decode_with` takes an `RgbConversion`) | indices (display order, non-decreasing) + `Option<&dyn Fit>` + limits → `VideoFrames` |
 | per video, partial results | `Video::decode_lenient` (after `Video::open_lenient` for an MP4 that may be cut short) | the same arguments as `decode_with` → `LenientFrames`: the frames that decoded, their indices, how many were dropped and the first failure, as vLLM's default loader skips a frame it cannot read. A packet whose data does not decode drops the frames asked for up to the next key frame; a strict decode (`decode`) fails instead, as SGLang's loader does. A cut MP4 opens as the samples that arrived whole |
+| boot | `video_decode::cpu_decoder_unavailable` | → `None` when libvpx is installed and creates VP8 and VP9 decoders, else the reason: tells a host's missing library from a video that is `Unsupported` |
 | per video, no rule | `Video::decode_sampled` | `num_frames` + limits → evenly spaced frames at source size (`sample_indices` gives the same indices for `decode`) |
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
