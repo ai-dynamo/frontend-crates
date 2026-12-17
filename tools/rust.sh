@@ -144,6 +144,9 @@ if [[ "$mode" == all ]]; then
     -p dynamo-parsers-v2 -- -D warnings
   # Bazel builds no bench targets.
   run 'Clippy benches' cargo clippy --benches --all-features --locked -p dynamo-tokenizers -- -D warnings
+  # Bazel's native-TLS graph is fixed in MODULE.bazel, so only Cargo sees
+  # what a manifest change does to the fetch-native-tls feature.
+  run 'Native TLS fetch has no rustls or ring' native_tls_graph
   run 'Publishability' cargo publish --workspace --dry-run --locked
   exit 0
 fi

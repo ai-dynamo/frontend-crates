@@ -387,6 +387,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["clippy", "--all-targets", "--all-features", "--locked", "-p", "dynamo-parsers-v2-py",
              "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
             ["clippy", "--benches", "--all-features", "--locked", "-p", "dynamo-tokenizers", "--", "-D", "warnings"],
+            ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
+             "--prefix", "none", "--format", "{p}"],
             ["publish", "--workspace", "--dry-run", "--locked"],
         ]
         assert len({item["golden_root"] for item in cargo[2:]}) == 1
