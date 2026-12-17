@@ -41,13 +41,15 @@ python_output_dir(
     visibility = ["//:__pkg__"],
 )
 
+# These read Git history or write capture receipts, so tools/rust.sh runs them.
+_CARGO_ONLY_TESTS = ["capture_cross_version", "unified_render"]
+
+# Every other tests/*.rs file is a Bazel test, as Cargo would discover it;
+# openpi_reference has its own target below.
 _CONFORMANCE_TESTS = [
-    "beam_original_fixtures",
-    "beam_reference_goldens",
-    "dsml_roundtrip",
-    "guided_streaming_contract",
-    "unified_parity",
-    "unified_schema_roundtrip",
+    test
+    for test in [path.removeprefix("tests/").removesuffix(".rs") for path in glob(["tests/*.rs"])]
+    if test not in _CARGO_ONLY_TESTS + ["openpi_reference"]
 ]
 
 _CONFORMANCE_ENV = {

@@ -413,7 +413,9 @@ filegroup(
         ":parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar",
         "//conformance:structural_tag_requirements",
         "parsers/structural-tag/Cargo.toml",
+        "parsers/v1/Cargo.toml",
         "parsers/v2/Cargo.toml",
+        "protocols/Cargo.toml",
     ],
     visibility = ["//tools/bazel:__pkg__"],
 )
@@ -450,6 +452,8 @@ filegroup(
         ".github/workflows/conformance-cleanup.yml",
         ".github/workflows/reconcile-captures.yml",
         ".github/workflows/release.yml",
+        # The publication lane runs its tests.
+        "tools/check_dev_dependencies.py",
         ":publication_inputs",
         ":renderer",
         ":protocols",

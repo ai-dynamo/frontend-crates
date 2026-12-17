@@ -612,6 +612,7 @@ def test_bazel_multimodal_feature_repositories_use_workspace_cargo_checksums():
     ([".github/workflows/ci.yml"], True, True, True, {}),
     (["Cargo.lock"], True, True, True, {}),
     (["tools/rust.sh"], True, True, False, {}),
+    (["tools/check_dev_dependencies.py"], True, True, False, {}),
     (["tools/bazel/ci.sh"], True, True, True, {}),
     (["tools/bazel/BUILD.bazel"], True, True, True, {}),
     (["tools/bazel/requirements.txt"], False, False, False, {}),
@@ -710,8 +711,8 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
         "doc = '//:parsers/v2/CUSTOM_PARSERS.md'\n"
         "corpus = '//:conformance/README.md'\n"
         "tasks = {\n"
-        "    'cargo_rust': common | {parser, qwen, doc, '//:deny.toml', '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/Cargo.toml', '//:server/src/x.rs'},\n"
-        "    'conformance': common | {parser, qwen, corpus, doc, '//:parsers/v2/README.md', '//:tools/rust.sh'},\n"
+        "    'cargo_rust': common | {parser, qwen, doc, '//:deny.toml', '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/Cargo.toml', '//:server/src/x.rs', '//:tools/check_dev_dependencies.py'},\n"
+        "    'conformance': common | {parser, qwen, corpus, doc, '//:parsers/v2/README.md', '//:tools/rust.sh', '//:tools/check_dev_dependencies.py'},\n"
         "    'structural_tag_compat': common | {parser, qwen},\n"
         "}\n"
         "if 'kind(' in query:\n"
@@ -790,6 +791,10 @@ def test_ci_task_graph_matches_repository_readers():
             "parsers/v2-py/Cargo.toml", "multimodal/Cargo.toml"} <= cargo
     assert "multimodal/src/lib.rs" not in cargo
     assert {"decisions/src/lib.rs", "examples/dynamo-demo-server/src/main.rs", "server/src/lib.rs"} <= cargo
+    # The Cargo compatibility job builds dynamo-parsers, which reads these manifests.
+    assert {"parsers/v1/Cargo.toml", "protocols/Cargo.toml"} <= compat
+    # The publication lane runs the checker's own tests.
+    assert "tools/check_dev_dependencies.py" in conformance
     assert {"parsers/v2/tests/check_structural_tag_xgrammar.py", "conformance/utils/structural-tag-requirements.in",
             "parsers/v2/src/tool_calling/qwen3_coder.rs"} <= compat
     xgrammar_inputs = {"parsers/v2/tests/check_structural_tag_xgrammar.py",
@@ -1085,6 +1090,15 @@ def test_bazel_explicit_tests_match_cargo_test_targets():
         manifest = tomllib.loads((root / path / "Cargo.toml").read_text())
         cargo = {test["name"]: test["path"] for test in manifest.get("test", [])}
         assert bazel == cargo, path
+
+
+def test_cargo_only_conformance_tests_run_in_cargo():
+    root = Path(__file__).resolve().parents[3]
+    build = (root / "conformance/BUILD.bazel").read_text()
+    cargo_only = set(re.findall(r'"(\w+)"', re.search(r"_CARGO_ONLY_TESTS = \[(.*?)\]", build).group(1)))
+    script = (root / "tools/rust.sh").read_text()
+    cargo_tests = set(re.findall(r"--test (\w+)", re.search(r"cargo_tests=\((.*?)\)", script, re.S).group(1)))
+    assert cargo_only and cargo_only <= cargo_tests
 
 
 def test_bazel_scheduled_and_dispatched_tests_ignore_test_result_cache(tmp_path, linux_ci_commands):
