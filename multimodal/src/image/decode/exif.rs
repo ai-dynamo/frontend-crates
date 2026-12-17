@@ -52,6 +52,11 @@ pub enum ExifSources {
     /// vllm-rs takes an orientation that its decoder cannot read as none,
     /// which is [`ExifOptions::ignore_unreadable`]. For an ICO file it reads
     /// the `eXIf` chunk of a PNG entry; this set reads none there.
+    ///
+    /// PNG and TIFF go through the same `image` call here. JPEG and WebP are
+    /// read in place, by the rule of zune-jpeg and of image-webp; a test
+    /// compares all four with the `image` crate's decoders on the files of
+    /// the parity corpus. llm-multimodal itself was not run.
     VllmRs,
 }
 
@@ -515,6 +520,49 @@ mod tests {
                 assert!(dimensions_exif_transposed_with(cut, &options).is_err());
             }
         }
+    }
+
+    /// What vllm-rs runs (`encoded_image_size` of llm-multimodal 1.16.0):
+    /// the orientation that the image crate's decoder of the file reports,
+    /// and none when it reports an error. The vllm-rs set gives the same on
+    /// every file of the corpus and of the fixtures that the build has an
+    /// image crate decoder for.
+    #[test]
+    fn the_vllm_rs_set_reads_what_the_image_crates_decoders_report() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let (mut jpeg, mut png, mut webp, mut tiff) = (0, 0, 0, 0);
+        for directory in ["mm_parity/images", "decode", "mm_parity/decode_channels"] {
+            for entry in std::fs::read_dir(fixtures.join(directory)).unwrap() {
+                let path = entry.unwrap().path();
+                let data = std::fs::read(&path).unwrap();
+                let Ok(format) = image::guess_format(&data) else {
+                    continue;
+                };
+                let count = match format {
+                    ImageFormat::Jpeg => &mut jpeg,
+                    ImageFormat::Png => &mut png,
+                    ImageFormat::WebP => &mut webp,
+                    ImageFormat::Tiff => &mut tiff,
+                    _ => continue,
+                };
+                if !format.reading_enabled() {
+                    continue;
+                }
+                let expected = ImageReader::with_format(Cursor::new(&data), format)
+                    .into_decoder()
+                    .and_then(|mut decoder| decoder.orientation())
+                    .unwrap_or(Orientation::NoTransforms);
+                let actual = read(&data, format, &TOLERANT).unwrap();
+                assert_eq!(actual.orientation, expected, "{}", path.display());
+                *count += 1;
+            }
+        }
+        println!("compared: {jpeg} JPEG, {png} PNG, {webp} WebP, {tiff} TIFF");
+        // The tests build the image crate with its JPEG decoder (a
+        // dev-dependency), and with its TIFF decoder under
+        // `image-extra-formats`.
+        assert!(jpeg >= 29 && png >= 88 && webp >= 17, "{jpeg} {png} {webp}");
+        assert_eq!(tiff >= 14, ImageFormat::Tiff.reading_enabled());
     }
 
     #[test]

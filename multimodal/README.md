@@ -543,8 +543,9 @@ and for `dimensions_exif_transposed_with`:
   ships: at vLLM 0.35.0 it loads an image with llm-multimodal 1.16.0, which
   takes the orientation that the `image` crate's decoder reports
   (`encoded_image_size` and `decode_frame_bytes` in
-  `crates/multimodal/src/media.rs` of smg-project/smg `f23bf087be27`). The
-  sets differ in four places:
+  `crates/multimodal/src/media.rs` of smg-project/smg `f23bf087be27`). A unit
+  test compares the set with the `image` crate's decoders; llm-multimodal
+  itself was not run. The sets differ in four places:
 
   | | `Pillow` | `VllmRs` |
   | --- | --- | --- |
