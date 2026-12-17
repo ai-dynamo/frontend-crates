@@ -98,6 +98,9 @@ pub(super) struct Mp4Video {
     pub start_time: f64,
     /// Seconds the shown frames last.
     pub duration: f64,
+    /// Frames per second, when `stts` gives every sample one duration; see
+    /// [`constant_rate`].
+    pub declared_fps: Option<f64>,
     pub samples: Vec<Sample>,
 }
 
@@ -439,6 +442,7 @@ pub(super) struct Movie {
     track_id: u32,
     timescale: u32,
     duration: u64,
+    declared_fps: Option<f64>,
     default_duration: u32,
     default_size: u32,
     default_flags: u32,
@@ -508,6 +512,7 @@ impl Movie {
             track_id: trak.id,
             timescale: trak.timescale,
             duration: trak.duration,
+            declared_fps: None,
             default_duration: 0,
             default_size: 0,
             default_flags: 0,
@@ -675,7 +680,9 @@ impl Movie {
         let count = usize::try_from(count).unwrap_or(usize::MAX);
 
         let (_, _, stts) = full_box(stts, &[0], "stts")?;
-        let mut deltas = Runs::new(table(stts, 8, "stts")?.1);
+        let stts = table(stts, 8, "stts")?.1;
+        self.declared_fps = constant_rate(stts, self.timescale);
+        let mut deltas = Runs::new(stts);
         // Offsets are read as signed in both versions, as FFmpeg reads them:
         // muxers write negative offsets into version 0, and an unsigned one
         // of 2^31 or more would be a delay of over six hours at 90 kHz.
@@ -1116,6 +1123,7 @@ impl Movie {
             timescale: u64::from(self.timescale),
             start_time,
             duration,
+            declared_fps: self.declared_fps,
             samples: self.samples,
         }
     }
@@ -1233,6 +1241,23 @@ fn window(edits: &[Edit], movie: u32, media: u32, fragmented: bool) -> Result<Op
         start: first.media_time,
         length,
     }))
+}
+
+/// The frame rate an `stts` table (its (count, duration) runs) declares:
+/// `timescale` over the first run's sample duration, when the table is that
+/// one run, or that run and then a single last sample (which muxers give its
+/// own duration). FFmpeg's `mov_read_trak` sets the stream's `r_frame_rate`
+/// under the same condition. `None` for any other table, and for a zero
+/// duration.
+fn constant_rate(stts: &[u8], timescale: u32) -> Option<f64> {
+    let run = |i: usize| Some((be32(stts, i * 8).ok()?, be32(stts, i * 8 + 4).ok()?));
+    let constant = match stts.len() / 8 {
+        1 => true,
+        2 => run(1)?.0 == 1,
+        _ => false,
+    };
+    let (_, duration) = run(0)?;
+    (constant && duration != 0).then(|| f64::from(timescale) / f64::from(duration))
 }
 
 /// Chunk offsets: `stco` (32-bit entries) or `co64` (64-bit).
