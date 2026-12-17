@@ -4510,10 +4510,7 @@ mod tests {
     use super::*;
 
     mod quote_policy {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/shared/quote_policy.rs"
-        ));
+        include!("../../tests/shared/quote_policy.rs");
     }
 
     #[test]
