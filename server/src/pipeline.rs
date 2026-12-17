@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use dynamo_parsers_v2::{
     Tool, ToolCallDelta, UnifiedParser, UnifiedParserEvent, UnifiedParserInit, UnifiedParserOutput,
-    create_unified_parser_for_family,
+    canonical_unified_family, create_unified_parser_for_family,
 };
 use dynamo_protocols::types::{
     ChatCompletionRequestMessage, ChatCompletionRequestUserMessageContent,
@@ -461,6 +461,17 @@ impl FrontendState {
         };
 
         let skip_special = parser.as_ref().is_none_or(|p| !p.preserve_special_tokens());
+        // GLM needs special tokens for reasoning and tools, but its turn-ending
+        // EOS is not parser input. Other families may use EOS as a grammar marker.
+        let family = self
+            .parser_family
+            .as_deref()
+            .and_then(canonical_unified_family);
+        let glm_eos = (family == Some("glm47")
+            && !skip_special
+            && !include_stop_in_output
+            && !request.stopping.ignore_eos)
+            .then(|| self.info.eos_token_ids.clone());
         let mut decode_stream = self
             .tokenizer
             .as_ref()
@@ -497,7 +508,8 @@ impl FrontendState {
                             }
                             delta_text.push_str(&text);
                         } else if let Some(ds) = decode_stream.as_mut() {
-                            for tid in &chunk.token_ids {
+                            let ids = tokens_to_decode(&chunk, glm_eos.as_deref());
+                            for tid in ids {
                                 match ds.step(*tid) {
                                     Ok(Some(piece)) => delta_text.push_str(&piece),
                                     Ok(None) => {}
@@ -631,6 +643,22 @@ pub enum ParsedEvent {
 }
 
 pub type ParsedStream = Pin<Box<dyn Stream<Item = ParsedEvent> + Send>>;
+
+// Only exclude an EOS that ended this chunk. Usage still counts the original IDs.
+fn tokens_to_decode<'a>(chunk: &'a GenerateOutput, glm_eos: Option<&[u32]>) -> &'a [u32] {
+    let ids = chunk.token_ids.as_slice();
+    let (Some(FinishReason::Stop), Some(eos), Some((last, rest))) =
+        (&chunk.finish_reason, glm_eos, ids.split_last())
+    else {
+        return ids;
+    };
+    match &chunk.stop_match {
+        Some(StopMatch::Eos(id)) if id == last => rest,
+        Some(StopMatch::TokenId(id)) if id == last && eos.contains(last) => rest,
+        None if eos.contains(last) => rest,
+        _ => ids,
+    }
+}
 
 fn feed_parser(
     parser: &mut Option<Box<dyn UnifiedParser>>,

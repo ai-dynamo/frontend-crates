@@ -750,3 +750,69 @@ async fn engine_server_handle_scheduler_loop_kv_events_and_abort() {
     handle.shutdown();
     handle.wait().await.unwrap();
 }
+
+#[tokio::test]
+async fn glm_keeps_reasoning_markers_but_excludes_terminal_eos() {
+    use FinishReason::{Length, Stop};
+    use dynamo_server::{FrontendState, ParsedEvent, SchedulerBridge, StopMatch};
+    use dynamo_tokenizers::{HuggingFaceTokenizer, Tokenizer};
+
+    let specials = ["<think>", "</think>", "<|user|>"]
+        .iter()
+        .enumerate()
+        .map(|(i, token)| {
+            json!({
+                "id": i + 2, "content": token, "special": true, "normalized": false,
+                "single_word": false, "lstrip": false, "rstrip": false,
+            })
+        })
+        .collect::<Vec<_>>();
+    let tokenizer = HuggingFaceTokenizer::from_json(json!({
+        "model": {"type": "BPE", "vocab": {"why": 0, "answer": 1}, "merges": []},
+        "decoder": {"type": "Fuse"},
+        "added_tokens": specials,
+    }))
+    .unwrap();
+    let tokenizer = Arc::new(Tokenizer::from(Arc::new(tokenizer)));
+    let eos = Some(StopMatch::Eos(4));
+    let with_marker = "answer<|user|>";
+    for (family, reason, stop_match, include, expected) in [
+        ("glm47", Stop, None, false, "answer"),
+        ("glm45", Stop, eos, false, "answer"),
+        ("glm47", Length, None, false, with_marker),
+        ("glm47", Stop, None, true, with_marker),
+    ] {
+        let mut info = EngineInfo::new("scripted", "glm", 4096);
+        info.eos_token_ids = vec![4];
+        let (engine, mut rx, _handle) = SchedulerBridge::new(info, 1);
+        let state = FrontendState::new(engine, Some(tokenizer.clone()), None, Some(family.into()));
+        let mut request = GenerateRequest::from_tokens("test", "glm", vec![]);
+        request.stopping.include_stop_in_output = include;
+        let mut stream = state
+            .generate_parsed("chat", request, &[], true)
+            .await
+            .unwrap();
+        let req = rx.recv().await.unwrap();
+        assert!(req.send_chunk(GenerateOutput::tokens(vec![2, 0])));
+        assert!(req.send_chunk(GenerateOutput {
+            token_ids: vec![3, 1, 4],
+            stop_match: stop_match.clone(),
+            ..GenerateOutput::finished(reason.clone(), None)
+        }));
+        assert!(matches!(stream.next().await, Some(ParsedEvent::Reasoning(s)) if s == "why"));
+        assert!(matches!(stream.next().await, Some(ParsedEvent::Text(s)) if s == expected));
+        let Some(ParsedEvent::Finished {
+            finish_reason,
+            usage,
+            stop_match: matched,
+            ..
+        }) = stream.next().await
+        else {
+            panic!("expected terminal event");
+        };
+        assert_eq!(finish_reason, reason);
+        assert_eq!(matched, stop_match);
+        assert_eq!(usage.completion_tokens, 5);
+        assert!(stream.next().await.is_none());
+    }
+}
