@@ -5,10 +5,11 @@
 //! alone, so a spec from a model directory and the same spec as JSON give
 //! the same facts.
 
-use super::ProcessorSpec;
+use super::{Marker, ProcessorSpec};
 use crate::models::gemma4::Gemma4FramePick;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
+use crate::processor::Modality;
 use crate::video::sample::{
     FrameRule, GlmWalk, LinspaceFrames, Midpoints, SparseClip, StrideFrames,
 };
@@ -21,6 +22,11 @@ pub struct ModelFacts {
     pub positions: PositionKind,
     pub token_ids: MediaTokenIds,
     pub resize: ResizeOwner,
+    /// How the prompt marks each image: the `marker` of the spec's image
+    /// entry ([`ProcessorSpec::entry`]), and `Marker::Id(token_ids.image)`
+    /// for a spec that has no image entry. It is `Marker::Id(token_ids.image)`
+    /// for every family but Llama 4 and Phi-3 Vision.
+    pub image_marker: Marker,
 }
 
 /// The position scheme that the family's processor returns.
@@ -192,10 +198,15 @@ impl ProcessorSpec {
                 return Err(MmError::unsupported("qwen3_asr has no image facts"));
             }
         };
+        // The image entry names the marker. A spec without one still marks an
+        // image with the id at its feature positions.
+        let image_marker =
+            (self.entry(Modality::Image)).map_or(Marker::Id(token_ids.image), |entry| entry.marker);
         Ok(ModelFacts {
             positions,
             token_ids,
             resize,
+            image_marker,
         })
     }
 
