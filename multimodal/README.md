@@ -23,8 +23,12 @@ against the mirrored HF processor.
 **The boundary.** The crate carries what HF ships, plus what a router and an
 engine must compute *identically* or routing keys and token accounting
 diverge: spec resolution from HF config files, pixel-free token accounting,
-and content-hash identity. The optional `fetch` module is
-a convenience helper, not a request security boundary.
+and content-hash identity. The optional `fetch` module has two layers with
+different trust levels. `MediaFetcher` is the protected fetcher for untrusted
+request URLs: it enforces the SSRF policy, revalidates every redirect hop,
+filters DNS answers and caps the bytes read. The trusted-source `fetch_bytes*`
+helpers are still stubs; they are not a security boundary and are not for
+untrusted input.
 
 ## 1. Where the crate sits
 
@@ -1966,9 +1970,10 @@ frames into tensors yet:
 
 What remains:
 
-1. **`fetch`** — the trusted-source compatibility helper is still a stub;
-   the feature currently exposes signatures only, and every call returns
-   `MmError::Unsupported`.
+1. **`fetch`** — the trusted-source compatibility helper (`fetch_bytes*`) is
+   still a stub: it has signatures only, and every call returns
+   `MmError::Unsupported`. The protected `MediaFetcher` in the same module is
+   implemented.
 2. **Video families** — temporal patchify, timestamp layouts and video
    M-RoPE on decoded frames (`models::qwen_vl` first).
 3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and
