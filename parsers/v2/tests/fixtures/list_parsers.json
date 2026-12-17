@@ -1096,7 +1096,7 @@
         "structural_tag": true,
         "whole_turn": false,
         "mistral_lark": false,
-        "argument_framing": null,
+        "argument_framing": "schema_constrained",
         "reject_malformed_calls": false,
         "eos_completes_calls": false,
         "forced_tool_choice": "generic",

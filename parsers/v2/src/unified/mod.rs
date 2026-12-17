@@ -626,6 +626,7 @@ unified_registry! {
         d.native_tool_call_marker = Some("<tool_call>");
         d.notify_model_eos = true;
         d.structural_tag_builder = Some(&crate::structural_tag::builders::NEMOTRON_V4);
+        d.guidance.argument_framing = Some(ArgumentFraming::SchemaConstrained);
     }),
     "minimax_m3" | "minimax-m3" => (minimax_m3::minimax_m3_unified, |d| {
         d.thinking = thinking::ThinkingDecl::new(thinking::MINIMAX_SWITCH_KEYS, thinking::Thinking::ModelDecides);
