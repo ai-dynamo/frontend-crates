@@ -114,8 +114,9 @@ def multimodal_tests():
         test_data_by_test = test_data | {
             "armed_pool": video_data,
             "unit_test": test_data["unit_test"] + video_data,
+            "video_cpu_only": video_data,
         },
-        test_env_by_test = {"armed_pool": runtime_env, "unit_test": runtime_env},
+        test_env_by_test = {"armed_pool": runtime_env, "unit_test": runtime_env, "video_cpu_only": runtime_env},
         test_shards = parity_shards,
         doc_test = False,
     )
