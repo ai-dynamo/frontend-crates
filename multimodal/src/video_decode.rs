@@ -769,9 +769,8 @@ impl<'a> Video<'a> {
     /// nothing is decoded.
     ///
     /// These are player times: the first is [`VideoInfo::start_time`].
-    /// Subtract it for times from the first frame. A caller that picks
-    /// frames by time finds each wanted time in this list and passes the
-    /// positions to `decode`.
+    /// Subtract it for times from the first frame. They are rounded to
+    /// `f64`; [`Self::frame_ticks`] has the exact values.
     pub fn frame_times(&self) -> Vec<f64> {
         self.track.shown_times()
     }
