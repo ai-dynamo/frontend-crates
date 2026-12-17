@@ -81,7 +81,7 @@ prompt length (token costs)         │
 | `registry` | family selection from a typed/JSON spec, or resolved straight from the HF config files (the `AutoProcessor` entry); `entry(modality)`, the support check of each modality (§2.6) |
 | `engine_fields` | the processed items of a request, named and laid out as the model reads them (§2.6) |
 | `models/` | one module per family — `models::qwen_vl` first |
-| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
+| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching, or in the channels of the file), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
 | `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
 | `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget`; `video::sample`: a model's `FrameRule` → `plan_frames` |
@@ -532,6 +532,45 @@ each field and the specs without an entry. A video entry covers the decoded
 frames: a host picks them with `frame_rule()` and `plan_frames` (§2.4), and
 when `frame_rule()` gives `Ok(None)`, a host without a rule of its own does
 not serve that video through the crate.
+
+### 2.7 A frontend that decodes for its workers: the image that Pillow loads
+
+| when | call | data |
+| --- | --- | --- |
+| per image | `image::decode::decode_channels` | bytes + `DecodeOptions` → `DecodedImage`: what Pillow's `Image.open` holds after it loads the file, as HWC `u8` pixels in one of four formats (`PixelFormat`: `L8`, `La8`, `Rgb8` or `Rgba8`), and the container (`SourceFormat`) |
+
+`decode_channels` is for a host that sends decoded pixels to a worker whose
+engine would otherwise load the file itself. Its reference is the first step
+of that loader: `Image.open(f)` and `load()` of Pillow (vLLM 0.35.0,
+`ImageMediaIO.load_bytes` in `vllm/multimodal/media/image.py`). The worker
+applies the rest of its loader to the pixels: the conversion to RGB and the
+paste of alpha on a background color. `decode_channels` composites no alpha
+and does no EXIF transpose.
+
+The pixel format follows the mode of the loaded image `im`:
+
+| mode of `im` | `PixelFormat` | pixels |
+| --- | --- | --- |
+| `L`, `LA`, `RGB`, `RGBA` | `L8`, `La8`, `Rgb8`, `Rgba8` | `im.tobytes()` |
+| `P` (a palette: PNG, GIF, BMP) | `Rgb8` | `im.convert("RGB").tobytes()` |
+| `1`, `I;16`, `I` (1-bit and 16-bit gray) | `L8` | `im.convert("L").tobytes()`: 0 or 255, and 16-bit gray clips at 255 |
+| `CMYK` (JPEG) | `Rgb8` | `im.convert("RGB").tobytes()` |
+| `L`, `1` or `I;16` with a `transparency` entry | `La8` | `im.convert("LA").tobytes()` |
+| `RGB` or `P` with a `transparency` entry | `Rgba8` | `im.convert("RGBA").tobytes()` |
+
+A `transparency` entry is the key of a PNG `tRNS` chunk or the transparent
+index of a GIF. The four formats have no place for it but the alpha channel,
+so it becomes alpha as Pillow's conversion makes it. A loader that converts
+to RGB, or that pastes on a background color as vLLM's `convert_image_mode`
+does, then gets from the pixels what it gets from the file. The mode, and
+whether alpha was a key, are not carried: a loader that treats a keyed RGB
+file otherwise than an RGBA file cannot tell them apart.
+
+So a GIF is `Rgb8`, `Rgba8` with a transparent index, and `L8` or `La8` when
+its color table is the gray ramp; a 16-bit gray and alpha PNG is `Rgba8`,
+because Pillow has no 16-bit mode for it; and a BMP whose palette is black
+and white or the gray ramp is `L8`. The rustdoc of `decode_channels` has the
+mode that each source opens in.
 
 ## 3. Python-parity map
 
