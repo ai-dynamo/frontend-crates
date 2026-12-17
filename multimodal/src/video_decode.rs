@@ -360,7 +360,11 @@ pub struct VideoInfo {
     /// are not reproduced, and packets that span no time give [`Self::fps`],
     /// not the header rate.
     pub average_fps: f64,
-    /// Frames in the first video track the container marks for display.
+    /// Frames in the first video track the container marks for display: the
+    /// frames a player built on FFmpeg shows. An MP4 edit list cuts frames,
+    /// and a VP8 or VP9 packet can hold only hidden frames. The invisible
+    /// flag of a Matroska block does not hide its frame, because FFmpeg does
+    /// not read the flag.
     pub frame_count: u64,
     /// Seconds per tick of the track's clock, in which [`Video::frame_ticks`]
     /// and [`Self::duration_ticks`] count: for MP4, 1 over the media
@@ -548,9 +552,10 @@ struct Packet {
     /// Whether the decoder will output a frame for this packet. `false` only
     /// for a VP8 or VP9 packet whose frames are all hidden (`show_frame = 0`).
     displays: bool,
-    /// Whether the output frame belongs to the video: `false` for a Matroska
-    /// frame marked invisible and for a packet that displays nothing. Every
-    /// packet a decode passes is decoded, since later frames may reference it.
+    /// Whether the output frame belongs to the video: `false` for an MP4
+    /// sample that an edit list cuts and for a packet that displays nothing.
+    /// Every packet a decode passes is decoded, since later frames may
+    /// reference it.
     shown: bool,
     /// Whether the container marks the packet a keyframe, where a decode may
     /// start. Unchecked until a decode starts there (see `seek`).
@@ -562,7 +567,7 @@ impl Packet {
         payload: Payload,
         (pts, ticks): (f64, i64),
         displays: bool,
-        invisible: bool,
+        cut: bool,
         sync: bool,
     ) -> Self {
         Self {
@@ -570,7 +575,7 @@ impl Packet {
             pts,
             ticks,
             displays,
-            shown: displays && !invisible,
+            shown: displays && !cut,
             sync,
         }
     }
@@ -1858,7 +1863,9 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
             Payload::Owned(std::mem::take(&mut frame.data)),
             (pts, ticks),
             displays,
-            frame.is_invisible,
+            // A block's invisible flag hides nothing: FFmpeg's demuxer does
+            // not read it, so the engines' loaders show the frame.
+            false,
             // A Block in a BlockGroup has no keyframe flag: not a start.
             frame.is_keyframe == Some(true),
         );
@@ -2663,15 +2670,16 @@ mod tests {
             }
         }
         // Player times: the first is the start time, and only shown frames
-        // have one (an edit list cuts 15 of cut.mp4's 120, and
-        // vp9_invisible.webm hides its third frame, at 0.2 s).
+        // have one (an edit list cuts 15 of cut.mp4's 120). The third block
+        // of vp9_invisible.webm, at 0.2 s, is flagged invisible, which hides
+        // nothing.
         for (name, start, count) in [
             ("vp9_offset.webm", 5.0, 10),
             ("delay.mp4", 1.5, 40),
             ("cut.mp4", 0.0, 105),
             ("gop_h264.mp4", 0.0, 40),
             ("gop_hevc.mp4", 0.0, 40),
-            ("vp9_invisible.webm", 0.0, 9),
+            ("vp9_invisible.webm", 0.0, 10),
         ] {
             let (info, times) = open(name);
             assert_eq!((times[0], info.start_time), (start, start), "{name}");
@@ -2679,7 +2687,7 @@ mod tests {
             assert!(times.windows(2).all(|w| w[0] < w[1]), "{name}: {times:?}");
         }
         let (_, times) = open("vp9_invisible.webm");
-        assert!((times[2] - 0.3).abs() < 1e-9, "{times:?}");
+        assert!((times[2] - 0.2).abs() < 1e-9, "{times:?}");
     }
 
     /// The decoders count shown frames with `seek::Order`; the times must be
@@ -3702,30 +3710,31 @@ mod tests {
         assert_bt709(auto, &["vp9_709.webm", "h264_709.mp4"]);
     }
 
-    fn assert_invisible_frames_hidden(decode: Decode) {
+    fn assert_frames_flagged_invisible_are_shown(decode: Decode) {
         // vp9_invisible.webm is vp9_texture.webm with its third block flagged
-        // invisible. The texture moves, so frames are predicted from their
-        // predecessor: the shown frames must equal the original clip's frames
-        // bit for bit, which only holds if the hidden frame was decoded.
+        // invisible. FFmpeg's Matroska demuxer does not read that flag, so
+        // the engines' loaders return the same ten frames for both clips:
+        // vLLM v0.35.0's on OpenCV 5.1.0 (`total_num_frames` 10,
+        // `frames_indices` 0 to 9) and torchcodec 0.17.0 (`len` 10), with
+        // identical frame bytes.
         let full = decode("vp9_texture.webm", 10).unwrap();
         assert_eq!(
             probe(&fixture("vp9_invisible.webm")).unwrap().frame_count,
-            9
+            10
         );
-        let hidden = decode("vp9_invisible.webm", 9).unwrap();
-        let shown: Vec<usize> = (0..10).filter(|i| *i != 2).collect();
-        for (at, index) in shown.into_iter().enumerate() {
+        let flagged = decode("vp9_invisible.webm", 10).unwrap();
+        for index in 0..10 {
             assert!(
-                hidden.frame(at) == full.frame(index),
-                "shown frame {at} differs from original frame {index}"
+                flagged.frame(index) == full.frame(index),
+                "frame {index} differs from the frame of the clip without the flag"
             );
         }
     }
 
     #[test]
     #[ignore = "needs an NVIDIA GPU and driver (NVDEC)"]
-    fn invisible_frames_are_decoded_but_not_shown() {
-        assert_invisible_frames_hidden(auto);
+    fn frames_flagged_invisible_are_shown() {
+        assert_frames_flagged_invisible_are_shown(auto);
     }
 
     fn assert_refused_before_allocation(decode: Decode, names: &[&str]) {
@@ -4037,8 +4046,34 @@ mod tests {
 
         #[test]
         fn the_cpu_keeps_hidden_frames_out_of_the_output() {
-            assert_invisible_frames_hidden(cpu);
             assert_alt_refs_in_step(cpu);
+        }
+
+        /// The ten frames that vLLM v0.35.0's default loader returns for
+        /// vp9_invisible.webm on OpenCV 5.1.0 (opencv-python-headless
+        /// 5.1.0.95), and torchcodec 0.17.0 on FFmpeg 6.1.1: the same bytes
+        /// from both, as `content_hash_bytes`.
+        #[test]
+        fn the_cpu_shows_a_frame_flagged_invisible_as_the_engines_do() {
+            assert_frames_flagged_invisible_are_shown(cpu);
+            let bytes = fixture("vp9_invisible.webm");
+            let limits = VideoDecodeLimits::default();
+            let video = Video::open(&bytes, &limits).unwrap();
+            let all: Vec<u64> = (0..video.info().frame_count).collect();
+            let frames = decode_demuxed(
+                &video.track,
+                &all,
+                None,
+                &limits,
+                RgbConversion::Swscale,
+                vpx::decode,
+            )
+            .unwrap();
+            assert_eq!(frames.frame_count(), 10);
+            assert_eq!(
+                crate::content_hash_bytes(frames.rgb()),
+                16_927_509_048_803_465_974
+            );
         }
 
         #[test]

@@ -14,8 +14,8 @@ Clips:
   display size) while the sample entry and bitstream are 256x256;
 * vp9_texture.webm is ten frames of a texture that moves one pixel per frame,
   so each frame is predicted from the previous one; vp9_invisible.webm is the
-  same clip with its third block flagged invisible (the decoder must still
-  decode it, or the frames after it are predicted from the wrong reference);
+  same clip with its third block flagged invisible (FFmpeg does not read
+  the flag, so the frame is shown like any other, as in the engines' loaders);
 * vp9_huge.webm is vp9.webm whose first keyframe header claims 16384x16384
   inside a 256x256 container; av1_small_container.mp4 is av1.mp4 whose sample
   entry claims 128x128 (both must be refused before a decoder allocates);
