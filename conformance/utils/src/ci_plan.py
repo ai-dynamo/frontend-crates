@@ -73,6 +73,9 @@ BAZEL_FIXTURE_REMAINDER = (
     # These history assertions depend on Git metadata that Bazel runfiles omit.
     f"{TESTS}/test_expanded_case_display.py::test_expanded_single_family_cases_have_named_sections",
     f"{TESTS}/test_expanded_case_display.py::test_gpt_oss_historical_route_boundary_reaches_the_viewer",
+    # This test compiles generated Rust with rustc and rustfmt, which the Bazel fixture
+    # target does not declare; there it would skip instead of running.
+    f"{TESTS}/test_peer_rust_errors.py::test_streaming_peer_failures_are_preserved_for_both_terminal_schedules",
     # These tests need Node or Selenium, which the Bazel fixture target does not declare.
     f"{TESTS}/test_ci_coverage.py::test_browser_collection_declares_latest_and_history_dependencies",
     f"{TESTS}/test_execution_manifests.py::test_ordinary_verified_import_retains_receipt_without_duplicate_proof",
