@@ -514,7 +514,7 @@
           "FILE:@@//parsers/v2/Cargo.toml 2dedeb3960b8c06d2dec211f5b6e85ab4255edaf26b6ef0353f92d4fd1467acf",
           "FILE:@@//conformance/Cargo.toml 4d6efccbe0dda8dd7d4b149a62241a3f17710acc4f661997f10a6351231ce291",
           "FILE:@@//conformance/publisher/Cargo.toml ca3670ee9bc46dde0ce8bee6e2e07b524cd9109ea18c313c29fe38a74bd82af7",
-          "FILE:@@//multimodal/Cargo.toml ab9cc743a73d90e431e405a1816bbfef7566d5a5afdb30354541359f90bc5ce9",
+          "FILE:@@//multimodal/Cargo.toml 9acf014d885204d7415e7971f77576bef4852fe374c7e7b4bf4659c475993c1f",
           "FILE:@@//parsers/v2-py/Cargo.toml 393edf0fe098793074c5616d9c2d32e90c45b2b9fa834a3e5221417ac5b49ab1",
           "FILE:@@//server/Cargo.toml 73c07adfe12c9c3a02f37781891935f1f71cc8078ec67fad9a7294f0c9edce7c",
           "FILE:@@//examples/dynamo-demo-server/Cargo.toml 4fc80f54fb2e7fc490d7937a1322b9e1f2dce898cba77ae2c2366d57c4bc0fde"
