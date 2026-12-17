@@ -1991,9 +1991,12 @@ quarter for random noise.
   `lstrip` or `rstrip` set or inside another token, a `split_special_tokens` other than false, an
   unknown image processor key, an image key,
   `fast_tokenizer_files`, `tokenizer_file`, `truncation`, `padding` or
-  `max_length` in `tokenizer_config.json` (or in `special_tokens_map.json`
-  when `tokenizer_config.json` has no `added_tokens_decoder`), truncation,
-  padding or a post-processor other than `ByteLevel` in `tokenizer.json`, a `config.json` `configuration_files`, and a
+  `max_length` in `tokenizer_config.json`, a `tokenizer_class` other than
+  `PreTrainedTokenizerFast` or `TokenizersBackend` (a class can install its own
+  post-processor), a key other than a named special token in
+  `special_tokens_map.json` when transformers reads it, truncation, padding or
+  a post-processor other than `ByteLevel` in `tokenizer.json`, a `config.json`
+  `configuration_files`, and a
   patch, merge or temporal size in `config.json` that does not fit the image
   processor. It reads a merge or temporal size that `config.json` leaves out
   as 2, as vLLM and SGLang do. A

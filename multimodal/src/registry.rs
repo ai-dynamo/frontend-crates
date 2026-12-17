@@ -2140,6 +2140,16 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 None => read_optional_json(dir, "special_tokens_map.json")?.unwrap_or_default(),
                 Some(_) => Value::Null,
             };
+            // Its keys other than the named special tokens, such as add_bos_token, can add, cut
+            // or move tokens.
+            if let Some(key) = (legacy.as_object().into_iter())
+                .flat_map(|keys| keys.keys())
+                .find(|key| !MINIMAX_M3_LEGACY_KEYS.contains(&key.as_str()))
+            {
+                return Err(MmError::unsupported(format!(
+                    "minimax_m3_vl: special_tokens_map.json {key} cannot be honored"
+                )));
+            }
             resolve_minimax_m3(
                 &config,
                 &processor_sources(dir)?,
@@ -4916,6 +4926,17 @@ const MINIMAX_M3_INERT: &[&str] = &[
     "device",
 ];
 
+/// The keys of `special_tokens_map.json` that resolution models: the named special tokens.
+const MINIMAX_M3_LEGACY_KEYS: &[&str] = &[
+    "bos_token",
+    "eos_token",
+    "unk_token",
+    "sep_token",
+    "pad_token",
+    "cls_token",
+    "mask_token",
+];
+
 /// `auto_map` of `file`: every reference must be one of [`MINIMAX_M3_CODE`], and
 /// `required` must be present.
 fn check_minimax_m3_code(file: &str, auto_map: &Value, required: &[&str]) -> Result<()> {
@@ -4986,7 +5007,7 @@ fn resolve_minimax_m3(
         .find(|key| tokenizer_configs.iter().any(|doc| doc.get(**key).is_some()))
     {
         return Err(MmError::unsupported(format!(
-            "minimax_m3_vl: tokenizer {key} cannot be honored"
+            "minimax_m3_vl: tokenizer_config.json {key} cannot be honored"
         )));
     }
     // `split_special_tokens` encodes the markers as text.
@@ -4999,6 +5020,20 @@ fn resolve_minimax_m3(
         return Err(MmError::unsupported(
             "minimax_m3_vl: tokenizer split_special_tokens cannot be honored",
         ));
+    }
+    // A tokenizer class can install its own post-processor. AutoTokenizer reads the class of
+    // config.json only when tokenizer_config.json has none.
+    let class =
+        (tokenizer_configs[0].get("tokenizer_class")).or_else(|| config.get("tokenizer_class"));
+    if let Some(class) = class.filter(|class| {
+        !matches!(
+            class.as_str(),
+            Some("PreTrainedTokenizerFast" | "TokenizersBackend")
+        )
+    }) {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: tokenizer_class {class} cannot be honored"
+        )));
     }
     for (key, value) in &sources.processor {
         let honored = match key.as_str() {

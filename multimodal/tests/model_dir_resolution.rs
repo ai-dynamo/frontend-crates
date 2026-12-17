@@ -1264,6 +1264,7 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
             "additional_special_tokens",
             json!(["]<]start of image[>[Describe"]),
         ),
+        ("tokenizer_class", json!("RobertaTokenizer")),
     ] {
         let mut checkpoint = minimax_m3();
         checkpoint
@@ -1288,7 +1289,12 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
     let refused = minimax_m3_spec(&checkpoint.files);
     assert!(matches!(refused, Err(MmError::Unsupported { .. })));
     let decoder = json!({"200025": {"content": "]<]image[>[", "special": true}});
-    for (key, value) in [("max_length", json!(6)), ("max_pixels", json!(3136))] {
+    for (key, value) in [
+        ("max_length", json!(6)),
+        ("max_pixels", json!(3136)),
+        ("add_bos_token", json!(true)),
+        ("add_eos_token", json!(true)),
+    ] {
         let mut checkpoint = minimax_m3();
         let legacy = ("special_tokens_map.json", json!({ key: value }));
         checkpoint.files.push(legacy);
@@ -1307,6 +1313,15 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
             minimax_m3_spec(&minimax_m3().files).unwrap()
         );
     }
+    let mut checkpoint = minimax_m3();
+    let legacy = json!({"bos_token": {"content": "]~b]", "special": true}, "eos_token": "[e~["});
+    checkpoint.files.push(("special_tokens_map.json", legacy));
+    let config = json!({"tokenizer_class": "PreTrainedTokenizerFast"});
+    checkpoint.files.push(("tokenizer_config.json", config));
+    assert_eq!(
+        minimax_m3_spec(&checkpoint.files).unwrap(),
+        minimax_m3_spec(&minimax_m3().files).unwrap()
+    );
 }
 
 #[test]
