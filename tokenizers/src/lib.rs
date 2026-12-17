@@ -9,6 +9,8 @@ pub mod ergo;
 pub mod fastokens;
 #[cfg(feature = "hf")]
 pub mod hf;
+mod stop_gate;
+pub use stop_gate::{AdmittedPiece, StopGate, StopGateDecision, StopGateStep, VisibleStop};
 pub mod tekken;
 pub mod tiktoken;
 
