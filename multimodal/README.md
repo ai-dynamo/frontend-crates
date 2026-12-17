@@ -474,6 +474,12 @@ because Pillow has no 16-bit mode for it; and a BMP whose palette is black
 and white or the gray ramp is `L8`. The rustdoc of `decode_channels` has the
 mode that each source opens in.
 
+One GIF form has another mode than Pillow reports: a frame whose own color
+table is the gray ramp, in a file with a global table of colors. Pillow
+reports mode `L` and paints the frame with the global table as it loads the
+pixels, so its loaders get those colors. `decode_channels` gives them:
+`Rgb8`, or `Rgba8` with a transparent index.
+
 The gate is `tests/fixtures/mm_parity/decode_channels.json`, which
 `decode_channels.py` records from Pillow 12.3.0 and
 `src/image/decode_channels_table.rs` replays, without and with

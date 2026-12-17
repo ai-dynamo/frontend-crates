@@ -440,6 +440,8 @@ fn within_budget(what: &str, bytes: u64, budget: Option<u64>) -> Result<()> {
 struct GifImage<'a> {
     decoder: gif::Decoder<&'a [u8]>,
     frame: gif::Frame<'static>,
+    /// Paint the frame with the global color table and not with its own.
+    global_table: bool,
 }
 
 impl<'a> GifImage<'a> {
@@ -457,7 +459,11 @@ impl<'a> GifImage<'a> {
         if frame.width == 0 || frame.height == 0 {
             return Err(MmError::invalid_input("gif has an empty image frame"));
         }
-        Ok(Self { decoder, frame })
+        Ok(Self {
+            decoder,
+            frame,
+            global_table: false,
+        })
     }
 
     fn dimensions(&self) -> (usize, usize) {
@@ -484,10 +490,14 @@ impl<'a> GifImage<'a> {
         self.decoder
             .read_into_buffer(&mut indices)
             .map_err(invalid("gif decode failed"))?;
-        let palette = self
-            .decoder
-            .palette()
-            .map_err(invalid("gif palette missing"))?;
+        let palette = match self.global_table {
+            true => (self.decoder.global_palette())
+                .ok_or_else(|| MmError::invalid_input("gif palette missing"))?,
+            false => self
+                .decoder
+                .palette()
+                .map_err(invalid("gif palette missing"))?,
+        };
         let color = |index: u8| {
             let start = usize::from(index) * 3;
             let rgb = palette

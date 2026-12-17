@@ -76,6 +76,17 @@ RULES = {
 }
 
 
+def held(image):
+    """The image that a loader works on. Pillow reports a GIF frame whose own
+    color table is the gray ramp as mode L. When the file has a global table
+    of colors, Pillow paints the frame with that table as it loads the
+    pixels: the image holds a palette image then, `tobytes()` gives its
+    indices and every conversion its colors. A copy, which `exif_transpose`
+    returns too, has the mode P of what the image holds."""
+    image.load()
+    return image.copy() if (image.mode, image.im.mode) == ("L", "P") else image
+
+
 def rule(image):
     """The key of `RULES` for a loaded image."""
     keyed = "transparency" in image.info
@@ -84,7 +95,7 @@ def rule(image):
 
 def channels(image):
     """`decode_channels`: the image in one of the four pixel formats."""
-    image.load()
+    image = held(image)
     mode, _ = RULES[rule(image)]
     return image if image.mode == mode and "transparency" not in image.info else image.convert(mode)
 
@@ -104,12 +115,13 @@ def on_background(image, background=(255, 255, 255)):
 def loaders_agree(source, cell_image):
     """Whether a loader that starts from the cell gets what it gets from the
     file: `convert("RGB")` (the `load_image` of transformers), and vLLM's
-    paste on a background, on white and on a color."""
+    paste on a background, on white and on a color. vLLM pastes the image
+    that `exif_transpose` returns, which is a copy."""
     rebuilt = Image.frombytes(cell_image.mode, cell_image.size, cell_image.tobytes())
     same = source.convert("RGB").tobytes() == rebuilt.convert("RGB").tobytes()
     for background in ((255, 255, 255), (10, 200, 90)):
         ours = on_background(rebuilt, background).tobytes()
-        same = same and on_background(source, background).tobytes() == ours
+        same = same and on_background(held(source), background).tobytes() == ours
     return same
 
 
@@ -305,6 +317,30 @@ def gray_gif(transparency=None, **options):
     return data
 
 
+def gif_image_at(data, at):
+    """The offset of the first image descriptor of a GIF, from the end `at`
+    of its screen descriptor and global color table."""
+    while data[at] == 0x21:
+        at += 2
+        while data[at]:
+            at += 1 + data[at]
+        at += 1
+    assert data[at] == 0x2C
+    return at
+
+
+def local_ramp_gif(global_colors, transparency=None):
+    """The gray ramp as the color table of the frame itself, beside a global
+    table of colors or beside none. Pillow reports mode L for both. With the
+    global table, it paints the frame with those colors."""
+    data = gray_gif(transparency)
+    at = gif_image_at(data, 781)
+    assert not data[at + 9] & 0x80
+    colors = gradient(256, 1, 67).tobytes()
+    head = data[:13] + colors if global_colors else data[:10] + bytes([data[10] & 0x78]) + data[11:13]
+    return head + data[781 : at + 9] + bytes([data[at + 9] | 0x87]) + data[13:781] + data[at + 10 :]
+
+
 def no_table_gif():
     """The gray ramp file without its color table: a frame with no table at all."""
     data = gray_gif()
@@ -492,6 +528,11 @@ FILES = {
     "animated_transparent_12x8.gif": lambda: animated_gif(True),
     "animated_opaque_12x8.gif": lambda: animated_gif(False),
     "no_color_table_12x8.gif": no_table_gif,
+    # The gray ramp as the frame's own color table: beside a global table of
+    # colors, with a transparent index (the form of local_ramp_table_40x30.gif
+    # of images/, with the index), and beside no global table.
+    "local_ramp_transparent_12x8.gif": lambda: local_ramp_gif(True, transparency=True),
+    "local_ramp_no_global_12x8.gif": lambda: local_ramp_gif(False),
     # WebP: lossless without alpha, and EXIF and XMP in the extended container.
     "lossless_12x8.webp": lossless_webp,
     "exif6_lossless_12x8.webp": lambda: webp_with(lossless_webp(), exif=tiff_exif(6)),
@@ -747,20 +788,12 @@ DIVERGES = {
         BOTH,
         "Pillow reads an 8-bit BMP with a black and white palette as mode 1, one bit per pixel",
     ),
-    "images/local_ramp_table_40x30.gif": (
-        [EXIF],
-        "Pillow reports mode L and holds a palette image: the copy that exif_transpose returns has mode P "
-        "and the colors of the global table",
-    ),
     "decode_channels/rgb48_12x8.ppm": (BOTH, PNM_SCALE),
     "decode_channels/rgb_maxval1023_12x8.ppm": (BOTH, PNM_SCALE),
 }
 
 # A loader gets other pixels from the cell than from the file: file -> reason.
-LOADERS_DISAGREE = {
-    "images/local_ramp_table_40x30.gif": "Pillow reports mode L and holds a palette image: tobytes() "
-    "gives the indices, and convert() the colors of the global table",
-}
+LOADERS_DISAGREE = {}
 
 COLUMNS = {
     "decode_channels": lambda image: channels(image),
@@ -777,7 +810,7 @@ def pillow_cell(data, column):
     try:
         source = Image.open(io.BytesIO(data))
         source.load()
-        facts = {"mode": source.mode, "rule": rule(source)}
+        facts = {"mode": held(source).mode, "rule": rule(held(source))}
         image = COLUMNS[column](source)
         if column == "decode_channels":
             facts["loaders_agree"] = loaders_agree(source, image)
