@@ -2415,11 +2415,18 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                 wrappers_agree &= field == "image_token_id" || model_id == id;
                 config[field] = id;
             }
+            // transformers may load a fast_tokenizer_files entry in place of tokenizer.json,
+            // which can move the ids that each frame takes.
+            let versioned = (tokenizer_config.as_ref())
+                .map(|document| &document["fast_tokenizer_files"])
+                .is_some_and(|files| {
+                    !files.is_null() && files.as_array().is_none_or(|files| !files.is_empty())
+                });
             // Gemma4Processor names <|video|> itself, and the model finds video slots by
             // config.json's video_token_id: unless both name one token, the video stays off.
             let video = (token_id("<|video|>").ok())
                 .map(|id| json!(id))
-                .filter(|id| wrappers_agree && *id == config["video_token_id"]);
+                .filter(|id| wrappers_agree && !versioned && *id == config["video_token_id"]);
             config["video_token_id"] = video.unwrap_or(Value::Null);
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
@@ -4543,9 +4550,14 @@ fn resolve_gemma4(
         )
     })?;
     spec.resample = default_resampler(knobs);
-    // A video setting never fails a resolve: an unhonored block leaves video off.
-    spec.video =
-        (sources.video.as_ref()).and_then(|video| resolve_gemma4_video(&spec, video, config).ok());
+    // A video setting never fails a resolve: an unhonored block leaves video off. vLLM wraps
+    // frames in the ids of the config that `configuration_files` selects for its version.
+    let versioned = (config.get("configuration_files")).is_some_and(|files| {
+        (files.as_array()).is_none_or(|files| files.iter().any(|file| *file != "config.json"))
+    });
+    spec.video = (sources.video.as_ref())
+        .filter(|_| !versioned)
+        .and_then(|video| resolve_gemma4_video(&spec, video, config).ok());
     // The vision tower takes patches only at the geometry of config.json
     // vision_config; gemma4_unified takes each merged window of patches.
     let vision = |key: &str, default: u64| match &config["vision_config"][key] {
@@ -7251,6 +7263,34 @@ mod tests {
                 in_dir(&config.to_string(), GEMMA4_PROCESSOR, &json!({})).unwrap(),
                 *want,
                 "{config}"
+            );
+        }
+        // transformers may load another config or tokenizer for its version, so a list that
+        // can select one leaves video off.
+        let versioned =
+            GEMMA4_CONFIG.replace('}', r#", "configuration_files": ["config.5.0.0.json"]}"#);
+        assert_eq!(
+            in_dir(&versioned, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            image_only
+        );
+        assert_eq!(
+            gemma4(spec_from_hf_configs(&versioned, GEMMA4_PROCESSOR)).unwrap(),
+            image_only
+        );
+        let root_only = GEMMA4_CONFIG.replace('}', r#", "configuration_files": ["config.json"]}"#);
+        assert_eq!(
+            in_dir(&root_only, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            expected
+        );
+        for (files, want) in [
+            (json!(["tokenizer.5.0.0.json"]), &image_only),
+            (json!([]), &expected),
+        ] {
+            let tokenizer = json!({ "fast_tokenizer_files": files });
+            assert_eq!(
+                in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &tokenizer).unwrap(),
+                *want,
+                "{tokenizer}"
             );
         }
         // The model finds video slots by config.json's video_token_id.
