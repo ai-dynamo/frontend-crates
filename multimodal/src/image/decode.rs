@@ -304,32 +304,97 @@ fn jpeg_exif(data: &[u8]) -> Option<&[u8]> {
 }
 
 fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
+    jpeg_pixels(data, false, None)
+}
+
+/// The pixels of a JPEG: RGB, or one gray byte per pixel for a grayscale file
+/// when `keep_gray`. `LimitExceeded` when the buffer that libjpeg-turbo
+/// decodes into is over `budget` bytes.
+fn jpeg_pixels(data: &[u8], keep_gray: bool, budget: Option<u64>) -> Result<Vec<u8>> {
     use turbojpeg::{Colorspace, PixelFormat};
     let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
-    let cmyk = matches!(header.colorspace, Colorspace::CMYK | Colorspace::YCCK);
-    let pixels = turbojpeg::decompress(
-        data,
-        if cmyk {
-            PixelFormat::CMYK
-        } else {
-            PixelFormat::RGB
-        },
-    )
-    .map_err(invalid("jpeg decode failed"))?
-    .pixels;
-    if !cmyk {
+    let format = match header.colorspace {
+        Colorspace::Gray if keep_gray => PixelFormat::GRAY,
+        Colorspace::CMYK | Colorspace::YCCK => PixelFormat::CMYK,
+        _ => PixelFormat::RGB,
+    };
+    let overflow = || MmError::limit_exceeded("jpeg: the pixel buffer size overflows");
+    let pitch = (header.width.checked_mul(format.size())).ok_or_else(overflow)?;
+    let len = pitch.checked_mul(header.height).ok_or_else(overflow)?;
+    within_budget("jpeg", len as u64, budget)?;
+    let mut decompressor = turbojpeg::Decompressor::new().map_err(invalid("jpeg decode failed"))?;
+    let mut pixels = zeroed_pixels(len, JPEG_ALLOCATION)?;
+    let output = turbojpeg::Image {
+        pixels: pixels.as_mut_slice(),
+        width: header.width,
+        pitch,
+        height: header.height,
+        format,
+    };
+    decompressor
+        .decompress(data, output)
+        .map_err(invalid("jpeg decode failed"))?;
+    if format != PixelFormat::CMYK {
         return Ok(pixels);
     }
 
     // Pillow reads JPEG CMYK as inverted ("CMYK;I"), then applies its rounded
     // CMYK-to-RGB conversion. With inverted samples this is round(C * K / 255).
-    let mut rgb = Vec::with_capacity(pixels.len() / 4 * 3);
+    let mut rgb = Vec::new();
+    rgb.try_reserve_exact(pixels.len() / 4 * 3)
+        .map_err(|error| MmError::internal_with_source(JPEG_ALLOCATION, error))?;
     for pixel in pixels.chunks_exact(4) {
         for &component in &pixel[..3] {
             rgb.push(((u32::from(component) * u32::from(pixel[3]) + 127) / 255) as u8);
         }
     }
     Ok(rgb)
+}
+
+const JPEG_ALLOCATION: &str = "jpeg: cannot allocate the pixel buffer";
+
+/// `len` zero bytes, or `Internal` with `failed` when the allocator refuses
+/// them. The caller checked `len` against its limits, so the host is out of
+/// memory and the input is not at fault.
+fn zeroed_pixels(len: usize, failed: &'static str) -> Result<Vec<u8>> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    let layout = std::alloc::Layout::array::<u8>(len);
+    let layout = layout.map_err(|_| MmError::internal(failed))?;
+    // What `vec![0; len]` does, without its abort: zeroed memory from the
+    // allocator costs no second pass over a fresh mapping.
+    // SAFETY: `layout` has a size above zero.
+    let pointer = unsafe { std::alloc::alloc_zeroed(layout) };
+    if pointer.is_null() {
+        return Err(MmError::internal(failed));
+    }
+    // SAFETY: the global allocator gave `pointer` for `len` bytes of
+    // alignment 1, which are the layout of a `Vec<u8>` of this capacity, and
+    // it zeroed all of them.
+    Ok(unsafe { Vec::from_raw_parts(pointer, len, len) })
+}
+
+/// The default allocation budget of `image::ImageReader`, which `decode_8bit`
+/// applies to PNG and BMP, and the `decode_rgb` family to WebP.
+const DEFAULT_DECODE_BUDGET: u64 = 512 * 1024 * 1024;
+
+/// `LimitExceeded` when the `bytes` of pixel memory that a `what` decode
+/// needs are over `budget`.
+fn within_budget(what: &str, bytes: u64, budget: Option<u64>) -> Result<()> {
+    const MIB: u64 = 1024 * 1024;
+    match budget {
+        Some(budget) if bytes > budget => {
+            let budget = match budget % MIB {
+                0 if budget > 0 => format!("{} MiB", budget / MIB),
+                _ => format!("{budget} byte"),
+            };
+            Err(MmError::limit_exceeded(format!(
+                "{what} decode needs {bytes} bytes, over the {budget} budget"
+            )))
+        }
+        _ => Ok(()),
+    }
 }
 
 struct GifImage<'a> {
@@ -490,6 +555,33 @@ mod tests {
                 "budget {budget}"
             );
         }
+    }
+
+    #[test]
+    fn a_jpeg_buffer_that_cannot_be_allocated_is_an_error() {
+        let error = zeroed_pixels(usize::MAX, JPEG_ALLOCATION).unwrap_err();
+        assert!(matches!(error, MmError::Internal { .. }));
+        assert_eq!(error.to_string(), "jpeg: cannot allocate the pixel buffer");
+        assert_eq!(zeroed_pixels(3, JPEG_ALLOCATION).unwrap(), [0; 3]);
+    }
+
+    #[test]
+    fn the_budget_message_names_whole_mebibytes() {
+        assert!(within_budget("webp", 512 << 20, Some(512 << 20)).is_ok());
+        assert!(within_budget("webp", u64::MAX, None).is_ok());
+        let message = |budget| {
+            within_budget("webp", (512 << 20) + 1, Some(budget))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            message(512 << 20),
+            "webp decode needs 536870913 bytes, over the 512 MiB budget"
+        );
+        assert_eq!(
+            message(1000),
+            "webp decode needs 536870913 bytes, over the 1000 byte budget"
+        );
     }
 
     #[test]

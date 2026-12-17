@@ -8,7 +8,10 @@
 
 use super::native::gray_ramp;
 use super::transparency::{gif_transparent_index, png_last_chunk};
-use super::{DecodeLimits, GifImage, decode_jpeg, dimensions, format, invalid, webp};
+use super::{
+    DEFAULT_DECODE_BUDGET, DecodeLimits, GifImage, dimensions, format, invalid, jpeg_pixels, webp,
+    within_budget,
+};
 use crate::{MmError, Result};
 use image::{ColorType, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader};
 use std::io::Cursor;
@@ -82,14 +85,52 @@ impl SourceFormat {
     }
 }
 
-/// What [`decode_channels`] accepts. `DecodeOptions::default()` sets no cap;
-/// set the fields that the host limits.
-#[derive(Clone, Copy, Debug, Default)]
+/// What [`decode_channels`] accepts. `DecodeOptions::default()` caps the
+/// returned buffer at 128 MiB and the decode at 512 MiB of pixel memory, and
+/// sets no cap on the width, the height or the pixel count.
+///
+/// A file over a cap is `LimitExceeded`. The size and byte caps are checked
+/// from the header, before any pixel is decoded.
+#[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct DecodeOptions {
-    /// Caps on the returned image, checked from the header before any pixel
-    /// is decoded.
+    /// Caps on the returned image.
     pub limits: DecodeLimits,
+    /// The most bytes of the returned buffer: `height * width * channels`.
+    /// `None` is unbounded.
+    pub max_output_bytes: Option<u64>,
+    /// The most bytes of pixel memory that the decode may allocate. `None` is
+    /// unbounded. What counts depends on the decoder:
+    ///
+    /// - PNG and BMP: the budget of `image::ImageReader` (`Limits::max_alloc`):
+    ///   the image in the sample depth of the file, so two bytes per sample
+    ///   for a 16-bit PNG, and what the PNG reader holds for one row and for
+    ///   the chunks before the pixels.
+    /// - WebP: the returned buffer, or three RGBA canvases for an animation.
+    /// - JPEG: the buffer libjpeg-turbo decodes into, which is the returned
+    ///   buffer, or four bytes per pixel for a CMYK or YCCK file. The memory
+    ///   that libjpeg-turbo allocates for itself is not counted.
+    /// - GIF: the returned buffer, or an RGBA canvas (four bytes per pixel)
+    ///   for a gray frame. The index buffer of the frame is not counted.
+    pub decode_budget: Option<u64>,
+}
+
+impl DecodeOptions {
+    /// The default of [`max_output_bytes`](Self::max_output_bytes): 128 MiB.
+    pub const DEFAULT_MAX_OUTPUT_BYTES: u64 = 128 * 1024 * 1024;
+    /// The default of [`decode_budget`](Self::decode_budget): 512 MiB, the
+    /// budget of the `decode_rgb` functions for PNG, BMP and WebP.
+    pub const DEFAULT_DECODE_BUDGET: u64 = DEFAULT_DECODE_BUDGET;
+}
+
+impl Default for DecodeOptions {
+    fn default() -> Self {
+        Self {
+            limits: DecodeLimits::default(),
+            max_output_bytes: Some(Self::DEFAULT_MAX_OUTPUT_BYTES),
+            decode_budget: Some(Self::DEFAULT_DECODE_BUDGET),
+        }
+    }
 }
 
 /// An image as Pillow's `Image.open` loads it, in one of four pixel formats.
@@ -150,20 +191,36 @@ pub struct DecodedImage {
 /// last one wins. JPEG, WebP and GIF use the decoders of `decode_rgb`
 /// (libjpeg-turbo, libwebp, the gif crate), and PNG and BMP pixels come from
 /// `image::ImageReader::decode`.
+///
+/// A file over a cap of `options` is `LimitExceeded`. `Internal` means that
+/// the host could not allocate a buffer that is within the caps: the JPEG or
+/// WebP pixel buffer, which the crate allocates itself. The input is not at
+/// fault, so a server answers it as its own error. The buffers that the
+/// `image`, `png` and `gif` crates allocate for PNG, BMP and GIF abort the
+/// process when the host is out of memory.
 pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage> {
     let format = format(data)?;
     let source_format = SourceFormat::of(format)?;
-    let (height, width, pixel_format) = probe(data, format)?;
+    let budget = options.decode_budget;
+    let (height, width, pixel_format) = probe(data, format, budget)?;
     options.limits.check(height, width)?;
+    let area = (height as u64).saturating_mul(width as u64);
+    let bytes = area.saturating_mul(pixel_format.channels() as u64);
+    if let Some(limit) = options.max_output_bytes
+        && bytes > limit
+    {
+        return Err(MmError::limit_exceeded(format!(
+            "image {width}x{height} decodes to {bytes} bytes, over the output limit of {limit}"
+        )));
+    }
     let pixels = match format {
-        ImageFormat::Jpeg if pixel_format == PixelFormat::L8 => {
-            turbojpeg::decompress(data, turbojpeg::PixelFormat::GRAY)
-                .map_err(invalid("jpeg decode failed"))?
-                .pixels
-        }
-        ImageFormat::Jpeg => decode_jpeg(data)?,
+        ImageFormat::Jpeg => jpeg_pixels(data, true, budget)?,
         ImageFormat::Gif => {
             let (gif, _) = pillow_gif(data)?;
+            let gray = matches!(pixel_format, PixelFormat::L8 | PixelFormat::La8);
+            // A gray frame decodes to an RGBA canvas, which narrows below.
+            let canvas = if gray { area.saturating_mul(4) } else { bytes };
+            within_budget("gif", canvas, budget)?;
             match pixel_format {
                 PixelFormat::Rgb8 => gif.decode_rgb()?,
                 PixelFormat::Rgba8 => gif.decode_rgba()?,
@@ -176,9 +233,9 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
                     .collect(),
             }
         }
-        ImageFormat::WebP => webp::decode(data, height, width, true)?.into_bytes(),
+        ImageFormat::WebP => webp::decode_within(data, height, width, true, budget)?.into_bytes(),
         format => {
-            let image = ImageReader::with_format(Cursor::new(data), format)
+            let image = image_reader(data, format, budget)
                 .decode()
                 .map_err(image_error("image decode failed"))?;
             let (pixels, decoded) = match format {
@@ -213,8 +270,26 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
     })
 }
 
+/// The image crate's reader of `data` with `budget` as its allocation limit
+/// and no limit on the size, which the caller checks.
+fn image_reader(
+    data: &[u8],
+    format: ImageFormat,
+    budget: Option<u64>,
+) -> ImageReader<Cursor<&[u8]>> {
+    let mut limits = image::Limits::no_limits();
+    limits.max_alloc = budget;
+    let mut reader = ImageReader::with_format(Cursor::new(data), format);
+    reader.limits(limits);
+    reader
+}
+
 /// `(height, width, channels)` from the header, before any pixel is decoded.
-fn probe(data: &[u8], format: ImageFormat) -> Result<(usize, usize, PixelFormat)> {
+fn probe(
+    data: &[u8],
+    format: ImageFormat,
+    budget: Option<u64>,
+) -> Result<(usize, usize, PixelFormat)> {
     Ok(match format {
         ImageFormat::Jpeg => {
             let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
@@ -238,7 +313,7 @@ fn probe(data: &[u8], format: ImageFormat) -> Result<(usize, usize, PixelFormat)
             (height, width, pixel_format)
         }
         format => {
-            let decoder = ImageReader::with_format(Cursor::new(data), format)
+            let decoder = image_reader(data, format, budget)
                 .into_decoder()
                 .map_err(image_error("image probe failed"))?;
             let (width, height) = decoder.dimensions();
@@ -459,6 +534,14 @@ mod tests {
         }
     }
 
+    fn options(max_output_bytes: Option<u64>, decode_budget: Option<u64>) -> DecodeOptions {
+        DecodeOptions {
+            max_output_bytes,
+            decode_budget,
+            ..DecodeOptions::default()
+        }
+    }
+
     /// The corpus files of the five formats that no decode entry point reads:
     /// two broken files and a palette image of 546 MB.
     const REFUSED: [&str; 3] = [
@@ -602,6 +685,18 @@ mod tests {
         assert_eq!((image.height, image.width), (6, 6));
     }
 
+    /// A gray frame costs an RGBA canvas, which the budget counts.
+    #[test]
+    fn a_gray_gif_counts_its_rgba_canvas() {
+        let gif = corpus_image("local_ramp_table_40x30.gif");
+        let image = decode_channels(&gif, &options(Some(30 * 40), Some(30 * 40 * 4))).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::L8);
+        assert!(matches!(
+            decode_channels(&gif, &options(None, Some(30 * 40 * 4 - 1))),
+            Err(MmError::LimitExceeded { .. })
+        ));
+    }
+
     /// Pillow's test of a BMP palette: black and white, or the gray ramp.
     #[test]
     fn a_bmp_palette_of_grays_is_found_from_the_header() {
@@ -646,7 +741,10 @@ mod tests {
     #[test]
     fn limits_are_checked_before_the_pixel_decode() {
         let jpeg = include_bytes!("../../../tests/fixtures/decode/pillow_noise_13x9.jpg");
-        let options = |limits: DecodeLimits| DecodeOptions { limits };
+        let options = |limits: DecodeLimits| DecodeOptions {
+            limits,
+            ..DecodeOptions::default()
+        };
         let exact = DecodeLimits {
             max_width: Some(13),
             max_height: Some(9),
@@ -682,6 +780,105 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn the_defaults_are_128_mib_of_output_and_the_image_crates_budget() {
+        let options = DecodeOptions::default();
+        assert_eq!(options.max_output_bytes, Some(128 * 1024 * 1024));
+        assert_eq!(options.decode_budget, Some(512 * 1024 * 1024));
+        assert_eq!(options.decode_budget, image::Limits::default().max_alloc);
+    }
+
+    /// The output cap counts the bytes of the channels that come back.
+    #[test]
+    fn the_output_cap_counts_the_returned_bytes() {
+        for (name, bytes) in [
+            ("gray_90x70.jpg", 70 * 90),
+            ("rgb_333x251.jpg", 251 * 333 * 3),
+            ("cmyk_80x64.jpg", 64 * 80 * 3),
+            ("la_40x30.png", 30 * 40 * 2),
+            ("gray16_40x30.png", 30 * 40),
+            ("rgba_80x60.png", 60 * 80 * 4),
+            ("rgb_50x40.bmp", 40 * 50 * 3),
+            ("transparent_56x56.gif", 56 * 56 * 4),
+            ("lossy_90x70.webp", 70 * 90 * 3),
+            ("lossy_alpha_60x40.webp", 40 * 60 * 4),
+        ] {
+            let data = corpus_image(name);
+            let image = decode_channels(&data, &options(Some(bytes), None)).unwrap();
+            assert_eq!(image.pixels.len() as u64, bytes, "{name}");
+            assert!(
+                matches!(
+                    decode_channels(&data, &options(Some(bytes - 1), None)),
+                    Err(MmError::LimitExceeded { .. })
+                ),
+                "{name}"
+            );
+        }
+        // From the header: this file has a size and no pixels to decode.
+        let jpeg = include_bytes!("../../../tests/fixtures/decode/pillow_noise_13x9.jpg");
+        let sos = jpeg.windows(2).position(|m| m == [0xff, 0xda]).unwrap();
+        let scan_header = usize::from(u16::from_be_bytes([jpeg[sos + 2], jpeg[sos + 3]]));
+        let header = &jpeg[..sos + 2 + scan_header];
+        assert!(matches!(
+            decode_channels(header, &options(Some(9 * 13 * 3 - 1), None)),
+            Err(MmError::LimitExceeded { .. })
+        ));
+        assert!(matches!(
+            decode_channels(header, &options(Some(9 * 13 * 3), None)),
+            Err(MmError::InvalidInput { .. })
+        ));
+    }
+
+    /// The least budget of each decoder, with no cap on the output.
+    #[test]
+    fn the_budget_counts_the_pixel_memory_of_the_decode() {
+        for (name, bytes) in [
+            ("rgb_333x251.jpg", 251 * 333 * 3),
+            ("gray_90x70.jpg", 70 * 90),
+            // Four bytes per pixel, which convert to three.
+            ("cmyk_80x64.jpg", 64 * 80 * 4),
+            ("transparent_56x56.gif", 56 * 56 * 4),
+            ("lossy_90x70.webp", 70 * 90 * 3),
+            // An animation: three RGBA canvases for an RGB output.
+            ("animated_48x40.webp", 40 * 48 * 4 * 3),
+            ("rgb_50x40.bmp", 40 * 50 * 3),
+            ("rgba_80x60.png", 60 * 80 * 4),
+            // 16-bit samples: twice the bytes that come back.
+            ("gray16_40x30.png", 30 * 40 * 2),
+        ] {
+            let data = corpus_image(name);
+            assert!(
+                decode_channels(&data, &options(None, Some(bytes))).is_ok(),
+                "{name}"
+            );
+            assert!(
+                matches!(
+                    decode_channels(&data, &options(None, Some(bytes - 1))),
+                    Err(MmError::LimitExceeded { .. })
+                ),
+                "{name}"
+            );
+        }
+        // No budget and no cap: the 546 MB palette image passes both checks,
+        // and a size cap still stops it before its pixels.
+        let huge = corpus_image("huge_palette_14000x13000.png");
+        let unbounded = DecodeOptions {
+            limits: DecodeLimits {
+                max_pixels: Some(14000 * 13000 - 1),
+                ..DecodeLimits::default()
+            },
+            ..options(None, None)
+        };
+        assert!(matches!(
+            decode_channels(&huge, &unbounded),
+            Err(MmError::LimitExceeded { message, .. }) if message.contains("decode limits")
+        ));
+        assert!(matches!(
+            decode(&huge),
+            Err(MmError::LimitExceeded { message, .. }) if message.contains("output limit")
+        ));
     }
 
     #[test]
