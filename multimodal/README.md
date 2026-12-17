@@ -2010,7 +2010,8 @@ quarter for random noise.
   unknown image processor key, an image key,
   `fast_tokenizer_files`, `tokenizer_file`, `truncation`, `padding` or
   `max_length` in `tokenizer_config.json`, a `tokenizer_class` other than
-  `PreTrainedTokenizerFast` or `TokenizersBackend` (a class can install its own
+  `PreTrainedTokenizerFast` or `TokenizersBackend` or an `AutoTokenizer` class in
+  the `auto_map` of `tokenizer_config.json` (a class can install its own
   post-processor), a key other than a named special token in
   `special_tokens_map.json` when transformers reads it, truncation, padding or
   a post-processor other than `ByteLevel` in `tokenizer.json`, a `config.json`

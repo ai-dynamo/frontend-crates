@@ -5110,8 +5110,15 @@ fn resolve_minimax_m3(
             "minimax_m3_vl: tokenizer split_special_tokens cannot be honored",
         ));
     }
-    // A tokenizer class can install its own post-processor. AutoTokenizer reads the class of
-    // config.json only when tokenizer_config.json has none.
+    // A tokenizer class can install its own post-processor. AutoTokenizer takes a remote class
+    // from an `auto_map` list or its `AutoTokenizer` entry, then the class of
+    // tokenizer_config.json, then that of config.json.
+    let auto_map = &tokenizer_configs[0]["auto_map"];
+    if !(auto_map.is_null() || (auto_map.is_object() && auto_map["AutoTokenizer"].is_null())) {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: tokenizer_config.json auto_map {auto_map} cannot be honored"
+        )));
+    }
     let class =
         (tokenizer_configs[0].get("tokenizer_class")).or_else(|| config.get("tokenizer_class"));
     if let Some(class) = class.filter(|class| {

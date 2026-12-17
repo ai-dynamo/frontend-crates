@@ -1265,6 +1265,14 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
             json!(["]<]start of image[>[Describe"]),
         ),
         ("tokenizer_class", json!("RobertaTokenizer")),
+        (
+            "auto_map",
+            json!({"AutoTokenizer": [null, "tokenization_alt.RobertaTokenizer"]}),
+        ),
+        (
+            "auto_map",
+            json!(["tokenization_alt.RobertaTokenizer", null]),
+        ),
     ] {
         let mut checkpoint = minimax_m3();
         checkpoint
@@ -1316,7 +1324,10 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
     let mut checkpoint = minimax_m3();
     let legacy = json!({"bos_token": {"content": "]~b]", "special": true}, "eos_token": "[e~["});
     checkpoint.files.push(("special_tokens_map.json", legacy));
-    let config = json!({"tokenizer_class": "PreTrainedTokenizerFast"});
+    let config = json!({
+        "tokenizer_class": "PreTrainedTokenizerFast",
+        "auto_map": {"AutoProcessor": "processing_minimax.MiniMaxVLProcessor"},
+    });
     checkpoint.files.push(("tokenizer_config.json", config));
     assert_eq!(
         minimax_m3_spec(&checkpoint.files).unwrap(),
