@@ -210,6 +210,13 @@ def palette_png(depth, seed, trns=None, interlace=False):
     return png(low_depth(12, 8, depth, seed), depth, 3, interlace, before)
 
 
+def late_trns_png(before=(), after=()):
+    """An indexed 2-bit PNG with the alpha tables `before` ahead of the pixel
+    data and the alpha tables `after` behind it. Pillow reads the last one."""
+    chunks = [(b"PLTE", gradient(4, 1, 59).tobytes())] + [(b"tRNS", bytes(table)) for table in before]
+    return png(low_depth(12, 8, 2, 59), 2, 3, before=chunks, after=[(b"tRNS", bytes(table)) for table in after])
+
+
 def tiff_exif(orientation, big_endian=False):
     """A TIFF block with the Orientation tag alone."""
     order = ">" if big_endian else "<"
@@ -430,6 +437,13 @@ FILES = {
         low_depth(12, 8, 2, 59), 2, 3, before=[(b"PLTE", gradient(4, 1, 59).tobytes())],
         after=[(b"tRNS", bytes([255, 0, 90]))],
     ),
+    # The last tRNS chunk of a palette wins: one before the pixel data and one
+    # after, two before, and an empty one after, which leaves every entry opaque.
+    "palette_trns_before_and_after_idat_12x8.png": lambda: late_trns_png([[0, 255]], [[255, 0, 90]]),
+    "palette_trns_twice_before_idat_12x8.png": lambda: late_trns_png([[0, 255], [255, 0, 90]]),
+    "palette_trns_then_empty_after_idat_12x8.png": lambda: late_trns_png([[255, 0, 90]], [[]]),
+    # Five alpha values for a palette of four entries.
+    "palette_trns_long_after_idat_12x8.png": lambda: late_trns_png(after=[[255, 0, 90, 7, 3]]),
     # 16-bit samples at the edges of the narrowing: 0, 255, 256, 30000, 65535.
     "gray16_edges_5x1.png": lambda: png([[[0], [255], [256], [30000], [65535]]], 16, 0),
     "gray16_trns_edges_3x1.png": lambda: png(
@@ -613,6 +627,12 @@ KNOWN_GAPS = {
         "InvalidInput",
         "the gif crate refuses a frame with no color table, which Pillow opens as mode L",
     ),
+    "decode_channels/palette_trns_long_after_idat_12x8.png": (
+        "Unsupported",
+        "Pillow uses the alpha values of a tRNS chunk with more entries than the palette, and the png "
+        "crate drops such a chunk; the crate refuses the file when the chunk is the last of several or "
+        "follows IDAT",
+    ),
 }
 
 # The crate decodes these only when the build has the `image` crate's decoder
@@ -663,10 +683,6 @@ DIVERGES = {
         [EXIF],
         "Pillow reports mode L and holds a palette image: the copy that exif_transpose returns has mode P "
         "and the colors of the global table",
-    ),
-    "decode_channels/palette_trns_after_idat_12x8.png": (
-        BOTH,
-        "the png crate reads the tRNS chunk of a palette only before IDAT; Pillow reads the last one",
     ),
     "decode_channels/rgb48_12x8.ppm": (BOTH, PNM_SCALE),
     "decode_channels/rgb_maxval1023_12x8.ppm": (BOTH, PNM_SCALE),
