@@ -31,12 +31,20 @@ pub fn table(name: &str) -> Value {
     read_json(&mm_parity().join(name))
 }
 
+/// The decode stage tables, which hold Pillow's output and the crate's own.
+pub const DECODE_TABLES: [&str; 4] = [
+    "decode.json",
+    "decode_crate.json",
+    "decode_channels.json",
+    "decode_channels_crate.json",
+];
+
 /// Every `*.json` in `mm_parity` but the decode stage tables.
 pub fn tables() -> Vec<PathBuf> {
     let mut tables: Vec<PathBuf> = (std::fs::read_dir(mm_parity()).unwrap())
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .filter(|path| !path.ends_with("decode.json") && !path.ends_with("decode_crate.json"))
+        .filter(|path| !DECODE_TABLES.iter().any(|name| path.ends_with(name)))
         .collect();
     tables.sort();
     tables

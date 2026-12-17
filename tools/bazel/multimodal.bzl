@@ -78,6 +78,9 @@ def multimodal_tests():
         "unit_test": _fixtures(
             "decode/**",
             "mm_parity/decode.json",
+            "mm_parity/decode_channels.json",
+            "mm_parity/decode_channels/**",
+            "mm_parity/decode_channels_crate.json",
             "mm_parity/decode_crate.json",
             "glm5_next_video/fps30_3s/case.json",
             "qwen3_vl_video/models/qwen3_5/*.json",
