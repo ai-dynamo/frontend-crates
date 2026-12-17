@@ -199,6 +199,7 @@ the built processor tells whether it makes tensors or only counts tokens.
 | per media part | `fetch::MediaFetcher::fetch` *(feature `fetch` or `fetch-native-tls`)*, or the consumer's own protected fetcher | untrusted media source → raw bytes, under the SSRF policy and a byte cap |
 | per remote media part, header only | `fetch::MediaFetcher::fetch_prefix` *(same features)* | `http(s)` URL + byte count → `FetchedPrefix`: at most that many leading bytes, from a `Range` request under the same policy, and whether the server honored the range. Enough for `image::decode::dimensions` |
 | per failed fetch | `fetch::FetchFailure::of` *(same features)* | the `MmError` of a `MediaFetcher` call → `PolicyRefused`, `HttpStatus(code)`, or `None` for any other failure; read from the error's source chain, so no message is parsed |
+| per media URL that is checked here and fetched elsewhere | `fetch::FetchPolicy::check_url` *(same features)* | URL → `Ok`, or the policy's refusal as `MediaFetcher::check_url` reports it; no DNS lookup, and no fetcher or HTTP client is built |
 | per trusted media part | `fetch::fetch_bytes` *(feature `fetch` or `fetch-native-tls`, stub)* | trusted media source → raw bytes once implemented; currently returns `MmError::Unsupported` |
 | per decoded image | `content_hash_canonical_image` | shape + dtype + RGB bytes → Dynamo-compatible identity |
 | per image part | `image::decode::dimensions` | bytes → `MediaMetadata::Image` dimensions — header probe, no pixel decode |

@@ -10,7 +10,9 @@
 //!   destinations, revalidates every redirect hop, filters DNS answers so a
 //!   rebinding hostname cannot reach a blocked address, and caps the number of
 //!   bytes read. The policy is a [`FetchPolicy`] fixed when the fetcher is built, and the fetcher owns the
-//!   HTTP client that enforces it, so the two cannot drift apart.
+//!   HTTP client that enforces it, so the two cannot drift apart. A caller
+//!   that only validates a URL, and leaves the fetch to another process,
+//!   needs no fetcher: [`FetchPolicy::check_url`].
 //! * [`fetch_bytes`] and friends: a planned trusted-source helper (parity
 //!   anchor: `transformers.image_utils.load_image`, which also reads local
 //!   files). These are **still stubs**: they always return
@@ -251,6 +253,7 @@ impl From<Rejected> for crate::MmError {
 ///
 /// The fetcher sets it as the [`source`](std::error::Error::source) of the
 /// [`MmError`](crate::MmError) it returns, and [`FetchFailure::of`] finds it.
+/// [`FetchPolicy::check_url`] reports a refusal the same way.
 /// The `MmError` variant does not change: a policy refusal and an HTTP 3xx or
 /// 4xx are still `InvalidInput`, an HTTP 5xx is still `Internal`. Every other
 /// failure carries no `FetchFailure`: a malformed or over-long URL, a bad
@@ -442,6 +445,32 @@ impl FetchPolicy {
         }
     }
 
+    /// Check one URL against this policy, without a [`MediaFetcher`] and so
+    /// without an HTTP client. For a caller that validates a URL which another
+    /// process will fetch.
+    ///
+    /// It checks the scheme, credentials, host form, port, blocked hostnames
+    /// and IP literals, and the domain allowlist. It is synchronous and does
+    /// not resolve DNS, so a hostname that resolves to a blocked address
+    /// passes; [`MediaFetcher::check_url_with_dns`] and the fetch itself
+    /// refuse that one. A `data:` URL passes without a look at its payload.
+    /// [`MediaFetcher::check_url`] is this check on the fetcher's policy.
+    ///
+    /// # Errors
+    ///
+    /// [`MmError::InvalidInput`](crate::MmError::InvalidInput). When the
+    /// policy refuses the URL, [`FetchFailure::of`] gives
+    /// [`FetchFailure::PolicyRefused`]. A string that is not a URL, an
+    /// `http(s)` URL over 16 KiB, and a `data:` URL that the URL parser
+    /// accepts only because it drops a tab or a newline inside the scheme
+    /// carry no `FetchFailure`.
+    pub fn check_url(&self, url: &str) -> crate::Result<()> {
+        match Source::read(url)? {
+            Source::Data(_) => Ok(()),
+            Source::Url(url) => Ok(self.check(&url)?),
+        }
+    }
+
     fn check(&self, url: &url::Url) -> std::result::Result<(), Rejected> {
         if !matches!(url.scheme(), "http" | "https" | "data") {
             return Err(rejected("Only HTTP(S) and data URLs are allowed"));
@@ -576,12 +605,10 @@ impl MediaFetcher {
 
     /// Synchronous policy check of one URL: scheme, credentials, host form,
     /// port, blocked hostnames and IP literals, domain allowlist. Does not
-    /// resolve DNS.
+    /// resolve DNS. The same as [`FetchPolicy::check_url`] on
+    /// [`policy`](Self::policy).
     pub fn check_url(&self, url: &str) -> crate::Result<()> {
-        match Source::read(url)? {
-            Source::Data(_) => Ok(()),
-            Source::Url(url) => Ok(self.policy.check(&url)?),
-        }
+        self.policy.check_url(url)
     }
 
     /// [`check_url`](Self::check_url), then, for hostnames, resolve DNS and
@@ -2258,6 +2285,82 @@ mod fetcher_tests {
             on_prem.proxy.is_none(),
             "internal access does not imply a proxy"
         );
+    }
+
+    #[test]
+    fn a_policy_checks_a_url_without_a_fetcher() {
+        let strict = FetchPolicy::default();
+        // Surrounding blanks are ignored, as `fetch` ignores them. A name that
+        // cannot resolve passes: nothing is looked up, and no runtime runs.
+        for allowed in [
+            "https://example.com/a.jpg",
+            " https://example.com/a.jpg\n",
+            "http://no-such-host.invalid/a",
+            "data:image/png;base64,AAAA",
+            "DATA:image/png;base64,AAAA",
+        ] {
+            let r = strict.check_url(allowed);
+            assert!(r.is_ok(), "{allowed:?}: {r:?}");
+        }
+        let refused = [
+            "http://localhost/a",
+            "http://db.corp.internal/a",
+            "http://user:pw@example.com/a",
+            "http://203.0.113.5/a",
+            "http://example.com:8080/a",
+            "ftp://example.com/a",
+        ];
+        for u in refused {
+            let r = strict.check_url(u);
+            assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused), "{u}");
+            assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{u}: {r:?}");
+        }
+        // Invalid input that the policy did not refuse.
+        let long = format!("http://example.com/{}", "a".repeat(MAX_URL_BYTES));
+        let others = ["not a url", long.as_str(), "da\tta:image/png;base64,AAAA"];
+        for u in others {
+            let r = strict.check_url(u);
+            assert_eq!(cause(&r), None, "{u:.40}");
+            assert!(
+                matches!(r, Err(MmError::InvalidInput { .. })),
+                "{u:.40}: {r:?}"
+            );
+        }
+
+        // The policy's fields decide, as they do for a fetch.
+        let on_prem = FetchPolicy::with_internal_access(true);
+        for u in [
+            "http://localhost/a",
+            "http://10.0.0.1:8080/a",
+            "http://db.corp.internal/a",
+        ] {
+            assert!(on_prem.check_url(u).is_ok(), "{u}");
+        }
+        let r = on_prem.check_url("http://user:pw@localhost/a");
+        assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused));
+        let listed = FetchPolicy {
+            allowed_media_domains: Some(["cdn.example.com".to_string()].into()),
+            ..FetchPolicy::default()
+        };
+        assert!(listed.check_url("https://CDN.example.com./a.jpg").is_ok());
+        let r = listed.check_url("https://example.org/a.jpg");
+        assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused));
+
+        // A fetcher answers as its policy does: same variant, message, cause.
+        for policy in [strict, on_prem, listed] {
+            let f = fetcher(policy.clone());
+            for u in refused.into_iter().chain(others).chain([
+                "https://example.com/a.jpg",
+                "https://cdn.example.com/a.jpg",
+                "data:image/png;base64,AAAA",
+            ]) {
+                assert_eq!(
+                    format!("{:?}", f.check_url(u)),
+                    format!("{:?}", policy.check_url(u)),
+                    "{u:.40}"
+                );
+            }
+        }
     }
 
     #[test]
