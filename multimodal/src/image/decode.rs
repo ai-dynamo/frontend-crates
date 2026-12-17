@@ -284,7 +284,14 @@ fn png_raw_profile(info: &png::Info<'_>) -> Result<Option<Vec<u8>>> {
 /// prefix and in file order, and whether the scan or the end of the image
 /// follows them.
 fn jpeg_exif_segments(data: &[u8]) -> (Vec<&[u8]>, bool) {
-    fn walk<'a>(data: &'a [u8], segments: &mut Vec<&'a [u8]>) -> Option<()> {
+    jpeg_app1_segments(data, b"Exif\0\0")
+}
+
+/// The data of each APP1 segment before the scan that starts with `prefix`,
+/// without the prefix and in file order, and whether the scan or the end of
+/// the image follows them.
+fn jpeg_app1_segments<'a>(data: &'a [u8], prefix: &[u8]) -> (Vec<&'a [u8]>, bool) {
+    fn walk<'a>(data: &'a [u8], prefix: &[u8], segments: &mut Vec<&'a [u8]>) -> Option<()> {
         let mut remaining = data.strip_prefix(&[0xff, 0xd8])?;
         loop {
             // JPEG allows repeated 0xff fill bytes before a marker.
@@ -302,15 +309,15 @@ fn jpeg_exif_segments(data: &[u8]) -> (Vec<&[u8]>, bool) {
             let len = usize::from(u16::from_be_bytes(remaining.get(..2)?.try_into().ok()?));
             let payload = remaining.get(2..len)?;
             if marker == 0xe1
-                && let Some(exif) = payload.strip_prefix(b"Exif\0\0")
+                && let Some(segment) = payload.strip_prefix(prefix)
             {
-                segments.push(exif);
+                segments.push(segment);
             }
             remaining = remaining.get(len..)?;
         }
     }
     let mut segments = Vec::new();
-    let complete = walk(data, &mut segments).is_some();
+    let complete = walk(data, prefix, &mut segments).is_some();
     (segments, complete)
 }
 

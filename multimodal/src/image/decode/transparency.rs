@@ -133,15 +133,15 @@ pub(super) fn png_last_chunk<'a>(data: &'a [u8], tag: &[u8; 4]) -> Option<(&'a [
 
 /// A chunk of a PNG: its name, its data, and where the whole chunk (length,
 /// name, data and CRC) is in the file.
-struct PngChunk<'a> {
-    name: &'a [u8],
-    data: &'a [u8],
+pub(super) struct PngChunk<'a> {
+    pub(super) name: &'a [u8],
+    pub(super) data: &'a [u8],
     span: std::ops::Range<usize>,
 }
 
 /// The chunks of a PNG in file order, up to IEND or to the first chunk that
 /// the file cuts off.
-fn png_chunks(data: &[u8]) -> impl Iterator<Item = PngChunk<'_>> {
+pub(super) fn png_chunks(data: &[u8]) -> impl Iterator<Item = PngChunk<'_>> {
     let mut at = Some(8usize);
     std::iter::from_fn(move || {
         let start = at.take()?;

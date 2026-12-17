@@ -217,11 +217,11 @@ def late_trns_png(before=(), after=()):
     return png(low_depth(12, 8, 2, 59), 2, 3, before=chunks, after=[(b"tRNS", bytes(table)) for table in after])
 
 
-def tiff_exif(orientation, big_endian=False):
-    """A TIFF block with the Orientation tag alone."""
+def tiff_exif(orientation, big_endian=False, tag=0x0112):
+    """A TIFF block with the Orientation tag alone, or with `tag` in its place."""
     order = ">" if big_endian else "<"
     head = (b"MM\x00*" if big_endian else b"II*\x00") + struct.pack(order + "I", 8)
-    entry = struct.pack(order + "HHHIHH", 1, 0x0112, 3, 1, orientation, 0)
+    entry = struct.pack(order + "HHHIHH", 1, tag, 3, 1, orientation, 0)
     return head + entry + struct.pack(order + "I", 0)
 
 
@@ -232,6 +232,17 @@ def xmp(orientation):
         f'xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="{orientation}"/>'
         "</rdf:RDF></x:xmpmeta>"
     ).encode()
+
+
+XMP_SEGMENT = b"http://ns.adobe.com/xap/1.0/\x00"
+# EXIF data whose one entry is ImageWidth, so it holds no orientation.
+NO_ORIENTATION = tiff_exif(13, tag=0x0100)
+
+
+def xmp_text(packet, compress=False):
+    """The data of a PNG iTXt chunk that holds an XMP packet."""
+    text = zlib.compress(packet) if compress else packet
+    return b"XML:com.adobe.xmp\x00" + bytes([compress, 0]) + b"\x00\x00" + text
 
 
 def jpeg(mode="RGB", segments=(), seed=1, **options):
@@ -493,6 +504,12 @@ FILES = {
         picture("RGBA", 12, 8, 37), "WEBP", quality=80, exif=tiff_exif(6)
     ),
     "xmp6_12x8.webp": lambda: webp_with(lossless_webp(), xmp_packet=xmp(6)),
+    # XMP in a WebP: beside EXIF data with an orientation, and in a file
+    # whose VP8X chunk does not flag XMP (byte 20 holds the flags).
+    "xmp6_exif3_12x8.webp": lambda: webp_with(lossless_webp(), exif=tiff_exif(3), xmp_packet=xmp(6)),
+    "xmp6_unflagged_12x8.webp": lambda: (lambda data: data[:20] + bytes([data[20] & ~0x04]) + data[21:])(
+        webp_with(lossless_webp(), xmp_packet=xmp(6))
+    ),
     # BMP: the forms Pillow reads as mode L, 1 and P, and rows from the top.
     "gray_palette_12x8.bmp": lambda: palette_bmp(8, 38, gray=True),
     "black_white_1bit_12x8.bmp": lambda: palette_bmp(1, 39, gray=True),
@@ -512,6 +529,21 @@ FILES = {
     "xmp6_13x9.jpg": lambda: jpeg(segments=[b"http://ns.adobe.com/xap/1.0/\x00" + xmp(6)]),
     "xmp6_exif3_13x9.jpg": lambda: jpeg(
         segments=[b"http://ns.adobe.com/xap/1.0/\x00" + xmp(6), exif_segment(3)]
+    ),
+    # XMP: the orientation as an element, two packets (the last one counts),
+    # and beside EXIF data that holds no Orientation entry, an entry that is
+    # no orientation (9), no data at all, and bytes that are not TIFF data.
+    "xmp6_element_13x9.jpg": lambda: jpeg(
+        segments=[XMP_SEGMENT + b"<x:xmpmeta><tiff:Orientation>6</tiff:Orientation></x:xmpmeta>"]
+    ),
+    "xmp_6_then_8_13x9.jpg": lambda: jpeg(segments=[XMP_SEGMENT + xmp(6), XMP_SEGMENT + xmp(8)]),
+    "xmp6_exif_no_orientation_13x9.jpg": lambda: jpeg(
+        segments=[b"Exif\x00\x00" + NO_ORIENTATION, XMP_SEGMENT + xmp(6)]
+    ),
+    "xmp6_exif_tag9_13x9.jpg": lambda: jpeg(segments=[exif_segment(9), XMP_SEGMENT + xmp(6)]),
+    "xmp6_exif_empty_13x9.jpg": lambda: jpeg(segments=[b"Exif\x00\x00", XMP_SEGMENT + xmp(6)]),
+    "xmp6_exif_not_tiff_13x9.jpg": lambda: jpeg(
+        segments=[b"Exif\x00\x00not TIFF data", XMP_SEGMENT + xmp(6)]
     ),
     "exif6_gray_13x9.jpg": lambda: jpeg("L", segments=[exif_segment(6)]),
     "exif6_cmyk_13x9.jpg": lambda: (
@@ -537,6 +569,18 @@ FILES = {
     ),
     "xmp6_12x8.png": lambda: png(
         gradient(12, 8, 45), 8, 2, before=[(b"iTXt", b"XML:com.adobe.xmp\x00\x00\x00\x00\x00" + xmp(6))]
+    ),
+    # XMP in a PNG: after the pixel data, in a tEXt chunk, beside an eXIf
+    # chunk with no Orientation entry after the pixel data, and compressed.
+    "xmp8_after_idat_12x8.png": lambda: png(gradient(12, 8, 63), 8, 2, after=[(b"iTXt", xmp_text(xmp(8)))]),
+    "xmp6_text_12x8.png": lambda: png(
+        gradient(12, 8, 64), 8, 2, before=[(b"tEXt", b"XML:com.adobe.xmp\x00" + xmp(6))]
+    ),
+    "xmp6_exif_no_orientation_12x8.png": lambda: png(
+        gradient(12, 8, 65), 8, 2, before=[(b"iTXt", xmp_text(xmp(6)))], after=[(b"eXIf", NO_ORIENTATION)]
+    ),
+    "xmp6_compressed_12x8.png": lambda: png(
+        gradient(12, 8, 66), 8, 2, before=[(b"iTXt", xmp_text(xmp(6), compress=True))]
     ),
     # The formats behind `DecodeOptions::other_formats`.
     "gray_12x8.tiff": lambda: tiff("L"),
@@ -609,7 +653,11 @@ ACCEPTED = {
     "gray ramp; the crate reads it as mode L, as it reads the 8-bit form",
 }
 
-# Pillow decodes and the crate refuses: file -> (error kind, reason).
+PLAIN, EXIF = "decode_channels", "decode_channels_exif"
+BOTH = [PLAIN, EXIF]
+
+# Pillow decodes and the crate refuses: file -> (error kind, reason), or
+# (error kind, reason, [columns]) for a refusal in a part of the columns.
 KNOWN_GAPS = {
     "decode_channels/float_12x8.tiff": (
         "Unsupported",
@@ -654,6 +702,11 @@ KNOWN_GAPS = {
         "the crate refuses every PNG with a text chunk named interlace before IDAT; Pillow reads an empty "
         "text as no switch, and decodes this file",
     ),
+    "decode_channels/xmp6_compressed_12x8.png": (
+        "Unsupported",
+        "the crate does not inflate a compressed XMP text chunk, from which Pillow takes tiff:Orientation",
+        [EXIF],
+    ),
     "decode_channels/palette_trns_long_after_idat_12x8.png": (
         "Unsupported",
         "Pillow uses the alpha values of a tRNS chunk with more entries than the palette, and the png "
@@ -678,9 +731,6 @@ DECODER_GAP = "the crate decodes {} only in a build with the image crate's decod
 
 # The crate decodes other pixels or other channels than Pillow, with no error:
 # file -> ([columns], reason).
-PLAIN, EXIF = "decode_channels", "decode_channels_exif"
-BOTH = [PLAIN, EXIF]
-XMP = "the crate reads no XMP packet; Pillow takes tiff:Orientation from it when the EXIF data has no orientation"
 PNM_SCALE = "Pillow scales a PNM sample over 8 bits by 255 / maxval and rounds; the crate keeps the high byte"
 DIVERGES = {
     "images/bmp16_555_50x40.bmp": (BOTH, "the image crate rounds 5-bit fields where Pillow truncates"),
@@ -704,9 +754,6 @@ DIVERGES = {
     ),
     "decode_channels/rgb48_12x8.ppm": (BOTH, PNM_SCALE),
     "decode_channels/rgb_maxval1023_12x8.ppm": (BOTH, PNM_SCALE),
-    "decode_channels/xmp6_13x9.jpg": ([EXIF], XMP),
-    "decode_channels/xmp6_12x8.png": ([EXIF], XMP),
-    "decode_channels/xmp6_12x8.webp": ([EXIF], XMP),
 }
 
 # A loader gets other pixels from the cell than from the file: file -> reason.
@@ -750,6 +797,7 @@ def decode_row(name, data):
     for column in COLUMNS:
         cell, facts, error = pillow_cell(data, column)
         gap = KNOWN_GAPS.get(name)
+        gap = gap if gap and column in (*gap, BOTH)[2] else None
         decoder_gap = DECODER_GAPS.get(Path(name).suffix)
         decoder_gap = decoder_gap and DECODER_GAP.format(decoder_gap)
         diverges = DIVERGES.get(name)

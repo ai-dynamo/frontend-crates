@@ -554,18 +554,19 @@ on, and only with 8-bit samples.
 and for `dimensions_exif_transposed_with`:
 
 - `sources` names the EXIF data that counts. `ExifSources::Pillow`, the
-  default, is what Pillow's `ImageOps.exif_transpose` reads, but for an XMP
-  packet, from which Pillow takes an orientation when the EXIF data has none:
-  the table's `decode_channels_exif` column gates it. The
-  `*_exif_transposed` functions read the same, but for an `eXIf` chunk after
-  the pixel data and for a JPEG whose first EXIF segment is empty.
+  default, is what Pillow's `ImageOps.exif_transpose` reads, with the XMP
+  packet from which Pillow takes an orientation when the EXIF data holds
+  none: the table's `decode_channels_exif` column gates it. The
+  `*_exif_transposed` functions read the same, but for XMP, for an `eXIf`
+  chunk after the pixel data and for a JPEG whose first EXIF segment is
+  empty.
   `ExifSources::VllmRs` is what vllm-rs reads, the Rust frontend that vLLM
   ships: at vLLM 0.35.0 it loads an image with llm-multimodal 1.16.0, which
   takes the orientation that the `image` crate's decoder reports
   (`encoded_image_size` and `decode_frame_bytes` in
   `crates/multimodal/src/media.rs` of smg-project/smg `f23bf087be27`). A unit
   test compares the set with the `image` crate's decoders; llm-multimodal
-  itself was not run. The sets differ in four places:
+  itself was not run. The sets differ in five places:
 
   | | `Pillow` | `VllmRs` |
   | --- | --- | --- |
@@ -573,8 +574,27 @@ and for `dimensions_exif_transposed_with`:
   | PNG `eXIf` chunk after the pixel data | read, and the last `eXIf` chunk wins | not read |
   | PNG legacy `Raw profile type exif` text | read, before or after the pixel data | not read |
   | PNG or WebP block that starts with `Exif\0\0` | read | no orientation |
+  | XMP packet with `tiff:Orientation` | read, when the EXIF data holds no Orientation entry | not read |
 
-  Neither reads XMP. Both turn a TIFF by its Orientation tag.
+  Both turn a TIFF by its Orientation tag.
+
+  The XMP rule is Pillow's (`Image.getexif` of Pillow 12.3.0, the same in
+  13.0.0). The packet counts when the EXIF data is missing or empty, or is
+  TIFF data whose first directory holds no Orientation entry. EXIF data
+  with an entry decides alone, also when the entry is no valid orientation,
+  and so does EXIF data that is not TIFF data, which Pillow fails to read.
+  The orientation is the digit after the first `tiff:Orientation="` or
+  `tiff:Orientation>` of the packet. The packet is:
+
+  | | packet |
+  | --- | --- |
+  | JPEG | the last APP1 segment before the scan that starts with `http://ns.adobe.com/xap/1.0/\0` |
+  | PNG | the last text chunk with the keyword `XML:com.adobe.xmp` (iTXt or tEXt), before or after the pixel data |
+  | WebP | the first `XMP ` chunk of a file whose `VP8X` chunk flags XMP, as libwebp's demuxer gives it |
+
+  A PNG whose packet is a compressed text chunk (zTXt, or iTXt with its
+  compression flag) is `Unsupported` when the packet would decide, with or
+  without `ignore_unreadable`: Pillow inflates it, and this crate does not.
 - `ignore_unreadable` makes EXIF that cannot be read count as no
   orientation, as vLLM's loader and vllm-rs both take it. Without it, such
   EXIF is an error, as in the `*_exif_transposed` functions.
@@ -613,7 +633,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
-| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`, but for XMP; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
+| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
 | `fetch::fetch_bytes` *(signatures only so far)* | `transformers.image_utils.load_image` (`requests` proxy + `NO_PROXY` semantics, source precedence) | optional trusted-source compatibility behavior, plus streaming byte caps; the protected untrusted-URL path is `fetch::MediaFetcher` |
 | `content_hash_bytes` | SGLang Rust tokenizer fallback | BLAKE3 over encoded bytes |
 | `content_hash_canonical_image` | Dynamo decoded-image identity | XXH3-64 over rank, dimensions, dtype, and contiguous RGB bytes |
@@ -661,7 +681,8 @@ PNG EXIF includes `eXIf` chunks and legacy `Raw profile type exif` tEXt/zTXt
 profiles, including trailing text metadata, with a 1 MiB profile-text cap.
 The cap applies to both encodings; for plain tEXt it is stricter than Pillow.
 Competing tEXt/zTXt profiles are rejected. XMP-only orientation is outside
-these EXIF APIs; Pillow also supports that separate fallback.
+these EXIF APIs; Pillow also supports that separate fallback, and
+`ExifSources::Pillow` reads it (§2.6).
 
 
 ## 4. Testing
