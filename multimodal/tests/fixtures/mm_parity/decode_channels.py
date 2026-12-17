@@ -76,6 +76,17 @@ RULES = {
 }
 
 
+def held(image):
+    """The image that a loader works on. Pillow reports a GIF frame whose own
+    color table is the gray ramp as mode L. When the file has a global table
+    of colors, Pillow paints the frame with that table as it loads the
+    pixels: the image holds a palette image then, `tobytes()` gives its
+    indices and every conversion its colors. A copy, which `exif_transpose`
+    returns too, has the mode P of what the image holds."""
+    image.load()
+    return image.copy() if (image.mode, image.im.mode) == ("L", "P") else image
+
+
 def rule(image):
     """The key of `RULES` for a loaded image."""
     keyed = "transparency" in image.info
@@ -84,7 +95,7 @@ def rule(image):
 
 def channels(image):
     """`decode_channels`: the image in one of the four pixel formats."""
-    image.load()
+    image = held(image)
     mode, _ = RULES[rule(image)]
     return image if image.mode == mode and "transparency" not in image.info else image.convert(mode)
 
@@ -104,12 +115,13 @@ def on_background(image, background=(255, 255, 255)):
 def loaders_agree(source, cell_image):
     """Whether a loader that starts from the cell gets what it gets from the
     file: `convert("RGB")` (the `load_image` of transformers), and vLLM's
-    paste on a background, on white and on a color."""
+    paste on a background, on white and on a color. vLLM pastes the image
+    that `exif_transpose` returns, which is a copy."""
     rebuilt = Image.frombytes(cell_image.mode, cell_image.size, cell_image.tobytes())
     same = source.convert("RGB").tobytes() == rebuilt.convert("RGB").tobytes()
     for background in ((255, 255, 255), (10, 200, 90)):
         ours = on_background(rebuilt, background).tobytes()
-        same = same and on_background(source, background).tobytes() == ours
+        same = same and on_background(held(source), background).tobytes() == ours
     return same
 
 
@@ -210,11 +222,18 @@ def palette_png(depth, seed, trns=None, interlace=False):
     return png(low_depth(12, 8, depth, seed), depth, 3, interlace, before)
 
 
-def tiff_exif(orientation, big_endian=False):
-    """A TIFF block with the Orientation tag alone."""
+def late_trns_png(before=(), after=()):
+    """An indexed 2-bit PNG with the alpha tables `before` ahead of the pixel
+    data and the alpha tables `after` behind it. Pillow reads the last one."""
+    chunks = [(b"PLTE", gradient(4, 1, 59).tobytes())] + [(b"tRNS", bytes(table)) for table in before]
+    return png(low_depth(12, 8, 2, 59), 2, 3, before=chunks, after=[(b"tRNS", bytes(table)) for table in after])
+
+
+def tiff_exif(orientation, big_endian=False, tag=0x0112):
+    """A TIFF block with the Orientation tag alone, or with `tag` in its place."""
     order = ">" if big_endian else "<"
     head = (b"MM\x00*" if big_endian else b"II*\x00") + struct.pack(order + "I", 8)
-    entry = struct.pack(order + "HHHIHH", 1, 0x0112, 3, 1, orientation, 0)
+    entry = struct.pack(order + "HHHIHH", 1, tag, 3, 1, orientation, 0)
     return head + entry + struct.pack(order + "I", 0)
 
 
@@ -225,6 +244,17 @@ def xmp(orientation):
         f'xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="{orientation}"/>'
         "</rdf:RDF></x:xmpmeta>"
     ).encode()
+
+
+XMP_SEGMENT = b"http://ns.adobe.com/xap/1.0/\x00"
+# EXIF data whose one entry is ImageWidth, so it holds no orientation.
+NO_ORIENTATION = tiff_exif(13, tag=0x0100)
+
+
+def xmp_text(packet, compress=False):
+    """The data of a PNG iTXt chunk that holds an XMP packet."""
+    text = zlib.compress(packet) if compress else packet
+    return b"XML:com.adobe.xmp\x00" + bytes([compress, 0]) + b"\x00\x00" + text
 
 
 def jpeg(mode="RGB", segments=(), seed=1, **options):
@@ -287,6 +317,30 @@ def gray_gif(transparency=None, **options):
     return data
 
 
+def gif_image_at(data, at):
+    """The offset of the first image descriptor of a GIF, from the end `at`
+    of its screen descriptor and global color table."""
+    while data[at] == 0x21:
+        at += 2
+        while data[at]:
+            at += 1 + data[at]
+        at += 1
+    assert data[at] == 0x2C
+    return at
+
+
+def local_ramp_gif(global_colors, transparency=None):
+    """The gray ramp as the color table of the frame itself, beside a global
+    table of colors or beside none. Pillow reports mode L for both. With the
+    global table, it paints the frame with those colors."""
+    data = gray_gif(transparency)
+    at = gif_image_at(data, 781)
+    assert not data[at + 9] & 0x80
+    colors = gradient(256, 1, 67).tobytes()
+    head = data[:13] + colors if global_colors else data[:10] + bytes([data[10] & 0x78]) + data[11:13]
+    return head + data[781 : at + 9] + bytes([data[at + 9] | 0x87]) + data[13:781] + data[at + 10 :]
+
+
 def no_table_gif():
     """The gray ramp file without its color table: a frame with no table at all."""
     data = gray_gif()
@@ -314,11 +368,11 @@ def bmp_file(width, height, bits, rows, palette=b"", colors=0, top_down=False):
     return b"BM" + struct.pack("<IHHI", offset + len(rows), 0, 0, offset) + header + palette + rows
 
 
-def palette_bmp(bits, seed, gray=False, colors=None):
+def palette_bmp(bits, seed, gray=False, colors=None, size=(12, 8)):
     """A palette BMP of `bits` per pixel. `gray` makes entry `i` the gray `i`
     (or black and white for 2 colors), which Pillow reads as mode L (or 1)."""
     colors = colors or 1 << bits
-    width, height = 12, 8
+    width, height = size
     index = np.random.default_rng(seed).integers(0, colors, (height, width), dtype=np.uint8)
     if gray:
         values = [0, 255] if colors == 2 else range(colors)
@@ -430,6 +484,27 @@ FILES = {
         low_depth(12, 8, 2, 59), 2, 3, before=[(b"PLTE", gradient(4, 1, 59).tobytes())],
         after=[(b"tRNS", bytes([255, 0, 90]))],
     ),
+    # The last tRNS chunk of a palette wins: one before the pixel data and one
+    # after, two before, and an empty one after, which leaves every entry opaque.
+    "palette_trns_before_and_after_idat_12x8.png": lambda: late_trns_png([[0, 255]], [[255, 0, 90]]),
+    "palette_trns_twice_before_idat_12x8.png": lambda: late_trns_png([[0, 255], [255, 0, 90]]),
+    "palette_trns_then_empty_after_idat_12x8.png": lambda: late_trns_png([[255, 0, 90]], [[]]),
+    # Five alpha values for a palette of four entries.
+    "palette_trns_long_after_idat_12x8.png": lambda: late_trns_png(after=[[255, 0, 90, 7, 3]]),
+    # Palette alpha FF* 00 FF* 0A, which Pillow reads as one transparent entry:
+    # 00 0A before the pixel data and FF 00 FF 0A after it. 00 0A 0A is not
+    # that form.
+    "palette_trns_zero_newline_12x8.png": lambda: late_trns_png([[0, 10]]),
+    "palette_trns_newline_after_idat_12x8.png": lambda: late_trns_png(after=[[255, 0, 255, 10]]),
+    "palette_trns_two_newlines_12x8.png": lambda: late_trns_png([[0, 10, 10]]),
+    # A text chunk with the keyword `interlace` in a file whose rows are not
+    # interlaced: before the pixel data, there with an empty text, and after
+    # the pixel data. The pixels are those of interlaced_rgb_12x8.png.
+    "interlace_text_12x8.png": lambda: png(gradient(12, 8, 20), 8, 2, before=[(b"tEXt", b"interlace\x001")]),
+    "interlace_text_empty_12x8.png": lambda: png(gradient(12, 8, 20), 8, 2, before=[(b"tEXt", b"interlace\x00")]),
+    "interlace_text_after_idat_12x8.png": lambda: png(
+        gradient(12, 8, 20), 8, 2, after=[(b"tEXt", b"interlace\x001")]
+    ),
     # 16-bit samples at the edges of the narrowing: 0, 255, 256, 30000, 65535.
     "gray16_edges_5x1.png": lambda: png([[[0], [255], [256], [30000], [65535]]], 16, 0),
     "gray16_trns_edges_3x1.png": lambda: png(
@@ -453,6 +528,11 @@ FILES = {
     "animated_transparent_12x8.gif": lambda: animated_gif(True),
     "animated_opaque_12x8.gif": lambda: animated_gif(False),
     "no_color_table_12x8.gif": no_table_gif,
+    # The gray ramp as the frame's own color table: beside a global table of
+    # colors, with a transparent index (the form of local_ramp_table_40x30.gif
+    # of images/, with the index), and beside no global table.
+    "local_ramp_transparent_12x8.gif": lambda: local_ramp_gif(True, transparency=True),
+    "local_ramp_no_global_12x8.gif": lambda: local_ramp_gif(False),
     # WebP: lossless without alpha, and EXIF and XMP in the extended container.
     "lossless_12x8.webp": lossless_webp,
     "exif6_lossless_12x8.webp": lambda: webp_with(lossless_webp(), exif=tiff_exif(6)),
@@ -465,12 +545,21 @@ FILES = {
         picture("RGBA", 12, 8, 37), "WEBP", quality=80, exif=tiff_exif(6)
     ),
     "xmp6_12x8.webp": lambda: webp_with(lossless_webp(), xmp_packet=xmp(6)),
+    # XMP in a WebP: beside EXIF data with an orientation, and in a file
+    # whose VP8X chunk does not flag XMP (byte 20 holds the flags).
+    "xmp6_exif3_12x8.webp": lambda: webp_with(lossless_webp(), exif=tiff_exif(3), xmp_packet=xmp(6)),
+    "xmp6_unflagged_12x8.webp": lambda: (lambda data: data[:20] + bytes([data[20] & ~0x04]) + data[21:])(
+        webp_with(lossless_webp(), xmp_packet=xmp(6))
+    ),
     # BMP: the forms Pillow reads as mode L, 1 and P, and rows from the top.
     "gray_palette_12x8.bmp": lambda: palette_bmp(8, 38, gray=True),
     "black_white_1bit_12x8.bmp": lambda: palette_bmp(1, 39, gray=True),
     "two_color_1bit_12x8.bmp": lambda: palette_bmp(1, 40),
     "palette4_12x8.bmp": lambda: palette_bmp(4, 41),
     "gray_palette4_12x8.bmp": lambda: palette_bmp(4, 42, gray=True),
+    # Three pixels in a row of four bytes: long enough for Pillow's decoder
+    # of a byte per pixel, which then reads two pixels as one.
+    "gray_palette4_3x2.bmp": lambda: palette_bmp(4, 68, gray=True, size=(3, 2)),
     "top_down_12x8.bmp": top_down_bmp,
     # JPEG EXIF: each orientation, both byte orders, two segments, XMP, and
     # the gray and CMYK color spaces.
@@ -484,6 +573,21 @@ FILES = {
     "xmp6_13x9.jpg": lambda: jpeg(segments=[b"http://ns.adobe.com/xap/1.0/\x00" + xmp(6)]),
     "xmp6_exif3_13x9.jpg": lambda: jpeg(
         segments=[b"http://ns.adobe.com/xap/1.0/\x00" + xmp(6), exif_segment(3)]
+    ),
+    # XMP: the orientation as an element, two packets (the last one counts),
+    # and beside EXIF data that holds no Orientation entry, an entry that is
+    # no orientation (9), no data at all, and bytes that are not TIFF data.
+    "xmp6_element_13x9.jpg": lambda: jpeg(
+        segments=[XMP_SEGMENT + b"<x:xmpmeta><tiff:Orientation>6</tiff:Orientation></x:xmpmeta>"]
+    ),
+    "xmp_6_then_8_13x9.jpg": lambda: jpeg(segments=[XMP_SEGMENT + xmp(6), XMP_SEGMENT + xmp(8)]),
+    "xmp6_exif_no_orientation_13x9.jpg": lambda: jpeg(
+        segments=[b"Exif\x00\x00" + NO_ORIENTATION, XMP_SEGMENT + xmp(6)]
+    ),
+    "xmp6_exif_tag9_13x9.jpg": lambda: jpeg(segments=[exif_segment(9), XMP_SEGMENT + xmp(6)]),
+    "xmp6_exif_empty_13x9.jpg": lambda: jpeg(segments=[b"Exif\x00\x00", XMP_SEGMENT + xmp(6)]),
+    "xmp6_exif_not_tiff_13x9.jpg": lambda: jpeg(
+        segments=[b"Exif\x00\x00not TIFF data", XMP_SEGMENT + xmp(6)]
     ),
     "exif6_gray_13x9.jpg": lambda: jpeg("L", segments=[exif_segment(6)]),
     "exif6_cmyk_13x9.jpg": lambda: (
@@ -509,6 +613,18 @@ FILES = {
     ),
     "xmp6_12x8.png": lambda: png(
         gradient(12, 8, 45), 8, 2, before=[(b"iTXt", b"XML:com.adobe.xmp\x00\x00\x00\x00\x00" + xmp(6))]
+    ),
+    # XMP in a PNG: after the pixel data, in a tEXt chunk, beside an eXIf
+    # chunk with no Orientation entry after the pixel data, and compressed.
+    "xmp8_after_idat_12x8.png": lambda: png(gradient(12, 8, 63), 8, 2, after=[(b"iTXt", xmp_text(xmp(8)))]),
+    "xmp6_text_12x8.png": lambda: png(
+        gradient(12, 8, 64), 8, 2, before=[(b"tEXt", b"XML:com.adobe.xmp\x00" + xmp(6))]
+    ),
+    "xmp6_exif_no_orientation_12x8.png": lambda: png(
+        gradient(12, 8, 65), 8, 2, before=[(b"iTXt", xmp_text(xmp(6)))], after=[(b"eXIf", NO_ORIENTATION)]
+    ),
+    "xmp6_compressed_12x8.png": lambda: png(
+        gradient(12, 8, 66), 8, 2, before=[(b"iTXt", xmp_text(xmp(6), compress=True))]
     ),
     # The formats behind `DecodeOptions::other_formats`.
     "gray_12x8.tiff": lambda: tiff("L"),
@@ -566,6 +682,12 @@ REJECTED = {
     "images/truncated_96x80.png": "InvalidInput",
     # Over Pillow's decompression-bomb limit, and over the crate's output cap.
     "images/huge_palette_14000x13000.png": "LimitExceeded",
+    # Pillow reads the text chunk named interlace as its deinterlace switch,
+    # and then finds no interlaced rows in the pixel data.
+    "decode_channels/interlace_text_12x8.png": "Unsupported",
+    # Pillow opens a 4-bit BMP with the gray ramp in mode L and sets up a
+    # decoder that takes a byte per pixel, which the rows are too short for.
+    "decode_channels/gray_palette4_12x8.bmp": "Unsupported",
     # Formats that the first bytes name and Pillow does not open.
     "decode_channels/rgba_4x3.ff": "Unsupported",
     "decode_channels/rgbe_2x1.hdr": "Unsupported",
@@ -573,12 +695,13 @@ REJECTED = {
 }
 
 # Pillow refuses and the crate decodes: file -> reason.
-ACCEPTED = {
-    "decode_channels/gray_palette4_12x8.bmp": "Pillow has no decoder for a 4-bit BMP whose palette is the "
-    "gray ramp; the crate reads it as mode L, as it reads the 8-bit form",
-}
+ACCEPTED = {}
 
-# Pillow decodes and the crate refuses: file -> (error kind, reason).
+PLAIN, EXIF = "decode_channels", "decode_channels_exif"
+BOTH = [PLAIN, EXIF]
+
+# Pillow decodes and the crate refuses: file -> (error kind, reason), or
+# (error kind, reason, [columns]) for a refusal in a part of the columns.
 KNOWN_GAPS = {
     "decode_channels/float_12x8.tiff": (
         "Unsupported",
@@ -613,6 +736,32 @@ KNOWN_GAPS = {
         "InvalidInput",
         "the gif crate refuses a frame with no color table, which Pillow opens as mode L",
     ),
+    "images/interlace_text_1x32.png": (
+        "Unsupported",
+        "Pillow reads a text chunk named interlace back as its deinterlace switch, and reads the rows of "
+        "this plain file in Adam7 order; the crate refuses a PNG with such a chunk before IDAT",
+    ),
+    "decode_channels/interlace_text_empty_12x8.png": (
+        "Unsupported",
+        "the crate refuses every PNG with a text chunk named interlace before IDAT; Pillow reads an empty "
+        "text as no switch, and decodes this file",
+    ),
+    "decode_channels/gray_palette4_3x2.bmp": (
+        "Unsupported",
+        "the crate refuses a 4-bit BMP whose palette is the gray ramp; Pillow reads a byte per pixel from "
+        "it, so two pixels as one, where its rows are long enough for that",
+    ),
+    "decode_channels/xmp6_compressed_12x8.png": (
+        "Unsupported",
+        "the crate does not inflate a compressed XMP text chunk, from which Pillow takes tiff:Orientation",
+        [EXIF],
+    ),
+    "decode_channels/palette_trns_long_after_idat_12x8.png": (
+        "Unsupported",
+        "Pillow uses the alpha values of a tRNS chunk with more entries than the palette, and the png "
+        "crate drops such a chunk; the crate refuses the file when the chunk is the last of several or "
+        "follows IDAT",
+    ),
 }
 
 # The crate decodes these only when the build has the `image` crate's decoder
@@ -631,9 +780,6 @@ DECODER_GAP = "the crate decodes {} only in a build with the image crate's decod
 
 # The crate decodes other pixels or other channels than Pillow, with no error:
 # file -> ([columns], reason).
-PLAIN, EXIF = "decode_channels", "decode_channels_exif"
-BOTH = [PLAIN, EXIF]
-XMP = "the crate reads no XMP packet; Pillow takes tiff:Orientation from it when the EXIF data has no orientation"
 PNM_SCALE = "Pillow scales a PNM sample over 8 bits by 255 / maxval and rounds; the crate keeps the high byte"
 DIVERGES = {
     "images/bmp16_555_50x40.bmp": (BOTH, "the image crate rounds 5-bit fields where Pillow truncates"),
@@ -650,36 +796,12 @@ DIVERGES = {
         BOTH,
         "Pillow reads an 8-bit BMP with a black and white palette as mode 1, one bit per pixel",
     ),
-    "images/interlace_text_1x32.png": (
-        BOTH,
-        "Pillow reads a text chunk named interlace back as its deinterlace switch, and reads the rows of "
-        "this plain file in Adam7 order",
-    ),
-    "images/palette_trns_newline_40x30.png": (
-        BOTH,
-        "Pillow reads palette alpha FF* 00 FF* 0A as one transparent entry, and the last entry as opaque",
-    ),
-    "images/local_ramp_table_40x30.gif": (
-        [EXIF],
-        "Pillow reports mode L and holds a palette image: the copy that exif_transpose returns has mode P "
-        "and the colors of the global table",
-    ),
-    "decode_channels/palette_trns_after_idat_12x8.png": (
-        BOTH,
-        "the png crate reads the tRNS chunk of a palette only before IDAT; Pillow reads the last one",
-    ),
     "decode_channels/rgb48_12x8.ppm": (BOTH, PNM_SCALE),
     "decode_channels/rgb_maxval1023_12x8.ppm": (BOTH, PNM_SCALE),
-    "decode_channels/xmp6_13x9.jpg": ([EXIF], XMP),
-    "decode_channels/xmp6_12x8.png": ([EXIF], XMP),
-    "decode_channels/xmp6_12x8.webp": ([EXIF], XMP),
 }
 
 # A loader gets other pixels from the cell than from the file: file -> reason.
-LOADERS_DISAGREE = {
-    "images/local_ramp_table_40x30.gif": "Pillow reports mode L and holds a palette image: tobytes() "
-    "gives the indices, and convert() the colors of the global table",
-}
+LOADERS_DISAGREE = {}
 
 COLUMNS = {
     "decode_channels": lambda image: channels(image),
@@ -696,7 +818,7 @@ def pillow_cell(data, column):
     try:
         source = Image.open(io.BytesIO(data))
         source.load()
-        facts = {"mode": source.mode, "rule": rule(source)}
+        facts = {"mode": held(source).mode, "rule": rule(held(source))}
         image = COLUMNS[column](source)
         if column == "decode_channels":
             facts["loaders_agree"] = loaders_agree(source, image)
@@ -716,6 +838,7 @@ def decode_row(name, data):
     for column in COLUMNS:
         cell, facts, error = pillow_cell(data, column)
         gap = KNOWN_GAPS.get(name)
+        gap = gap if gap and column in (*gap, BOTH)[2] else None
         decoder_gap = DECODER_GAPS.get(Path(name).suffix)
         decoder_gap = decoder_gap and DECODER_GAP.format(decoder_gap)
         diverges = DIVERGES.get(name)

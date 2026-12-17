@@ -6,8 +6,8 @@
 //! loader, before the loader converts to RGB, composites alpha or applies the
 //! EXIF orientation. See [`decode_channels`] for the rule of each Pillow mode.
 
-use super::native::gray_ramp;
-use super::transparency::{gif_transparent_index, png_last_chunk};
+use super::native::{gray_ramp, refuse_interlace_text};
+use super::transparency::{gif_transparent_index, png_last_chunk, png_palette_trns_as_pillow};
 use super::{
     DEFAULT_DECODE_BUDGET, DecodeLimits, ExifOptions, GifImage, dimensions, exif, format, invalid,
     jpeg_pixels, oriented_dimensions, webp, within_budget,
@@ -233,14 +233,28 @@ pub struct DecodedImage {
 /// | --- | --- |
 /// | JPEG | `L` for a grayscale file, `CMYK` for CMYK and YCCK, else `RGB` |
 /// | PNG | gray: `1` at 1 bit, `I;16` at 16 bits, else `L`. Gray with alpha: `LA`, and `RGBA` at 16 bits. A palette: `P`. Else `RGB` or `RGBA`; a 16-bit sample keeps its high byte |
-/// | GIF | the first frame on the canvas of `decode_rgb`: `L` when its color table is the gray ramp, else `P` |
+/// | GIF | the first frame on the canvas of `decode_rgb`: `L` when its color table is the gray ramp, else `P`. A frame whose own table is the ramp, in a file with a global table of colors, is `P` with the colors of the global table: Pillow reports mode `L` for it and holds that palette image |
 /// | WebP | `RGBA` when libwebp reports alpha, else `RGB`; the first frame of an animation |
-/// | BMP | `RGBA` with an alpha mask; `1` or `L` when the palette is black and white or the gray ramp, else `P`; else `RGB` |
+/// | BMP | `RGBA` with an alpha mask; `1` or `L` when the palette is black and white or the gray ramp, else `P`; else `RGB`. A 4-bit file with the gray ramp is `Unsupported`: Pillow opens it in mode `L` and then fails to load it, or misreads it |
 ///
-/// A PNG `tRNS` chunk counts wherever it is in a gray or RGB file, and the
-/// last one wins. JPEG, WebP and GIF use the decoders of `decode_rgb`
-/// (libjpeg-turbo, libwebp, the gif crate), and PNG and BMP pixels come from
-/// `image::ImageReader::decode`.
+/// A PNG `tRNS` chunk counts wherever it is in the file, before or after the
+/// pixel data, and the last one wins, as in Pillow. For a palette whose last
+/// `tRNS` chunk is not the only one before the pixel data, the decoder reads
+/// a copy of the file with that chunk moved there: the copy has the size of
+/// the encoded file, and `decode_budget` does not count it. Such a chunk with
+/// more entries than the palette is `Unsupported`. JPEG, WebP and GIF use the
+/// decoders of `decode_rgb` (libjpeg-turbo, libwebp, the gif crate), and PNG
+/// and BMP pixels come from `image::ImageReader::decode`.
+///
+/// Two PNG forms that Pillow reads otherwise than the file says:
+///
+/// - Palette alpha of the bytes `FF* 00 FF* 0A` gives what Pillow reads
+///   there: one transparent entry, and the last entry opaque, where the file
+///   says alpha 10.
+/// - A text chunk named `interlace` before the pixel data is `Unsupported`.
+///   Pillow takes the text for its switch for interlaced rows, and then
+///   gives the rows in another order or fails. This function gives neither
+///   those rows nor the rows of the file.
 ///
 /// `tests/fixtures/mm_parity/decode_channels.json` holds Pillow's output for
 /// a file of each form, and names the forms where this function gives
@@ -266,6 +280,17 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
             "{format:?} images decode only with DecodeOptions::other_formats"
         )));
     }
+    // Pillow takes a PNG text chunk named `interlace` for its switch for
+    // interlaced rows.
+    if format == ImageFormat::Png {
+        refuse_interlace_text(data)?;
+    }
+    // Pillow reads the last `tRNS` chunk of a palette PNG, wherever it is.
+    let moved = match format {
+        ImageFormat::Png => png_palette_trns_as_pillow(data)?,
+        _ => None,
+    };
+    let data = moved.as_deref().unwrap_or(data);
     let budget = options.decode_budget;
     let (stored_height, stored_width, pixel_format) = probe(data, format, budget)?;
     let orientation = match &options.exif {
@@ -423,7 +448,14 @@ fn probe(
             let color = decoder.color_type();
             let pixel_format = match format {
                 ImageFormat::Png => png_format(data, color),
-                ImageFormat::Bmp if bmp_gray_palette(data) => PixelFormat::L8,
+                // Pillow opens a 4-bit file with the gray ramp in mode `L`,
+                // and reads it with a decoder that takes a byte per pixel.
+                ImageFormat::Bmp if bmp_gray_palette(data) == Some(4) => {
+                    return Err(MmError::unsupported(
+                        "bmp: a 4-bit file with a gray-ramp palette is not mirrored",
+                    ));
+                }
+                ImageFormat::Bmp if bmp_gray_palette(data).is_some() => PixelFormat::L8,
                 _ => PixelFormat::of_channels(color.channel_count())?,
             };
             (height as usize, width as usize, pixel_format)
@@ -439,10 +471,18 @@ fn pillow_gif(data: &[u8]) -> Result<(GifImage<'_>, PixelFormat)> {
     // later one before the image sets none.
     gif.frame.transparent = gif_transparent_index(data);
     // Pillow drops a color table that is the gray ramp, and the frame's own
-    // table decides when it has one.
+    // table decides when it has one. But a frame whose own table is the ramp
+    // is gray only in a file with no global table of colors: with one,
+    // Pillow reports mode `L` and paints the frame with the global table as
+    // it loads the pixels, so every loader gets those colors.
+    let global_colors = (gif.decoder.global_palette()).is_some_and(|table| !gray_ramp(table));
     let gray = match gif.frame.palette.as_deref() {
-        Some(local) => gray_ramp(local),
-        None => gif.decoder.global_palette().is_none_or(gray_ramp),
+        Some(local) if gray_ramp(local) => {
+            gif.global_table = global_colors;
+            !global_colors
+        }
+        Some(_) => false,
+        None => !global_colors,
     };
     let pixel_format = match (gray, gif.frame.transparent.is_some()) {
         (true, false) => PixelFormat::L8,
@@ -527,29 +567,32 @@ fn png_pixels(image: DynamicImage, data: &[u8], pixel_format: PixelFormat) -> Re
 
 /// Pillow's test of a BMP palette (`BmpImagePlugin`): every entry is the
 /// gray of its index, or the two entries are black and white. Pillow opens
-/// such a file in mode `L` or `1`, with no palette.
-fn bmp_gray_palette(data: &[u8]) -> bool {
+/// such a file in mode `L` or `1`, with no palette. `Some` for a palette
+/// that passes: the bits per pixel for the gray ramp, and 1 for black and
+/// white, which Pillow reads one bit per pixel.
+fn bmp_gray_palette(data: &[u8]) -> Option<u16> {
     let le16 = |at: usize| Some(u16::from_le_bytes(*data.get(at..)?.first_chunk()?));
     let le32 = |at: usize| Some(u32::from_le_bytes(*data.get(at..)?.first_chunk()?));
     // The 12-byte core header has 3-byte entries and no color count.
-    let Some(header) = le32(14) else { return false };
+    let header = le32(14)?;
     let (bits, colors, entry) = match header {
-        12 => (le16(24), None, 3),
-        _ => (le16(28), le32(46), 4),
+        12 => (le16(24)?, None, 3),
+        _ => (le16(28)?, le32(46), 4),
     };
-    let Some(bits @ 1..=8) = bits else {
-        return false;
-    };
+    if !(1..=8).contains(&bits) {
+        return None;
+    }
     let colors = colors.filter(|&colors| colors != 0).unwrap_or(1 << bits) as usize;
     let table = 14 + header as usize;
-    colors <= 256
+    let gray = colors <= 256
         && (0..colors).all(|index| {
             let gray = match colors {
                 2 => [0, u8::MAX][index],
                 _ => index as u8,
             };
             data.get(table + index * entry..table + index * entry + 3) == Some(&[gray; 3])
-        })
+        });
+    gray.then_some(if colors == 2 { 1 } else { bits })
 }
 
 /// 8-bit samples in the channels of `image`, which the image crate decoded
@@ -626,6 +669,13 @@ mod tests {
         std::fs::read(images.join(name)).unwrap()
     }
 
+    /// A file of `mm_parity/decode_channels/`, which `decode_channels.py` builds.
+    fn form(name: &str) -> Vec<u8> {
+        let files =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mm_parity/decode_channels");
+        std::fs::read(files.join(name)).unwrap()
+    }
+
     /// Pillow's `convert("RGB")` of these channels: gray three times, no alpha.
     fn rgb(image: &DecodedImage) -> Vec<u8> {
         let pixels = image.pixels.chunks_exact(image.pixel_format.channels());
@@ -653,6 +703,16 @@ mod tests {
         "truncated_96x80.png",
     ];
 
+    /// The corpus file that `decode_rgb` decodes and `decode_channels`
+    /// refuses. Pillow reads its rows in another order than the file holds
+    /// them, and `decode_rgb` gives the rows of the file.
+    const INTERLACE_TEXT: &str = "interlace_text_1x32.png";
+
+    /// The corpus file whose colors are not those of `decode_rgb`. Pillow
+    /// paints its frame with the global color table, and `decode_rgb` with
+    /// the frame's own table, the gray ramp.
+    const LOCAL_RAMP: &str = "local_ramp_table_40x30.gif";
+
     /// The color samples are those of `decode_rgb`, which the decode table
     /// compares with Pillow, on every corpus file of the five formats.
     #[test]
@@ -665,20 +725,30 @@ mod tests {
             }
             let expected = decode_rgb(&data, &DecodeLimits::default()).ok();
             let actual = decode(&data).ok();
+            if name == INTERLACE_TEXT {
+                assert!(expected.is_some() && actual.is_none(), "{name}");
+                continue;
+            }
             assert_eq!(actual.is_some(), expected.is_some(), "{name}");
             let (Some(actual), Some((pixels, height, width))) = (actual, expected) else {
                 refused.push(name);
                 continue;
             };
             assert_eq!((actual.height, actual.width), (height, width), "{name}");
+            if name == LOCAL_RAMP {
+                assert!(rgb(&actual) != pixels, "{name}");
+                continue;
+            }
             assert!(
                 rgb(&actual) == pixels,
                 "{name}: other colors than decode_rgb"
             );
             compared += 1;
         }
-        // Every corpus file but `garbage.bin`, the TIFF and the refused three.
-        assert_eq!(compared, 77);
+        // Every corpus file but `garbage.bin`, the TIFF, the refused three,
+        // the file with the `interlace` text chunk and the GIF that Pillow
+        // paints with its global color table.
+        assert_eq!(compared, 75);
         assert_eq!(refused, REFUSED);
     }
 
@@ -717,7 +787,8 @@ mod tests {
             ("rgbx_56x40.bmp", Bmp, Rgb8, (40, 56)),
             ("rgba_bitfields_56x56.bmp", Bmp, Rgba8, (56, 56)),
             ("animated_48x40.gif", Gif, Rgb8, (40, 48)),
-            ("local_ramp_table_40x30.gif", Gif, L8, (30, 40)),
+            // Pillow reports mode `L` and holds a palette image.
+            ("local_ramp_table_40x30.gif", Gif, Rgb8, (30, 40)),
             ("transparent_56x56.gif", Gif, Rgba8, (56, 56)),
             ("lossy_90x70.webp", WebP, Rgb8, (70, 90)),
             ("lossy_alpha_60x40.webp", WebP, Rgba8, (40, 60)),
@@ -788,14 +859,53 @@ mod tests {
         assert_eq!((image.height, image.width), (6, 6));
     }
 
+    /// Pillow reports a frame whose own color table is the gray ramp as mode
+    /// `L`, and paints it with a global table of colors as it loads the
+    /// pixels. The expected bytes are those of Pillow 12.3.0, as its loaders
+    /// get them: `Image.open(f).convert("RGB").tobytes()`, and with a
+    /// transparent index
+    /// `ImageOps.exif_transpose(Image.open(f)).convert("RGBA").tobytes()`.
+    #[test]
+    fn a_gif_frame_with_a_gray_ramp_table_takes_the_global_colors() {
+        // The first four palette indices are 9, 6, 28 and 32.
+        let image = decode(&corpus_image(LOCAL_RAMP)).unwrap();
+        assert_eq!(
+            (image.pixel_format, image.height, image.width),
+            (PixelFormat::Rgb8, 30, 40)
+        );
+        assert_eq!(
+            image.pixels[..12],
+            [10, 9, 30, 25, 6, 7, 45, 4, 39, 53, 15, 42]
+        );
+        let turned = decode_channels(
+            &corpus_image(LOCAL_RAMP),
+            &with_exif(ExifSources::Pillow, true),
+        );
+        assert_eq!(turned.unwrap(), image);
+        // Index 8, the first pixel, is transparent.
+        let image = decode(&form("local_ramp_transparent_12x8.gif")).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::Rgba8);
+        assert_eq!(
+            image.pixels[..16],
+            [
+                26, 20, 123, 0, 36, 17, 59, 255, 63, 3, 235, 255, 108, 17, 128, 255
+            ]
+        );
+        // The same frame in a file with no global table is gray: the
+        // indices 8, 24, 56 and 88.
+        let image = decode(&form("local_ramp_no_global_12x8.gif")).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::L8);
+        assert_eq!(image.pixels[..4], [8, 24, 56, 88]);
+    }
+
     /// A gray frame costs an RGBA canvas, which the budget counts.
     #[test]
     fn a_gray_gif_counts_its_rgba_canvas() {
-        let gif = corpus_image("local_ramp_table_40x30.gif");
-        let image = decode_channels(&gif, &options(Some(30 * 40), Some(30 * 40 * 4))).unwrap();
+        let gif = form("gray_ramp_12x8.gif");
+        let image = decode_channels(&gif, &options(Some(8 * 12), Some(8 * 12 * 4))).unwrap();
         assert_eq!(image.pixel_format, PixelFormat::L8);
         assert!(matches!(
-            decode_channels(&gif, &options(None, Some(30 * 40 * 4 - 1))),
+            decode_channels(&gif, &options(None, Some(8 * 12 * 4 - 1))),
             Err(MmError::LimitExceeded { .. })
         ));
     }
@@ -810,9 +920,41 @@ mod tests {
             ("rgb_50x40.bmp", false),
             ("bmp16_555_50x40.bmp", false),
         ] {
-            assert_eq!(bmp_gray_palette(&corpus_image(name)), gray, "{name}");
+            let found = bmp_gray_palette(&corpus_image(name)).is_some();
+            assert_eq!(found, gray, "{name}");
         }
-        assert!(!bmp_gray_palette(b"BM"));
+        assert_eq!(bmp_gray_palette(b"BM"), None);
+    }
+
+    /// Pillow 12.3.0 opens a 4-bit BMP whose palette is the gray ramp in
+    /// mode `L`, with a decoder that takes a byte per pixel. Its `load()`
+    /// raises "codec configuration error" for gray_palette4_12x8.bmp. For
+    /// gray_palette4_3x2.bmp, whose rows are long enough for that decoder,
+    /// it gives a byte of two pixels as one.
+    #[test]
+    fn a_4_bit_bmp_with_the_gray_ramp_is_refused() {
+        for name in ["gray_palette4_12x8.bmp", "gray_palette4_3x2.bmp"] {
+            assert_eq!(bmp_gray_palette(&form(name)), Some(4), "{name}");
+            assert!(
+                matches!(
+                    decode_channels(&form(name), &other_formats()),
+                    Err(MmError::Unsupported { message, .. })
+                        if message == "bmp: a 4-bit file with a gray-ramp palette is not mirrored"
+                ),
+                "{name}"
+            );
+        }
+        // The gray ramp at 8 bits, black and white at 1 bit, and colors at
+        // 4 bits decode as before.
+        for (name, gray, pixel_format) in [
+            ("gray_palette_12x8.bmp", Some(8), PixelFormat::L8),
+            ("black_white_1bit_12x8.bmp", Some(1), PixelFormat::L8),
+            ("palette4_12x8.bmp", None, PixelFormat::Rgb8),
+        ] {
+            assert_eq!(bmp_gray_palette(&form(name)), gray, "{name}");
+            let image = decode(&form(name)).unwrap();
+            assert_eq!(image.pixel_format, pixel_format, "{name}");
+        }
     }
 
     /// A key sample is 16 bits in the file, and Pillow compares its low byte
@@ -839,6 +981,132 @@ mod tests {
         short.extend(b"tRNS\x01");
         short.extend(png[at + 6..].iter());
         assert!(decode(&short).is_err());
+    }
+
+    /// Pillow keeps the last `tRNS` chunk of a palette PNG, before or after
+    /// the pixel data. The expected bytes are those of Pillow 12.3.0:
+    /// `Image.open(f).convert("RGBA").tobytes()`.
+    #[test]
+    fn the_last_palette_trns_chunk_counts_wherever_it_is() {
+        // The alpha table 255, 0, 90 after IDAT. The first six pixels have
+        // the palette indices 3, 2, 2, 3, 2 and 0.
+        let after = decode(&form("palette_trns_after_idat_12x8.png")).unwrap();
+        assert_eq!(
+            (after.pixel_format, after.height, after.width),
+            (PixelFormat::Rgba8, 8, 12)
+        );
+        assert_eq!(
+            after.pixels[..24],
+            [
+                255, 1, 43, 255, 190, 9, 34, 90, 190, 9, 34, 90, 255, 1, 43, 255, 190, 9, 34, 90,
+                19, 14, 18, 255
+            ]
+        );
+        // The same table as the last of two chunks: one before IDAT and one
+        // after, and two before.
+        for name in [
+            "palette_trns_before_and_after_idat_12x8.png",
+            "palette_trns_twice_before_idat_12x8.png",
+        ] {
+            assert_eq!(decode(&form(name)).unwrap(), after, "{name}");
+        }
+        // An empty chunk after a table: every entry is opaque, and the image
+        // keeps the alpha channel of Pillow's `transparency` entry.
+        let opaque = decode(&form("palette_trns_then_empty_after_idat_12x8.png")).unwrap();
+        assert_eq!(opaque.pixel_format, PixelFormat::Rgba8);
+        let pairs = opaque
+            .pixels
+            .chunks_exact(4)
+            .zip(after.pixels.chunks_exact(4));
+        assert!(
+            pairs
+                .clone()
+                .all(|(opaque, after)| opaque[..3] == after[..3])
+        );
+        assert!(pairs.clone().all(|(opaque, _)| opaque[3] == 255));
+        assert!(pairs.clone().any(|(_, after)| after[3] != 255));
+        // Five alpha values for a palette of four entries: Pillow uses them,
+        // and the png crate drops such a chunk.
+        assert!(matches!(
+            decode(&form("palette_trns_long_after_idat_12x8.png")),
+            Err(MmError::Unsupported { message, .. })
+                if message.contains("more entries than the palette")
+        ));
+    }
+
+    /// Pillow reads palette alpha `FF* 00 FF* 0A` as one transparent entry,
+    /// so the last entry, whose alpha byte is 10, is opaque. The expected
+    /// bytes are those of Pillow 12.3.0:
+    /// `Image.open(f).convert("RGBA").tobytes()`.
+    #[test]
+    fn palette_alpha_that_ends_in_a_newline_byte_is_one_transparent_entry() {
+        // The first eight pixels have the palette indices 3, 2, 2, 3, 2, 0,
+        // 3 and 1.
+        const COLORS: [[u8; 3]; 8] = [
+            [255, 1, 43],
+            [190, 9, 34],
+            [190, 9, 34],
+            [255, 1, 43],
+            [190, 9, 34],
+            [19, 14, 18],
+            [255, 1, 43],
+            [105, 15, 15],
+        ];
+        let alpha = |name: &str| -> Vec<u8> {
+            let image = decode(&form(name)).unwrap();
+            assert_eq!(image.pixel_format, PixelFormat::Rgba8, "{name}");
+            let pixels = image.pixels.chunks_exact(4).take(8);
+            for (pixel, color) in pixels.clone().zip(COLORS) {
+                assert_eq!(pixel[..3], color, "{name}");
+            }
+            pixels.map(|pixel| pixel[3]).collect()
+        };
+        // The bytes 00 0A: entry 0 is transparent and entry 1 is opaque.
+        assert_eq!(
+            alpha("palette_trns_zero_newline_12x8.png"),
+            [255, 255, 255, 255, 255, 0, 255, 255]
+        );
+        // The bytes FF 00 FF 0A after IDAT: entry 1 is transparent and entry
+        // 3 is opaque.
+        assert_eq!(
+            alpha("palette_trns_newline_after_idat_12x8.png"),
+            [255, 255, 255, 255, 255, 255, 255, 0]
+        );
+        // The bytes 00 0A 0A are not that form: each entry has its alpha.
+        assert_eq!(
+            alpha("palette_trns_two_newlines_12x8.png"),
+            [255, 10, 10, 255, 10, 0, 255, 10]
+        );
+    }
+
+    /// Pillow takes a text chunk named `interlace` for its switch for
+    /// interlaced rows. Pillow 12.3.0 fails to load interlace_text_12x8.png
+    /// ("unrecognized data stream contents"), and gives the rows of
+    /// interlace_text_1x32.png in Adam7 order.
+    #[test]
+    fn a_png_text_chunk_named_interlace_before_the_pixel_data_is_refused() {
+        let files = [
+            form("interlace_text_12x8.png"),
+            // An empty text, which Pillow reads as no switch.
+            form("interlace_text_empty_12x8.png"),
+            corpus_image(INTERLACE_TEXT),
+        ];
+        for data in files {
+            for options in [
+                DecodeOptions::default(),
+                with_exif(ExifSources::Pillow, true),
+            ] {
+                assert!(matches!(
+                    decode_channels(&data, &options),
+                    Err(MmError::Unsupported { message, .. })
+                        if message == "png: a text chunk named interlace is not mirrored"
+                ));
+            }
+        }
+        // After the pixel data the chunk decides nothing: the image decodes
+        // to the pixels of the same image with interlaced rows.
+        let after = decode(&form("interlace_text_after_idat_12x8.png")).unwrap();
+        assert_eq!(after, decode(&form("interlaced_rgb_12x8.png")).unwrap());
     }
 
     #[test]

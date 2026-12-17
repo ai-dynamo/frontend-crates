@@ -132,8 +132,15 @@ For each file the script also rebuilds an image from the cell and checks
 that a loader gets from it what it gets from the file: `convert("RGB")`, and
 the paste on a background color of vLLM 0.35.0's `convert_image_mode`
 (`on_background`). A row where it does not holds `loaders_disagree` with the
-reason. One file does not: Pillow reports `local_ramp_table_40x30.gif` as
-mode `L` and holds a palette image.
+reason. No row does today.
+
+Pillow reports one form otherwise than it holds it: a GIF frame whose own
+color table is the gray ramp, in a file with a global table of colors
+(`local_ramp_table_40x30.gif`). Pillow reports mode `L`, and paints the frame
+with the global table as it loads the pixels, so `tobytes()` gives the
+indices and every conversion gives the colors. The row has what the loaders
+get, which is `held` of the script: mode `P`, and the colors of the global
+table.
 
 The rows are the files of `images/`, the `.jpg`, `.png` and `.gif` files of
 `../decode/`, and the files of `decode_channels/`, which `FILES` of the

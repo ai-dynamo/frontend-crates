@@ -284,7 +284,14 @@ fn png_raw_profile(info: &png::Info<'_>) -> Result<Option<Vec<u8>>> {
 /// prefix and in file order, and whether the scan or the end of the image
 /// follows them.
 fn jpeg_exif_segments(data: &[u8]) -> (Vec<&[u8]>, bool) {
-    fn walk<'a>(data: &'a [u8], segments: &mut Vec<&'a [u8]>) -> Option<()> {
+    jpeg_app1_segments(data, b"Exif\0\0")
+}
+
+/// The data of each APP1 segment before the scan that starts with `prefix`,
+/// without the prefix and in file order, and whether the scan or the end of
+/// the image follows them.
+fn jpeg_app1_segments<'a>(data: &'a [u8], prefix: &[u8]) -> (Vec<&'a [u8]>, bool) {
+    fn walk<'a>(data: &'a [u8], prefix: &[u8], segments: &mut Vec<&'a [u8]>) -> Option<()> {
         let mut remaining = data.strip_prefix(&[0xff, 0xd8])?;
         loop {
             // JPEG allows repeated 0xff fill bytes before a marker.
@@ -302,15 +309,15 @@ fn jpeg_exif_segments(data: &[u8]) -> (Vec<&[u8]>, bool) {
             let len = usize::from(u16::from_be_bytes(remaining.get(..2)?.try_into().ok()?));
             let payload = remaining.get(2..len)?;
             if marker == 0xe1
-                && let Some(exif) = payload.strip_prefix(b"Exif\0\0")
+                && let Some(segment) = payload.strip_prefix(prefix)
             {
-                segments.push(exif);
+                segments.push(segment);
             }
             remaining = remaining.get(len..)?;
         }
     }
     let mut segments = Vec::new();
-    let complete = walk(data, &mut segments).is_some();
+    let complete = walk(data, prefix, &mut segments).is_some();
     (segments, complete)
 }
 
@@ -433,6 +440,8 @@ fn within_budget(what: &str, bytes: u64, budget: Option<u64>) -> Result<()> {
 struct GifImage<'a> {
     decoder: gif::Decoder<&'a [u8]>,
     frame: gif::Frame<'static>,
+    /// Paint the frame with the global color table and not with its own.
+    global_table: bool,
 }
 
 impl<'a> GifImage<'a> {
@@ -450,7 +459,11 @@ impl<'a> GifImage<'a> {
         if frame.width == 0 || frame.height == 0 {
             return Err(MmError::invalid_input("gif has an empty image frame"));
         }
-        Ok(Self { decoder, frame })
+        Ok(Self {
+            decoder,
+            frame,
+            global_table: false,
+        })
     }
 
     fn dimensions(&self) -> (usize, usize) {
@@ -477,10 +490,14 @@ impl<'a> GifImage<'a> {
         self.decoder
             .read_into_buffer(&mut indices)
             .map_err(invalid("gif decode failed"))?;
-        let palette = self
-            .decoder
-            .palette()
-            .map_err(invalid("gif palette missing"))?;
+        let palette = match self.global_table {
+            true => (self.decoder.global_palette())
+                .ok_or_else(|| MmError::invalid_input("gif palette missing"))?,
+            false => self
+                .decoder
+                .palette()
+                .map_err(invalid("gif palette missing"))?,
+        };
         let color = |index: u8| {
             let start = usize::from(index) * 3;
             let rgb = palette
