@@ -36,6 +36,7 @@ def multimodal_tests():
         "deepseek_v41_geometry": _fixtures("deepseek_v41/geometry.json"),
         "exif_planning": _fixtures("decode/pillow_exif_lossless.rgb", "decode/pillow_raw_exif_*.png"),
         "glm5_next_geometry": _fixtures("glm5_next/geometry.json"),
+        "jpeg_decode_alloc": _fixtures("mm_parity/images/gray_90x70.jpg", "mm_parity/images/large_800x600.jpg"),
         "media_file_types": _fixtures("file_types/hf.json"),
         "pixtral_planning": _fixtures("pixtral/geometry.json"),
         "pool_alloc": _fixtures("mm_parity/images/lossy_90x70.webp"),

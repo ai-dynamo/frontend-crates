@@ -572,6 +572,25 @@ because Pillow has no 16-bit mode for it; and a BMP whose palette is black
 and white or the gray ramp is `L8`. The rustdoc of `decode_channels` has the
 mode that each source opens in.
 
+`DecodeOptions` holds the caps. A file over a cap is `LimitExceeded`. The
+size and byte caps are checked from the header, before any pixel is decoded:
+
+| field | default | caps |
+| --- | --- | --- |
+| `limits` (`DecodeLimits`) | none | the width, the height and the pixel count of the returned image |
+| `max_output_bytes` | 128 MiB | the returned buffer: `height * width * channels` bytes |
+| `decode_budget` | 512 MiB | the pixel memory of the decode: the `image::ImageReader` budget for PNG and BMP (two bytes per sample of a 16-bit PNG), three RGBA canvases for an animated WebP, four bytes per pixel for a CMYK JPEG and for a gray GIF, else the returned buffer |
+
+These defaults are this crate's own. A host with one byte limit sets both
+byte fields to it. `decode_budget` replaces the fixed 512 MiB that the
+`decode_rgb*` functions keep for PNG, BMP and WebP.
+
+A JPEG or WebP pixel buffer that the host cannot allocate gives the same
+error in `decode_channels` as in the `decode_rgb*` functions: `LimitExceeded`
+for the JPEG buffer and `Internal` for the WebP buffer. In `decode_channels`, the
+buffers that the `image`, `png` and `gif` crates allocate for PNG, BMP and GIF
+abort.
+
 ## 3. Python-parity map
 
 Each item reproduces a specific Python behavior, most of them **bit-exactly**:
