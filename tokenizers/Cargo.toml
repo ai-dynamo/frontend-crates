@@ -4,7 +4,7 @@
 [package]
 name = "dynamo-tokenizers"
 readme = "README.md"
-version = "4.6.0"
+version = "5.0.0"
 edition.workspace = true
 description = "Standalone HuggingFace, SentencePiece, tiktoken, fastokens, and Baseten tokenizer implementations for LLM inference serving."
 authors.workspace = true
@@ -45,11 +45,7 @@ base64.workspace = true
 rayon = { workspace = true, optional = true }
 rustc-hash.workspace = true
 tiktoken-rs.workspace = true
-tokenizers = { workspace = true, optional = true, features = [
-  "onig",
-  "esaxx_fast",
-  "rustls-tls",
-] }
+tokenizers = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion = "0.5"
@@ -57,4 +53,5 @@ tempfile.workspace = true
 
 [[bench]]
 name = "chunked_segment_cache"
+required-features = ["fastokens"]
 harness = false

@@ -258,6 +258,7 @@ def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
     ("managed-grammar", 0, True), ("grammar-setup", 23, False), ("grammar-deps", 23, False),
     ("actions", 0, True), ("multimodal-actions-sudo", 100, False), ("local-sudo", 0, True), ("false-actions", 0, True),
     ("multimodal", 0, False), ("multimodal-tests-fail", 24, False), ("multimodal-features-fail", 25, False),
+    ("parser-minimal-image", 1, True),
 ])
 def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, code, started):
     root = Path(__file__).resolve().parents[3]
@@ -300,6 +301,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         if tool == "cargo":
             if args[:1] == ["metadata"]:
                 print(json.dumps({{"workspace_root": "/", "packages": []}}))
+            if fault == "parser-minimal-image" and args[:1] == ["tree"] and "dynamo-parsers-v2" in args:
+                print("image v0.25.8")
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
             if args[:2] == ["nextest", "run"] and "--test" in args and "unified_parity" in args:
@@ -351,7 +354,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     for _ in range(2 if fault == "managed-grammar" else 1):
         result = subprocess.run(command, capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
-    assert ("Capture verification" in (tmp_path / "summary").read_text()) == started
+    summary = (tmp_path / "summary").read_text()
+    assert ("Capture verification" in summary) == started
     outputs = tmp_path / "outputs"
     assert outputs.exists() == started
     trace = list(map(json.loads, (tmp_path / "trace").read_text().splitlines()))
@@ -367,6 +371,12 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         assert "Missing executed comparison" not in result.stdout
     if fault in {"missing", "during-tests-missing"}:
         assert "::error::" in result.stdout
+    if fault == "parser-minimal-image":
+        assert "image v0.25.8" in result.stdout.splitlines()
+        assert any(line.startswith("| Parser minimal dependency graph |") and line.endswith("| 1 |")
+                   for line in summary.splitlines())
+        last_cargo = next(item["args"] for item in reversed(trace) if item["tool"] == "cargo")
+        assert last_cargo[:1] == ["tree"] and "dynamo-parsers-v2" in last_cargo
     sudo = [item["args"] for item in trace if item["tool"] == "sudo"]
     expected_sudo = [["apt-get", "update"], ["apt-get", "install", "-y", "--no-install-recommends", "libvpx9"]]
     assert sudo == (expected_sudo[:1] if fault == "multimodal-actions-sudo" else [])

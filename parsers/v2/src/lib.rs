@@ -11,6 +11,7 @@ pub use tool_calling::debug::{DEBUG_ENV, debug_enabled};
 pub use tool_calling::dsml::DeepSeekV4ToolStreamParser;
 pub use tool_calling::gemma4::Gemma4ToolStreamParser;
 pub use tool_calling::glm47::Glm47ToolStreamParser;
+#[cfg(feature = "harmony")]
 pub use tool_calling::harmony::{
     HarmonyToolStreamParser, ToolStreamResult, assemble_tool_calls, decode_harmony, encode_harmony,
 };
