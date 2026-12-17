@@ -235,7 +235,7 @@ pub struct DecodedImage {
 /// | PNG | gray: `1` at 1 bit, `I;16` at 16 bits, else `L`. Gray with alpha: `LA`, and `RGBA` at 16 bits. A palette: `P`. Else `RGB` or `RGBA`; a 16-bit sample keeps its high byte |
 /// | GIF | the first frame on the canvas of `decode_rgb`: `L` when its color table is the gray ramp, else `P`. A frame whose own table is the ramp, in a file with a global table of colors, is `P` with the colors of the global table: Pillow reports mode `L` for it and holds that palette image |
 /// | WebP | `RGBA` when libwebp reports alpha, else `RGB`; the first frame of an animation |
-/// | BMP | `RGBA` with an alpha mask; `1` or `L` when the palette is black and white or the gray ramp, else `P`; else `RGB` |
+/// | BMP | `RGBA` with an alpha mask; `1` or `L` when the palette is black and white or the gray ramp, else `P`; else `RGB`. A 4-bit file with the gray ramp is `Unsupported`: Pillow opens it in mode `L` and then fails to load it, or misreads it |
 ///
 /// A PNG `tRNS` chunk counts wherever it is in the file, before or after the
 /// pixel data, and the last one wins, as in Pillow. For a palette whose last
@@ -448,7 +448,14 @@ fn probe(
             let color = decoder.color_type();
             let pixel_format = match format {
                 ImageFormat::Png => png_format(data, color),
-                ImageFormat::Bmp if bmp_gray_palette(data) => PixelFormat::L8,
+                // Pillow opens a 4-bit file with the gray ramp in mode `L`,
+                // and reads it with a decoder that takes a byte per pixel.
+                ImageFormat::Bmp if bmp_gray_palette(data) == Some(4) => {
+                    return Err(MmError::unsupported(
+                        "bmp: a 4-bit file with a gray-ramp palette is not mirrored",
+                    ));
+                }
+                ImageFormat::Bmp if bmp_gray_palette(data).is_some() => PixelFormat::L8,
                 _ => PixelFormat::of_channels(color.channel_count())?,
             };
             (height as usize, width as usize, pixel_format)
@@ -560,29 +567,32 @@ fn png_pixels(image: DynamicImage, data: &[u8], pixel_format: PixelFormat) -> Re
 
 /// Pillow's test of a BMP palette (`BmpImagePlugin`): every entry is the
 /// gray of its index, or the two entries are black and white. Pillow opens
-/// such a file in mode `L` or `1`, with no palette.
-fn bmp_gray_palette(data: &[u8]) -> bool {
+/// such a file in mode `L` or `1`, with no palette. `Some` for a palette
+/// that passes: the bits per pixel for the gray ramp, and 1 for black and
+/// white, which Pillow reads one bit per pixel.
+fn bmp_gray_palette(data: &[u8]) -> Option<u16> {
     let le16 = |at: usize| Some(u16::from_le_bytes(*data.get(at..)?.first_chunk()?));
     let le32 = |at: usize| Some(u32::from_le_bytes(*data.get(at..)?.first_chunk()?));
     // The 12-byte core header has 3-byte entries and no color count.
-    let Some(header) = le32(14) else { return false };
+    let header = le32(14)?;
     let (bits, colors, entry) = match header {
-        12 => (le16(24), None, 3),
-        _ => (le16(28), le32(46), 4),
+        12 => (le16(24)?, None, 3),
+        _ => (le16(28)?, le32(46), 4),
     };
-    let Some(bits @ 1..=8) = bits else {
-        return false;
-    };
+    if !(1..=8).contains(&bits) {
+        return None;
+    }
     let colors = colors.filter(|&colors| colors != 0).unwrap_or(1 << bits) as usize;
     let table = 14 + header as usize;
-    colors <= 256
+    let gray = colors <= 256
         && (0..colors).all(|index| {
             let gray = match colors {
                 2 => [0, u8::MAX][index],
                 _ => index as u8,
             };
             data.get(table + index * entry..table + index * entry + 3) == Some(&[gray; 3])
-        })
+        });
+    gray.then_some(if colors == 2 { 1 } else { bits })
 }
 
 /// 8-bit samples in the channels of `image`, which the image crate decoded
@@ -910,9 +920,41 @@ mod tests {
             ("rgb_50x40.bmp", false),
             ("bmp16_555_50x40.bmp", false),
         ] {
-            assert_eq!(bmp_gray_palette(&corpus_image(name)), gray, "{name}");
+            let found = bmp_gray_palette(&corpus_image(name)).is_some();
+            assert_eq!(found, gray, "{name}");
         }
-        assert!(!bmp_gray_palette(b"BM"));
+        assert_eq!(bmp_gray_palette(b"BM"), None);
+    }
+
+    /// Pillow 12.3.0 opens a 4-bit BMP whose palette is the gray ramp in
+    /// mode `L`, with a decoder that takes a byte per pixel. Its `load()`
+    /// raises "codec configuration error" for gray_palette4_12x8.bmp. For
+    /// gray_palette4_3x2.bmp, whose rows are long enough for that decoder,
+    /// it gives a byte of two pixels as one.
+    #[test]
+    fn a_4_bit_bmp_with_the_gray_ramp_is_refused() {
+        for name in ["gray_palette4_12x8.bmp", "gray_palette4_3x2.bmp"] {
+            assert_eq!(bmp_gray_palette(&form(name)), Some(4), "{name}");
+            assert!(
+                matches!(
+                    decode_channels(&form(name), &other_formats()),
+                    Err(MmError::Unsupported { message, .. })
+                        if message == "bmp: a 4-bit file with a gray-ramp palette is not mirrored"
+                ),
+                "{name}"
+            );
+        }
+        // The gray ramp at 8 bits, black and white at 1 bit, and colors at
+        // 4 bits decode as before.
+        for (name, gray, pixel_format) in [
+            ("gray_palette_12x8.bmp", Some(8), PixelFormat::L8),
+            ("black_white_1bit_12x8.bmp", Some(1), PixelFormat::L8),
+            ("palette4_12x8.bmp", None, PixelFormat::Rgb8),
+        ] {
+            assert_eq!(bmp_gray_palette(&form(name)), gray, "{name}");
+            let image = decode(&form(name)).unwrap();
+            assert_eq!(image.pixel_format, pixel_format, "{name}");
+        }
     }
 
     /// A key sample is 16 bits in the file, and Pillow compares its low byte

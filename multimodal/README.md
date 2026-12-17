@@ -490,9 +490,11 @@ where the crate gives something else have a row and a reason
 
 - BMP: 16-bit fields, which the `image` crate rounds where Pillow truncates,
   and whose alpha mask Pillow ignores; gaps in RLE data; an 8-bit file with a
-  black and white palette, which Pillow reads one bit per pixel. A 4-bit file
-  with the gray ramp decodes, and Pillow refuses it.
+  black and white palette, which Pillow reads one bit per pixel.
 - PNM: RGB samples over 8 bits, which Pillow scales by `255 / maxval`.
+- Refused: a 4-bit BMP whose palette is the gray ramp. Pillow opens it in
+  mode `L` with a decoder that takes a byte per pixel, so its `load()` fails,
+  or, for a file up to four pixels wide, gives other pixels.
 - Refused where Pillow decodes: a GIF frame with no color table; a palette
   PNG whose last `tRNS` chunk follows IDAT or another `tRNS` chunk and has
   more entries than the palette; a PNG with a text chunk named `interlace`
