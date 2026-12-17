@@ -176,7 +176,8 @@ fn exif_orientation(data: &[u8]) -> Result<Orientation> {
     let exif = match format(data)? {
         // Read APP1 without linking a second JPEG pixel decoder.
         ImageFormat::Jpeg => {
-            return Ok(jpeg_exif(data, false)
+            let (segments, _) = jpeg_exif_segments(data);
+            return Ok((segments.first().copied())
                 .and_then(Orientation::from_exif_chunk)
                 .unwrap_or(Orientation::NoTransforms));
         }
@@ -279,39 +280,38 @@ fn png_raw_profile(info: &png::Info<'_>) -> Result<Option<Vec<u8>>> {
     Ok(high.is_none().then_some(exif))
 }
 
-/// The EXIF of an APP1 segment before the scan: of the first one, as Pillow
-/// reads it, or with `last` of the last one that is not empty, as zune-jpeg
-/// (the JPEG decoder of the image crate) keeps it.
-fn jpeg_exif(data: &[u8], last: bool) -> Option<&[u8]> {
-    let mut found = None;
-    let mut remaining = data.strip_prefix(&[0xff, 0xd8])?;
-    loop {
-        // JPEG allows repeated 0xff fill bytes before a marker.
-        remaining = remaining.strip_prefix(&[0xff])?;
-        while remaining.first() == Some(&0xff) {
-            remaining = &remaining[1..];
-        }
-        let (&marker, rest) = remaining.split_first()?;
-        remaining = rest;
-        match marker {
-            0xda | 0xd9 => return found, // SOS/EOI: never inspect compressed pixels.
-            0x01 | 0xd0..=0xd8 => continue, // Standalone markers have no length.
-            _ => {}
-        }
-        let len = usize::from(u16::from_be_bytes(remaining.get(..2)?.try_into().ok()?));
-        let payload = remaining.get(2..len)?;
-        if marker == 0xe1
-            && let Some(exif) = payload.strip_prefix(b"Exif\0\0")
-        {
-            if !last {
-                return Some(exif);
+/// The EXIF of each APP1 segment before the scan, without its `Exif\0\0`
+/// prefix and in file order, and whether the scan or the end of the image
+/// follows them.
+fn jpeg_exif_segments(data: &[u8]) -> (Vec<&[u8]>, bool) {
+    fn walk<'a>(data: &'a [u8], segments: &mut Vec<&'a [u8]>) -> Option<()> {
+        let mut remaining = data.strip_prefix(&[0xff, 0xd8])?;
+        loop {
+            // JPEG allows repeated 0xff fill bytes before a marker.
+            remaining = remaining.strip_prefix(&[0xff])?;
+            while remaining.first() == Some(&0xff) {
+                remaining = &remaining[1..];
             }
-            if !exif.is_empty() {
-                found = Some(exif);
+            let (&marker, rest) = remaining.split_first()?;
+            remaining = rest;
+            match marker {
+                0xda | 0xd9 => return Some(()), // SOS/EOI: never inspect compressed pixels.
+                0x01 | 0xd0..=0xd8 => continue, // Standalone markers have no length.
+                _ => {}
             }
+            let len = usize::from(u16::from_be_bytes(remaining.get(..2)?.try_into().ok()?));
+            let payload = remaining.get(2..len)?;
+            if marker == 0xe1
+                && let Some(exif) = payload.strip_prefix(b"Exif\0\0")
+            {
+                segments.push(exif);
+            }
+            remaining = remaining.get(len..)?;
         }
-        remaining = remaining.get(len..)?;
     }
+    let mut segments = Vec::new();
+    let complete = walk(data, &mut segments).is_some();
+    (segments, complete)
 }
 
 fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {

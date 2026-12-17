@@ -635,7 +635,6 @@ PLAIN, EXIF = "decode_channels", "decode_channels_exif"
 BOTH = [PLAIN, EXIF]
 XMP = "the crate reads no XMP packet; Pillow takes tiff:Orientation from it when the EXIF data has no orientation"
 PNM_SCALE = "Pillow scales a PNM sample over 8 bits by 255 / maxval and rounds; the crate keeps the high byte"
-LATE_EXIF = "the crate reads no eXIf chunk after IDAT; Pillow reads the last eXIf chunk of the file"
 DIVERGES = {
     "images/bmp16_555_50x40.bmp": (BOTH, "the image crate rounds 5-bit fields where Pillow truncates"),
     "images/bmp16_565_50x40.bmp": (
@@ -674,12 +673,6 @@ DIVERGES = {
     "decode_channels/xmp6_13x9.jpg": ([EXIF], XMP),
     "decode_channels/xmp6_12x8.png": ([EXIF], XMP),
     "decode_channels/xmp6_12x8.webp": ([EXIF], XMP),
-    "decode_channels/exif6_after_idat_12x8.png": ([EXIF], LATE_EXIF),
-    "decode_channels/exif3_then_6_after_idat_12x8.png": ([EXIF], LATE_EXIF),
-    "decode_channels/exif_empty_then_6_13x9.jpg": (
-        [EXIF],
-        "the crate reads the first EXIF segment of a JPEG; Pillow joins all of them",
-    ),
 }
 
 # A loader gets other pixels from the cell than from the file: file -> reason.

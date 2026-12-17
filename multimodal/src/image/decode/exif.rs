@@ -4,30 +4,33 @@
 //! The EXIF orientation of an image under [`ExifOptions`]: which EXIF data
 //! counts, what an unreadable one means, and whether the input cut it off.
 
-use super::{dimensions, format, invalid, jpeg_exif, oriented_dimensions, png_exif};
+use super::transparency::png_last_chunk;
+use super::{dimensions, format, invalid, jpeg_exif_segments, oriented_dimensions, png_exif};
 use crate::{MmError, Result};
 use image::metadata::Orientation;
 use image::{ImageDecoder, ImageFormat, ImageReader};
 use std::borrow::Cow;
 use std::io::Cursor;
 
-/// The EXIF data that an orientation comes from. Neither set reads XMP, or a
-/// PNG `eXIf` chunk after the pixel data. Both turn a TIFF by its Orientation
-/// tag, which Pillow's TIFF reader applies as it loads the file.
+/// The EXIF data that an orientation comes from. Neither set reads XMP. Both
+/// turn a TIFF by its Orientation tag, which Pillow's TIFF reader applies as
+/// it loads the file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ExifSources {
-    /// What [`dimensions_exif_transposed`](super::dimensions_exif_transposed)
-    /// and [`decode_rgb_exif_transposed`](super::decode_rgb_exif_transposed)
-    /// read, after Pillow's `ImageOps.exif_transpose`:
+    /// What Pillow's `ImageOps.exif_transpose` reads (`Image.getexif` of
+    /// Pillow 12.3), but for XMP:
     ///
-    /// - JPEG: the first APP1 segment before the scan that starts with `Exif\0\0`.
-    /// - PNG: the `eXIf` chunk before the pixel data. Without one, the legacy
-    ///   `Raw profile type exif` text chunk (tEXt or zTXt), before or after
-    ///   the pixel data.
+    /// - JPEG: the APP1 segments before the scan that start with `Exif\0\0`,
+    ///   joined in file order.
+    /// - PNG: the last `eXIf` chunk of the file, before or after the pixel
+    ///   data. Without one, the legacy `Raw profile type exif` text chunk
+    ///   (tEXt or zTXt), before or after the pixel data.
     /// - WebP: the first `EXIF` chunk.
     ///
     /// A PNG or WebP block may start with the `Exif\0\0` of a JPEG segment.
+    /// Pillow also takes `tiff:Orientation` from an XMP packet when the EXIF
+    /// data has no orientation; this set does not.
     #[default]
     Pillow,
     /// What the decoders of the `image` crate (0.25) read, which is what the
@@ -70,7 +73,10 @@ pub struct OrientedDimensions {
 }
 
 /// [`dimensions_exif_transposed`](super::dimensions_exif_transposed) under
-/// `options`; with `ExifOptions::default()`, the same size.
+/// `options`. With `ExifOptions::default()` it gives the same size, but for
+/// the three places where only this function reads what Pillow reads: a PNG
+/// `eXIf` chunk after the pixel data, a JPEG with several EXIF segments
+/// whose first holds no data, and the Orientation tag of a TIFF.
 ///
 /// `data` may be a prefix of the image, such as the first bytes of a ranged
 /// fetch. When the prefix ends inside the EXIF block, the result has
@@ -109,8 +115,26 @@ pub(super) fn read(data: &[u8], format: ImageFormat, options: &ExifOptions) -> R
         cut_off: false,
     };
     let exif: Result<Option<Cow<'_, [u8]>>> = match format {
-        ImageFormat::Jpeg => Ok(jpeg_exif(data, !pillow).map(Cow::Borrowed)),
-        ImageFormat::Png if pillow => png_exif(data).map(|exif| exif.map(Cow::Owned)),
+        ImageFormat::Jpeg => {
+            let (segments, complete) = jpeg_exif_segments(data);
+            Ok(match (pillow, segments.as_slice()) {
+                (true, []) => None,
+                (true, [one]) => Some(Cow::Borrowed(*one)),
+                // Pillow joins the segments, so the first that holds a TIFF
+                // header decides.
+                (true, many) => Some(Cow::Owned(many.concat())),
+                // zune-jpeg keeps the last segment that is not empty.
+                (false, segments) => (segments.iter().rev())
+                    .find(|exif| complete && !exif.is_empty())
+                    .map(|exif| Cow::Borrowed(*exif)),
+            })
+        }
+        // Pillow reads the chunks after the pixel data too, and the last
+        // `eXIf` chunk of the file wins.
+        ImageFormat::Png if pillow => match png_last_chunk(data, b"eXIf") {
+            Some((exif, _)) => Ok(Some(Cow::Borrowed(exif))),
+            None => png_exif(data).map(|exif| exif.map(Cow::Owned)),
+        },
         ImageFormat::Png => image_crate_exif(data, format).map(|exif| exif.map(Cow::Owned)),
         ImageFormat::WebP => match webp_exif(data) {
             WebpExif::CutOff => {
@@ -353,10 +377,10 @@ mod tests {
         }
     }
 
-    /// Neither set reads an `eXIf` chunk that follows the pixel data. Pillow
-    /// reads it, so there the Pillow set differs from Pillow.
+    /// Pillow reads an `eXIf` chunk that follows the pixel data, and the
+    /// image crate does not. The function without options does not either.
     #[test]
-    fn an_exif_chunk_after_the_pixel_data_is_not_read() {
+    fn an_exif_chunk_after_the_pixel_data_is_a_pillow_source() {
         let mut png = Vec::new();
         let mut encoder = png::Encoder::new(&mut png, 6, 4);
         encoder.set_color(png::ColorType::Rgb);
@@ -366,10 +390,9 @@ mod tests {
             .write_chunk(png::chunk::eXIf, &exif(6, false))
             .unwrap();
         writer.finish().unwrap();
+        assert_eq!(size(&png, &STRICT), (6, 4));
+        assert_eq!(size(&png, &IMAGE_CRATE), (4, 6));
         assert_eq!(dimensions_exif_transposed(&png).unwrap(), (4, 6));
-        for options in [STRICT, IMAGE_CRATE] {
-            assert_eq!(size(&png, &options), (4, 6));
-        }
     }
 
     /// The image crate hands the chunk to its TIFF reader as it is stored.
@@ -382,10 +405,10 @@ mod tests {
         assert_eq!(size(&plain, &IMAGE_CRATE), (2, 1));
     }
 
-    /// Pillow reads the first EXIF segment and zune-jpeg keeps the last one
-    /// that is not empty.
+    /// Pillow joins the EXIF segments, so the first that holds data decides,
+    /// and zune-jpeg keeps the last one that is not empty.
     #[test]
-    fn jpeg_segments_first_for_pillow_and_last_for_the_image_crate() {
+    fn jpeg_segments_joined_for_pillow_and_last_for_the_image_crate() {
         let (stored, turned) = ((9, 13), (13, 9));
         let two = jpeg_with_app1(&[&exif_segment(6), &exif_segment(3)]);
         assert_eq!(size(&two, &STRICT), turned);
@@ -393,10 +416,12 @@ mod tests {
         let reversed = jpeg_with_app1(&[&exif_segment(3), &exif_segment(6)]);
         assert_eq!(size(&reversed, &STRICT), stored);
         assert_eq!(size(&reversed, &IMAGE_CRATE), turned);
-        // An EXIF segment with nothing after its prefix: Pillow stops at it.
+        // An EXIF segment with nothing after its prefix adds nothing to the
+        // joined data. The function without options stops at it.
         let empty_first = jpeg_with_app1(&[b"Exif\0\0", &exif_segment(6)]);
-        assert_eq!(size(&empty_first, &STRICT), stored);
+        assert_eq!(size(&empty_first, &STRICT), turned);
         assert_eq!(size(&empty_first, &IMAGE_CRATE), turned);
+        assert_eq!(dimensions_exif_transposed(&empty_first).unwrap(), stored);
         let empty_last = jpeg_with_app1(&[&exif_segment(6), b"Exif\0\0"]);
         assert_eq!(size(&empty_last, &IMAGE_CRATE), turned);
         // Another APP1 segment (XMP) is not EXIF.

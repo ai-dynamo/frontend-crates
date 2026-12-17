@@ -534,18 +534,22 @@ on, and only with 8-bit samples.
 and for `dimensions_exif_transposed_with`:
 
 - `sources` names the EXIF data that counts. `ExifSources::Pillow`, the
-  default, is what the `*_exif_transposed` functions read. `ExifSources::ImageCrate`
+  default, is what Pillow's `ImageOps.exif_transpose` reads, but for an XMP
+  packet, from which Pillow takes an orientation when the EXIF data has none:
+  the table's `decode_channels_exif` column gates it. The
+  `*_exif_transposed` functions read the same, but for an `eXIf` chunk after
+  the pixel data and for a JPEG whose first EXIF segment is empty. `ExifSources::ImageCrate`
   is what the decoders of the `image` crate read, and so what the Dynamo
-  frontend and vllm-rs read. They differ in three places:
+  frontend and vllm-rs read. They differ in four places:
 
   | | `Pillow` | `ImageCrate` |
   | --- | --- | --- |
-  | JPEG with several EXIF segments | the first | the last that is not empty |
+  | JPEG with several EXIF segments | all, joined: the first that holds data decides | the last that is not empty |
+  | PNG `eXIf` chunk after the pixel data | read, and the last `eXIf` chunk wins | not read |
   | PNG legacy `Raw profile type exif` text | read, before or after the pixel data | not read |
   | PNG or WebP block that starts with `Exif\0\0` | read | no orientation |
 
-  Neither reads XMP, or a PNG `eXIf` chunk after the pixel data. Both turn
-  a TIFF by its Orientation tag.
+  Neither reads XMP. Both turn a TIFF by its Orientation tag.
 - `ignore_unreadable` makes EXIF that cannot be read count as no
   orientation. Without it, such EXIF is an error, as in the
   `*_exif_transposed` functions.
