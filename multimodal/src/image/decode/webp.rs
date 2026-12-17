@@ -68,6 +68,11 @@ pub(super) fn decode(
     image(pixels, height, width, rgba)
 }
 
+/// Whether libwebp reports alpha, which [`decode`] with `native` keeps.
+pub(super) fn has_alpha(data: &[u8]) -> Result<bool> {
+    Ok(features(data)?.has_alpha != 0)
+}
+
 fn image(pixels: Vec<u8>, height: usize, width: usize, rgba: bool) -> Result<DynamicImage> {
     let (width, height) = (width as u32, height as u32);
     if rgba {
