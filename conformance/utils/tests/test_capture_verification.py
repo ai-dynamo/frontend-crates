@@ -386,6 +386,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
              "-E", "not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)"],
             ["clippy", "--all-targets", "--all-features", "--locked", "-p", "dynamo-parsers-v2-py",
              "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
+            ["clippy", "--benches", "--all-features", "--locked", "-p", "dynamo-tokenizers", "--", "-D", "warnings"],
             ["publish", "--workspace", "--dry-run", "--locked"],
         ]
         assert len({item["golden_root"] for item in cargo[2:]}) == 1

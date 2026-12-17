@@ -230,7 +230,11 @@ push_scope() {
     if is_main_push; then
         # Only the exact main tip may deploy. A newer, otherwise unaffected
         # push must replace a candidate it supersedes before deployment.
+        # Main pushes have no preceding-run check, so a job skipped here would
+        # report success over a failure that an earlier main commit introduced.
         conformance=true
+        rust=true
+        structural_tag_compat=true
     fi
     printf 'conformance=%s\nrust=%s\nstructural_tag_compat=%s\n' "$conformance" "$rust" "$structural_tag_compat"
 }

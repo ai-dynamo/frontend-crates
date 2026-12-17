@@ -603,21 +603,23 @@ def test_bazel_multimodal_feature_repositories_use_workspace_cargo_checksums():
     (["AGENTS.md"], False, False, False, {}),
     (["LICENSE"], False, False, False, {}),
     (["deny.toml"], False, True, False, {}),
-    (["parsers/v2/CUSTOM_PARSERS.md"], False, True, False, {}),
+    (["parsers/v2/CUSTOM_PARSERS.md"], True, True, False, {}),
     (["conformance/README.md"], True, False, False, {}),
     (["multimodal/src/x.rs"], False, False, False, {}),
     (["multimodal/Cargo.toml"], False, True, False, {}),
+    (["server/src/x.rs"], False, True, False, {}),
     (["parsers/v2/src/lib.rs"], True, True, True, {}),
     ([".github/workflows/ci.yml"], True, True, True, {}),
     (["Cargo.lock"], True, True, True, {}),
-    (["tools/rust.sh"], False, True, False, {}),
+    (["tools/rust.sh"], True, True, False, {}),
     (["tools/bazel/ci.sh"], True, True, True, {}),
     (["tools/bazel/BUILD.bazel"], True, True, True, {}),
     (["tools/bazel/requirements.txt"], False, False, False, {}),
     (["tools/bazel/rust.bzl"], False, False, False, {}),
-    (["parsers/v2/README.md"], False, True, False, {}),
+    (["parsers/v2/README.md"], True, True, False, {}),
     (["MODULE.bazel"], True, True, True, {}),
-    (["README.md"], True, False, False, {"ref": "refs/heads/main"}),
+    (["README.md"], True, True, True, {"ref": "refs/heads/main"}),
+    (["README.md"], True, True, True, {"ref": "refs/heads/main", "prior_change": True}),
     (["parsers/v2/src/tool_calling/qwen3_coder.rs"], True, True, True, {"ref": "refs/heads/main"}),
     (["README.md"], True, True, True, {"ref": "refs/heads/main", "before": ""}),
     (["README.md"], True, True, True, {"ref": "refs/heads/main", "before": "0" * 40}),
@@ -708,8 +710,8 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
         "doc = '//:parsers/v2/CUSTOM_PARSERS.md'\n"
         "corpus = '//:conformance/README.md'\n"
         "tasks = {\n"
-        "    'cargo_rust': common | {parser, qwen, doc, '//:deny.toml', '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/Cargo.toml'},\n"
-        "    'conformance': common | {parser, qwen, corpus},\n"
+        "    'cargo_rust': common | {parser, qwen, doc, '//:deny.toml', '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/Cargo.toml', '//:server/src/x.rs'},\n"
+        "    'conformance': common | {parser, qwen, corpus, doc, '//:parsers/v2/README.md', '//:tools/rust.sh'},\n"
         "    'structural_tag_compat': common | {parser, qwen},\n"
         "}\n"
         "if 'kind(' in query:\n"
@@ -787,6 +789,7 @@ def test_ci_task_graph_matches_repository_readers():
             "conformance/utils/src/parser_families.yaml", "parsers/v2/CUSTOM_PARSERS.md",
             "parsers/v2-py/Cargo.toml", "multimodal/Cargo.toml"} <= cargo
     assert "multimodal/src/lib.rs" not in cargo
+    assert {"decisions/src/lib.rs", "examples/dynamo-demo-server/src/main.rs", "server/src/lib.rs"} <= cargo
     assert {"parsers/v2/tests/check_structural_tag_xgrammar.py", "conformance/utils/structural-tag-requirements.in",
             "parsers/v2/src/tool_calling/qwen3_coder.rs"} <= compat
     xgrammar_inputs = {"parsers/v2/tests/check_structural_tag_xgrammar.py",
@@ -814,13 +817,15 @@ def test_ci_task_graph_matches_repository_readers():
         ".github/CODEOWNERS", "AGENTS.md", "LICENSE", "README.md",
     }
     assert {"tools/bazel/ci.sh", "tools/bazel/BUILD.bazel"} <= cargo & conformance & compat
-    assert "tools/rust.sh" not in conformance | compat
+    # The CI-coverage tests in the fixture targets read these files.
+    assert {"tools/rust.sh", "tools/cargo-tools.env", "parsers/v2/README.md",
+            "parsers/v2/CUSTOM_PARSERS.md"} <= conformance
+    assert "tools/rust.sh" not in compat
     assert "parsers/v2/README.md" in cargo
     assert {"tools/bazel/requirements.txt"} <= conformance
     assert not {"tools/bazel/requirements-xgrammar-0.2.7.txt",
                 "tools/bazel/linux_sandbox_canary.sh", "tools/bazel/tool_test.sh"} & (cargo | conformance | compat)
     assert "multimodal/src/lib.rs" not in conformance
-    assert "parsers/v2/CUSTOM_PARSERS.md" not in conformance
 
 
 @pytest.mark.parametrize(("run_status", "jobs_ok", "api_error", "expected"), [

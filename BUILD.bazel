@@ -308,7 +308,10 @@ workspace_crate(
         "deepseek_v41": [":parsers_v2"],
         "deferred_tools": [":parsers_v2"],
         "generation_tags": [":parsers_v2"],
+        "inkling_tml": [":parsers_v2"],
         "message_paths": [":parsers_v2"],
+        "qwen4_reference": [":parsers_v2"],
+        "tool_media_order": [":parsers_v2"],
     },
 )
 
@@ -370,10 +373,17 @@ filegroup(
 
 filegroup(
     name = "cargo_job_inputs",
+    # `cargo publish --workspace --dry-run` packages every crate, so their
+    # sources select the job. Multimodal sources would select the Cargo-only
+    # multimodal fallback, which Bazel replaces; release and nightly runs
+    # package it.
     srcs = glob([
+        "decisions/**",
+        "examples/dynamo-demo-server/**",
         "parsers/**",
         "protocols/**",
         "renderer/**",
+        "server/**",
         "tokenizers/**",
     ], exclude = [
         "parsers/v1/tests/**",
@@ -381,10 +391,7 @@ filegroup(
         "**/target/**",
     ]) + [
         "//conformance:cargo_job_inputs",
-        "decisions/Cargo.toml",
-        "examples/dynamo-demo-server/Cargo.toml",
         "multimodal/Cargo.toml",
-        "server/Cargo.toml",
         "deny.toml",
         "tools/rust.sh",
         "tools/cargo-tools.env",
@@ -479,7 +486,7 @@ filegroup(
         "conformance/utils/**",
         "multimodal/tests/fixtures/**",
         "**/target/**",
-    ]) + ["//conformance:workspace_rust_sources"],
+    ]) + ["//conformance:workspace_rust_sources", "//tools/bazel:v1_reasoning_test.rs"],
 )
 
 sh_test(
