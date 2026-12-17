@@ -4,7 +4,7 @@
 use super::*;
 
 fn parse(bytes: &[u8]) -> Result<Mp4Video> {
-    read(&bytes)?.finish()
+    read(&bytes, false)?.finish()
 }
 
 fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
@@ -237,7 +237,10 @@ fn position(bytes: &[u8], fourcc: &[u8; 4]) -> usize {
 #[test]
 fn a_plain_table_lists_the_samples_in_decode_order_from_the_first_shown_frame() {
     let (bytes, first) = plain_file(Tables::plain, false, &Extras::default());
-    assert_eq!(read(&bytes.as_slice()).unwrap().codec, VideoCodec::H264);
+    assert_eq!(
+        read(&bytes.as_slice(), false).unwrap().codec,
+        VideoCodec::H264
+    );
     let video = parse(&bytes).unwrap();
     assert_eq!((video.width, video.height), (64, 48));
     assert_eq!(video.config.as_deref(), Some(&[1, 2, 3, 4, 5][..]));
@@ -477,7 +480,7 @@ fn a_file_of_many_tiny_boxes_is_refused_after_a_bounded_number_of_reads() {
             len: (MAX_BOXES + 1) * 8,
             reads: Default::default(),
         };
-        let r = read(&over).map(|_| ());
+        let r = read(&over, false).map(|_| ());
         assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
         assert_eq!(over.reads.get(), MAX_BOXES);
         // Exactly the cap is walked to the end (and then has no moov box).
@@ -486,7 +489,7 @@ fn a_file_of_many_tiny_boxes_is_refused_after_a_bounded_number_of_reads() {
             len: MAX_BOXES * 8,
             reads: Default::default(),
         };
-        let r = read(&at).map(|_| ());
+        let r = read(&at, false).map(|_| ());
         assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
         assert_eq!(at.reads.get(), MAX_BOXES);
     }
@@ -515,7 +518,7 @@ fn what_is_valid_but_not_handled_is_unsupported() {
     assert_unsupported(&with(|t| t.stsz = v1), "stsz version 1");
     // VP8 parses, so probing reports it; only decoding refuses it.
     let vp8 = with(|t| t.stsd = entry(b"vp08", None));
-    assert_eq!(read(&vp8.as_slice()).unwrap().codec, VideoCodec::Vp8);
+    assert_eq!(read(&vp8.as_slice(), false).unwrap().codec, VideoCodec::Vp8);
     parse(&vp8).unwrap();
     // A codec that needs its configuration record, without one.
     assert_invalid(
@@ -987,7 +990,7 @@ fn framing_after_the_last_box_or_entry_is_checked() {
 fn a_frame_that_displays_nothing_does_not_set_the_start() {
     // As a hidden VP9 frame: the first sample (raw time 1000) outputs nothing,
     // so time starts at the next frame to display (2000).
-    let mut movie = read(&plain().as_slice()).unwrap();
+    let mut movie = read(&plain().as_slice(), false).unwrap();
     movie.samples[0].displays = false;
     let video = movie.finish().unwrap();
     // Four frames from 2000: 4000 units, not what mdhd says.
