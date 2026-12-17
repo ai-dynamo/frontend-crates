@@ -54,7 +54,8 @@ impl PixelFormat {
 }
 
 /// The container of a [`DecodedImage`], which the first bytes of the input
-/// name. The variants have the names of `image::ImageFormat`.
+/// name. The variants have the names of `image::ImageFormat`. Each is a
+/// format that Pillow opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SourceFormat {
@@ -69,10 +70,6 @@ pub enum SourceFormat {
     Ico,
     Pnm,
     Qoi,
-    Dds,
-    Hdr,
-    OpenExr,
-    Farbfeld,
 }
 
 impl SourceFormat {
@@ -88,10 +85,8 @@ impl SourceFormat {
             ImageFormat::Ico => (Self::Ico, true),
             ImageFormat::Pnm => (Self::Pnm, true),
             ImageFormat::Qoi => (Self::Qoi, true),
-            ImageFormat::Dds => (Self::Dds, true),
-            ImageFormat::Hdr => (Self::Hdr, true),
-            ImageFormat::OpenExr => (Self::OpenExr, true),
-            ImageFormat::Farbfeld => (Self::Farbfeld, true),
+            // Pillow does not open Radiance HDR, OpenEXR or farbfeld. The
+            // image crate's DDS decoder gives other pixels than Pillow's.
             other => {
                 return Err(MmError::unsupported(format!(
                     "{other:?} images are not decoded"
@@ -139,10 +134,10 @@ pub struct DecodeOptions {
     /// `None`, the default, keeps the stored orientation. With `Some`, the
     /// caps of `limits` apply to the turned image.
     pub exif: Option<ExifOptions>,
-    /// Decode the formats past JPEG, PNG, WebP, GIF and BMP that the first
-    /// bytes of a file can name: TIFF, ICO, PNM, QOI, DDS, Radiance HDR,
-    /// OpenEXR and farbfeld. `false`, the default, refuses them as
-    /// `Unsupported`.
+    /// Decode the formats past JPEG, PNG, WebP, GIF and BMP that Pillow opens
+    /// and the `image` crate decodes: TIFF, ICO, PNM and QOI. `false`, the
+    /// default, refuses them as `Unsupported`. Any other format is
+    /// `Unsupported` with or without the option.
     ///
     /// They decode through `image::ImageReader`, so a build decodes only the
     /// formats whose `image` decoder it has: the crate feature
@@ -216,9 +211,8 @@ pub struct DecodedImage {
 /// A format that `other_formats` admits also decodes with
 /// `image::ImageReader::decode`, to the channel count of its decoder. Its
 /// 16-bit samples narrow as those of a PNG do, also where Pillow would not
-/// clip (a 16-bit gray TIFF or PNM clips at 255). Float samples (HDR,
-/// OpenEXR) convert as the image crate converts them to 8 bits: clamped to
-/// 0..=1, times 255, rounded. No Pillow parity is claimed for these formats.
+/// clip (a 16-bit gray TIFF or PNM clips at 255). No Pillow parity is
+/// claimed for these formats.
 ///
 /// A file over a cap of `options` is `LimitExceeded`. `Internal` means that
 /// the host could not allocate a buffer that is within the caps: the JPEG or
@@ -1260,11 +1254,9 @@ mod tests {
     /// without the decoder it is `Unsupported`.
     #[test]
     fn other_formats_decode_with_the_option_and_a_decoder() {
-        use ImageFormat::{Farbfeld, Hdr, Ico, Pnm, Qoi, Tiff};
+        use ImageFormat::{Ico, Pnm, Qoi, Tiff};
         use PixelFormat::{L8, Rgb8, Rgba8};
         let rgba = image::RgbaImage::from_raw(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
-        let float = vec![0.0, 0.5, 1.0, 2.0, 0.25, 1.0];
-        let float = image::Rgb32FImage::from_raw(2, 1, float).unwrap();
         let cases = [
             (
                 Tiff,
@@ -1290,13 +1282,6 @@ mod tests {
                 vec![0x12, 0xab, 0x00],
             ),
             (
-                Farbfeld,
-                SourceFormat::Farbfeld,
-                Some(b"farbfeld\0\0\0\x01\0\0\0\x01\x12\x34\xab\xcd\x00\xff\x80\x00".to_vec()),
-                Rgba8,
-                vec![0x12, 0xab, 0x00, 0x80],
-            ),
-            (
                 Qoi,
                 SourceFormat::Qoi,
                 encoded(rgba.clone().into(), Qoi),
@@ -1309,14 +1294,6 @@ mod tests {
                 encoded(rgba.clone().into(), Ico),
                 Rgba8,
                 rgba.to_vec(),
-            ),
-            // Float samples: clamped to 0..=1, times 255, rounded.
-            (
-                Hdr,
-                SourceFormat::Hdr,
-                encoded(float.into(), Hdr),
-                Rgb8,
-                vec![0, 128, 255, 255, 64, 255],
             ),
         ];
         let mut decoded = 0;
@@ -1349,23 +1326,42 @@ mod tests {
             );
             decoded += 1;
         }
-        let built = [Tiff, Pnm, Farbfeld, Qoi, Ico, Hdr].map(|format| format.reading_enabled());
+        let built = [Tiff, Pnm, Qoi, Ico].map(|format| format.reading_enabled());
         match built {
-            [false, false, false, false, false, false] => assert_eq!(decoded, 0),
-            [true, true, true, true, true, true] => assert_eq!(decoded, 7),
+            [false, false, false, false] => assert_eq!(decoded, 0),
+            [true, true, true, true] => assert_eq!(decoded, 5),
             // Another crate of the build turned on a part of the decoders.
             _ => {}
         }
         if cfg!(feature = "image-extra-formats") {
-            assert_eq!(decoded, 7);
+            assert_eq!(decoded, 5);
         }
-        // AVIF is a format that the first bytes name and no option admits.
-        let avif = b"\0\0\0\x20ftypavif\0\0\0\0";
-        assert_eq!(image::guess_format(avif).unwrap(), ImageFormat::Avif);
-        assert!(matches!(
-            decode_channels(avif, &other_formats()),
-            Err(MmError::Unsupported { message, .. }) if message == "Avif images are not decoded"
-        ));
+        // Formats that the first bytes name and no option admits: AVIF, which
+        // the crate does not decode; farbfeld, Radiance HDR and OpenEXR, which
+        // Pillow does not open; and DDS.
+        let refused: [(&[u8], ImageFormat); 5] = [
+            (b"\0\0\0\x20ftypavif\0\0\0\0", ImageFormat::Avif),
+            (
+                b"farbfeld\0\0\0\x01\0\0\0\x01\x12\x34\xab\xcd\x00\xff\x80\x00",
+                ImageFormat::Farbfeld,
+            ),
+            (
+                b"#?RADIANCE\n\n-Y 1 +X 1\n\x01\x01\x01\x80",
+                ImageFormat::Hdr,
+            ),
+            (b"\x76\x2f\x31\x01\x02\0\0\0", ImageFormat::OpenExr),
+            (b"DDS \x7c\0\0\0", ImageFormat::Dds),
+        ];
+        for (data, format) in refused {
+            assert_eq!(image::guess_format(data).unwrap(), format);
+            for options in [DecodeOptions::default(), other_formats()] {
+                let expected = format!("{format:?} images are not decoded");
+                assert!(matches!(
+                    decode_channels(data, &options),
+                    Err(MmError::Unsupported { message, .. }) if message == expected
+                ));
+            }
+        }
     }
 
     /// The corpus TIFF: the caps hold for another format too, and its bytes

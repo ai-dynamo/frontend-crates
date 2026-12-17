@@ -16,7 +16,7 @@ against the mirrored HF processor.
 | `parallel` | **on**  | links rayon; kernels still run inline until `execution::init_pool` arms the crate-owned pool |
 | `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
 | `fetch-native-tls` | off | `fetch` on the system TLS library (OpenSSL on Linux) and its root store instead of rustls; adds no rustls or ring. By default, building on Linux needs the OpenSSL development files. On macOS and Windows the system certificate check can download missing intermediate certificates itself, outside the fetch policy. It wins when both fetch features are on. `fetch` alone follows reqwest's default: the system library when any crate in the build turns on its native-tls or default features, unless a crate also turns on its http3, which gives rustls precedence |
-| `image-extra-formats` | off | the `image` crate's decoders for TIFF, ICO, PNM, QOI, DDS, Radiance HDR, OpenEXR and farbfeld, which only `image::decode::decode_channels` with `DecodeOptions::other_formats` uses (§2.6) |
+| `image-extra-formats` | off | the `image` crate's decoders for TIFF, ICO, PNM and QOI, which only `image::decode::decode_channels` with `DecodeOptions::other_formats` uses (§2.6) |
 | `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
 | `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
 | `audio-decode` | off | includes `audio`; in-memory WAV/FLAC/MP3/Ogg-Vorbis decoding through Symphonia; preserves source rate and mono/stereo channels |
@@ -493,13 +493,15 @@ The reference is the Dynamo frontend's decoder at ai-dynamo/dynamo
 
 Formats past JPEG, PNG, WebP, GIF and BMP. `decode_channels` refuses them as
 `Unsupported`, unless `DecodeOptions::other_formats` is set. Then a TIFF,
-ICO, PNM, QOI, DDS, Radiance HDR, OpenEXR or farbfeld file decodes through
-`image::ImageReader`, as every such file does in the Dynamo frontend, to the
-channel count of its decoder. 16-bit samples narrow as those of a PNG, and
-float samples (HDR, OpenEXR) clamp to 0..=1 and scale to 255. A build decodes
+ICO, PNM or QOI file decodes through `image::ImageReader`, to the channel
+count of its decoder. 16-bit samples narrow as those of a PNG. A build decodes
 only the formats whose `image` decoder it has: the `image-extra-formats`
 feature turns all of them on, and a format with no decoder in the build is
-`Unsupported`. No Pillow parity is claimed for these formats. The
+`Unsupported`. No Pillow parity is claimed for these formats. Radiance HDR,
+OpenEXR and farbfeld are `Unsupported` with or without the option, because
+Pillow does not open them, and so is DDS: the `image` crate reports it as a
+format that it does not read (`ImageFormat::Dds.reading_enabled()`), and its
+decoder gives other channels or colors than Pillow's. The
 `decode_rgb*` functions do not take the option: there, a format past the five
 still decodes only when another crate of the build turns its `image` decoder
 on, and only with 8-bit samples.
