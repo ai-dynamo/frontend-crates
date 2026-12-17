@@ -132,26 +132,47 @@ class Publication:
 
     def selections(self):
         retained = self.temporary / "retained-publication"
-        sources = {}
+        retained_sources = []
+        fresh_sources = []
         baselines = [self.temporary / "fresh-baseline"]
         if retained.exists():
             evidence = retained_publication(retained, os.environ) / "ci-evidence"
-            sources.update({path.name: path for path in evidence.glob("conformance-selection-*")})
+            retained_sources.extend(evidence.glob("conformance-selection-*"))
             baselines.append(evidence / "conformance-test-baseline")
-        sources.update({path.name: path for path in (self.temporary / "fresh-selections").glob("conformance-selection-*")})
+        fresh_sources.extend((self.temporary / "fresh-selections").glob("conformance-selection-*"))
         baseline = next((path for path in baselines if any(path.glob("*.json"))), None)
         if baseline is None:
             raise ValueError("complete collection baseline is unavailable in transfers and retained evidence")
-        for directory, owners in (("baseline-selection", [baseline]), ("assignments", sources.values())):
-            destination = self.temporary / directory
-            destination.mkdir(exist_ok=True)
-            # Receipt names are UUIDs, so filename overlay cannot replace a lane.
-            # Select one complete artifact per owner before flattening for the gate.
-            for path in destination.glob("*.json"):
-                path.unlink()
-            for owner in owners:
-                for path in owner.glob("*.json"):
-                    shutil.copyfile(path, destination / path.name)
+        # A rerun can retain a receipt under an older artifact name while the
+        # current job uploads the same planned entry under its new name.
+        fresh_entries = set()
+        for owner in fresh_sources:
+            for path in owner.glob("*.json"):
+                document = json.loads(path.read_bytes())
+                entry = document.get("plan", {}).get("entry")
+                if entry is not None:
+                    fresh_entries.add(entry)
+
+        baseline_destination = self.temporary / "baseline-selection"
+        baseline_destination.mkdir(exist_ok=True)
+        for path in baseline_destination.glob("*.json"):
+            path.unlink()
+        for path in baseline.glob("*.json"):
+            shutil.copyfile(path, baseline_destination / path.name)
+
+        assignment_destination = self.temporary / "assignments"
+        assignment_destination.mkdir(exist_ok=True)
+        for path in assignment_destination.glob("*.json"):
+            path.unlink()
+        for owner in retained_sources:
+            for path in owner.glob("*.json"):
+                document = json.loads(path.read_bytes())
+                entry = document.get("plan", {}).get("entry")
+                if entry not in fresh_entries:
+                    shutil.copyfile(path, assignment_destination / path.name)
+        for owner in fresh_sources:
+            for path in owner.glob("*.json"):
+                shutil.copyfile(path, assignment_destination / path.name)
 
     def recover(self):
         retained = retained_publication(self.temporary / "retained-publication", os.environ)

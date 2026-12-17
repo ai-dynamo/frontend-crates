@@ -1,0 +1,8 @@
+# The oldest supported XGrammar for the structural-tag compatibility contracts.
+# Same hash rules as requirements.txt.
+apache-tvm-ffi==0.1.15 \
+    --hash=sha256:ad968f1164b11ed969ae78c172518d2825e15177b681465bf4c46cbf30e932ef
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+xgrammar==0.2.7 \
+    --hash=sha256:e4397798f73512ab5abccbadf0a7b6aaf0753ccc4f3171c43b14c4d22df1ed28

@@ -1279,10 +1279,12 @@ pub(crate) struct JsonValueBoundary {
 }
 
 impl JsonValueBoundary {
+    #[cfg(feature = "harmony")]
     pub(crate) fn invalidate(&mut self) {
         self.invalid = true;
     }
 
+    #[cfg(feature = "harmony")]
     pub(crate) fn inside_json_string(&self) -> bool {
         !self.invalid && !self.complete && self.inside_string()
     }
@@ -4545,10 +4547,7 @@ mod tests {
     use super::*;
 
     mod quote_policy {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/shared/quote_policy.rs"
-        ));
+        include!("../../tests/shared/quote_policy.rs");
     }
 
     #[test]
