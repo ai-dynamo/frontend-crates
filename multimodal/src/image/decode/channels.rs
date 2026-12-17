@@ -233,7 +233,7 @@ pub struct DecodedImage {
 /// | --- | --- |
 /// | JPEG | `L` for a grayscale file, `CMYK` for CMYK and YCCK, else `RGB` |
 /// | PNG | gray: `1` at 1 bit, `I;16` at 16 bits, else `L`. Gray with alpha: `LA`, and `RGBA` at 16 bits. A palette: `P`. Else `RGB` or `RGBA`; a 16-bit sample keeps its high byte |
-/// | GIF | the first frame on the canvas of `decode_rgb`: `L` when its color table is the gray ramp, else `P` |
+/// | GIF | the first frame on the canvas of `decode_rgb`: `L` when its color table is the gray ramp, else `P`. A frame whose own table is the ramp, in a file with a global table of colors, is `P` with the colors of the global table: Pillow reports mode `L` for it and holds that palette image |
 /// | WebP | `RGBA` when libwebp reports alpha, else `RGB`; the first frame of an animation |
 /// | BMP | `RGBA` with an alpha mask; `1` or `L` when the palette is black and white or the gray ramp, else `P`; else `RGB` |
 ///
@@ -464,10 +464,18 @@ fn pillow_gif(data: &[u8]) -> Result<(GifImage<'_>, PixelFormat)> {
     // later one before the image sets none.
     gif.frame.transparent = gif_transparent_index(data);
     // Pillow drops a color table that is the gray ramp, and the frame's own
-    // table decides when it has one.
+    // table decides when it has one. But a frame whose own table is the ramp
+    // is gray only in a file with no global table of colors: with one,
+    // Pillow reports mode `L` and paints the frame with the global table as
+    // it loads the pixels, so every loader gets those colors.
+    let global_colors = (gif.decoder.global_palette()).is_some_and(|table| !gray_ramp(table));
     let gray = match gif.frame.palette.as_deref() {
-        Some(local) => gray_ramp(local),
-        None => gif.decoder.global_palette().is_none_or(gray_ramp),
+        Some(local) if gray_ramp(local) => {
+            gif.global_table = global_colors;
+            !global_colors
+        }
+        Some(_) => false,
+        None => !global_colors,
     };
     let pixel_format = match (gray, gif.frame.transparent.is_some()) {
         (true, false) => PixelFormat::L8,
@@ -690,6 +698,11 @@ mod tests {
     /// them, and `decode_rgb` gives the rows of the file.
     const INTERLACE_TEXT: &str = "interlace_text_1x32.png";
 
+    /// The corpus file whose colors are not those of `decode_rgb`. Pillow
+    /// paints its frame with the global color table, and `decode_rgb` with
+    /// the frame's own table, the gray ramp.
+    const LOCAL_RAMP: &str = "local_ramp_table_40x30.gif";
+
     /// The color samples are those of `decode_rgb`, which the decode table
     /// compares with Pillow, on every corpus file of the five formats.
     #[test]
@@ -712,15 +725,20 @@ mod tests {
                 continue;
             };
             assert_eq!((actual.height, actual.width), (height, width), "{name}");
+            if name == LOCAL_RAMP {
+                assert!(rgb(&actual) != pixels, "{name}");
+                continue;
+            }
             assert!(
                 rgb(&actual) == pixels,
                 "{name}: other colors than decode_rgb"
             );
             compared += 1;
         }
-        // Every corpus file but `garbage.bin`, the TIFF, the refused three and
-        // the file with the `interlace` text chunk.
-        assert_eq!(compared, 76);
+        // Every corpus file but `garbage.bin`, the TIFF, the refused three,
+        // the file with the `interlace` text chunk and the GIF that Pillow
+        // paints with its global color table.
+        assert_eq!(compared, 75);
         assert_eq!(refused, REFUSED);
     }
 
@@ -759,7 +777,8 @@ mod tests {
             ("rgbx_56x40.bmp", Bmp, Rgb8, (40, 56)),
             ("rgba_bitfields_56x56.bmp", Bmp, Rgba8, (56, 56)),
             ("animated_48x40.gif", Gif, Rgb8, (40, 48)),
-            ("local_ramp_table_40x30.gif", Gif, L8, (30, 40)),
+            // Pillow reports mode `L` and holds a palette image.
+            ("local_ramp_table_40x30.gif", Gif, Rgb8, (30, 40)),
             ("transparent_56x56.gif", Gif, Rgba8, (56, 56)),
             ("lossy_90x70.webp", WebP, Rgb8, (70, 90)),
             ("lossy_alpha_60x40.webp", WebP, Rgba8, (40, 60)),
@@ -830,14 +849,53 @@ mod tests {
         assert_eq!((image.height, image.width), (6, 6));
     }
 
+    /// Pillow reports a frame whose own color table is the gray ramp as mode
+    /// `L`, and paints it with a global table of colors as it loads the
+    /// pixels. The expected bytes are those of Pillow 12.3.0, as its loaders
+    /// get them: `Image.open(f).convert("RGB").tobytes()`, and with a
+    /// transparent index
+    /// `ImageOps.exif_transpose(Image.open(f)).convert("RGBA").tobytes()`.
+    #[test]
+    fn a_gif_frame_with_a_gray_ramp_table_takes_the_global_colors() {
+        // The first four palette indices are 9, 6, 28 and 32.
+        let image = decode(&corpus_image(LOCAL_RAMP)).unwrap();
+        assert_eq!(
+            (image.pixel_format, image.height, image.width),
+            (PixelFormat::Rgb8, 30, 40)
+        );
+        assert_eq!(
+            image.pixels[..12],
+            [10, 9, 30, 25, 6, 7, 45, 4, 39, 53, 15, 42]
+        );
+        let turned = decode_channels(
+            &corpus_image(LOCAL_RAMP),
+            &with_exif(ExifSources::Pillow, true),
+        );
+        assert_eq!(turned.unwrap(), image);
+        // Index 8, the first pixel, is transparent.
+        let image = decode(&form("local_ramp_transparent_12x8.gif")).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::Rgba8);
+        assert_eq!(
+            image.pixels[..16],
+            [
+                26, 20, 123, 0, 36, 17, 59, 255, 63, 3, 235, 255, 108, 17, 128, 255
+            ]
+        );
+        // The same frame in a file with no global table is gray: the
+        // indices 8, 24, 56 and 88.
+        let image = decode(&form("local_ramp_no_global_12x8.gif")).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::L8);
+        assert_eq!(image.pixels[..4], [8, 24, 56, 88]);
+    }
+
     /// A gray frame costs an RGBA canvas, which the budget counts.
     #[test]
     fn a_gray_gif_counts_its_rgba_canvas() {
-        let gif = corpus_image("local_ramp_table_40x30.gif");
-        let image = decode_channels(&gif, &options(Some(30 * 40), Some(30 * 40 * 4))).unwrap();
+        let gif = form("gray_ramp_12x8.gif");
+        let image = decode_channels(&gif, &options(Some(8 * 12), Some(8 * 12 * 4))).unwrap();
         assert_eq!(image.pixel_format, PixelFormat::L8);
         assert!(matches!(
-            decode_channels(&gif, &options(None, Some(30 * 40 * 4 - 1))),
+            decode_channels(&gif, &options(None, Some(8 * 12 * 4 - 1))),
             Err(MmError::LimitExceeded { .. })
         ));
     }
