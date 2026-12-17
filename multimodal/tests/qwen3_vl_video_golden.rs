@@ -237,3 +237,102 @@ fn video_pipeline_matches_golden_fixtures() {
         assert_eq!(delta, case.mrope_delta, "{name}: mrope delta");
     }
 }
+
+/// `video_layout_at` on the fixtures' prompts, whose chat template writes each
+/// placeholder between `<|vision_start|>` and `<|vision_end|>`. At the
+/// placeholder id of each item, it gives HF's `input_ids`, as `video_layout`
+/// does. At the three ids of each video, the same expansion replaces the
+/// wrappers too: the result is HF's `input_ids` without the wrapper before
+/// and after each video's expansion.
+#[test]
+fn video_layout_at_expands_the_golden_prompts_at_one_id_and_at_three() {
+    use dynamo_multimodal::processor::{ExpansionPart, Segment};
+
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/qwen3_vl_video");
+    for name in CASES {
+        let json = std::fs::read(root.join(name).join("case.json")).unwrap();
+        let case: Case = serde_json::from_slice(&json).unwrap();
+        let spec = match (case.spec, &case.model_dir) {
+            (Some(spec), None) => spec,
+            (None, Some(dir)) => match spec_from_model_dir(&root.join(dir)).unwrap() {
+                ProcessorSpec::QwenVl(spec) => spec,
+                _ => panic!("{name}: expected a Qwen spec"),
+            },
+            _ => panic!("{name}: needs one of spec and model_dir"),
+        };
+        let video = spec.video.as_ref().unwrap();
+        let image_id = [spec.image_token_id];
+        let video_id = [video.video_token_id];
+        let wrapped_video = [
+            video.vision_start_token_id,
+            video.video_token_id,
+            video.vision_end_token_id,
+        ];
+        let media: Vec<QwenVlMedia<'_>> = (case.media.iter())
+            .map(|media| match media {
+                Media::Image { shape: [h, w], .. } => QwenVlMedia::Image {
+                    width: *w as u32,
+                    height: *h as u32,
+                },
+                Media::Video {
+                    shape: [_, h, w],
+                    frame_indices,
+                    fps,
+                    ..
+                } => QwenVlMedia::Video {
+                    width: *w as u32,
+                    height: *h as u32,
+                    frame_indices,
+                    fps: *fps,
+                },
+            })
+            .collect();
+        let text = Recorded(case.timestamp_ids);
+        let processor = QwenVlProcessor::new(spec.clone()).unwrap();
+        let expand = |video_placeholder: &[i32]| {
+            let placeholders: Vec<&[i32]> = (media.iter())
+                .map(|item| match item {
+                    QwenVlMedia::Image { .. } => &image_id[..],
+                    QwenVlMedia::Video { .. } => video_placeholder,
+                })
+                .collect();
+            let positions = token_layout::placeholder_positions(&case.prompt_ids, &placeholders)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let layout = processor
+                .video_layout_at(&case.prompt_ids, &positions, &media, &text)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let counts: Vec<usize> = (layout.segments.iter())
+                .filter_map(|segment| match segment {
+                    Segment::Media { expansion, .. } => Some(
+                        (expansion.iter())
+                            .map(|part| match part {
+                                ExpansionPart::Feature { n, .. } => *n,
+                                _ => 0,
+                            })
+                            .sum(),
+                    ),
+                    Segment::Text(_) => None,
+                })
+                .collect();
+            token_layout::apply_layout(&case.prompt_ids, &layout, &counts, usize::MAX)
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+        };
+
+        let one_id = expand(&video_id);
+        assert_eq!(one_id.input_ids, case.input_ids, "{name}: one id");
+
+        let mut without_wrappers = case.input_ids.clone();
+        for (item, &(start, end)) in media.iter().zip(&one_id.offsets).rev() {
+            if matches!(item, QwenVlMedia::Video { .. }) {
+                without_wrappers.remove(end as usize + 1);
+                without_wrappers.remove(start as usize - 1);
+            }
+        }
+        assert_eq!(
+            expand(&wrapped_video).input_ids,
+            without_wrappers,
+            "{name}: three ids"
+        );
+    }
+}
