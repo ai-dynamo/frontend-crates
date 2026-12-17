@@ -25,7 +25,7 @@ const MAX_RATIO: f64 = 200.0;
 
 /// Resolved processor params; [`crate::registry::spec_from_model_dir`] fills
 /// them from the checkpoint as `MiniMaxVLProcessor` does.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MiniMaxM3Spec {
     /// `]<]image[>[`: the placeholder of each image and of every feature position.

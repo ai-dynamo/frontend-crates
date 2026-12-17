@@ -111,6 +111,7 @@ pub enum ProcessorSpec {
     Step3Vl(Step3VlSpec),
     /// MiniMax-M3 image counts as the checkpoint's remote-code `MiniMaxVLProcessor`
     /// gives them; pixel processing is unsupported.
+    #[serde(rename = "minimax_m3")]
     MiniMaxM3(MiniMaxM3Spec),
 }
 
@@ -2173,7 +2174,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             }
             resolve_minimax_m3(
                 &config,
-                &processor_sources(dir)?,
+                &processor_sources_in(dir)?,
                 &[tokenizer_config, legacy],
                 &tokenizer()?,
             )
