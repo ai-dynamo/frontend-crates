@@ -197,7 +197,7 @@ workspace_crate(
     deps = [":parsers_structural-tag"],
     explicit_tests = _V2_EXPLICIT_TESTS,
     suffix = "_arbitrary_precision",
-    crate_features = ["arbitrary-precision"],
+    crate_features = ["harmony", "arbitrary-precision"],
     # Match Cargo feature unification, including serde_json used transitively.
     per_crate_rustc_flags = ['external/rules_rust++crate+crates__serde_json-@--cfg=feature="arbitrary_precision"'],
     rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"],
@@ -248,7 +248,7 @@ workspace_crate(
     crate_name = "dynamo_parsers_v2",
     explicit_tests = _V2_EXPLICIT_TESTS,
     suffix = "_test_utils",
-    crate_features = ["test-utils"],
+    crate_features = ["harmony", "test-utils"],
     deps = [":parsers_structural-tag"],
     rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"],
     tests = ["gemma4_native_recovery"],
