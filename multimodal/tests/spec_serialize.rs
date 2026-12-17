@@ -134,7 +134,7 @@ fn tables() -> Vec<PathBuf> {
     let mut tables: Vec<PathBuf> = (std::fs::read_dir(common::mm_parity()).unwrap())
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .filter(|path| !path.ends_with("decode.json") && !path.ends_with("decode_crate.json"))
+        .filter(|path| !(common::DECODE_TABLES.iter()).any(|name| path.ends_with(name)))
         .collect();
     tables.sort();
     tables
