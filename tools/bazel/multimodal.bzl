@@ -74,6 +74,7 @@ def multimodal_tests():
         ) + parity_images,
         "spec_serialize": _fixtures("**/*.json"),
         "unit_test": _fixtures(
+            "decode/**",
             "mm_parity/decode.json",
             "mm_parity/decode_crate.json",
             "glm5_next_video/fps30_3s/case.json",
