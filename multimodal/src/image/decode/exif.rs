@@ -12,7 +12,8 @@ use std::borrow::Cow;
 use std::io::Cursor;
 
 /// The EXIF data that an orientation comes from. Neither set reads XMP, or a
-/// PNG `eXIf` chunk after the pixel data.
+/// PNG `eXIf` chunk after the pixel data. Both turn a TIFF by its Orientation
+/// tag, which Pillow's TIFF reader applies as it loads the file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ExifSources {
@@ -27,7 +28,6 @@ pub enum ExifSources {
     /// - WebP: the first `EXIF` chunk.
     ///
     /// A PNG or WebP block may start with the `Exif\0\0` of a JPEG segment.
-    /// No other format has an orientation in this set.
     #[default]
     Pillow,
     /// What the decoders of the `image` crate (0.25) read, which is what the
@@ -37,7 +37,6 @@ pub enum ExifSources {
     ///   `Exif\0\0` and holds more than the prefix.
     /// - PNG: the `eXIf` chunk before the pixel data. No legacy text profile.
     /// - WebP: the first `EXIF` chunk.
-    /// - TIFF: its Orientation tag. No format past these four has one.
     ///
     /// A PNG or WebP block that starts with `Exif\0\0` gives no orientation.
     ImageCrate,
@@ -123,17 +122,13 @@ pub(super) fn read(data: &[u8], format: ImageFormat, options: &ExifOptions) -> R
             WebpExif::Found(exif) => Ok(Some(Cow::Borrowed(exif))),
             WebpExif::None => Ok(None),
         },
-        // The Orientation tag of a TIFF, the one format past the five whose
-        // image crate decoder reports an orientation.
-        ImageFormat::Tiff if !pillow => {
-            return match image_crate_orientation(data, format) {
-                Ok(orientation) => Ok(ExifRead {
-                    orientation,
-                    ..none
-                }),
-                Err(_) if options.ignore_unreadable => Ok(none),
-                Err(error) => Err(error),
-            };
+        // The Orientation tag of a TIFF, which Pillow's TIFF reader applies
+        // as it loads the file, and the image crate's decoder reports.
+        ImageFormat::Tiff => {
+            return Ok(ExifRead {
+                orientation: tiff_orientation(data),
+                ..none
+            });
         }
         // GIF and BMP have no EXIF.
         _ => Ok(None),
@@ -165,13 +160,14 @@ pub(super) fn complete(exif: ExifRead, options: &ExifOptions) -> Result<Orientat
     Ok(exif.orientation)
 }
 
-/// The orientation that the image crate's decoder of `format` reports.
-fn image_crate_orientation(data: &[u8], format: ImageFormat) -> Result<Orientation> {
-    ImageReader::with_format(Cursor::new(data), format)
+/// The Orientation tag of a TIFF, as the image crate's decoder reports it.
+/// A tag that is missing or holds no orientation gives none, as in Pillow;
+/// a file whose header does not read fails in the pixel decode.
+pub(super) fn tiff_orientation(data: &[u8]) -> Orientation {
+    ImageReader::with_format(Cursor::new(data), ImageFormat::Tiff)
         .into_decoder()
-        .map_err(invalid("image metadata probe failed"))?
-        .orientation()
-        .map_err(invalid("image EXIF probe failed"))
+        .and_then(|mut decoder| decoder.orientation())
+        .unwrap_or(Orientation::NoTransforms)
 }
 
 /// The EXIF that the image crate's decoder of `format` reports.
@@ -319,9 +315,9 @@ mod tests {
             sized += 1;
             rotated += usize::from(Some(expected) != dimensions(data).ok());
         }
-        // 60 generated files, 79 corpus files and 19 decode fixtures have a
+        // 60 generated files, 79 corpus files and 11 decode fixtures have a
         // size, and EXIF turns 31 of them.
-        assert!(sized >= 158 && rotated >= 31, "{sized} {rotated}");
+        assert!(sized >= 150 && rotated >= 31, "{sized} {rotated}");
     }
 
     /// Orientation 6 turns the stored 6x4 (PNG, WebP) or 13x9 (JPEG) on its side.

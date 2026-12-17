@@ -1,16 +1,20 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Decode to the channels a file stores, for a host that hands the pixels to
-//! a worker and lets the worker convert them: gray, gray and alpha, RGB or RGBA.
+//! Decode to what `PIL.Image.open` holds after it loads a file, for a host
+//! that hands the pixels to a worker: the first step of an engine's image
+//! loader, before the loader converts to RGB, composites alpha or applies the
+//! EXIF orientation. See [`decode_channels`] for the rule of each Pillow mode.
 
+use super::native::gray_ramp;
+use super::transparency::{gif_transparent_index, png_last_chunk};
 use super::{
     DEFAULT_DECODE_BUDGET, DecodeLimits, ExifOptions, GifImage, dimensions, exif, format, invalid,
     jpeg_pixels, oriented_dimensions, webp, within_budget,
 };
 use crate::{MmError, Result};
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader};
+use image::{ColorType, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader};
 use std::io::Cursor;
 use std::num::NonZeroU32;
 
@@ -123,7 +127,8 @@ pub struct DecodeOptions {
     /// - JPEG: the buffer libjpeg-turbo decodes into, which is the returned
     ///   buffer, or four bytes per pixel for a CMYK or YCCK file. The memory
     ///   that libjpeg-turbo allocates for itself is not counted.
-    /// - GIF: the returned buffer. The index buffer of the frame is not counted.
+    /// - GIF: the returned buffer, or an RGBA canvas (four bytes per pixel)
+    ///   for a gray frame. The index buffer of the frame is not counted.
     pub decode_budget: Option<u64>,
     /// The most scans of a JPEG. A progressive JPEG can hold a few bytes per
     /// scan, and each scan costs a pass over the whole image, so a small file
@@ -131,8 +136,9 @@ pub struct DecodeOptions {
     /// unbounded, as in the `decode_rgb` functions.
     pub jpeg_scan_limit: Option<NonZeroU32>,
     /// Turn the image by its EXIF orientation, read as these options say.
-    /// `None`, the default, keeps the stored orientation. With `Some`, the
-    /// caps of `limits` apply to the turned image.
+    /// `None`, the default, keeps the stored orientation, as `Image.open`
+    /// does for every format but TIFF. The caps of `limits` apply to the
+    /// turned image.
     pub exif: Option<ExifOptions>,
     /// Decode the formats past JPEG, PNG, WebP, GIF and BMP that Pillow opens
     /// and the `image` crate decodes: TIFF, ICO, PNM and QOI. `false`, the
@@ -171,7 +177,7 @@ impl Default for DecodeOptions {
     }
 }
 
-/// An image in the channels its file stores.
+/// An image as Pillow's `Image.open` loads it, in one of four pixel formats.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DecodedImage {
@@ -179,40 +185,72 @@ pub struct DecodedImage {
     /// pixels from the left, the channels of a pixel together (HWC).
     pub pixels: Vec<u8>,
     /// The height and the width of `pixels`: of the turned image when
-    /// [`DecodeOptions::exif`] is set.
+    /// [`DecodeOptions::exif`] is set, and for a TIFF.
     pub height: usize,
     pub width: usize,
     pub pixel_format: PixelFormat,
     pub source_format: SourceFormat,
 }
 
-/// Decode encoded image bytes (JPEG, PNG, WebP, GIF, BMP) to 8-bit samples in
-/// the channels the file stores, with no alpha compositing, and with no EXIF
-/// transpose unless [`DecodeOptions::exif`] asks for one. `Unsupported` for
-/// another format, unless [`DecodeOptions::other_formats`] admits it.
+/// Decode encoded image bytes (JPEG, PNG, WebP, GIF, BMP) to what Pillow's
+/// `Image.open` holds after it loads them (`im` below), with no alpha
+/// compositing, and with no EXIF transpose unless [`DecodeOptions::exif`]
+/// asks for one. `Unsupported` for another format, unless
+/// [`DecodeOptions::other_formats`] admits it. A TIFF is turned by its
+/// Orientation tag with or without `exif`, because Pillow's TIFF reader turns
+/// it as it loads it.
 ///
-/// | source | `pixel_format` |
+/// This is the first step of an engine's image loader (vLLM 0.35.0,
+/// `ImageMediaIO.load_bytes` in `vllm/multimodal/media/image.py`:
+/// `Image.open`, then `load`), so a worker that gets these pixels applies
+/// the rest of its loader to them: the conversion to RGB, the paste of alpha
+/// on a background color.
+///
+/// The pixel format follows the mode of `im`. A mode that is one of the four
+/// formats gives its own bytes, and another mode a named Pillow conversion:
+///
+/// | mode of `im` | `pixel_format` | `pixels` |
+/// | --- | --- | --- |
+/// | `L`, `LA`, `RGB`, `RGBA` | `L8`, `La8`, `Rgb8`, `Rgba8` | `im.tobytes()` |
+/// | `P` | `Rgb8` | `im.convert("RGB").tobytes()` |
+/// | `1`, `I;16`, `I` | `L8` | `im.convert("L").tobytes()`: 0 or 255 for `1`, and 16-bit gray clips at 255 |
+/// | `CMYK` | `Rgb8` | `im.convert("RGB").tobytes()` |
+/// | `L`, `1` or `I;16` with a `transparency` entry | `La8` | `im.convert("LA").tobytes()` |
+/// | `RGB` or `P` with a `transparency` entry | `Rgba8` | `im.convert("RGBA").tobytes()` |
+///
+/// A `transparency` entry of `im.info` is the key of a PNG `tRNS` chunk or
+/// the transparent index of a GIF. The four formats have no place for it but
+/// the alpha channel, so it becomes alpha as Pillow's conversion makes it: 0
+/// where the 8-bit pixel equals the low byte of each key sample, else 255;
+/// for a palette, the alpha of each entry. A loader that converts to RGB
+/// (`im.convert("RGB")`), or that pastes on a background color as vLLM's
+/// `convert_image_mode` does, gets from these pixels what it gets from the
+/// file. The mode, and whether alpha was a key, are not carried.
+///
+/// Pillow also decides the mode that a file opens in:
+///
+/// | source | mode of `im` |
 /// | --- | --- |
-/// | JPEG | `L8` for a grayscale file, else `Rgb8`; CMYK and YCCK convert to RGB as in [`decode_rgb`](super::decode_rgb) |
-/// | PNG | `L8` for gray, `La8` for gray with alpha or with a `tRNS` key, `Rgb8` for RGB or a palette, `Rgba8` for RGBA, or for RGB or a palette with `tRNS` |
-/// | BMP | `Rgb8`, or `Rgba8` with an alpha mask |
-/// | GIF | `Rgba8` always: the first frame on the canvas of `decode_rgb`, and alpha 0 where a pixel has the transparent index |
-/// | WebP | `Rgba8` when libwebp reports alpha, else `Rgb8`; the first frame of an animation |
+/// | JPEG | `L` for a grayscale file, `CMYK` for CMYK and YCCK, else `RGB` |
+/// | PNG | gray: `1` at 1 bit, `I;16` at 16 bits, else `L`. Gray with alpha: `LA`, and `RGBA` at 16 bits. A palette: `P`. Else `RGB` or `RGBA`; a 16-bit sample keeps its high byte |
+/// | GIF | the first frame on the canvas of `decode_rgb`: `L` when its color table is the gray ramp, else `P` |
+/// | WebP | `RGBA` when libwebp reports alpha, else `RGB`; the first frame of an animation |
+/// | BMP | `RGBA` with an alpha mask; `1` or `L` when the palette is black and white or the gray ramp, else `P`; else `RGB` |
 ///
-/// PNG samples of 1, 2 and 4 bits scale to 8 bits. A 16-bit PNG narrows as
-/// Pillow's `convert("RGB")` does: gray clips at 255 and the other samples
-/// keep the high byte. Its `tRNS` key stays as alpha 0 on the pixels whose
-/// 16-bit samples equal the key, and 255 on the others.
+/// A PNG `tRNS` chunk counts wherever it is in a gray or RGB file, and the
+/// last one wins. JPEG, WebP and GIF use the decoders of `decode_rgb`
+/// (libjpeg-turbo, libwebp, the gif crate), and PNG and BMP pixels come from
+/// `image::ImageReader::decode`.
 ///
-/// The color samples are those of `decode_rgb`: dropping alpha and repeating
-/// gray three times gives its bytes. JPEG, WebP and GIF use the decoders of
-/// `decode_rgb`. PNG and BMP pixels come from `image::ImageReader::decode`.
+/// `tests/fixtures/mm_parity/decode_channels.json` holds Pillow's output for
+/// a file of each form, and names the forms where this function gives
+/// something else.
 ///
 /// A format that `other_formats` admits also decodes with
 /// `image::ImageReader::decode`, to the channel count of its decoder. Its
-/// 16-bit samples narrow as those of a PNG do, also where Pillow would not
-/// clip (a 16-bit gray TIFF or PNM clips at 255). No Pillow parity is
-/// claimed for these formats.
+/// 16-bit samples narrow as those of a PNG do: gray clips at 255 (Pillow's
+/// modes `I;16` and `I`), and the other samples keep the high byte. Float
+/// samples are `Unsupported`.
 ///
 /// A file over a cap of `options` is `LimitExceeded`. `Internal` means that
 /// the host could not allocate a buffer that is within the caps: the JPEG or
@@ -232,13 +270,14 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
     let (stored_height, stored_width, pixel_format) = probe(data, format, budget)?;
     let orientation = match &options.exif {
         Some(options) => exif::complete(exif::read(data, format, options)?, options)?,
+        // Pillow's TIFF reader turns the image as it loads it.
+        None if format == ImageFormat::Tiff => exif::tiff_orientation(data),
         None => Orientation::NoTransforms,
     };
     let (height, width) = oriented_dimensions(stored_height, stored_width, orientation);
     options.limits.check(height, width)?;
-    let bytes = (height as u64)
-        .saturating_mul(width as u64)
-        .saturating_mul(pixel_format.channels() as u64);
+    let area = (height as u64).saturating_mul(width as u64);
+    let bytes = area.saturating_mul(pixel_format.channels() as u64);
     if let Some(limit) = options.max_output_bytes
         && bytes > limit
     {
@@ -249,8 +288,22 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
     let pixels = match format {
         ImageFormat::Jpeg => jpeg_pixels(data, true, budget, options.jpeg_scan_limit)?,
         ImageFormat::Gif => {
-            within_budget("gif", bytes, budget)?;
-            GifImage::new(data)?.decode_rgba()?
+            let (gif, _) = pillow_gif(data)?;
+            let gray = matches!(pixel_format, PixelFormat::L8 | PixelFormat::La8);
+            // A gray frame decodes to an RGBA canvas, which narrows below.
+            let canvas = if gray { area.saturating_mul(4) } else { bytes };
+            within_budget("gif", canvas, budget)?;
+            match pixel_format {
+                PixelFormat::Rgb8 => gif.decode_rgb()?,
+                PixelFormat::Rgba8 => gif.decode_rgba()?,
+                // On the gray ramp, the red of an entry is its index.
+                PixelFormat::L8 => (gif.decode_rgba()?.chunks_exact(4))
+                    .map(|pixel| pixel[0])
+                    .collect(),
+                PixelFormat::La8 => (gif.decode_rgba()?.chunks_exact(4))
+                    .flat_map(|pixel| [pixel[0], pixel[3]])
+                    .collect(),
+            }
         }
         ImageFormat::WebP => {
             webp::decode_within(data, stored_height, stored_width, true, budget)?.into_bytes()
@@ -259,13 +312,22 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
             let image = image_reader(data, format, budget)
                 .decode()
                 .map_err(image_error("image decode failed"))?;
-            let (pixels, decoded) = narrow(image, png_is_gray(data, format))?;
-            if decoded != pixel_format {
-                return Err(MmError::internal(
-                    "image decode: the header and the pixels disagree on the channels",
-                ));
+            let (pixels, decoded) = match format {
+                ImageFormat::Png => (png_pixels(image, data, pixel_format)?, pixel_format),
+                _ => narrow(image)?,
+            };
+            match (decoded, pixel_format) {
+                // A BMP palette of grays: its red is the gray.
+                (PixelFormat::Rgb8, PixelFormat::L8) => {
+                    pixels.chunks_exact(3).map(|pixel| pixel[0]).collect()
+                }
+                _ if decoded == pixel_format => pixels,
+                _ => {
+                    return Err(MmError::internal(
+                        "image decode: the header and the pixels disagree on the channels",
+                    ));
+                }
             }
-            pixels
         }
     };
     let pixels = transpose(
@@ -341,8 +403,9 @@ fn probe(
             (header.height, header.width, pixel_format)
         }
         ImageFormat::Gif => {
-            let (height, width) = GifImage::new(data)?.dimensions();
-            (height, width, PixelFormat::Rgba8)
+            let (gif, pixel_format) = pillow_gif(data)?;
+            let (height, width) = gif.dimensions();
+            (height, width, pixel_format)
         }
         ImageFormat::WebP => {
             let (height, width) = dimensions(data)?;
@@ -357,40 +420,161 @@ fn probe(
                 .into_decoder()
                 .map_err(image_error("image probe failed"))?;
             let (width, height) = decoder.dimensions();
-            let pixel_format = PixelFormat::of_channels(decoder.color_type().channel_count())?;
+            let color = decoder.color_type();
+            let pixel_format = match format {
+                ImageFormat::Png => png_format(data, color),
+                ImageFormat::Bmp if bmp_gray_palette(data) => PixelFormat::L8,
+                _ => PixelFormat::of_channels(color.channel_count())?,
+            };
             (height as usize, width as usize, pixel_format)
         }
     })
 }
 
-/// A PNG of color type 0. With a `tRNS` key, the image crate decodes it to
-/// gray and alpha.
-fn png_is_gray(data: &[u8], format: ImageFormat) -> bool {
-    format == ImageFormat::Png && data.get(25) == Some(&0)
+/// The first frame of a GIF and its pixel format: Pillow's mode `L` or `P`,
+/// with alpha when Pillow reads a transparent index.
+fn pillow_gif(data: &[u8]) -> Result<(GifImage<'_>, PixelFormat)> {
+    let mut gif = GifImage::new(data)?;
+    // Pillow keeps the index of an earlier Graphic Control Extension when a
+    // later one before the image sets none.
+    gif.frame.transparent = gif_transparent_index(data);
+    // Pillow drops a color table that is the gray ramp, and the frame's own
+    // table decides when it has one.
+    let gray = match gif.frame.palette.as_deref() {
+        Some(local) => gray_ramp(local),
+        None => gif.decoder.global_palette().is_none_or(gray_ramp),
+    };
+    let pixel_format = match (gray, gif.frame.transparent.is_some()) {
+        (true, false) => PixelFormat::L8,
+        (true, true) => PixelFormat::La8,
+        (false, false) => PixelFormat::Rgb8,
+        (false, true) => PixelFormat::Rgba8,
+    };
+    Ok((gif, pixel_format))
 }
 
-/// 8-bit samples in the channels of `image`. Gray of a 16-bit image clips at
-/// 255, and so does the gray of a gray PNG with a `tRNS` key (`png_gray`);
-/// every other 16-bit sample keeps its high byte.
-fn narrow(image: DynamicImage, png_gray: bool) -> Result<(Vec<u8>, PixelFormat)> {
+/// The pixel format of a PNG by Pillow's mode table, from its color type
+/// (byte 25), its bit depth (byte 24) and the color that the image crate
+/// decodes it to. The image crate's decoder read the header, so both bytes
+/// are there.
+fn png_format(data: &[u8], decoded: ColorType) -> PixelFormat {
+    let key = || png_last_chunk(data, b"tRNS").is_some();
+    match (data[25], data[24]) {
+        (0, _) if key() => PixelFormat::La8,
+        (0, _) => PixelFormat::L8,
+        (2, _) if key() => PixelFormat::Rgba8,
+        (2, _) => PixelFormat::Rgb8,
+        // Pillow has no 16-bit gray and alpha mode, and opens it as RGBA.
+        (4, 16) | (6, _) => PixelFormat::Rgba8,
+        (4, _) => PixelFormat::La8,
+        // A palette, with alpha when the png crate read a `tRNS` chunk.
+        _ if decoded.has_alpha() => PixelFormat::Rgba8,
+        _ => PixelFormat::Rgb8,
+    }
+}
+
+/// The pixels of a PNG that the image crate decoded to `image`, in the
+/// `pixel_format` of [`png_format`]: narrowed to 8 bits as Pillow's modes
+/// narrow them, and with the alpha of Pillow's `convert` where the file has
+/// a `tRNS` key.
+fn png_pixels(image: DynamicImage, data: &[u8], pixel_format: PixelFormat) -> Result<Vec<u8>> {
+    let (color_type, depth) = (data[25], data[24]);
+    let stored = usize::from(image.color().channel_count());
+    let colors = stored - usize::from(image.color().has_alpha());
+    // Mode `I;16` (16-bit gray) clips at 255. The other 16-bit color types
+    // open in 8-bit modes, which keep the high byte.
+    let samples: Vec<u8> = match image.as_flat_samples_u16() {
+        Some(wide) if color_type == 0 => wide.samples.iter().map(|&v| v.min(255) as u8).collect(),
+        Some(wide) => wide.samples.iter().map(|&v| (v >> 8) as u8).collect(),
+        None => image.into_bytes(),
+    };
+    let key = match color_type {
+        0 | 2 => png_last_chunk(data, b"tRNS").map(|(key, _)| key),
+        _ => None,
+    };
+    if let Some(key) = key {
+        // Pillow keeps the key samples in `info` as 16-bit numbers, and its
+        // `convert` compares the low byte of each with the 8-bit pixel. For
+        // mode `1` it keeps 255 for any key but 0. The image crate matches
+        // whole samples, so its alpha is not used.
+        let mut low = [0; 3];
+        for (at, low) in low[..colors].iter_mut().enumerate() {
+            let sample = key.get(2 * at..2 * at + 2).ok_or_else(|| {
+                MmError::invalid_input("png: tRNS chunk shorter than its samples")
+            })?;
+            *low = match depth {
+                1 if sample != [0, 0] => u8::MAX,
+                _ => sample[1],
+            };
+        }
+        let mut pixels = Vec::with_capacity(samples.len() / stored * (colors + 1));
+        for pixel in samples.chunks_exact(stored) {
+            pixels.extend_from_slice(&pixel[..colors]);
+            pixels.push(if pixel[..colors] == low[..colors] {
+                0
+            } else {
+                u8::MAX
+            });
+        }
+        return Ok(pixels);
+    }
+    if stored == 2 && pixel_format == PixelFormat::Rgba8 {
+        let rgba = |pixel: &[u8]| [pixel[0], pixel[0], pixel[0], pixel[1]];
+        return Ok(samples.chunks_exact(2).flat_map(rgba).collect());
+    }
+    Ok(samples)
+}
+
+/// Pillow's test of a BMP palette (`BmpImagePlugin`): every entry is the
+/// gray of its index, or the two entries are black and white. Pillow opens
+/// such a file in mode `L` or `1`, with no palette.
+fn bmp_gray_palette(data: &[u8]) -> bool {
+    let le16 = |at: usize| Some(u16::from_le_bytes(*data.get(at..)?.first_chunk()?));
+    let le32 = |at: usize| Some(u32::from_le_bytes(*data.get(at..)?.first_chunk()?));
+    // The 12-byte core header has 3-byte entries and no color count.
+    let Some(header) = le32(14) else { return false };
+    let (bits, colors, entry) = match header {
+        12 => (le16(24), None, 3),
+        _ => (le16(28), le32(46), 4),
+    };
+    let Some(bits @ 1..=8) = bits else {
+        return false;
+    };
+    let colors = colors.filter(|&colors| colors != 0).unwrap_or(1 << bits) as usize;
+    let table = 14 + header as usize;
+    colors <= 256
+        && (0..colors).all(|index| {
+            let gray = match colors {
+                2 => [0, u8::MAX][index],
+                _ => index as u8,
+            };
+            data.get(table + index * entry..table + index * entry + 3) == Some(&[gray; 3])
+        })
+}
+
+/// 8-bit samples in the channels of `image`, which the image crate decoded
+/// from a format other than PNG. 16-bit gray clips at 255, as Pillow's modes
+/// `I;16` and `I` convert to `L`; every other 16-bit sample keeps its high
+/// byte, as Pillow's 16-bit raw modes read it. Float samples are refused.
+fn narrow(image: DynamicImage) -> Result<(Vec<u8>, PixelFormat)> {
     let clip = |sample: &u16| (*sample).min(255) as u8;
     let high = |sample: &u16| (*sample >> 8) as u8;
     Ok(match image {
         DynamicImage::ImageLuma16(wide) => (wide.iter().map(clip).collect(), PixelFormat::L8),
-        DynamicImage::ImageLumaA16(wide) if png_gray => {
-            let pixels = wide.chunks_exact(2);
-            let pixels = pixels.flat_map(|pixel| [clip(&pixel[0]), high(&pixel[1])]);
-            (pixels.collect(), PixelFormat::La8)
-        }
         DynamicImage::ImageLumaA16(wide) => (wide.iter().map(high).collect(), PixelFormat::La8),
         DynamicImage::ImageRgb16(wide) => (wide.iter().map(high).collect(), PixelFormat::Rgb8),
         DynamicImage::ImageRgba16(wide) => (wide.iter().map(high).collect(), PixelFormat::Rgba8),
-        image => match PixelFormat::of_channels(image.color().channel_count())? {
-            PixelFormat::L8 => (image.into_luma8().into_raw(), PixelFormat::L8),
-            PixelFormat::La8 => (image.into_luma_alpha8().into_raw(), PixelFormat::La8),
-            PixelFormat::Rgb8 => (image.into_rgb8().into_raw(), PixelFormat::Rgb8),
-            PixelFormat::Rgba8 => (image.into_rgba8().into_raw(), PixelFormat::Rgba8),
-        },
+        DynamicImage::ImageLuma8(image) => (image.into_raw(), PixelFormat::L8),
+        DynamicImage::ImageLumaA8(image) => (image.into_raw(), PixelFormat::La8),
+        DynamicImage::ImageRgb8(image) => (image.into_raw(), PixelFormat::Rgb8),
+        DynamicImage::ImageRgba8(image) => (image.into_raw(), PixelFormat::Rgba8),
+        // Float samples, for which no rule of Pillow is mirrored.
+        image => {
+            return Err(MmError::unsupported(format!(
+                "image decode: {:?} samples",
+                image.color()
+            )));
+        }
     })
 }
 
@@ -453,76 +637,6 @@ mod tests {
         }
     }
 
-    /// Dynamo's `narrow_sixteen_bit` at ai-dynamo/dynamo 046c4ba8e555
-    /// (`lib/frontend/preprocessor/src/media/decoders/image/backends/image_reader.rs`),
-    /// with this crate's `PixelFormat` in place of Dynamo's.
-    fn narrow_sixteen_bit(image: &DynamicImage, bytes: &[u8]) -> Option<(Vec<u8>, PixelFormat)> {
-        const PNG_COLOUR_TYPE_GREYSCALE: u8 = 0;
-        const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-        let png_colour_type = |bytes: &[u8]| {
-            (bytes.starts_with(SIGNATURE) && bytes.get(12..16) == Some(b"IHDR".as_slice()))
-                .then(|| bytes.get(25).copied())
-                .flatten()
-        };
-        let clip = |sample: &u16| (*sample).min(255) as u8;
-        let high_byte = |sample: &u16| (*sample >> 8) as u8;
-        Some(match image {
-            DynamicImage::ImageLuma16(wide) => (wide.iter().map(clip).collect(), PixelFormat::L8),
-            DynamicImage::ImageLumaA16(wide)
-                if png_colour_type(bytes) == Some(PNG_COLOUR_TYPE_GREYSCALE) =>
-            {
-                let pixels = wide
-                    .chunks_exact(2)
-                    .flat_map(|pixel| [clip(&pixel[0]), high_byte(&pixel[1])])
-                    .collect();
-                (pixels, PixelFormat::La8)
-            }
-            DynamicImage::ImageLumaA16(wide) => {
-                (wide.iter().map(high_byte).collect(), PixelFormat::La8)
-            }
-            DynamicImage::ImageRgb16(wide) => {
-                (wide.iter().map(high_byte).collect(), PixelFormat::Rgb8)
-            }
-            DynamicImage::ImageRgba16(wide) => {
-                (wide.iter().map(high_byte).collect(), PixelFormat::Rgba8)
-            }
-            _ => return None,
-        })
-    }
-
-    /// Dynamo's `ImageReaderBackend::try_decode` in the same file, restated
-    /// call for call with Dynamo's default `max_alloc` of 128 MiB and no size
-    /// limit: `ImageReader::decode`, `narrow_sixteen_bit`, the channel count,
-    /// then the output check of `DecodedImage::new`.
-    fn dynamo_image_reader(data: &[u8], format: ImageFormat) -> Option<(Vec<u8>, PixelFormat)> {
-        let mut reader = ImageReader::with_format(Cursor::new(data), format);
-        let mut limits = image::Limits::no_limits();
-        limits.max_alloc = Some(DYNAMO_MAX_ALLOC);
-        reader.limits(limits);
-        let image = reader.decode().ok()?;
-        let channels = image.color().channel_count();
-        let (pixels, pixel_format) = match narrow_sixteen_bit(&image, data) {
-            Some(narrowed) => narrowed,
-            None => match channels {
-                1 => (image.into_luma8().into_raw(), PixelFormat::L8),
-                2 => (image.into_luma_alpha8().into_raw(), PixelFormat::La8),
-                3 => (image.into_rgb8().into_raw(), PixelFormat::Rgb8),
-                4 => (image.into_rgba8().into_raw(), PixelFormat::Rgba8),
-                _ => return None,
-            },
-        };
-        (pixels.len() as u64 <= DYNAMO_MAX_ALLOC).then_some((pixels, pixel_format))
-    }
-
-    /// `DEFAULT_IMAGE_MAX_ALLOC` of Dynamo's `ImageDecoderLimits`.
-    const DYNAMO_MAX_ALLOC: u64 = 128 * 1024 * 1024;
-
-    /// The options that give Dynamo's limits: its `max_alloc` is both the
-    /// cap on the output and the budget of the image crate.
-    fn dynamo_options() -> DecodeOptions {
-        options(Some(DYNAMO_MAX_ALLOC), Some(DYNAMO_MAX_ALLOC))
-    }
-
     fn options(max_output_bytes: Option<u64>, decode_budget: Option<u64>) -> DecodeOptions {
         DecodeOptions {
             max_output_bytes,
@@ -538,32 +652,6 @@ mod tests {
         "huge_palette_14000x13000.png",
         "truncated_96x80.png",
     ];
-
-    /// PNG and BMP go through the decoder that Dynamo's frontend uses, so the
-    /// bytes and the channels are Dynamo's on every corpus file.
-    #[test]
-    fn png_and_bmp_are_byte_identical_to_dynamos_image_reader() {
-        let (mut compared, mut refused) = (0, Vec::new());
-        for (name, data) in corpus() {
-            let Ok(format @ (ImageFormat::Png | ImageFormat::Bmp)) = image::guess_format(&data)
-            else {
-                continue;
-            };
-            let expected = dynamo_image_reader(&data, format);
-            let actual = decode_channels(&data, &dynamo_options()).ok();
-            assert_eq!(actual.is_some(), expected.is_some(), "{name}");
-            let (Some(actual), Some((pixels, pixel_format))) = (actual, expected) else {
-                refused.push(name);
-                continue;
-            };
-            assert_eq!(actual.pixel_format, pixel_format, "{name}");
-            assert!(actual.pixels == pixels, "{name}: other bytes than Dynamo");
-            compared += 1;
-        }
-        // 46 PNG and 9 BMP files.
-        assert_eq!(compared, 55);
-        assert_eq!(refused, REFUSED);
-    }
 
     /// The color samples are those of `decode_rgb`, which the decode table
     /// compares with Pillow, on every corpus file of the five formats.
@@ -613,7 +701,8 @@ mod tests {
             ("bilevel_trns_64x48.png", Png, La8, (48, 64)),
             ("gray16_trns_40x30.png", Png, La8, (30, 40)),
             ("la_40x30.png", Png, La8, (30, 40)),
-            ("la16_40x30.png", Png, La8, (30, 40)),
+            // Pillow has no 16-bit gray and alpha mode.
+            ("la16_40x30.png", Png, Rgba8, (30, 40)),
             ("rgb_3x5.png", Png, Rgb8, (5, 3)),
             ("rgb48_40x30.png", Png, Rgb8, (30, 40)),
             ("palette_64x48.png", Png, Rgb8, (48, 64)),
@@ -624,9 +713,11 @@ mod tests {
             ("rgba64_40x30.png", Png, Rgba8, (30, 40)),
             ("rgb_50x40.bmp", Bmp, Rgb8, (40, 50)),
             ("palette_64x48.bmp", Bmp, Rgb8, (48, 64)),
+            ("two_color_8bit_40x30.bmp", Bmp, L8, (30, 40)),
             ("rgbx_56x40.bmp", Bmp, Rgb8, (40, 56)),
             ("rgba_bitfields_56x56.bmp", Bmp, Rgba8, (56, 56)),
-            ("animated_48x40.gif", Gif, Rgba8, (40, 48)),
+            ("animated_48x40.gif", Gif, Rgb8, (40, 48)),
+            ("local_ramp_table_40x30.gif", Gif, L8, (30, 40)),
             ("transparent_56x56.gif", Gif, Rgba8, (56, 56)),
             ("lossy_90x70.webp", WebP, Rgb8, (70, 90)),
             ("lossy_alpha_60x40.webp", WebP, Rgba8, (40, 60)),
@@ -649,104 +740,6 @@ mod tests {
         }
     }
 
-    /// The 16-bit PNG files of Dynamo's decoder tests, and the bytes those
-    /// tests expect (`test_sixteen_bit_png_matches_pillow_rgb` gives Pillow's
-    /// RGB, `test_sixteen_bit_grey_png_keeps_trns_key_as_alpha` the channels).
-    #[test]
-    fn sixteen_bit_png_narrows_as_dynamo_does() {
-        use PixelFormat::{L8, La8, Rgb8, Rgba8};
-        // The file, its channels, its bytes, and Pillow's `convert("RGB")`.
-        type Case = (&'static [u8], PixelFormat, &'static [u8], &'static [u8]);
-        let cases: [Case; 6] = [
-            // Samples 0, 255, 256, 30000, 65535.
-            (
-                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_gray.png"),
-                L8,
-                &[0, 255, 255, 255, 255],
-                &[
-                    0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-                ],
-            ),
-            // Samples 30000, 200, 65535 and a key of 200.
-            (
-                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_gray_trns.png"),
-                La8,
-                &[255, 255, 200, 0, 255, 255],
-                &[255, 255, 255, 200, 200, 200, 255, 255, 255],
-            ),
-            // Gray and alpha (30000, 0), (200, 65535), (256, 32768).
-            (
-                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_gray_alpha.png"),
-                La8,
-                &[117, 0, 0, 255, 1, 128],
-                &[117, 117, 117, 0, 0, 0, 1, 1, 1],
-            ),
-            // (511, 65280, 255), (60000, 32767, 128).
-            (
-                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_rgb.png"),
-                Rgb8,
-                &[1, 255, 0, 234, 127, 0],
-                &[1, 255, 0, 234, 127, 0],
-            ),
-            // The same colors with alpha 32768 and 65535.
-            (
-                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_rgba.png"),
-                Rgba8,
-                &[1, 255, 0, 128, 234, 127, 0, 255],
-                &[1, 255, 0, 234, 127, 0],
-            ),
-            // Samples 100, 0 and a key of 0.
-            (
-                include_bytes!("../../../tests/fixtures/decode/dynamo_png16_gray_trns_key0.png"),
-                La8,
-                &[100, 255, 0, 0],
-                &[100, 100, 100, 0, 0, 0],
-            ),
-        ];
-        for (png, pixel_format, pixels, pillow_rgb) in cases {
-            let image = decode(png).unwrap();
-            assert_eq!(image.source_format, SourceFormat::Png);
-            assert_eq!(image.pixel_format, pixel_format);
-            assert_eq!(image.pixels, pixels);
-            assert_eq!(rgb(&image), pillow_rgb);
-        }
-    }
-
-    /// The key is a whole 16-bit sample. Pillow, and so the crate's alpha
-    /// compositing decodes, compare its low byte with the 8-bit pixel.
-    #[test]
-    fn a_sixteen_bit_key_matches_whole_samples() {
-        let mut png = Vec::new();
-        let mut encoder = png::Encoder::new(&mut png, 2, 1);
-        encoder.set_color(png::ColorType::Grayscale);
-        encoder.set_depth(png::BitDepth::Sixteen);
-        // The key is 300, and its low byte is 44.
-        encoder.set_trns(vec![1, 44]);
-        let mut writer = encoder.write_header().unwrap();
-        writer.write_image_data(&[0, 44, 1, 44]).unwrap();
-        writer.finish().unwrap();
-        let image = decode(&png).unwrap();
-        assert_eq!(image.pixel_format, PixelFormat::La8);
-        assert_eq!(image.pixels, [44, 255, 255, 0]);
-        let pillow = super::super::decode_native(&png, &DecodeLimits::default()).unwrap();
-        assert_eq!(pillow.pixels, [44, 44, 44, 0, 255, 255, 255, 255]);
-    }
-
-    /// Dynamo's JPEG fixture (`pil_parity_17x11.jpg`, baseline 4:2:0) and the
-    /// Pillow RGB that its libjpeg-turbo test expects.
-    #[test]
-    fn baseline_jpeg_gives_the_bytes_dynamos_test_expects() {
-        let jpeg = include_bytes!("../../../tests/fixtures/decode/dynamo_pil_parity_17x11.jpg");
-        let expected = include_bytes!("../../../tests/fixtures/decode/dynamo_pil_parity_17x11.rgb");
-        let image = decode(jpeg).unwrap();
-        assert_eq!(
-            (image.height, image.width, image.pixel_format),
-            (11, 17, PixelFormat::Rgb8)
-        );
-        assert_eq!(image.source_format, SourceFormat::Jpeg);
-        assert_eq!(image.pixels, expected);
-    }
-
     /// One byte per pixel, and the gray that libjpeg-turbo repeats for RGB.
     #[test]
     fn grayscale_jpeg_keeps_one_channel() {
@@ -762,10 +755,10 @@ mod tests {
         );
     }
 
-    /// The canvas, the fill and the transparent index of `decode_rgb`'s GIF
-    /// rule, with the alpha that `decode_rgb` drops.
+    /// The canvas and the fill of `decode_rgb`'s GIF rule. A transparent
+    /// index makes the frame RGBA, and without one it is RGB.
     #[test]
-    fn gif_is_rgba_on_the_first_frame_canvas() {
+    fn gif_has_alpha_only_with_a_transparent_index() {
         // A 4x4 frame at (2, 2) of an 8x8 screen; index 2 is transparent.
         let gif =
             include_bytes!("../../../tests/fixtures/decode/pillow_transparent_offset_8x8.gif");
@@ -781,12 +774,13 @@ mod tests {
         assert_eq!(pixel(4, 2), [40, 60, 240, 0]);
         assert_eq!(pixel(5, 5), [180, 90, 20, 255]);
 
-        // No transparent index: the fill is index 0, opaque.
+        // No transparent index: RGB, and the fill is index 0.
         let gif = include_bytes!("../../../tests/fixtures/decode/pillow_offset_8x8.gif");
         let image = decode(gif).unwrap();
-        assert_eq!(image.pixel_format, PixelFormat::Rgba8);
-        assert_eq!(&image.pixels[..4], [200, 100, 50, 255]);
-        assert!(image.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert_eq!(image.pixel_format, PixelFormat::Rgb8);
+        assert_eq!(&image.pixels[..3], [200, 100, 50]);
+        let (rgb, _, _) = decode_rgb(gif, &DecodeLimits::default()).unwrap();
+        assert_eq!(image.pixels, rgb);
 
         // The frame extends past a 1x1 screen: the canvas grows to hold it.
         let gif = include_bytes!("../../../tests/fixtures/decode/pillow_expanded_6x6.gif");
@@ -794,54 +788,57 @@ mod tests {
         assert_eq!((image.height, image.width), (6, 6));
     }
 
-    /// GIF and WebP do not go through the decoders of Dynamo's frontend (the
-    /// image crate's GIF reader and image-webp). Measured on the corpus and on
-    /// the offset GIF fixtures: the files where the bytes or the channels differ.
+    /// A gray frame costs an RGBA canvas, which the budget counts.
     #[test]
-    fn gif_and_webp_measured_against_dynamos_image_reader() {
-        let mut files = corpus();
-        for name in [
-            "pillow_offset_8x8.gif",
-            "pillow_transparent_offset_8x8.gif",
-            "pillow_local_offset_8x8.gif",
-            "pillow_expanded_6x6.gif",
+    fn a_gray_gif_counts_its_rgba_canvas() {
+        let gif = corpus_image("local_ramp_table_40x30.gif");
+        let image = decode_channels(&gif, &options(Some(30 * 40), Some(30 * 40 * 4))).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::L8);
+        assert!(matches!(
+            decode_channels(&gif, &options(None, Some(30 * 40 * 4 - 1))),
+            Err(MmError::LimitExceeded { .. })
+        ));
+    }
+
+    /// Pillow's test of a BMP palette: black and white, or the gray ramp.
+    #[test]
+    fn a_bmp_palette_of_grays_is_found_from_the_header() {
+        for (name, gray) in [
+            ("two_color_8bit_40x30.bmp", true),
+            ("palette_64x48.bmp", false),
+            ("rle8_gap_40x30.bmp", false),
+            ("rgb_50x40.bmp", false),
+            ("bmp16_555_50x40.bmp", false),
         ] {
-            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/decode");
-            files.push((name.to_owned(), std::fs::read(fixtures.join(name)).unwrap()));
+            assert_eq!(bmp_gray_palette(&corpus_image(name)), gray, "{name}");
         }
-        let (mut compared, mut different) = (0, Vec::new());
-        for (name, data) in files {
-            let Ok(format @ (ImageFormat::Gif | ImageFormat::WebP)) = image::guess_format(&data)
-            else {
-                continue;
-            };
-            let (pixels, pixel_format) = dynamo_image_reader(&data, format).unwrap();
-            let actual = decode_channels(&data, &dynamo_options()).unwrap();
-            compared += 1;
-            if (actual.pixel_format, &actual.pixels) != (pixel_format, &pixels) {
-                different.push(name);
-            }
-        }
-        assert_eq!(compared, 18);
-        assert_eq!(
-            different,
-            [
-                // Other bytes by at most 1: the first frame of an animation
-                // with alpha, and of a lossless one.
-                "animated_alpha_blend_48x40.webp",
-                "animated_lossless_blend_48x40.webp",
-                // Other bytes by at most 7: a VP8 loop-filter level below 0.
-                "libvpx_filter_below0_96x80.webp",
-                // RGBA here and RGB there: an ALPH chunk that VP8X does not flag.
-                "vp8x_unflagged_alpha_60x40.webp",
-                // A first frame smaller than the screen: the fill around it.
-                "pillow_offset_8x8.gif",
-                "pillow_transparent_offset_8x8.gif",
-                "pillow_local_offset_8x8.gif",
-                // A first frame larger than the screen: 6x6 here, 1x1 there.
-                "pillow_expanded_6x6.gif",
-            ]
-        );
+        assert!(!bmp_gray_palette(b"BM"));
+    }
+
+    /// A key sample is 16 bits in the file, and Pillow compares its low byte
+    /// with the 8-bit pixel: here the key is 300, whose low byte is 44.
+    #[test]
+    fn a_png_key_matches_by_its_low_byte() {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 3, 1);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_trns(vec![1, 44]);
+        let mut writer = encoder.write_header().unwrap();
+        // The samples 44, 300 and 255.
+        writer.write_image_data(&[0, 44, 1, 44, 0, 255]).unwrap();
+        writer.finish().unwrap();
+        let image = decode(&png).unwrap();
+        assert_eq!(image.pixel_format, PixelFormat::La8);
+        // Pillow 12.3.0: `Image.open(f).convert("LA").tobytes()`.
+        assert_eq!(image.pixels, [44, 0, 255, 255, 255, 255]);
+        // A key with no second byte is a broken chunk.
+        let at = png.windows(4).position(|tag| tag == b"tRNS").unwrap();
+        let mut short = png[..at - 4].to_vec();
+        short.extend(1u32.to_be_bytes());
+        short.extend(b"tRNS\x01");
+        short.extend(png[at + 6..].iter());
+        assert!(decode(&short).is_err());
     }
 
     #[test]
@@ -889,9 +886,9 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_dynamos_output_cap_and_the_image_crates_budget() {
+    fn the_defaults_are_128_mib_of_output_and_the_image_crates_budget() {
         let options = DecodeOptions::default();
-        assert_eq!(options.max_output_bytes, Some(DYNAMO_MAX_ALLOC));
+        assert_eq!(options.max_output_bytes, Some(128 * 1024 * 1024));
         assert_eq!(options.decode_budget, Some(512 * 1024 * 1024));
         assert_eq!(options.decode_budget, image::Limits::default().max_alloc);
     }
@@ -1066,8 +1063,7 @@ mod tests {
         }
     }
 
-    /// The case of Dynamo's `test_exif_orientation_is_applied_only_when_enabled`:
-    /// a 3x2 image with one red pixel at the top left and orientation 6.
+    /// A 3x2 image with one red pixel at the top left and orientation 6.
     #[test]
     fn exif_orientation_is_applied_only_when_asked_for() {
         use image::ImageEncoder;
@@ -1244,18 +1240,18 @@ mod tests {
     fn other_formats() -> DecodeOptions {
         DecodeOptions {
             other_formats: true,
-            ..dynamo_options()
+            ..DecodeOptions::default()
         }
     }
 
     /// A format past the five is refused without the option. With it, the
     /// format decodes when the build has its image crate decoder (the
-    /// `image-extra-formats` feature), to the bytes of Dynamo's image reader;
-    /// without the decoder it is `Unsupported`.
+    /// `image-extra-formats` feature); without the decoder it is
+    /// `Unsupported`.
     #[test]
     fn other_formats_decode_with_the_option_and_a_decoder() {
         use ImageFormat::{Ico, Pnm, Qoi, Tiff};
-        use PixelFormat::{L8, Rgb8, Rgba8};
+        use PixelFormat::{L8, Rgba8};
         let rgba = image::RgbaImage::from_raw(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
         let cases = [
             (
@@ -1265,21 +1261,13 @@ mod tests {
                 L8,
                 vec![10, 20],
             ),
-            // 16-bit gray clips at 255, as in a PNG.
+            // 16-bit gray clips at 255, as Pillow's mode `I` converts to `L`.
             (
                 Pnm,
                 SourceFormat::Pnm,
                 Some(b"P5\n2 1\n65535\n\x00\xc8\x12\x34".to_vec()),
                 L8,
                 vec![200, 255],
-            ),
-            // Other 16-bit samples keep the high byte.
-            (
-                Pnm,
-                SourceFormat::Pnm,
-                Some(b"P6\n1 1\n65535\n\x12\x34\xab\xcd\x00\xff".to_vec()),
-                Rgb8,
-                vec![0x12, 0xab, 0x00],
             ),
             (
                 Qoi,
@@ -1304,7 +1292,7 @@ mod tests {
             };
             assert_eq!(image::guess_format(&data).unwrap(), format);
             assert!(matches!(
-                decode_channels(&data, &dynamo_options()),
+                decode(&data),
                 Err(MmError::Unsupported { message, .. }) if message.contains("other_formats")
             ));
             let image = decode_channels(&data, &other_formats());
@@ -1319,22 +1307,17 @@ mod tests {
             assert_eq!(image.source_format, source_format);
             assert_eq!(image.pixel_format, pixel_format, "{format:?}");
             assert_eq!(image.pixels, pixels, "{format:?}");
-            assert_eq!(
-                dynamo_image_reader(&data, format),
-                Some((pixels, pixel_format)),
-                "{format:?}"
-            );
             decoded += 1;
         }
         let built = [Tiff, Pnm, Qoi, Ico].map(|format| format.reading_enabled());
         match built {
             [false, false, false, false] => assert_eq!(decoded, 0),
-            [true, true, true, true] => assert_eq!(decoded, 5),
+            [true, true, true, true] => assert_eq!(decoded, 4),
             // Another crate of the build turned on a part of the decoders.
             _ => {}
         }
         if cfg!(feature = "image-extra-formats") {
-            assert_eq!(decoded, 5);
+            assert_eq!(decoded, 4);
         }
         // Formats that the first bytes name and no option admits: AVIF, which
         // the crate does not decode; farbfeld, Radiance HDR and OpenEXR, which
@@ -1365,7 +1348,7 @@ mod tests {
     }
 
     /// The corpus TIFF: the caps hold for another format too, and its bytes
-    /// are those of Dynamo's image reader and of `decode_rgb`.
+    /// are those of `decode_rgb`.
     #[test]
     fn another_format_obeys_the_caps() {
         let tiff = corpus_image("rgb_32x24.tiff");
@@ -1379,8 +1362,7 @@ mod tests {
         let image = decode_channels(&tiff, &other_formats()).unwrap();
         assert_eq!((image.height, image.width), (24, 32));
         assert_eq!(image.source_format, SourceFormat::Tiff);
-        let reference = dynamo_image_reader(&tiff, ImageFormat::Tiff).unwrap();
-        assert_eq!((image.pixels.clone(), image.pixel_format), reference);
+        assert_eq!(image.pixel_format, PixelFormat::Rgb8);
         let (rgb, _, _) = decode_rgb(&tiff, &DecodeLimits::default()).unwrap();
         assert_eq!(image.pixels, rgb);
         for (max_output_bytes, decode_budget) in [(Some(24 * 32 * 3 - 1), None), (None, Some(100))]
@@ -1397,8 +1379,8 @@ mod tests {
         }
     }
 
-    /// The Orientation tag of a TIFF turns it under the image crate's sources
-    /// and not under Pillow's, which name no source for another format.
+    /// Pillow's TIFF reader turns the image by its Orientation tag as it
+    /// loads it, so the tag counts with every EXIF option and with none.
     #[test]
     fn a_tiff_turns_by_its_orientation_tag() {
         if !ImageFormat::Tiff.reading_enabled() {
@@ -1408,28 +1390,38 @@ mod tests {
             other_formats: true,
             ..with_exif(sources, false)
         };
-        let half_turn = tiff_gray_2x1(3);
-        let image = decode_channels(&half_turn, &turn(ExifSources::ImageCrate)).unwrap();
-        assert_eq!((image.height, image.width), (1, 2));
-        assert_eq!(image.pixels, [20, 10]);
-        let image = decode_channels(&half_turn, &turn(ExifSources::Pillow)).unwrap();
-        assert_eq!(image.pixels, [10, 20]);
-        let on_its_side = tiff_gray_2x1(6);
-        let image = decode_channels(&on_its_side, &turn(ExifSources::ImageCrate)).unwrap();
-        assert_eq!((image.height, image.width), (2, 1));
-        assert_eq!(image.pixels, [10, 20]);
-        let size = |sources| {
+        let (half_turn, on_its_side) = (tiff_gray_2x1(3), tiff_gray_2x1(6));
+        for options in [
+            other_formats(),
+            turn(ExifSources::Pillow),
+            turn(ExifSources::ImageCrate),
+        ] {
+            let image = decode_channels(&half_turn, &options).unwrap();
+            assert_eq!((image.height, image.width), (1, 2));
+            assert_eq!(image.pixels, [20, 10]);
+            let image = decode_channels(&on_its_side, &options).unwrap();
+            assert_eq!((image.height, image.width), (2, 1));
+            assert_eq!(image.pixels, [10, 20]);
+            // The caps apply to the turned image.
+            let narrow = DecodeOptions {
+                limits: DecodeLimits {
+                    max_width: Some(1),
+                    ..DecodeLimits::default()
+                },
+                ..options
+            };
+            assert!(decode_channels(&on_its_side, &narrow).is_ok());
+            assert!(matches!(
+                decode_channels(&half_turn, &narrow),
+                Err(MmError::LimitExceeded { .. })
+            ));
+        }
+        for sources in [ExifSources::Pillow, ExifSources::ImageCrate] {
             let options = turn(sources).exif.unwrap();
             let size = super::super::dimensions_exif_transposed_with(&on_its_side, &options);
             let size = size.unwrap();
-            (size.height, size.width)
-        };
-        assert_eq!(size(ExifSources::ImageCrate), (2, 1));
-        assert_eq!(size(ExifSources::Pillow), (1, 2));
-        assert_eq!(
-            super::super::dimensions_exif_transposed(&on_its_side).unwrap(),
-            (1, 2)
-        );
+            assert_eq!((size.height, size.width), (2, 1));
+        }
     }
 
     #[test]
