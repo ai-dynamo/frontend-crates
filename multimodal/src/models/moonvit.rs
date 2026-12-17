@@ -8,6 +8,7 @@
 //! zero pad, numpy's f64-through normalize, and patchify to
 //! `(n_patches, 3, ps, ps)`.
 
+use crate::engine_fields::EngineField;
 use crate::processor::{Geometry, Modality, ProcessedItem, Tensor, TensorData};
 use crate::{MmError, Result, execution};
 
@@ -34,6 +35,17 @@ pub(crate) struct Navit {
     in_patch_limit: u64,
     patch_limit_on_one_side: u32,
     lut: [[f32; 256]; 3],
+}
+
+/// Kimi images: MoonViT patches flat, sized by their grid, which the item
+/// names `grid` and the model reads as `grid_thws`.
+pub(crate) fn engine_fields(mut item: ProcessedItem, grid: &str) -> Result<Vec<EngineField>> {
+    use crate::engine_fields::{batched, flat, rows, scalar, take_aux};
+    Ok(vec![
+        batched("grid_thws", true, take_aux(&mut item, grid)?),
+        batched("patches_per_image", false, scalar(rows(&item.feature))),
+        flat("pixel_values", false, item.feature),
+    ])
 }
 
 /// `media_utils.normalize`: numpy runs each in-place f32 op against the f64

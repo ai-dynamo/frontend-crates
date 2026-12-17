@@ -37,7 +37,9 @@ use crate::models::step3_vl::{Step3VlProcessor, Step3VlSizing, Step3VlSpec};
 use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
+mod entry;
 mod facts;
+pub use entry::{Marker, ModalityEntry};
 pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
 
 /// Resolved parameters of one family processor, one variant per family.
@@ -63,8 +65,8 @@ pub enum ProcessorSpec {
     /// Inkling and Inkling-Small images: a Lanczos rescale of the long edge, no
     /// EXIF transpose, and bfloat16 patches. Parity reference: SGLang a8f2d96a8f.
     Inkling(InklingSpec),
-    /// Inkling 2 image counts as transformers' `Inkling2Processor` gives them;
-    /// pixel processing is unsupported.
+    /// Inkling 2 images as vLLM's `Inkling2ImageProcessor` gives them: no EXIF
+    /// orientation, transparency over a checkerboard, no resize, and raw patches.
     Inkling2(Inkling2Spec),
     /// Kimi-K3 and K3.1 images. The prompt expansion prints each image's size,
     /// which `layout_with_text` and `layout_from_metadata_with_text` encode
@@ -448,6 +450,7 @@ fn resolve_deepseek_v41(config: &Value, pre: &Value) -> Result<DeepseekV41Spec> 
     Ok(DeepseekV41Spec {
         image_token_id,
         geometry,
+        exif_transpose: false,
     })
 }
 
@@ -843,6 +846,7 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
         // OpenAI CLIP's, which SGLang names `IMAGE_MEAN` and `IMAGE_STD`.
         image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
         image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+        exif_transpose: false,
     };
     InklingProcessor::new(spec.clone())?;
     Ok(spec)
@@ -924,6 +928,7 @@ const INKLING2_IMAGE_KEYS: &[&str] = &[
 /// processor's `size`, and the `tokenizer.json` id of the image token. The
 /// tokenizer's own `image_token` names that token, else `processor_config.json`
 /// does, else it is `<|unused_200054|>`. `config.json` gives only `model_type`.
+/// The id of `<|content_image|>` is the one that vLLM's renderer writes.
 fn resolve_inkling2(
     dir: &std::path::Path,
     config: &Value,
@@ -1755,10 +1760,23 @@ fn resolve_inkling2(
             "inkling2: image token id {image_token_id} is not below text_config.vocab_size {rows}"
         )));
     }
+    // vLLM's renderer takes the id from `get_vocab`, where an added token wins over the vocabulary.
+    let content_image_id = (loaded.get("<|content_image|>"))
+        .or_else(|| added.model.vocab.get("<|content_image|>"))
+        .map(|id| {
+            i32::try_from(*id)
+                .map_err(|_| MmError::invalid_input("inkling2: <|content_image|> is not an i32 id"))
+        })
+        .transpose()?;
     Ok(Inkling2Spec {
         image_token_id,
+        content_image_id,
         patch_height,
         patch_width,
+        image_mean: None,
+        image_std: None,
+        bfloat16: false,
+        temporal_patch_size: 1,
     })
 }
 
@@ -2528,6 +2546,7 @@ fn resolve_qwen_vl(config: &Value, knobs: &Map<String, Value>) -> Result<QwenVlS
         vision_start_token_id: optional_token_id(config, "vision_start_token_id")?,
         vision_end_token_id: optional_token_id(config, "vision_end_token_id")?,
         video: None,
+        exif_transpose: false,
     })
 }
 
@@ -2971,6 +2990,7 @@ fn resolve_nemotron_vl(
         max_model_len: knobs.max_model_len,
         image_mean: knobs.norm_mean,
         image_std: knobs.norm_std,
+        exif_transpose: false,
         tile_rule: NemotronVlTileRule::ClosestPatch,
         request_budget: NemotronVlBudget::PerImage,
         // A placeholder that is one token or empty takes another expansion, which
@@ -3091,6 +3111,7 @@ fn resolve_nemotron_nano_omni(
         max_model_len,
         image_mean: geometry.norm_mean,
         image_std: geometry.norm_std,
+        exif_transpose: false,
         tile_rule: NemotronVlTileRule::ClosestPatch,
         request_budget: NemotronVlBudget::Strict,
         video: resolve_nano_omni_video(config),
@@ -3326,6 +3347,7 @@ fn resolve_muse_spark(
         max_image_tokens: 4096,
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
+        exif_transpose: false,
     };
     let mut spec = MuseSparkOmniSpec {
         image,
@@ -4684,20 +4706,48 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         "image_mean": knob("image_mean", json!([0.48145466, 0.4578275, 0.40821073])),
         "image_std": knob("image_std", json!([0.26862954, 0.26130258, 0.27577711])),
     });
+    // vLLM builds `HYV4VLVideoProcessor` from the image processor section too.
+    let video = json!({
+        "video_token_id": id("video_token_id"),
+        "fps": knob("fps", json!(2)),
+        "min_frames": knob("min_frames", json!(4)),
+        "max_frames": knob("max_frames", json!(100)),
+        "timestamp_token_per_frame": knob("timestamp_token_per_frame", json!(4)),
+        "timestamp_token_reserve": knob("timestamp_token_reserve", json!(2000)),
+        "video_max_image_size": knob("video_max_image_size", json!(1024)),
+        "max_pixels": bound("max_pixels", "longest_edge", 33_554_432),
+    });
     let mut spec: HyV4VlSpec = serde_json::from_value(fields).map_err(|error| {
         MmError::invalid_input_with_source(
-            "hy_v4_vl: config.json (image_token_id) or the image processor (patch_size, \
-             merge_size, size, image_mean, image_std) lacks a valid field",
+            "hy_v4_vl: config.json (image_token_id, video_token_id) or the image processor \
+             (patch_size, merge_size, size, image_mean, image_std) lacks a valid field",
             error,
         )
     })?;
     spec.resample = default_resampler(knobs);
+    // A video mode that the crate does not run leaves video off and images on. The video
+    // processor defaults a missing mean or std to 0.5, and `num_frames` samples a count.
+    if ["image_mean", "image_std"]
+        .iter()
+        .all(|key| knobs.contains_key(*key))
+        && knobs.get("num_frames").is_none_or(Value::is_null)
+    {
+        spec.video = serde_json::from_value(video).ok();
+        // An image id that names a video wrapper would read the wrapper as an image.
+        let wrapper = ["video_start_token_id", "video_end_token_id"]
+            .into_iter()
+            .any(|key| id(key).as_i64() == Some(spec.image_token_id.into()));
+        if wrapper || HyV4VlProcessor::new(spec.clone()).is_err() {
+            spec.video = None;
+        }
+    }
     // The text embedding has `vocab_size` rows: a larger id fails the model. `HYV4VLConfig`
     // fills a missing text_config key from the top level, then from `HYV4Config`.
     let ids = [
         Some(spec.image_token_id),
         spec.image_start_token_id,
         spec.image_end_token_id,
+        spec.video.as_ref().map(|video| video.video_token_id),
     ];
     let vocab = match (config["text_config"].get("vocab_size")).or(config.get("vocab_size")) {
         None => 120832,
@@ -4818,6 +4868,7 @@ fn resolve_gemma4_video(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::hy_v4_vl::HyV4VlVideoSpec;
     use crate::models::qwen_vl::Qwen3VlVideo;
 
     /// The shared reader ignores a repeated key that it does not read, as transformers takes
@@ -5669,7 +5720,7 @@ mod tests {
             format!("{spec:?}"),
             "KimiK25Spec { image_token_id: 163605, patch_size: 14, merge_kernel_size: 2, \
              in_patch_limit: 16384, patch_limit_on_one_side: 512, image_mean: [0.5, 0.5, 0.5], \
-             image_std: [0.5, 0.5, 0.5], fixed_output_tokens: None }"
+             image_std: [0.5, 0.5, 0.5], fixed_output_tokens: None, exif_transpose: false }"
         );
         // save_pretrained nests the file and adds the video-only num_frames_per_chunk.
         let saved = KIMI_K25_PREPROCESSOR.replacen('{', r#"{"num_frames_per_chunk": 4,"#, 1);
@@ -6293,6 +6344,23 @@ mod tests {
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
             resample: Resampler::AtenU8,
+            video: Some(HyV4VlVideoSpec {
+                video_token_id: 120124,
+                fps: 2.0,
+                min_frames: 2,
+                max_frames: 1024,
+                timestamp_token_per_frame: 6,
+                timestamp_token_reserve: 1000,
+                video_max_image_size: 1024,
+                max_pixels: 4_194_304,
+            }),
+        };
+        // The video processor reads the image's `max_pixels` and `size` as well.
+        let video_max = |max_pixels| {
+            Some(HyV4VlVideoSpec {
+                max_pixels,
+                ..spec.video.clone().unwrap()
+            })
         };
         assert_eq!(resolved(&config, &processor).unwrap(), spec);
         let without = |keys: &[&str]| {
@@ -6378,11 +6446,13 @@ mod tests {
                 spec.clone(),
                 HyV4VlSpec {
                     max_pixels: 65536,
+                    video: video_max(65536),
                     ..spec.clone()
                 },
                 HyV4VlSpec {
                     min_pixels: 1024,
                     max_pixels: 8192,
+                    video: video_max(8192),
                     ..spec.clone()
                 },
                 spec.clone(),
@@ -6392,6 +6462,52 @@ mod tests {
         // vLLM resizes LANCZOS as BICUBIC.
         let bicubic = edited(|p| p["image_processor"]["resample"] = json!(3));
         assert_eq!(resolved(&config, &bicubic).unwrap(), spec);
+        // A video mode that the crate does not run leaves video off and images on.
+        let images_only = HyV4VlSpec {
+            video: None,
+            ..spec.clone()
+        };
+        for processor in [
+            edited(|p| p["image_processor"]["fps"] = json!(0)),
+            // vLLM refuses `num_frames` next to an fps, and samples a count without one.
+            edited(|p| p["image_processor"]["num_frames"] = json!(3)),
+            edited(|p| {
+                p["image_processor"]["fps"] = Value::Null;
+                p["image_processor"]["num_frames"] = json!(3);
+            }),
+        ] {
+            assert_eq!(resolved(&config, &processor).unwrap(), images_only);
+        }
+        // The video processor defaults a missing mean or std to 0.5, not to CLIP's values.
+        for key in ["image_mean", "image_std"] {
+            let mut processor = processor.clone();
+            processor["image_processor"]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            assert_eq!(resolved(&config, &processor).unwrap().video, None, "{key}");
+        }
+        // A video id that names an image wrapper would read the wrapper as a video.
+        for id in [120118, 120119] {
+            let mut config = config.clone();
+            config["video_token_id"] = json!(id);
+            assert_eq!(resolved(&config, &processor).unwrap(), images_only, "{id}");
+        }
+        // An image id that names a video wrapper would read the wrapper as an image.
+        for (key, id) in [
+            ("image_token_id", 120122),
+            ("image_token_id", 120123),
+            ("video_start_token_id", 120120),
+            ("video_end_token_id", 120120),
+        ] {
+            let mut config = config.clone();
+            config[key] = json!(id);
+            let expected = HyV4VlSpec {
+                image_token_id: id,
+                ..images_only.clone()
+            };
+            assert_eq!(resolved(&config, &processor).unwrap(), expected, "{key}");
+        }
         // The crate reads no video processor.
         for processor in [
             edited(|p| p["video_processor"]["resample"] = json!(0)),
@@ -6504,17 +6620,20 @@ mod tests {
         // The text embedding of 120120 rows has no row for the image id.
         let mut vocab_120120 = config.clone();
         vocab_120120["text_config"]["vocab_size"] = json!(120120);
-        let mut vocab_120121 = config.clone();
-        vocab_120121["text_config"]["vocab_size"] = json!(120121);
+        let mut vocab_120124 = config.clone();
+        vocab_120124["text_config"]["vocab_size"] = json!(120124);
+        let mut vocab_120125 = config.clone();
+        vocab_120125["text_config"]["vocab_size"] = json!(120125);
         let mut top_vocab_120120 = config.clone();
         top_vocab_120120["vocab_size"] = json!(120120);
         // `HYV4VLConfig` takes the nested value first and refuses a null one.
         let mut null_vocab = config.clone();
         null_vocab["text_config"]["vocab_size"] = Value::Null;
         null_vocab["vocab_size"] = json!(120832);
-        assert_eq!(resolved(&vocab_120121, &processor).unwrap(), spec);
+        assert_eq!(resolved(&vocab_120125, &processor).unwrap(), spec);
         for (config, processor) in [
             (&vocab_120120, &processor),
+            (&vocab_120124, &processor),
             (&top_vocab_120120, &processor),
             (&null_vocab, &processor),
             (&null_image_token, &processor),

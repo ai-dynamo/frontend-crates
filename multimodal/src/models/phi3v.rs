@@ -13,6 +13,7 @@
 
 use std::borrow::Cow;
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::{Filter, Resample, resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
@@ -236,6 +237,10 @@ fn global_view(planar: &[f32], height: usize, width: usize, out: &mut [f32]) {
 }
 
 impl MmFamilyProcessor for Phi3VProcessor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        crate::engine_fields::sized_image(item)
+    }
+
     /// `transformers.image_utils.load_image`: the EXIF orientation applied,
     /// then `convert("RGB")`.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {

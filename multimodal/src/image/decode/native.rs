@@ -6,10 +6,11 @@
 
 use super::{DecodeLimits, GifImage, decode_8bit, decode_jpeg, dimensions, format, invalid, webp};
 use crate::{MmError, Result};
-use image::ImageFormat;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageFormat};
 use std::io::Cursor;
 
-/// An image in the channels its PIL mode converts to, with no EXIF transpose.
+/// An image in the channels its PIL mode converts to.
 pub(crate) struct NativeImage {
     /// HWC u8: straight-alpha RGBA when `alpha`, else RGB.
     pub(crate) pixels: Vec<u8>,
@@ -90,6 +91,40 @@ pub(crate) fn decode_native(data: &[u8], limits: &DecodeLimits) -> Result<Native
         height,
         width,
         exact_resize,
+    })
+}
+
+/// [`decode_native`], after `ImageOps.exif_transpose` when `exif_transpose` is
+/// set; `limits` bound the transposed size.
+pub(crate) fn decode_native_image(
+    data: &[u8],
+    limits: &DecodeLimits,
+    exif_transpose: bool,
+) -> Result<NativeImage> {
+    if !exif_transpose {
+        return decode_native(data, limits);
+    }
+    let orientation = super::exif_orientation(data)?;
+    let (height, width) = dimensions(data)?;
+    let (height, width) = super::oriented_dimensions(height, width, orientation);
+    limits.check(height, width)?;
+    let image = decode_native(data, &DecodeLimits::default())?;
+    if orientation == Orientation::NoTransforms {
+        return Ok(image);
+    }
+    let (w, h) = (image.width as u32, image.height as u32);
+    let mut oriented = if image.alpha {
+        image::RgbaImage::from_raw(w, h, image.pixels).map(DynamicImage::ImageRgba8)
+    } else {
+        image::RgbImage::from_raw(w, h, image.pixels).map(DynamicImage::ImageRgb8)
+    }
+    .ok_or_else(|| MmError::internal("native image size disagrees with its pixels"))?;
+    oriented.apply_orientation(orientation);
+    Ok(NativeImage {
+        pixels: oriented.into_bytes(),
+        height,
+        width,
+        ..image
     })
 }
 

@@ -1,0 +1,39 @@
+{
+ "media": [
+  {
+   "kind": "video",
+   "shape": [4, 24, 300],
+   "seed": 1082,
+   "fps": 2.0
+  }
+ ],
+ "prompt_ids": [120000, 13251, 120001, 120039, 59785, 287, 62, 4138, 506, 25, 19369, 120025, 120000, 3717, 120001, 120122, 120124, 120123, 46196, 13, 120025, 120000, 611, 10372, 120001, 120029],
+ "kwargs": {},
+ "loader": {},
+ "vllm": {
+  "sampled": [[0, 1, 2, 2]],
+  "video_grids": [[4, 2, 18]],
+  "video_spans": [[[23, 32], [41, 50], [59, 68], [77, 86]]],
+  "pixel_values_videos_blake3": "991dcd797b21e84ea8876602dcacb43466daa41a374c27d670a653265f891603",
+  "mrope_blake3": "b2a87116b4b33556bd5641c793d9cdb6906033498afaf60f4a77048ba85ed5e4",
+  "mrope_delta": 0,
+  "served_bfloat16": {
+   "video_timestamps": [[0.0, 0.5, 1.0, 1.0]],
+   "num_input_ids": 97,
+   "input_ids_sha256": "c9044fb8c08f1bc628584af76fcac014aece45b82374d248e39020dd63cf8f80"
+  }
+ },
+ "hf": {
+  "sampled": [[0, 1, 2, 3]],
+  "num_input_ids": 65,
+  "video_grids": [[4, 2, 18]],
+  "video_spans": [[[16, 55]]],
+  "image_spans": [],
+  "pixel_values_videos_blake3": "343619f58ae29dfa5ea28f92137a1327f95c20b5fa87dd687088b35b7c32b87f",
+  "pixel_values_videos_shape": [144, 768],
+  "mrope_blake3": "8c9a1b489f04395fa5bb254b3cb705503c48e40d8fdd220e5da28e1555082569",
+  "mrope_delta": 0,
+  "input_ids_sha256": "dcbadfac2df3845040a9c2924f62e9114f58293d0349eb4a44e4c52c33ac92b6"
+ },
+ "vllm_differs": ["sampled", "input_ids", "video_spans", "pixel_values_videos_blake3", "mrope_blake3"]
+}
