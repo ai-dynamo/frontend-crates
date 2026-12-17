@@ -985,11 +985,19 @@ impl<'a> Video<'a> {
 pub enum RgbConversion {
     /// The BT.601 / BT.709 equations in f32, chroma by nearest neighbour.
     Float,
-    /// FFmpeg 6.1 swscale's x86 SIMD converter (`yuv420_rgb24_ssse3`), as
-    /// torchcodec 0.17's CPU decoder returns frames on x86-64 for widths that
-    /// are multiples of 32: 16-bit fixed point, chroma by nearest neighbour.
-    /// Swscale converts frames of odd height with its generic scaler instead,
-    /// which is not reproduced: those are refused.
+    /// FFmpeg 6.1 swscale's x86 SIMD converter (`yuv420_rgb24_ssse3`): 16-bit
+    /// fixed point, chroma by nearest neighbour. These are the frames the
+    /// engines' loader libraries return on x86-64 for a video of even height
+    /// and any width, odd widths included: torchcodec 0.17's CPU decoder, and
+    /// OpenCV 5.1.0's `VideoCapture` (in BGR order, which vLLM's loader
+    /// swaps).
+    ///
+    /// A video of odd height is refused ([`MmError::Unsupported`], before
+    /// anything is decoded, by a lenient decode too). Swscale converts such
+    /// frames with its scaler instead, which interpolates the chroma, and
+    /// that is not reproduced. It is not one result either: OpenCV and
+    /// torchcodec ask the scaler for different filters and return different
+    /// pixels for the same odd-height frame.
     Swscale,
 }
 
@@ -1323,7 +1331,7 @@ fn decode_demuxed_as(
     check_size(info.width, info.height, limits)?;
     if conversion == RgbConversion::Swscale && info.height % 2 == 1 {
         return Err(MmError::unsupported(format!(
-            "swscale converts {}x{} frames (odd height) with its generic scaler, which is not reproduced",
+            "{}x{} video has an odd height: FFmpeg's swscale converts such frames with its scaler, which is not reproduced",
             info.width, info.height
         )));
     }
