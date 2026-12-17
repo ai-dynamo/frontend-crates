@@ -61,6 +61,8 @@
 //! confirmed: the name, each parameter when it ends, and a `string` parameter's value
 //! as its bytes are decided; the last delta completes it at `</function>`. A call in
 //! the thought is held until the run is decided, and then emitted whole.
+//! For structural-tag generation, apply the registry's argument framing policy
+//! so an open parameter keeps the tool boundary tokens as value data.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
@@ -77,8 +79,9 @@ use crate::unified::guided_payload::GuidedGrammar;
 use crate::unified::native::NativeUnified;
 use crate::unified::qwen3::qwen3_think_scanner;
 use crate::unified::{
-    GuidedRouted, NativeToolCompletion, ResponseFraming, ScannerUnified, UnifiedParser,
-    UnifiedParserInit, UnifiedParserOutput, UnifiedParserStartingState,
+    ArgumentFraming, GuidedRouted, MalformedToolCallPolicy, NativeToolCompletion, ResponseFraming,
+    ScannerUnified, ToolCallPolicy, UnifiedParser, UnifiedParserInit, UnifiedParserOutput,
+    UnifiedParserStartingState,
 };
 
 const THINK: &str = "<think>";
@@ -151,6 +154,10 @@ struct OpenValue {
     start: usize,
     from: usize,
     decided: usize,
+    /// Where to resume scanning whitespace after a possible closer.
+    after_closer: usize,
+    #[cfg(test)]
+    whitespace_scanned: usize,
 }
 
 impl OpenValue {
@@ -237,6 +244,7 @@ pub(crate) struct NemotronV4Native {
     held: String,
     /// The current content region (before the first call, or after it) has visible text.
     visible: bool,
+    argument_framing: ArgumentFraming,
     response_framing: ResponseFraming,
     json_answer: JsonAnswer,
     at_eos: bool,
@@ -271,6 +279,7 @@ impl NemotronV4Native {
             next_index: 0,
             held: String::new(),
             visible: false,
+            argument_framing: ArgumentFraming::default(),
             response_framing: ResponseFraming::default(),
             json_answer: JsonAnswer::default(),
             at_eos: false,
@@ -388,7 +397,14 @@ impl NemotronV4Native {
         if self.buf.starts_with(CALL) && self.prov().counts(0) {
             let mut scan = std::mem::take(&mut self.run);
             let mut cursor = std::mem::take(&mut self.cursor);
-            return match classify_run(&self.buf, eof, &self.prov(), &mut scan, &mut cursor) {
+            return match classify_run(
+                &self.buf,
+                eof,
+                &self.prov(),
+                &mut scan,
+                &mut cursor,
+                self.argument_framing,
+            ) {
                 Run::Pending => {
                     (self.run, self.cursor) = (scan, cursor);
                     false
@@ -517,8 +533,8 @@ impl NemotronV4Native {
         let mut cursor = std::mem::take(&mut self.cursor);
         let prov = self.prov();
         let block = match i {
-            None => read_block(&self.buf, eof, &prov, &mut cursor),
-            Some(i) => read_call(&self.buf, i, eof, &prov, &mut cursor),
+            None => read_block(&self.buf, eof, &prov, &mut cursor, self.argument_framing),
+            Some(i) => read_call(&self.buf, i, eof, &prov, &mut cursor, self.argument_framing),
         };
         self.cursor = cursor;
         block
@@ -836,6 +852,7 @@ fn classify_run(
     prov: &Provenance,
     scan: &mut RunScan,
     cur: &mut CallCursor,
+    framing: ArgumentFraming,
 ) -> Run {
     loop {
         if scan.body == 0 {
@@ -890,7 +907,7 @@ fn classify_run(
                         },
                     }
                 }
-                let block = read_call(s, scan.at, eof, prov, cur);
+                let block = read_call(s, scan.at, eof, prov, cur, framing);
                 // A `</think>` outside a value ends the thought, whatever follows.
                 if let Some(k) = cur.thought_end {
                     return Run::Draft(k);
@@ -972,7 +989,13 @@ fn any_of(answers: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
 }
 
 /// Read one block that starts with `<tool_call>` in content.
-fn read_block(s: &str, eof: bool, prov: &Provenance, cur: &mut CallCursor) -> Block {
+fn read_block(
+    s: &str,
+    eof: bool,
+    prov: &Provenance,
+    cur: &mut CallCursor,
+    framing: ArgumentFraming,
+) -> Block {
     let i = skip_ws(s, CALL.len());
     match expect(s, i, FUNC, eof) {
         // Blanks past the cap are visible content: the opener before them is text.
@@ -980,7 +1003,7 @@ fn read_block(s: &str, eof: bool, prov: &Provenance, cur: &mut CallCursor) -> Bl
         None => Block::Pending(false),
         Some(false) if eof && i == s.len() => cut_or_text(eof),
         Some(false) => Block::Text,
-        Some(true) => read_call(s, i, eof, prov, cur),
+        Some(true) => read_call(s, i, eof, prov, cur, framing),
     }
 }
 
@@ -1016,7 +1039,14 @@ fn read_header(s: &str, i: usize, eof: bool) -> std::result::Result<(String, usi
 
 /// Read one call whose `<function=` starts at `i`, resuming where `cur` stopped;
 /// `consumed` counts from the start of `s`.
-fn read_call(s: &str, i: usize, eof: bool, prov: &Provenance, cur: &mut CallCursor) -> Block {
+fn read_call(
+    s: &str,
+    i: usize,
+    eof: bool,
+    prov: &Provenance,
+    cur: &mut CallCursor,
+    framing: ArgumentFraming,
+) -> Block {
     if cur.at == 0 {
         match read_header(s, i, eof) {
             Ok((name, at)) => (cur.name, cur.at) = (name, at),
@@ -1087,10 +1117,13 @@ fn read_call(s: &str, i: usize, eof: bool, prov: &Provenance, cur: &mut CallCurs
                 start,
                 from: start,
                 decided: start,
+                after_closer: start,
+                #[cfg(test)]
+                whitespace_scanned: 0,
             });
         }
         let open = cur.open.as_mut().expect("a parameter is open");
-        match value_bounds(s, open.start, &mut open.from, eof, prov) {
+        match value_bounds(s, open, eof, prov, framing) {
             Bounds::Pending(decided) => {
                 open.decided = decided;
                 return Block::Pending(true);
@@ -1162,13 +1195,20 @@ enum Bounds {
 
 /// Where the value starting at `start` ends (see the module docs). The scan starts
 /// at `from`, and leaves there where the next one may resume.
-fn value_bounds(s: &str, start: usize, from: &mut usize, eof: bool, prov: &Provenance) -> Bounds {
-    while let Some(rel) = s[*from..].find('<') {
-        let q = *from + rel;
+fn value_bounds(
+    s: &str,
+    open: &mut OpenValue,
+    eof: bool,
+    prov: &Provenance,
+    framing: ArgumentFraming,
+) -> Bounds {
+    let recover = framing != ArgumentFraming::SchemaConstrained;
+    while let Some(rel) = s[open.from..].find('<') {
+        let q = open.from + rel;
         let rest = &s[q..];
         let closer = if rest.starts_with(PARAM_END) {
             Some((PARAM_END.len(), true))
-        } else if rest.starts_with(FUNC_END) {
+        } else if recover && rest.starts_with(FUNC_END) {
             Some((FUNC_END.len(), false))
         } else {
             None
@@ -1176,10 +1216,16 @@ fn value_bounds(s: &str, start: usize, from: &mut usize, eof: bool, prov: &Prove
         if let Some((len, param_end)) = closer {
             // A closer counts when the next parameter, the call's end, a block marker
             // or the end of the output follows it.
-            let r = skip_ws(s, q + len);
+            let lookahead = open.after_closer.max(q + len);
+            let r = skip_ws(s, lookahead);
+            #[cfg(test)]
+            {
+                open.whitespace_scanned += r - lookahead;
+            }
+            open.after_closer = r;
             let resume = if param_end { r } else { q };
             if r == s.len() {
-                *from = q;
+                open.from = q;
                 return if eof {
                     Bounds::At(q, resume)
                 } else {
@@ -1194,16 +1240,19 @@ fn value_bounds(s: &str, start: usize, from: &mut usize, eof: bool, prov: &Prove
             match any_of(next.into_iter().chain([block_marker(s, r, eof, prov)])) {
                 Some(true) => return Bounds::At(q, resume),
                 None => {
-                    *from = q;
+                    open.from = q;
                     return Bounds::Pending(q);
                 }
                 Some(false) => {}
             }
-        } else if rest.starts_with(PARAM)
-            && s[start..q].trim_end_matches([' ', '\t']).ends_with('\n')
+        } else if recover
+            && rest.starts_with(PARAM)
+            && s[open.start..q]
+                .trim_end_matches([' ', '\t'])
+                .ends_with('\n')
         {
             return Bounds::At(q, q);
-        } else if (rest.starts_with(CLOSE) || rest.starts_with(CALL)) && prov.token(q) {
+        } else if recover && (rest.starts_with(CLOSE) || rest.starts_with(CALL)) && prov.token(q) {
             // A block marker token ends the value even without closers.
             return Bounds::At(q, q);
         } else if !eof
@@ -1211,12 +1260,12 @@ fn value_bounds(s: &str, start: usize, from: &mut usize, eof: bool, prov: &Prove
                 .iter()
                 .any(|m| m.len() > rest.len() && m.starts_with(rest))
         {
-            *from = q;
+            open.from = q;
             return Bounds::Pending(q);
         }
-        *from = q + 1;
+        open.from = q + 1;
     }
-    *from = s.len();
+    open.from = s.len();
     if eof {
         Bounds::Cut
     } else {
@@ -1225,6 +1274,16 @@ fn value_bounds(s: &str, start: usize, from: &mut usize, eof: bool, prov: &Prove
 }
 
 impl NativeUnified for NemotronV4Native {
+    fn set_tool_policy(&mut self, policy: ToolCallPolicy) -> bool {
+        if policy.malformed != MalformedToolCallPolicy::Drop
+            || policy.argument_framing == ArgumentFraming::ConstrainedJson
+        {
+            return false;
+        }
+        self.argument_framing = policy.argument_framing;
+        true
+    }
+
     fn set_response_framing(&mut self, framing: ResponseFraming) {
         self.response_framing = framing;
         self.json_answer.reset(framing);
@@ -1593,6 +1652,39 @@ mod tests {
                 c("write_file", json!({"content": "a<b ".repeat(1000)}))
             ]
         );
+    }
+
+    #[test]
+    fn value_closer_lookahead_resumes_after_each_whitespace_delta() {
+        let head = "R</think><tool_call><function=write_file><parameter=content>hello";
+        for (candidate, tail, value) in [
+            (PARAM_END, "</function></tool_call>", "hello".to_owned()),
+            (FUNC_END, "</tool_call>", "hello".to_owned()),
+            (
+                PARAM_END,
+                "there</parameter></function></tool_call>",
+                format!("hello{PARAM_END}{}there", " ".repeat(1024)),
+            ),
+        ] {
+            let mut parser = NemotronV4Native::new(&tools());
+            let mut out = UnifiedParserOutput::default();
+            parser.push_native(head, &mut out).unwrap();
+            let closer_at = parser.buf.len();
+            parser.push_native(candidate, &mut out).unwrap();
+            for scanned in 1..=1024 {
+                parser.push_native(" ", &mut out).unwrap();
+                let open = parser.cursor.open.as_ref().unwrap();
+                assert_eq!(open.from, closer_at);
+                assert_eq!(open.after_closer, parser.buf.len());
+                assert_eq!(open.whitespace_scanned, scanned);
+            }
+            parser.push_native(tail, &mut out).unwrap();
+            parser.finish_native(&mut out).unwrap();
+            assert_eq!(
+                out.assembled(),
+                vec![r("R"), c("write_file", json!({"content": value}))]
+            );
+        }
     }
 
     /// A run in the thought reads only new bytes too, across the block's functions.
