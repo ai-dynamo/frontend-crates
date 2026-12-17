@@ -163,8 +163,8 @@ pub enum MediaDtype {
 /// Dynamo's canonical XXH3-64 identity for a decoded image.
 ///
 /// Hashes tensor rank, dimensions, dtype, and contiguous RGB bytes. Other
-/// modalities have separate identity contracts; in particular, Dynamo's
-/// video identity also covers decoded metadata
+/// modalities have separate identity contracts; in particular, the video
+/// identity also covers the caller's metadata
 /// ([`content_hash_canonical_video`]).
 pub fn content_hash_canonical_image(shape: &[usize], dtype: MediaDtype, data: &[u8]) -> u64 {
     let mut hasher = xxhash_rust::xxh3::Xxh3::new();
@@ -182,8 +182,9 @@ pub fn content_hash_canonical_image(shape: &[usize], dtype: MediaDtype, data: &[
     hasher.digest()
 }
 
-/// Dynamo's canonical XXH3-64 identity for a decoded video
-/// (`hash_video_content` in its frontend's `media::rdma`).
+/// An XXH3-64 identity for a decoded video, defined by the bytes it hashes, so
+/// that a router and a worker that each compute it name the same video the
+/// same way.
 ///
 /// Hashes, in this order: the tag `video`; the tensor rank and dimensions
 /// (`shape`, `[frames, height, width, 3]` for RGB frames); the dtype; the
@@ -193,10 +194,13 @@ pub fn content_hash_canonical_image(shape: &[usize], dtype: MediaDtype, data: &[
 /// the same bytes.
 ///
 /// `metadata` is whatever the caller says decides, next to the pixels, what
-/// the model sees, as bytes: Dynamo passes the JSON of its video metadata
-/// (source frame rate, source duration, sampled timestamps), so the same
-/// frames sampled at other times are another video. The bytes are hashed as
-/// given; the caller keeps their serialization stable.
+/// the model sees, as bytes: for example the serialized frame indices and
+/// source frame rate, so that the same frames kept from other places in the
+/// clip are another video. The bytes are hashed as given; the callers agree
+/// on their serialization and keep it stable.
+///
+/// `ai-dynamo/dynamo` computes the same bytes in its frontend
+/// (`hash_video_content`), which is what the pinned test value comes from.
 pub fn content_hash_canonical_video(
     shape: &[usize],
     dtype: MediaDtype,
@@ -240,10 +244,11 @@ mod tests {
         assert_eq!(content_hash_bytes(b"abc"), 0x6437_b3ac_3846_5133);
     }
 
-    /// Dynamo's `hash_video_content`, on the inputs of its own test: two 1x2
-    /// frames, with the JSON `serde_json` writes for its video metadata.
+    /// The byte layout on two 1x2 frames and a JSON metadata string: the
+    /// inputs of the test of `ai-dynamo/dynamo`'s `hash_video_content`, which
+    /// writes the same bytes.
     #[test]
-    fn canonical_video_identity_matches_dynamo() {
+    fn canonical_video_identity_is_its_byte_layout() {
         let metadata =
             br#"{"source_fps":24.0,"source_duration":10.0,"sampled_timestamps":[0.0,5.0]}"#;
         let data: Vec<u8> = (0..12).collect();
@@ -274,7 +279,8 @@ mod tests {
         );
     }
 
-    /// As Dynamo's `video_hash_covers_metadata_shape_and_rgb_bytes`; and the
+    /// The cases of `ai-dynamo/dynamo`'s
+    /// `video_hash_covers_metadata_shape_and_rgb_bytes`; and the
     /// lengths keep the metadata and the frames apart.
     #[test]
     fn canonical_video_identity_covers_metadata_geometry_and_pixels() {

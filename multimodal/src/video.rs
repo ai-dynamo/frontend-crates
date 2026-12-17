@@ -204,99 +204,9 @@ pub fn resolve_num_frames(
     Ok(requested)
 }
 
-/// The source frame of each sampled frame, from its timestamp:
-/// `round(timestamp * source_fps)`, ties to even. This is how Dynamo's router
-/// turns the sampled timestamps a decoder reports back into the frame indices
-/// a model's video processor works from (`VideoRoutingInput::frame_indices`),
-/// with its checks.
-///
-/// `timestamps` are seconds from the source's first frame (for a decoder's
-/// player times, less the start time), in presentation order, and
-/// `source_fps` the rate they are counted at. A caller that chose its frames
-/// by index already has the indices; this is for one that holds only the
-/// times.
-///
-/// Errors ([`MmError::InvalidInput`]): no timestamps, a `source_fps` that is
-/// not positive and finite, a timestamp that is not finite, is negative or
-/// is less than the one before, or an index above 2^64 (2^64 itself becomes
-/// `u64::MAX`, as in Dynamo).
-pub fn source_frame_indices(timestamps: &[f64], source_fps: f64) -> Result<Vec<u64>> {
-    if timestamps.is_empty() {
-        return Err(MmError::invalid_input(
-            "a video needs at least one sampled frame",
-        ));
-    }
-    if !(source_fps.is_finite() && source_fps > 0.0) {
-        return Err(MmError::invalid_input(
-            "video source fps must be finite and positive",
-        ));
-    }
-    if !timestamps.iter().all(|t| t.is_finite() && *t >= 0.0) {
-        return Err(MmError::invalid_input(
-            "sampled timestamps must be finite and non-negative",
-        ));
-    }
-    if !timestamps.windows(2).all(|pair| pair[0] <= pair[1]) {
-        return Err(MmError::invalid_input(
-            "sampled timestamps must be non-decreasing",
-        ));
-    }
-    timestamps
-        .iter()
-        .map(|timestamp| {
-            let index = (timestamp * source_fps).round_ties_even();
-            if index > u64::MAX as f64 {
-                return Err(MmError::invalid_input(
-                    "sampled frame index is out of range",
-                ));
-            }
-            Ok(index as u64)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn source_frame_indices_round_ties_to_even() {
-        let indices = |timestamps: &[f64], fps| source_frame_indices(timestamps, fps);
-        // Dynamo's `timestamp_frame_indices_use_ties_to_even_like_worker`:
-        // 1.25 s at 2 fps is frame 2.5, which rounds to frame 2.
-        assert_eq!(indices(&[1.25, 1.25], 2.0).unwrap(), [2, 2]);
-        // 0.25 s is frame 0.5 (to 0), 0.75 s frame 1.5 (to 2); `f64::round`
-        // would give 1 and 2.
-        assert_eq!(indices(&[0.25, 0.75, 1.75], 2.0).unwrap(), [0, 2, 4]);
-        assert_eq!(indices(&[0.0, 1.5, 2.5], 2.0).unwrap(), [0, 3, 5]);
-        assert_eq!(indices(&[0.0, 0.5, 1.0], 29.97).unwrap(), [0, 15, 30]);
-        // The largest indices. As in Dynamo, 2^64 itself (`u64::MAX as f64`)
-        // passes the range check and saturates; the next float is refused.
-        let below = 18_446_744_073_709_549_568.0;
-        assert_eq!(indices(&[below], 1.0).unwrap(), [u64::MAX - 2047]);
-        let two_to_64 = 18_446_744_073_709_551_616.0;
-        assert_eq!(indices(&[two_to_64], 1.0).unwrap(), [u64::MAX]);
-        for (timestamps, fps) in [
-            (&[][..], 2.0),
-            (&[0.0], 0.0),
-            (&[0.0], -1.0),
-            (&[0.0], f64::NAN),
-            (&[0.0], f64::INFINITY),
-            (&[-0.5], 2.0),
-            (&[f64::NAN], 2.0),
-            (&[f64::INFINITY], 2.0),
-            // Dynamo's `rejects_non_monotonic_timestamps`.
-            (&[0.0, 2.0, 1.0, 3.0], 1.0),
-            (&[1e300], 1e300),
-            (&[18_446_744_073_709_555_712.0], 1.0),
-        ] {
-            let r = indices(timestamps, fps);
-            assert!(
-                matches!(r, Err(MmError::InvalidInput { .. })),
-                "{timestamps:?} at {fps}: {r:?}"
-            );
-        }
-    }
 
     fn opts(fps: Option<f64>, max_frames: Option<u64>, num_frames: Option<u64>) -> VideoOptions {
         VideoOptions {
