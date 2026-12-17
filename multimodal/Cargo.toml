@@ -37,6 +37,12 @@ parallel = ["dep:rayon"]
 audio = ["dep:realfft", "dep:rubato"]
 # Container decoding is optional independently of the decoded PCM path.
 audio-decode = ["audio", "dep:symphonia"]
+# The decoders of the `image` crate for the formats past JPEG, PNG, WebP, GIF
+# and BMP that Pillow opens too: TIFF, ICO, PNM and QOI. Only
+# `image::decode::decode_channels` with `DecodeOptions::other_formats` decodes
+# them. Without this feature, a build has such a decoder only when another
+# crate turns on the `image` feature.
+image-extra-formats = ["image/tiff", "image/ico", "image/pnm", "image/qoi"]
 # `video_decode`: MP4 / WebM / Matroska demuxing, probing, frame sampling, and
 # hardware decoding through NVDEC, with VP8 / VP9 on the CPU through libvpx
 # when NVDEC cannot. NVIDIA's driver libraries and libvpx are loaded at runtime

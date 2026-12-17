@@ -68,16 +68,29 @@ pub enum SourceFormat {
     WebP,
     Gif,
     Bmp,
+    /// This and the formats below decode only with
+    /// [`DecodeOptions::other_formats`].
+    Tiff,
+    Ico,
+    Pnm,
+    Qoi,
 }
 
 impl SourceFormat {
-    fn of(format: ImageFormat) -> Result<Self> {
+    /// The format, and whether it is past the five that always decode.
+    fn of(format: ImageFormat) -> Result<(Self, bool)> {
         Ok(match format {
-            ImageFormat::Jpeg => Self::Jpeg,
-            ImageFormat::Png => Self::Png,
-            ImageFormat::WebP => Self::WebP,
-            ImageFormat::Gif => Self::Gif,
-            ImageFormat::Bmp => Self::Bmp,
+            ImageFormat::Jpeg => (Self::Jpeg, false),
+            ImageFormat::Png => (Self::Png, false),
+            ImageFormat::WebP => (Self::WebP, false),
+            ImageFormat::Gif => (Self::Gif, false),
+            ImageFormat::Bmp => (Self::Bmp, false),
+            ImageFormat::Tiff => (Self::Tiff, true),
+            ImageFormat::Ico => (Self::Ico, true),
+            ImageFormat::Pnm => (Self::Pnm, true),
+            ImageFormat::Qoi => (Self::Qoi, true),
+            // Pillow does not open Radiance HDR, OpenEXR or farbfeld. The
+            // image crate's DDS decoder gives other pixels than Pillow's.
             other => {
                 return Err(MmError::unsupported(format!(
                     "{other:?} images are not decoded"
@@ -124,8 +137,20 @@ pub struct DecodeOptions {
     pub jpeg_scan_limit: Option<NonZeroU32>,
     /// Turn the image by its EXIF orientation, read as these options say.
     /// `None`, the default, keeps the stored orientation, as `Image.open`
-    /// does. The caps of `limits` apply to the turned image.
+    /// does for every format but TIFF. The caps of `limits` apply to the
+    /// turned image.
     pub exif: Option<ExifOptions>,
+    /// Decode the formats past JPEG, PNG, WebP, GIF and BMP that Pillow opens
+    /// and the `image` crate decodes: TIFF, ICO, PNM and QOI. `false`, the
+    /// default, refuses them as `Unsupported`. Any other format is
+    /// `Unsupported` with or without the option.
+    ///
+    /// They decode through `image::ImageReader`, so a build decodes only the
+    /// formats whose `image` decoder it has: the crate feature
+    /// `image-extra-formats` turns all of them on, and without it a format
+    /// decodes only when another crate of the build turns its `image` feature
+    /// on. A format with no decoder in the build is `Unsupported`.
+    pub other_formats: bool,
 }
 
 impl DecodeOptions {
@@ -147,6 +172,7 @@ impl Default for DecodeOptions {
             decode_budget: Some(Self::DEFAULT_DECODE_BUDGET),
             jpeg_scan_limit: Some(Self::DEFAULT_JPEG_SCAN_LIMIT),
             exif: None,
+            other_formats: false,
         }
     }
 }
@@ -159,7 +185,7 @@ pub struct DecodedImage {
     /// pixels from the left, the channels of a pixel together (HWC).
     pub pixels: Vec<u8>,
     /// The height and the width of `pixels`: of the turned image when
-    /// [`DecodeOptions::exif`] is set.
+    /// [`DecodeOptions::exif`] is set, and for a TIFF.
     pub height: usize,
     pub width: usize,
     pub pixel_format: PixelFormat,
@@ -169,7 +195,10 @@ pub struct DecodedImage {
 /// Decode encoded image bytes (JPEG, PNG, WebP, GIF, BMP) to what Pillow's
 /// `Image.open` holds after it loads them (`im` below), with no alpha
 /// compositing, and with no EXIF transpose unless [`DecodeOptions::exif`]
-/// asks for one. `Unsupported` for another format.
+/// asks for one. `Unsupported` for another format, unless
+/// [`DecodeOptions::other_formats`] admits it. A TIFF is turned by its
+/// Orientation tag with or without `exif`, because Pillow's TIFF reader turns
+/// it as it loads it.
 ///
 /// This is the first step of an engine's image loader (vLLM 0.35.0,
 /// `ImageMediaIO.load_bytes` in `vllm/multimodal/media/image.py`:
@@ -213,6 +242,12 @@ pub struct DecodedImage {
 /// (libjpeg-turbo, libwebp, the gif crate), and PNG and BMP pixels come from
 /// `image::ImageReader::decode`.
 ///
+/// A format that `other_formats` admits also decodes with
+/// `image::ImageReader::decode`, to the channel count of its decoder. Its
+/// 16-bit samples narrow as those of a PNG do: gray clips at 255 (Pillow's
+/// modes `I;16` and `I`), and the other samples keep the high byte. Float
+/// samples are `Unsupported`.
+///
 /// A file over a cap of `options` is `LimitExceeded`. `Internal` means that
 /// the host could not allocate a buffer that is within the caps: the JPEG or
 /// WebP pixel buffer, which the crate allocates itself. The input is not at
@@ -221,11 +256,18 @@ pub struct DecodedImage {
 /// process when the host is out of memory.
 pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage> {
     let format = format(data)?;
-    let source_format = SourceFormat::of(format)?;
+    let (source_format, other) = SourceFormat::of(format)?;
+    if other && !options.other_formats {
+        return Err(MmError::unsupported(format!(
+            "{format:?} images decode only with DecodeOptions::other_formats"
+        )));
+    }
     let budget = options.decode_budget;
     let (stored_height, stored_width, pixel_format) = probe(data, format, budget)?;
     let orientation = match &options.exif {
         Some(options) => exif::complete(exif::read(data, format, options)?, options)?,
+        // Pillow's TIFF reader turns the image as it loads it.
+        None if format == ImageFormat::Tiff => exif::tiff_orientation(data),
         None => Orientation::NoTransforms,
     };
     let (height, width) = oriented_dimensions(stored_height, stored_width, orientation);
@@ -1155,6 +1197,227 @@ mod tests {
             decode_channels(&png, &options(4, 6)),
             Err(MmError::InvalidInput { .. })
         ));
+    }
+
+    /// A 2x1 gray TIFF with the pixels 10 and 20 and an Orientation tag.
+    fn tiff_gray_2x1(orientation: u32) -> Vec<u8> {
+        let mut tiff = b"II*\0\x08\0\0\0\x0a\0".to_vec();
+        // Tag, type (3 is SHORT, 4 is LONG) and value: the size, 8 bits, no
+        // compression, black is zero, one strip of 2 bytes at offset 134.
+        let entries = [
+            (256u16, 3u16, 2),
+            (257, 3, 1),
+            (258, 3, 8),
+            (259, 3, 1),
+            (262, 3, 1),
+            (273, 4, 134),
+            (274, 3, orientation),
+            (277, 3, 1),
+            (278, 3, 1),
+            (279, 4, 2),
+        ];
+        for (tag, kind, value) in entries {
+            tiff.extend(tag.to_le_bytes());
+            tiff.extend(kind.to_le_bytes());
+            tiff.extend(1u32.to_le_bytes());
+            tiff.extend(value.to_le_bytes());
+        }
+        tiff.extend([0, 0, 0, 0, 10, 20]);
+        tiff
+    }
+
+    /// `image` in `format`, when the build has the image crate's encoder.
+    fn encoded(image: DynamicImage, format: ImageFormat) -> Option<Vec<u8>> {
+        let mut bytes = Cursor::new(Vec::new());
+        image.write_to(&mut bytes, format).ok()?;
+        Some(bytes.into_inner())
+    }
+
+    fn other_formats() -> DecodeOptions {
+        DecodeOptions {
+            other_formats: true,
+            ..DecodeOptions::default()
+        }
+    }
+
+    /// A format past the five is refused without the option. With it, the
+    /// format decodes when the build has its image crate decoder (the
+    /// `image-extra-formats` feature); without the decoder it is
+    /// `Unsupported`.
+    #[test]
+    fn other_formats_decode_with_the_option_and_a_decoder() {
+        use ImageFormat::{Ico, Pnm, Qoi, Tiff};
+        use PixelFormat::{L8, Rgba8};
+        let rgba = image::RgbaImage::from_raw(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        let cases = [
+            (
+                Tiff,
+                SourceFormat::Tiff,
+                Some(tiff_gray_2x1(1)),
+                L8,
+                vec![10, 20],
+            ),
+            // 16-bit gray clips at 255, as Pillow's mode `I` converts to `L`.
+            (
+                Pnm,
+                SourceFormat::Pnm,
+                Some(b"P5\n2 1\n65535\n\x00\xc8\x12\x34".to_vec()),
+                L8,
+                vec![200, 255],
+            ),
+            (
+                Qoi,
+                SourceFormat::Qoi,
+                encoded(rgba.clone().into(), Qoi),
+                Rgba8,
+                rgba.to_vec(),
+            ),
+            (
+                Ico,
+                SourceFormat::Ico,
+                encoded(rgba.clone().into(), Ico),
+                Rgba8,
+                rgba.to_vec(),
+            ),
+        ];
+        let mut decoded = 0;
+        for (format, source_format, data, pixel_format, pixels) in cases {
+            let Some(data) = data else {
+                assert!(!format.reading_enabled(), "{format:?}");
+                continue;
+            };
+            assert_eq!(image::guess_format(&data).unwrap(), format);
+            assert!(matches!(
+                decode(&data),
+                Err(MmError::Unsupported { message, .. }) if message.contains("other_formats")
+            ));
+            let image = decode_channels(&data, &other_formats());
+            if !format.reading_enabled() {
+                assert!(
+                    matches!(image, Err(MmError::Unsupported { .. })),
+                    "{format:?}"
+                );
+                continue;
+            }
+            let image = image.unwrap();
+            assert_eq!(image.source_format, source_format);
+            assert_eq!(image.pixel_format, pixel_format, "{format:?}");
+            assert_eq!(image.pixels, pixels, "{format:?}");
+            decoded += 1;
+        }
+        let built = [Tiff, Pnm, Qoi, Ico].map(|format| format.reading_enabled());
+        match built {
+            [false, false, false, false] => assert_eq!(decoded, 0),
+            [true, true, true, true] => assert_eq!(decoded, 4),
+            // Another crate of the build turned on a part of the decoders.
+            _ => {}
+        }
+        if cfg!(feature = "image-extra-formats") {
+            assert_eq!(decoded, 4);
+        }
+        // Formats that the first bytes name and no option admits: AVIF, which
+        // the crate does not decode; farbfeld, Radiance HDR and OpenEXR, which
+        // Pillow does not open; and DDS.
+        let refused: [(&[u8], ImageFormat); 5] = [
+            (b"\0\0\0\x20ftypavif\0\0\0\0", ImageFormat::Avif),
+            (
+                b"farbfeld\0\0\0\x01\0\0\0\x01\x12\x34\xab\xcd\x00\xff\x80\x00",
+                ImageFormat::Farbfeld,
+            ),
+            (
+                b"#?RADIANCE\n\n-Y 1 +X 1\n\x01\x01\x01\x80",
+                ImageFormat::Hdr,
+            ),
+            (b"\x76\x2f\x31\x01\x02\0\0\0", ImageFormat::OpenExr),
+            (b"DDS \x7c\0\0\0", ImageFormat::Dds),
+        ];
+        for (data, format) in refused {
+            assert_eq!(image::guess_format(data).unwrap(), format);
+            for options in [DecodeOptions::default(), other_formats()] {
+                let expected = format!("{format:?} images are not decoded");
+                assert!(matches!(
+                    decode_channels(data, &options),
+                    Err(MmError::Unsupported { message, .. }) if message == expected
+                ));
+            }
+        }
+    }
+
+    /// The corpus TIFF: the caps hold for another format too, and its bytes
+    /// are those of `decode_rgb`.
+    #[test]
+    fn another_format_obeys_the_caps() {
+        let tiff = corpus_image("rgb_32x24.tiff");
+        if !ImageFormat::Tiff.reading_enabled() {
+            assert!(matches!(
+                decode_channels(&tiff, &other_formats()),
+                Err(MmError::Unsupported { .. })
+            ));
+            return;
+        }
+        let image = decode_channels(&tiff, &other_formats()).unwrap();
+        assert_eq!((image.height, image.width), (24, 32));
+        assert_eq!(image.source_format, SourceFormat::Tiff);
+        assert_eq!(image.pixel_format, PixelFormat::Rgb8);
+        let (rgb, _, _) = decode_rgb(&tiff, &DecodeLimits::default()).unwrap();
+        assert_eq!(image.pixels, rgb);
+        for (max_output_bytes, decode_budget) in [(Some(24 * 32 * 3 - 1), None), (None, Some(100))]
+        {
+            let options = DecodeOptions {
+                max_output_bytes,
+                decode_budget,
+                ..other_formats()
+            };
+            assert!(matches!(
+                decode_channels(&tiff, &options),
+                Err(MmError::LimitExceeded { .. })
+            ));
+        }
+    }
+
+    /// Pillow's TIFF reader turns the image by its Orientation tag as it
+    /// loads it, so the tag counts with every EXIF option and with none.
+    #[test]
+    fn a_tiff_turns_by_its_orientation_tag() {
+        if !ImageFormat::Tiff.reading_enabled() {
+            return;
+        }
+        let turn = |sources| DecodeOptions {
+            other_formats: true,
+            ..with_exif(sources, false)
+        };
+        let (half_turn, on_its_side) = (tiff_gray_2x1(3), tiff_gray_2x1(6));
+        for options in [
+            other_formats(),
+            turn(ExifSources::Pillow),
+            turn(ExifSources::VllmRs),
+        ] {
+            let image = decode_channels(&half_turn, &options).unwrap();
+            assert_eq!((image.height, image.width), (1, 2));
+            assert_eq!(image.pixels, [20, 10]);
+            let image = decode_channels(&on_its_side, &options).unwrap();
+            assert_eq!((image.height, image.width), (2, 1));
+            assert_eq!(image.pixels, [10, 20]);
+            // The caps apply to the turned image.
+            let narrow = DecodeOptions {
+                limits: DecodeLimits {
+                    max_width: Some(1),
+                    ..DecodeLimits::default()
+                },
+                ..options
+            };
+            assert!(decode_channels(&on_its_side, &narrow).is_ok());
+            assert!(matches!(
+                decode_channels(&half_turn, &narrow),
+                Err(MmError::LimitExceeded { .. })
+            ));
+        }
+        for sources in [ExifSources::Pillow, ExifSources::VllmRs] {
+            let options = turn(sources).exif.unwrap();
+            let size = super::super::dimensions_exif_transposed_with(&on_its_side, &options);
+            let size = size.unwrap();
+            assert_eq!((size.height, size.width), (2, 1));
+        }
     }
 
     #[test]

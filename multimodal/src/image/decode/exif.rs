@@ -12,7 +12,9 @@ use image::{ImageDecoder, ImageFormat, ImageReader};
 use std::borrow::Cow;
 use std::io::Cursor;
 
-/// The EXIF data that an orientation comes from. Neither set reads XMP.
+/// The EXIF data that an orientation comes from. Neither set reads XMP. Both
+/// turn a TIFF by its Orientation tag, which Pillow's TIFF reader applies as
+/// it loads the file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ExifSources {
@@ -85,9 +87,9 @@ pub struct OrientedDimensions {
 
 /// [`dimensions_exif_transposed`](super::dimensions_exif_transposed) under
 /// `options`. With `ExifOptions::default()` it gives the same size, but for
-/// the two places where only this function reads what Pillow reads: a PNG
-/// `eXIf` chunk after the pixel data, and a JPEG with several EXIF segments
-/// whose first holds no data.
+/// the three places where only this function reads what Pillow reads: a PNG
+/// `eXIf` chunk after the pixel data, a JPEG with several EXIF segments
+/// whose first holds no data, and the Orientation tag of a TIFF.
 ///
 /// `data` may be a prefix of the image, such as the first bytes of a ranged
 /// fetch. When the prefix ends inside the EXIF block, the result has
@@ -157,6 +159,14 @@ pub(super) fn read(data: &[u8], format: ImageFormat, options: &ExifOptions) -> R
             WebpExif::Found(exif) => Ok(Some(Cow::Borrowed(exif))),
             WebpExif::None => Ok(None),
         },
+        // The Orientation tag of a TIFF, which Pillow's TIFF reader applies
+        // as it loads the file, and the image crate's decoder reports.
+        ImageFormat::Tiff => {
+            return Ok(ExifRead {
+                orientation: tiff_orientation(data),
+                ..none
+            });
+        }
         // GIF and BMP have no EXIF.
         _ => Ok(None),
     };
@@ -185,6 +195,16 @@ pub(super) fn complete(exif: ExifRead, options: &ExifOptions) -> Result<Orientat
         return Err(MmError::invalid_input("image ends inside its EXIF data"));
     }
     Ok(exif.orientation)
+}
+
+/// The Orientation tag of a TIFF, as the image crate's decoder reports it.
+/// A tag that is missing or holds no orientation gives none, as in Pillow;
+/// a file whose header does not read fails in the pixel decode.
+pub(super) fn tiff_orientation(data: &[u8]) -> Orientation {
+    ImageReader::with_format(Cursor::new(data), ImageFormat::Tiff)
+        .into_decoder()
+        .and_then(|mut decoder| decoder.orientation())
+        .unwrap_or(Orientation::NoTransforms)
 }
 
 /// The EXIF that the image crate's decoder of `format` reports.

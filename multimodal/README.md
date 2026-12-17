@@ -16,6 +16,7 @@ against the mirrored HF processor.
 | `parallel` | **on**  | links rayon; kernels still run inline until `execution::init_pool` arms the crate-owned pool |
 | `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
 | `fetch-native-tls` | off | `fetch` on the system TLS library (OpenSSL on Linux) and its root store instead of rustls; adds no rustls or ring. By default, building on Linux needs the OpenSSL development files. On macOS and Windows the system certificate check can download missing intermediate certificates itself, outside the fetch policy. It wins when both fetch features are on. `fetch` alone follows reqwest's default: the system library when any crate in the build turns on its native-tls or default features, unless a crate also turns on its http3, which gives rustls precedence |
+| `image-extra-formats` | off | the `image` crate's decoders for TIFF, ICO, PNM and QOI, which only `image::decode::decode_channels` with `DecodeOptions::other_formats` uses (§2.6) |
 | `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
 | `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
 | `audio-decode` | off | includes `audio`; in-memory WAV/FLAC/MP3/Ogg-Vorbis decoding through Symphonia; preserves source rate and mono/stereo channels |
@@ -481,6 +482,7 @@ size and byte caps are checked from the header, before any pixel is decoded:
 | `max_output_bytes` | 128 MiB | the returned buffer: `height * width * channels` bytes |
 | `decode_budget` | 512 MiB | the pixel memory of the decode: the `image::ImageReader` budget for PNG and BMP (two bytes per sample of a 16-bit PNG), three RGBA canvases for an animated WebP, four bytes per pixel for a CMYK JPEG and for a gray GIF, else the returned buffer |
 | `exif` (`ExifOptions`) | off | not a cap: turns the image by its EXIF orientation. The caps of `limits` apply to the turned image |
+| `other_formats` | off | not a cap: admits the formats past the five (see below) |
 | `jpeg_scan_limit` | 500 | the scans of a JPEG, read while libjpeg-turbo decodes: a small progressive file with many scans costs one pass over the image per scan. 500 is the limit of libjpeg-turbo's `TJFLAG_LIMITSCANS`. The `decode_rgb*` functions set no limit |
 
 These defaults are this crate's own. A host with one byte limit sets both
@@ -491,6 +493,23 @@ A JPEG or WebP pixel buffer that the host cannot allocate is `Internal`, in
 `decode_rgb*` too: the file is within the caps, so the input is not at fault.
 The JPEG buffer was an abort before. The buffers that the `image`, `png` and
 `gif` crates allocate for PNG, BMP and GIF still abort.
+
+Formats past JPEG, PNG, WebP, GIF and BMP. `decode_channels` refuses them as
+`Unsupported`, unless `DecodeOptions::other_formats` is set. Then a TIFF,
+ICO, PNM or QOI file decodes through `image::ImageReader`, to the channel
+count of its decoder: 16-bit gray clips at 255, as Pillow's modes `I;16` and
+`I` do, and other 16-bit samples keep the high byte. A TIFF is turned by its
+Orientation tag with or without `exif`, because Pillow's TIFF reader turns it
+as it loads it. A build decodes only the formats whose `image` decoder it
+has: the `image-extra-formats` feature turns all of them on, and a format
+with no decoder in the build is `Unsupported`. Radiance HDR,
+OpenEXR and farbfeld are `Unsupported` with or without the option, because
+Pillow does not open them, and so is DDS: the `image` crate reports it as a
+format that it does not read (`ImageFormat::Dds.reading_enabled()`), and its
+decoder gives other channels or colors than Pillow's. The
+`decode_rgb*` functions do not take the option: there, a format past the five
+still decodes only when another crate of the build turns its `image` decoder
+on, and only with 8-bit samples.
 
 `ExifOptions` says how an EXIF orientation is read, for `decode_channels`
 and for `dimensions_exif_transposed_with`:
@@ -514,7 +533,7 @@ and for `dimensions_exif_transposed_with`:
   | PNG legacy `Raw profile type exif` text | read, before or after the pixel data | not read |
   | PNG or WebP block that starts with `Exif\0\0` | read | no orientation |
 
-  Neither reads XMP.
+  Neither reads XMP. Both turn a TIFF by its Orientation tag.
 - `ignore_unreadable` makes EXIF that cannot be read count as no
   orientation, as vLLM's loader and vllm-rs both take it. Without it, such
   EXIF is an error, as in the `*_exif_transposed` functions.
