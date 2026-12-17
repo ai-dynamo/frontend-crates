@@ -48,6 +48,7 @@ def multimodal_tests():
         "inkling2_planning": _fixtures("inkling2/checkpoint.json", "mm_parity/inkling-2-mini.json"),
         "inkling_planning": _fixtures("inkling/checkpoint.json", "mm_parity/inkling-small.json"),
         "kimi_k3_golden": _fixtures("kimi_k3/*.json", "mm_parity/kimi-k3.json") + parity_images,
+        "media_settings": _fixtures("qwen3_vl_video/models/qwen3_5/*.json"),
         "mm_parity": _fixtures("mm_parity/*.json") + parity_images,
         "model_dir_resolution": _fixtures("kimi_k3/family.json", "pixtral/geometry.json", "muse_spark/cases.json", "inkling/checkpoint.json", "inkling2/checkpoint.json", "hy_v4_vl/*.json"),
         "muse_spark_golden": _fixtures("muse_spark/*.json") + parity_images,
@@ -57,7 +58,13 @@ def multimodal_tests():
         "pixtral_planning": _fixtures("mm_parity/mistral-large-4.json"),
         "qwen3_vl_video_golden": _fixtures("qwen3_vl_video/**"),
         "qwen_vl_golden": _fixtures("mm_parity/qwen2-vl.json") + parity_images,
-        "unit_test": _fixtures("mm_parity/decode.json", "mm_parity/decode_crate.json") + parity_images,
+        "spec_serialize": _fixtures("**/*.json"),
+        "unit_test": _fixtures(
+            "mm_parity/decode.json",
+            "mm_parity/decode_crate.json",
+            "glm5_next_video/fps30_3s/case.json",
+            "qwen3_vl_video/models/qwen3_5/*.json",
+        ) + parity_images,
         "video_golden": _fixtures("video/smart_resize.json"),
     }
     # Keep one Bazel shard per replay group in tests/mm_parity.rs.
