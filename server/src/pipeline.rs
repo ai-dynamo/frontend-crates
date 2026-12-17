@@ -492,6 +492,7 @@ impl FrontendState {
             let mut final_reason = FinishReason::Stop;
             let mut final_stop_match: Option<StopMatch> = None;
             let mut had_tool_calls = false;
+            let mut excluded_terminal_eos = false;
 
             tokio::pin!(raw_stream);
 
@@ -509,6 +510,7 @@ impl FrontendState {
                             delta_text.push_str(&text);
                         } else if let Some(ds) = decode_stream.as_mut() {
                             let ids = tokens_to_decode(&chunk, glm_eos.as_deref());
+                            let excluded_eos = ids.len() < chunk.token_ids.len();
                             for tid in ids {
                                 match ds.step(*tid) {
                                     Ok(Some(piece)) => delta_text.push_str(&piece),
@@ -517,6 +519,17 @@ impl FrontendState {
                                         tracing::warn!(error = %err, "detokenizer step error");
                                     }
                                 }
+                            }
+                            if excluded_eos {
+                                excluded_terminal_eos = true;
+                                match ds.finish() {
+                                    Ok(Some(tail)) => delta_text.push_str(&tail),
+                                    Ok(None) => {}
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "detokenizer finish error");
+                                    }
+                                }
+                                decode_stream = None;
                             }
                         }
 
@@ -577,7 +590,12 @@ impl FrontendState {
             {
                 accumulated_text.push_str(&tail);
             }
-            if (!finished || final_stop_match.is_none()) && emitted_len < accumulated_text.len() {
+            if (!finished
+                || final_stop_match.is_none()
+                || (excluded_terminal_eos
+                    && !matches!(final_stop_match, Some(StopMatch::Text(_)))))
+                && emitted_len < accumulated_text.len()
+            {
                 let tail = &accumulated_text[emitted_len..];
                 for ev in feed_parser(&mut parser, tail, &mut had_tool_calls) {
                     yield ev;

@@ -778,7 +778,7 @@ async fn glm_keeps_reasoning_markers_but_excludes_terminal_eos() {
     let with_marker = "answer<|user|>";
     for (family, reason, stop_match, include, expected) in [
         ("glm47", Stop, None, false, "answer"),
-        ("glm45", Stop, eos, false, "answer"),
+        ("glm45", Stop, eos.clone(), false, "answer"),
         ("glm47", Length, None, false, with_marker),
         ("glm47", Stop, None, true, with_marker),
     ] {
@@ -815,4 +815,72 @@ async fn glm_keeps_reasoning_markers_but_excludes_terminal_eos() {
         assert_eq!(usage.completion_tokens, 5);
         assert!(stream.next().await.is_none());
     }
+
+    // Unmatched stop_strings holdback must still flush when terminal EOS is stripped.
+    let mut info = EngineInfo::new("scripted", "glm", 4096);
+    info.eos_token_ids = vec![4];
+    let (engine, mut rx, _handle) = SchedulerBridge::new(info, 1);
+    let state = FrontendState::new(engine, Some(tokenizer), None, Some("glm47".into()));
+    let mut request = GenerateRequest::from_tokens("test", "glm", vec![]);
+    request.stopping.stop_strings = vec!["</answer>".into()];
+    let mut stream = state
+        .generate_parsed("chat", request, &[], true)
+        .await
+        .unwrap();
+    let req = rx.recv().await.unwrap();
+    assert!(req.send_chunk(GenerateOutput::tokens(vec![2, 0])));
+    assert!(req.send_chunk(GenerateOutput {
+        token_ids: vec![3, 1, 4],
+        stop_match: eos.clone(),
+        ..GenerateOutput::finished(Stop, None)
+    }));
+    assert!(matches!(stream.next().await, Some(ParsedEvent::Reasoning(s)) if s == "why"));
+    assert!(matches!(stream.next().await, Some(ParsedEvent::Text(s)) if s == "answer"));
+    assert!(matches!(
+        stream.next().await,
+        Some(ParsedEvent::Finished {
+            finish_reason: Stop,
+            stop_match,
+            usage,
+            ..
+        }) if stop_match == eos && usage.completion_tokens == 5
+    ));
+    assert!(stream.next().await.is_none());
+
+    // Trailing ByteFallback token buffered in DecodeStream must flush when EOS is stripped.
+    let bf_tokenizer = HuggingFaceTokenizer::from_json(json!({
+        "model": {"type": "BPE", "vocab": {"why": 0, "<0x61>": 1}, "merges": []},
+        "decoder": {"type": "Sequence", "decoders": [{"type": "ByteFallback"}, {"type": "Fuse"}]},
+        "added_tokens": specials,
+    }))
+    .unwrap();
+    let bf_tokenizer = Arc::new(Tokenizer::from(Arc::new(bf_tokenizer)));
+    let mut info = EngineInfo::new("scripted", "glm", 4096);
+    info.eos_token_ids = vec![4];
+    let (engine, mut rx, _handle) = SchedulerBridge::new(info, 1);
+    let state = FrontendState::new(engine, Some(bf_tokenizer), None, Some("glm47".into()));
+    let request = GenerateRequest::from_tokens("test", "glm", vec![]);
+    let mut stream = state
+        .generate_parsed("chat", request, &[], true)
+        .await
+        .unwrap();
+    let req = rx.recv().await.unwrap();
+    assert!(req.send_chunk(GenerateOutput::tokens(vec![2, 0])));
+    assert!(req.send_chunk(GenerateOutput {
+        token_ids: vec![3, 1, 4],
+        stop_match: eos.clone(),
+        ..GenerateOutput::finished(Stop, None)
+    }));
+    assert!(matches!(stream.next().await, Some(ParsedEvent::Reasoning(s)) if s == "why"));
+    assert!(matches!(stream.next().await, Some(ParsedEvent::Text(s)) if s == "a"));
+    assert!(matches!(
+        stream.next().await,
+        Some(ParsedEvent::Finished {
+            finish_reason: Stop,
+            stop_match,
+            usage,
+            ..
+        }) if stop_match == eos && usage.completion_tokens == 5
+    ));
+    assert!(stream.next().await.is_none());
 }
