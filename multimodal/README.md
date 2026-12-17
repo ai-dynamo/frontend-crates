@@ -247,6 +247,25 @@ template ids next to the placeholder with the item: at
 the two wrappers too (`tests/qwen3_vl_video_golden.rs` checks both forms on
 the HF goldens).
 
+`model_facts().image_marker` says how the unexpanded prompt marks each image,
+so a host builds an image's sequence from it and keeps no table of families.
+It is `ProcessorSpec::marker(Modality::Image)`. That function has one arm per
+family and no default, and the spec's image entry (`ProcessorSpec::entry`,
+§2.6) reads its marker there too. So the facts give a router the entry's
+marker without an entry, and a spec that has no image entry still names one.
+`Marker::Id(id)`: the prompt holds `id` once per image. It is the id at the
+feature positions (`token_ids.image`) for every family but Llama 4, whose
+prompt holds `<|image|>` where the features sit at `<|patch|>` (§13). For
+Inkling the id is the placeholder of SGLang's renderer (-101 when
+`config.json` names no `image_token_id`), so this holds for a prompt that
+this renderer wrote, and not for one that the checkpoint's chat template
+wrote (§11).
+`Marker::Ordinal(id)`: the prompt holds `-k` for image `k`, and the model
+reads `id` at the feature positions (Phi-3 Vision, §14).
+`tests/registry_entry.rs` checks the marker against the prompt of each parity
+table, and `tests/model_dir_resolution.rs` checks the specs that have no
+image entry.
+
 ### 2.2 An inference engine (e.g. SGLang) — the full pixel path
 
 | when | API | in → out |

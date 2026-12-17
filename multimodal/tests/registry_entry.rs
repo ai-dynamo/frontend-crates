@@ -20,7 +20,8 @@ use dynamo_multimodal::registry::{
 };
 
 /// In each parity case, the reference prompt holds the image entry's marker
-/// once per image, between the entry's `around` ids. The layout of each
+/// once per image, between the entry's `around` ids, and the model facts name
+/// the same marker. The layout of each
 /// table's first decoded case finds no image once the markers are gone, and
 /// the first item of that case binds the fields in the golden list. An image
 /// decodes to RGBA only when the entry reads alpha. A family with no image
@@ -45,6 +46,7 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             let spec: ProcessorSpec =
                 serde_json::from_value(common::case_spec(&table, case)).unwrap();
             let entry = spec.entry(Modality::Image);
+            let image_marker = spec.model_facts().unwrap().image_marker;
             let family = build_processor(spec).unwrap();
             let Ok(entry) = entry else {
                 let fields = family.engine_fields(item(Modality::Image, Vec::new()));
@@ -68,6 +70,8 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             let (marked, unmarked): (Vec<i32>, Vec<i32>) =
                 input_ids.iter().partition(|&&id| marks(id));
             assert_eq!(marked, expected, "{label}");
+            // The facts give a router the same marker without an entry.
+            assert_eq!(image_marker, entry.marker, "{label}");
             let [before, after] = entry.around;
             for at in (0..input_ids.len()).filter(|&at| marks(input_ids[at])) {
                 assert!(before.is_none_or(|id| input_ids[at - 1] == id), "{label}");
