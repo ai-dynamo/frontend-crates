@@ -105,6 +105,11 @@ pub(super) struct Mp4Video {
     pub frame_rate: Option<(u64, u64)>,
     /// `duration` in media timescale units, when it is a whole number of them.
     pub duration_ticks: Option<u64>,
+    /// The samples the `moov` box's sample tables list, shown or not, which
+    /// FFmpeg reports as the stream's `nb_frames` (`mov_read_stts`, FFmpeg
+    /// n6.1.1 `libavformat/mov.c`); `None` for a fragmented file, whose
+    /// tables are empty.
+    pub table_samples: Option<u64>,
     pub samples: Vec<Sample>,
 }
 
@@ -468,6 +473,7 @@ pub(super) struct Movie {
     duration: u64,
     declared_fps: Option<f64>,
     frame_rate: Option<(u64, u64)>,
+    table_samples: u64,
     default_duration: u32,
     default_size: u32,
     default_flags: u32,
@@ -539,6 +545,7 @@ impl Movie {
             duration: trak.duration,
             declared_fps: None,
             frame_rate: None,
+            table_samples: 0,
             default_duration: 0,
             default_size: 0,
             default_flags: 0,
@@ -803,6 +810,8 @@ impl Movie {
             return Err(malformed("track duration ends before its last sample"));
         }
         self.next_dts = dts;
+        // As many as `stts` lists: both tables were checked against `stsz`.
+        self.table_samples = count as u64;
         Ok(())
     }
 
@@ -1159,6 +1168,8 @@ impl Movie {
             declared_fps: self.declared_fps,
             frame_rate: self.frame_rate,
             duration_ticks,
+            table_samples: (!self.fragmented && self.table_samples > 0)
+                .then_some(self.table_samples),
             samples: self.samples,
         }
     }

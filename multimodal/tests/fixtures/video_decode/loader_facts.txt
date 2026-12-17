@@ -50,6 +50,8 @@ vp9_709.webm opencv 2 10.0 0.2
 vp9_709.webm torchcodec 2 10.0 0.2
 vp9_altref.webm opencv 20 10.0 2.0
 vp9_altref.webm torchcodec 20 10.0 2.0
+vp9_cut_one.mp4 opencv 7 10.0 0.7
+vp9_cut_one.mp4 torchcodec 6 10.0 0.6
 vp9_duration_after.webm opencv 10 10.0 1.0
 vp9_duration_after.webm torchcodec 10 7.142857142857143 1.4
 vp9_duration_same_time.webm opencv 10 10.0 1.0
@@ -60,11 +62,19 @@ vp9_huge.webm opencv 10 10.0 1.0
 vp9_huge.webm torchcodec error
 vp9_invisible.webm opencv 10 10.0 1.0
 vp9_invisible.webm torchcodec 10 10.0 1.0
+vp9_late_start.webm opencv 7 10.0 0.7
+vp9_late_start.webm torchcodec 6 10.0 0.6
 vp9_odd.webm opencv 1 10.0 0.1
 vp9_odd.webm torchcodec 1 10.0 0.1
 vp9_offset.webm opencv 10 10.0 1.0
 vp9_offset.webm torchcodec 10 10.0 1.0
 vp9_sar.mp4 opencv 10 10.0 1.0
 vp9_sar.mp4 torchcodec 10 10.0 1.0
+vp9_short_duration.webm opencv 5 10.0 0.5
+vp9_short_duration.webm torchcodec 6 10.0 0.6
 vp9_texture.webm opencv 10 10.0 1.0
 vp9_texture.webm torchcodec 10 10.0 1.0
+vp9_uneven_early.webm opencv 75 10.0 7.5
+vp9_uneven_early.webm torchcodec 40 4.597701149425288 8.7
+vp9_uneven_gap.webm opencv 100 10.0 10.0
+vp9_uneven_gap.webm torchcodec 40 4.0 10.0
