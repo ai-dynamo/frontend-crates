@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Regenerate the video golden cases: `smart_resize.json`,
-`qwen3_vl_frames.txt`, `glm_walk_frames.txt`, `even_frames_pre_resize.txt`
-and `round_f32_frames.txt`.
+`qwen3_vl_frames.txt`, `glm_walk_frames.txt`, `even_frames_pre_resize.txt`,
+`round_f32_frames.txt` and `engine_loader_frames.txt`.
 
 The expected sizes come from HF's own `smart_resize` in
 `Qwen3VLVideoProcessor`, executed verbatim: the function is cut out of the
@@ -47,9 +47,28 @@ all of them); `error` marks a clip that SGLang refuses. A
 `torch.linspace(0, frames - 1, n).round()`, the frame indices of
 qwen-vl-utils 0.0.14. torch must be importable (recorded with torch 2.15.0 and
 its AVX2 CPU kernels).
+
+`engine_loader_frames.txt` holds the source frames that the engines' own video
+loaders keep, from the frame count and rate that their decoder reports:
+
+* `vllm frames fps dn df rn rf:` vLLM's default loader. `dn df` are the
+  deployment's `num_frames` and `fps` of `media_io_kwargs["video"]` and
+  `rn rf` the request's, `-` for a key the map does not hold. The maps go
+  through `VideoMediaIO.merge_kwargs`; `VideoMediaIO.__init__` and
+  `VideoBackend.load_bytes` give the defaults (read from their signatures);
+  `VideoBackend.compute_frames_index_to_sample` picks the frames, with
+  `duration = frames / fps` as its OpenCV reader reports it.
+* `vllm_qwen3_vl frames fps target:` `Qwen3VLVideoBackend`, for a request
+  `fps` of `target`. A clip `fps` of 0 is one whose rate vLLM does not know.
+* `sglang frames fps desired max_frames:` SGLang's `sample_video_frames`.
+
+The classes and the function are cut out of the pinned files (vLLM v0.35.0,
+SGLang v1.0.0) and executed. `MediaIO.merge_kwargs`, which `VideoMediaIO`
+calls through `super()`, is restated here from `vllm/multimodal/media/base.py`.
 """
 
 import ast
+import inspect
 import json
 import logging
 import math
@@ -91,6 +110,19 @@ SGLANG_GLM_URL = (
 VLLM_SHA = "04493a58325153c58b373ef0546ddc87a6ef036a"
 VLLM_URL = (
     f"https://raw.githubusercontent.com/vllm-project/vllm/{VLLM_SHA}/vllm/multimodal/video.py"
+)
+VLLM_LOADER_SHA = "4cc0dd4cb95e7cbe783e2532778520cfda95b914"  # vLLM v0.35.0
+VLLM_LOADER_URL = (
+    "https://raw.githubusercontent.com/vllm-project/vllm/"
+    f"{VLLM_LOADER_SHA}/vllm/multimodal/video.py"
+)
+VLLM_MEDIA_IO_URL = (
+    "https://raw.githubusercontent.com/vllm-project/vllm/"
+    f"{VLLM_LOADER_SHA}/vllm/multimodal/media/video.py"
+)
+SGLANG_MEDIA_IO_URL = (
+    "https://raw.githubusercontent.com/sgl-project/sglang/"
+    f"{SGLANG_SHA}/python/sglang/srt/multimodal/media_io.py"
 )
 SGLANG_FUNCTIONS = {
     "round_by_factor", "ceil_by_factor", "floor_by_factor", "smart_resize",
@@ -358,6 +390,139 @@ def write_round_f32_frames() -> None:
     print(f"wrote {out} ({len(lines)} cases)")
 
 
+def load_class(text: str, name: str, methods: set, ns: dict, base=None):
+    """Class `name` with only `methods` and its constants, without its
+    decorators and with `base` as its only base class."""
+    tree = ast.parse(text)
+    klass = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
+    klass.decorator_list = []
+    klass.bases = [ast.Name("_Base", ast.Load())] if base else []
+    klass.body = [
+        n for n in klass.body
+        if isinstance(n, (ast.Assign, ast.AnnAssign))
+        or (isinstance(n, ast.FunctionDef) and n.name in methods)
+    ]
+    ns = {"math": math, "_Base": base, **ns}
+    exec(compile(ast.fix_missing_locations(ast.Module([klass], [])), name, "exec"), ns)  # noqa: S102
+    return ns[name]
+
+
+def write_engine_loader_frames(vllm_video: str, vllm_media_io: str, sglang_media_io: str):
+    import typing
+    from collections import namedtuple
+
+    import numpy as np
+
+    source_type = namedtuple("VideoSourceMetadata", "total_frames_num original_fps duration")
+    target_type = namedtuple("VideoTargetMetadata", "num_frames fps max_duration")
+    ns = {
+        "np": np, "Any": typing.Any, "ClassVar": typing.ClassVar, "npt": np.typing,
+        "DecodedFrames": object, "VideoDecoderBackend": str,
+        "VideoSourceMetadata": source_type, "VideoTargetMetadata": target_type,
+    }
+    pick = "compute_frames_index_to_sample"
+    backend = load_class(vllm_video, "VideoBackend", {pick, "load_bytes"}, ns)
+    qwen3 = load_class(vllm_video, "Qwen3VLVideoBackend", {pick, "_prepare_source"}, ns)
+
+    class MediaIO:
+        """`MediaIO.merge_kwargs` of vllm/multimodal/media/base.py."""
+
+        @classmethod
+        def merge_kwargs(cls, default_kwargs, runtime_kwargs):
+            merged = dict(default_kwargs or {})
+            if runtime_kwargs:
+                merged.update(runtime_kwargs)
+            return merged
+
+    stub = types.SimpleNamespace
+    media_ns = {
+        **ns, "ImageMediaIO": object, "MediaWithBytes": typing.Generic,
+        "VIDEO_LOADER_REGISTRY": stub(backend_requires_gpu=lambda name: False),
+        "incompatible_backend_options": lambda old, new: set(),
+        "logger": logging.getLogger("vllm_media_io"),
+    }
+    media_io = load_class(vllm_media_io, "VideoMediaIO", {"merge_kwargs", "__init__"}, media_ns,
+                          base=MediaIO)
+    default_num_frames = inspect.signature(media_io.__init__).parameters["num_frames"].default
+    loader_defaults = inspect.signature(backend.load_bytes).parameters
+    assert default_num_frames == 32, default_num_frames
+
+    def vllm(frames, fps, deployment, request):
+        merged = media_io.merge_kwargs(deployment, request)
+        # `VideoMediaIO.__init__` and its `load_bytes`:
+        # `self.video_loader.load_bytes(data, num_frames=self.num_frames, **self.kwargs)`.
+        num_frames = merged.get("num_frames", default_num_frames)
+        target_fps = merged.get("fps", loader_defaults["fps"].default)
+        source = source_type(frames, fps, frames / fps)
+        return backend.compute_frames_index_to_sample(
+            source, target_type(num_frames, target_fps, 300)
+        )
+
+    def maps(dn, df, rn, rf):
+        deployment = {k: v for k, v in (("num_frames", dn), ("fps", df)) if v is not None}
+        request = {k: v for k, v in (("num_frames", rn), ("fps", rf)) if v is not None}
+        return deployment, request
+
+    clips = [(1, 30.0), (2, 2.0), (6, 2.0), (10, 10.0), (31, 23.976), (32, 30.0),
+             (33, 29.97), (40, 10.0), (105, 10.0), (300, 30.0), (3750, 30.0),
+             (100_000, 59.94), (9, 10.0), (26, 2.2)]
+    # (deployment num_frames, deployment fps, request num_frames, request fps).
+    options = [
+        (None, None, None, None),  # VideoMediaIO's own 32
+        (32, None, None, None),  # Dynamo's worker default
+        (32, None, None, 1),  # a request rate under the cap of 32
+        (32, None, None, 0.5),
+        (32, None, 8, None),
+        (32, None, 16, 2),  # both: the lower count wins
+        (32, 1, 8, None),  # a request count drops the deployment's rate
+        (16, None, None, 1),  # a request rate drops the deployment's count: 32
+        (16, 4, None, None),
+        (8, None, 64, None),  # a request can raise the count
+        (32, None, None, -1),  # -1 is a key the request holds
+        (32, None, 3, 2.5),
+        (4, 30, None, None),
+    ]
+    # Every frame: only for the short clips.
+    every = [(None, None, -1, None), (-1, None, None, None), (0, None, None, None),
+             (32, None, -1, 1), (8, None, 0, None)]
+    lines = []
+    token = lambda v: "-" if v is None else repr(v)  # noqa: E731
+    for case in options + every:
+        for frames, fps in clips:
+            if case in every and frames > 105:
+                continue
+            picked = vllm(frames, fps, *maps(*case))
+            lines.append(f"vllm {frames} {fps!r} {' '.join(map(token, case))}: "
+                         + " ".join(map(str, picked)))
+
+    # Below min_frames, the 2.5 s clip at 23.976 fps, past the 768-frame cap,
+    # a rate above the cap of 30, and a clip of unknown rate.
+    qwen_clips = [(1, 30.0), (3, 30.0), (5, 2.0), (26, 2.2), (60, 23.976), (61, 29.97),
+                  (300, 30.0), (1200, 59.94), (60, 0.0), (300, 0)]
+    for target in [2, 1, 0.5, 4, 60]:
+        for frames, fps in qwen_clips:
+            picked = qwen3.compute_frames_index_to_sample(
+                source_type(frames, fps, frames / fps if fps else 0), target_type(-1, target, 300)
+            )
+            lines.append(f"vllm_qwen3_vl {frames} {float(fps)!r} {target!r}: "
+                         + " ".join(map(str, picked)))
+    picked = qwen3.compute_frames_index_to_sample(
+        source_type(108_000, 30.0, 3600.0), target_type(-1, 2, 300)
+    )
+    lines.append("vllm_qwen3_vl 108000 30.0 2: " + " ".join(map(str, picked)))
+
+    sample_video_frames = load_function(sglang_media_io, "sample_video_frames")
+    for desired, max_frames in [(2, 128), (1, 8), (30, 128), (0.5, 4), (2, 1)]:
+        for frames, fps in clips:
+            picked = sample_video_frames(StubClip(frames, fps, 240, 320),
+                                         desired_fps=desired, max_frames=max_frames)
+            lines.append(f"sglang {frames} {fps!r} {desired!r} {max_frames}: "
+                         + " ".join(map(str, picked)))
+    out = Path(__file__).with_name("engine_loader_frames.txt")
+    out.write_text("\n".join(lines) + "\n")
+    print(f"wrote {out} ({len(lines)} cases)")
+
+
 def main() -> None:
     if len(sys.argv) > 1:
         text = Path(sys.argv[1]).read_text()
@@ -441,6 +606,10 @@ def main() -> None:
     else:
         sglang = urllib.request.urlopen(SGLANG_URL).read().decode()  # noqa: S310
     write_even_frames_pre_resize(sglang)
+    write_engine_loader_frames(*(
+        urllib.request.urlopen(url).read().decode()  # noqa: S310
+        for url in (VLLM_LOADER_URL, VLLM_MEDIA_IO_URL, SGLANG_MEDIA_IO_URL)
+    ))
 
 
 if __name__ == "__main__":
