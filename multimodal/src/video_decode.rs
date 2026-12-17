@@ -992,6 +992,24 @@ fn backend_of(_: &VideoDecodeLimits) -> Backend {
     decode_track
 }
 
+/// Why this host cannot decode VP8 and VP9 on the CPU, or `None` when it can.
+///
+/// The CPU decoder is libvpx, loaded at run time (`libvpx.so.9`, `.8`, `.7`
+/// or `libvpx.so`). A decode on a host without it fails with
+/// [`MmError::Unsupported`], the same kind of error as a video this crate
+/// does not decode, because for the caller of one decode both mean "not
+/// here". A host asks this to tell them apart: `Some` is its own deployment
+/// (the library is not installed, or it is a libvpx with another decoder
+/// ABI), and with `None` an `Unsupported` from [`VideoBackend::Cpu`] is about
+/// the video. The answer is the library's for the life of the process: it is
+/// loaded once. Nothing of NVDEC is touched.
+pub fn cpu_decoder_unavailable() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return vpx::unavailable();
+    #[cfg(not(target_os = "linux"))]
+    Some("video decoding is only built on Linux".into())
+}
+
 /// libvpx, and nothing else: a codec it does not decode is refused here,
 /// before libvpx is loaded, and no path from here reaches `nvdec::decode`,
 /// the only caller of the NVIDIA driver.

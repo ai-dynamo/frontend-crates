@@ -14,7 +14,8 @@
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::video_decode::{
-    Video, VideoBackend, VideoCodec, VideoCodecs, VideoDecodeLimits, decode_sampled,
+    Video, VideoBackend, VideoCodec, VideoCodecs, VideoDecodeLimits, cpu_decoder_unavailable,
+    decode_sampled,
 };
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -39,6 +40,15 @@ fn mapped(name: &str) -> bool {
 
 #[test]
 fn a_cpu_only_decode_never_loads_the_nvidia_driver() {
+    // The host's own check that the CPU decoder is installed: it loads
+    // libvpx, and no driver either.
+    assert!(!mapped("libvpx"), "libvpx is mapped before any decode");
+    assert_eq!(cpu_decoder_unavailable(), None);
+    assert!(mapped("libvpx"), "the check did not load libvpx");
+    for driver in ["libcuda", "libnvcuvid"] {
+        assert!(!mapped(driver), "the CPU decoder check loaded {driver}");
+    }
+
     let mut limits = VideoDecodeLimits::default();
     limits.backend = VideoBackend::Cpu;
     limits.codecs = VideoCodecs::only(&[VideoCodec::Vp8, VideoCodec::Vp9]);

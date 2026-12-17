@@ -181,6 +181,18 @@ fn api() -> Result<&'static Api> {
         .map_err(|reason| MmError::unsupported(format!("CPU decoding is not available: {reason}")))
 }
 
+/// Why libvpx cannot decode here, if it cannot: it is not installed, lacks a
+/// function, or has another decoder ABI than the one transcribed above. Loads
+/// the library and creates a VP8 and a VP9 decoder to find out.
+pub(super) fn unavailable() -> Option<String> {
+    let check = || {
+        let api = api()?;
+        Decoder::new(api, VideoCodec::Vp8)?;
+        Decoder::new(api, VideoCodec::Vp9).map(drop)
+    };
+    check().err().map(|e| e.to_string())
+}
+
 // ---------------------------------------------------------------------------
 // Decoding
 // ---------------------------------------------------------------------------
@@ -719,6 +731,12 @@ mod tests {
     fn a_missing_library_is_reported_not_fatal() {
         let err = load(&[c"libdynamo-no-such-vpx.so"]).err().unwrap();
         assert!(err.contains("could not be loaded"), "{err}");
+    }
+
+    #[test]
+    fn the_installed_library_creates_both_decoders() {
+        // As every CPU decode test, this needs libvpx on the host.
+        assert_eq!(unavailable(), None);
     }
 
     #[test]
