@@ -51,6 +51,12 @@ native_tls_graph() {
   ! grep -E '^(ring|rustls) ' <<< "$graph"
 }
 
+parser_minimal_graph() {
+  local graph
+  graph=$(cargo tree --locked -p dynamo-parsers-v2 --no-default-features -e normal --target all --prefix none --format '{p}') || return
+  ! grep -E '^(openai-harmony|tokio|rayon(-core)?|reqwest|image) ' <<< "$graph"
+}
+
 tokenizer_minimal_graph() {
   local graph
   graph=$(cargo tree --locked -p dynamo-tokenizers --no-default-features -e normal --target all --prefix none --format '{p}') || return
@@ -153,6 +159,9 @@ not_run=(
 run 'Ignored tests' cargo nextest run --workspace --all-targets --locked --run-ignored only --no-tests=warn -E "$(IFS='|'; echo "not (${not_run[*]})")"
 run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing
 multimodal_checks
+run 'Parser minimal features' cargo test -p dynamo-parsers-v2 --no-default-features --all-targets --locked
+run 'Parser minimal doctests' cargo test -p dynamo-parsers-v2 --no-default-features --doc --locked
+run 'Parser minimal dependency graph' parser_minimal_graph
 run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
 # nextest excludes doctests, so they need their own invocation.
 run 'Doctests' cargo test --workspace --doc --locked

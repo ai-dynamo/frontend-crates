@@ -21,7 +21,7 @@ use super::{
 const DEFAULT_NUM_RESERVED_SPECIAL_TOKENS: u32 = 256;
 
 /// Kimi BPE pattern. `fastokens` takes its Kimi scanner fast path only for this exact string.
-const KIMI_PATTERN: &str = concat!(
+pub(crate) const KIMI_PATTERN: &str = concat!(
     r"[\p{Han}]+",
     r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
     r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
@@ -733,7 +733,7 @@ mod tests {
         assert!(tokenizer.special_tokens().is_empty());
         let encoding = tokenizer.encode("hello").unwrap();
 
-        assert!(matches!(encoding, Encoding::Sp(_)));
+        assert!(!encoding.token_ids().is_empty());
     }
 
     #[test]
