@@ -15,6 +15,7 @@ use super::{
 use crate::{MmError, Result};
 use image::{ColorType, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader};
 use std::io::Cursor;
+use std::num::NonZeroU32;
 
 /// The channels of a [`DecodedImage`]. Each sample is one byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -86,11 +87,13 @@ impl SourceFormat {
 }
 
 /// What [`decode_channels`] accepts. `DecodeOptions::default()` caps the
-/// returned buffer at 128 MiB and the decode at 512 MiB of pixel memory, and
-/// sets no cap on the width, the height or the pixel count.
+/// returned buffer at 128 MiB, the decode at 512 MiB of pixel memory and a
+/// JPEG at 500 scans, and sets no cap on the width, the height or the pixel
+/// count.
 ///
 /// A file over a cap is `LimitExceeded`. The size and byte caps are checked
-/// from the header, before any pixel is decoded.
+/// from the header, before any pixel is decoded, and the scan limit while
+/// libjpeg-turbo reads the scans.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct DecodeOptions {
@@ -113,6 +116,11 @@ pub struct DecodeOptions {
     /// - GIF: the returned buffer, or an RGBA canvas (four bytes per pixel)
     ///   for a gray frame. The index buffer of the frame is not counted.
     pub decode_budget: Option<u64>,
+    /// The most scans of a JPEG. A progressive JPEG can hold a few bytes per
+    /// scan, and each scan costs a pass over the whole image, so a small file
+    /// with many scans keeps a decoder busy for a long time. `None` is
+    /// unbounded, as in the `decode_rgb` functions.
+    pub jpeg_scan_limit: Option<NonZeroU32>,
 }
 
 impl DecodeOptions {
@@ -121,6 +129,9 @@ impl DecodeOptions {
     /// The default of [`decode_budget`](Self::decode_budget): 512 MiB, the
     /// budget of the `decode_rgb` functions for PNG, BMP and WebP.
     pub const DEFAULT_DECODE_BUDGET: u64 = DEFAULT_DECODE_BUDGET;
+    /// The default of [`jpeg_scan_limit`](Self::jpeg_scan_limit): 500, the
+    /// limit that libjpeg-turbo's `TJFLAG_LIMITSCANS` sets.
+    pub const DEFAULT_JPEG_SCAN_LIMIT: NonZeroU32 = NonZeroU32::new(500).unwrap();
 }
 
 impl Default for DecodeOptions {
@@ -129,6 +140,7 @@ impl Default for DecodeOptions {
             limits: DecodeLimits::default(),
             max_output_bytes: Some(Self::DEFAULT_MAX_OUTPUT_BYTES),
             decode_budget: Some(Self::DEFAULT_DECODE_BUDGET),
+            jpeg_scan_limit: Some(Self::DEFAULT_JPEG_SCAN_LIMIT),
         }
     }
 }
@@ -214,7 +226,7 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
         )));
     }
     let pixels = match format {
-        ImageFormat::Jpeg => jpeg_pixels(data, true, budget)?,
+        ImageFormat::Jpeg => jpeg_pixels(data, true, budget, options.jpeg_scan_limit)?,
         ImageFormat::Gif => {
             let (gif, _) = pillow_gif(data)?;
             let gray = matches!(pixel_format, PixelFormat::L8 | PixelFormat::La8);
@@ -878,6 +890,75 @@ mod tests {
         assert!(matches!(
             decode(&huge),
             Err(MmError::LimitExceeded { message, .. }) if message.contains("output limit")
+        ));
+    }
+
+    fn scan_limit(limit: u32) -> DecodeOptions {
+        DecodeOptions {
+            jpeg_scan_limit: NonZeroU32::new(limit),
+            ..DecodeOptions::default()
+        }
+    }
+
+    fn is_over_scan_limit(result: Result<DecodedImage>, limit: u32) -> bool {
+        let expected = format!("jpeg: more than {limit} scans");
+        matches!(result, Err(MmError::LimitExceeded { message, .. }) if message == expected)
+    }
+
+    /// A progressive JPEG decodes under a limit of its scan count and not
+    /// under one less. `decode_rgb` has no limit.
+    #[test]
+    fn a_jpeg_decodes_up_to_the_scan_limit() {
+        let jpeg = corpus_image("progressive_200x150.jpg");
+        let scans = jpeg.windows(2).filter(|m| *m == [0xff, 0xda]).count() as u32;
+        assert_eq!(scans, 10);
+        let unlimited = decode_channels(&jpeg, &scan_limit(0)).unwrap();
+        assert_eq!(
+            decode_channels(&jpeg, &scan_limit(scans)).unwrap(),
+            unlimited
+        );
+        assert_eq!(decode(&jpeg).unwrap(), unlimited);
+        assert!(is_over_scan_limit(
+            decode_channels(&jpeg, &scan_limit(scans - 1)),
+            scans - 1
+        ));
+        assert!(is_over_scan_limit(
+            decode_channels(&jpeg, &scan_limit(1)),
+            1
+        ));
+        // A baseline JPEG has one scan.
+        let baseline = corpus_image("rgb_333x251.jpg");
+        assert!(decode_channels(&baseline, &scan_limit(1)).is_ok());
+    }
+
+    /// The default limit is libjpeg-turbo's 500. A file with 510 scans is
+    /// over it; without the limit, libjpeg-turbo reads every scan and then
+    /// refuses the file for the warnings of the repeated scan.
+    #[test]
+    fn the_default_scan_limit_is_500() {
+        assert_eq!(
+            DecodeOptions::default().jpeg_scan_limit,
+            NonZeroU32::new(500)
+        );
+        let jpeg = corpus_image("progressive_200x150.jpg");
+        let last_scan = jpeg.windows(2).rposition(|m| m == [0xff, 0xda]).unwrap();
+        let (body, end_of_image) = jpeg.split_at(jpeg.len() - 2);
+        assert_eq!(end_of_image, [0xff, 0xd9]);
+        let mut many = body.to_vec();
+        for _ in 0..500 {
+            many.extend(&body[last_scan..]);
+        }
+        many.extend(end_of_image);
+        assert!(is_over_scan_limit(decode(&many), 500));
+        for options in [scan_limit(510), scan_limit(0)] {
+            assert!(matches!(
+                decode_channels(&many, &options),
+                Err(MmError::InvalidInput { .. })
+            ));
+        }
+        assert!(matches!(
+            decode_rgb(&many, &DecodeLimits::default()),
+            Err(MmError::InvalidInput { .. })
         ));
     }
 
