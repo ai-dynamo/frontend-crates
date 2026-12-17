@@ -209,6 +209,15 @@ prefix-cache-affinity routing and travel downstream as `mm_hashes`. The engine
 uses supplied hashes unchanged, whether Dynamo derived them from canonical
 decoded media or a passthrough URL.
 
+A layout finds each item's placeholder by the family's placeholder id. A
+host that knows which ids its engine replaces names them instead:
+`token_layout::placeholder_positions(ids, placeholders)` takes the id
+sequence that marks each item, of one id or of several, and returns the range
+of the prompt that each item replaces, in prompt order. Every id outside
+these sequences is text, also the placeholder id of a modality that the host
+names no item for. A prompt that holds the sequences in another order than
+the items, or more or fewer of them, is `InvalidInput`.
+
 ### 2.2 An inference engine (e.g. SGLang) — the full pixel path
 
 | when | API | in → out |
