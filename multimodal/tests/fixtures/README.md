@@ -20,21 +20,6 @@ of `Image.open(path).convert("RGB").tobytes()`, with no alpha compositing.
 - `pillow_expanded_6x6.gif`: the opaque offset fixture with the logical screen
   changed to 1×1. Pillow expands it to the first frame's 6×6 extent.
 
-The `dynamo_*` files come from the image decoder tests of ai-dynamo/dynamo at
-`046c4ba8e555`, byte for byte, and `decode_channels` must give what those
-tests expect:
-
-- `dynamo_png16_*.png`: the six 16-bit PNG inputs of
-  `test_sixteen_bit_png_matches_pillow_rgb` and
-  `test_sixteen_bit_grey_png_keeps_trns_key_as_alpha`
-  (`lib/frontend/preprocessor/src/media/decoders/image.rs`), which pypng wrote.
-- `dynamo_pil_parity_17x11.jpg` and `.rgb`: `pil_parity_17x11.jpg.b64` and
-  `pil_parity_17x11.rgb.b64` of `lib/frontend/llm/tests/data/media/`, a
-  baseline 4:2:0 JPEG that Pillow wrote at quality 87 and Pillow's
-  `convert("RGB")` of it.
-
-The regeneration below skips them: Dynamo's tests own their expected bytes.
-
 To regenerate expected decode outputs from the committed inputs:
 
 ```python
@@ -42,7 +27,7 @@ from pathlib import Path
 from PIL import Image
 
 for path in Path("multimodal/tests/fixtures/decode").iterdir():
-    if path.suffix in {".jpg", ".gif"} and not path.name.startswith("dynamo_"):
+    if path.suffix in {".jpg", ".gif"}:
         path.with_suffix(".rgb").write_bytes(Image.open(path).convert("RGB").tobytes())
 ```
 

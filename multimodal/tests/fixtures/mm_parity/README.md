@@ -32,6 +32,7 @@ for each difference (see "The report").
 | `gemma-4-12B.json` | `Gemma4UnifiedProcessor` of `google/gemma-4-12B`, torchvision (its only backend), through `ADAPTERS["hf"]`, with each case's `max_soft_tokens` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1). The cases are those of `gemma-4-31B-it.json` without the PIL cases. `google/gemma-4-12B-it` ships the same `processor_config.json` (equal SHA-256) and token ids in `config.json`, resolves to the same spec, and gives the same HF values on all 49 cases. |
 | `hy4.json` | `HYV4VLProcessor` of `tencent/Hy4`, both image backends, through `ADAPTERS["hf"]`, with each case's `size` or pixel keys | `vllm` | Generated on corpus images at revision `d5189e50` (transformers 5.27.0, torch 2.14.1, Pillow 12.3.0). The M-RoPE values come from `HYV4VLModel.get_rope_index` on the meta device. The `vllm` column runs vLLM 0.35.0 on the CPU with the checkpoint's model classes, and with Pillow 12.3.0 in place of the 13.0.0 that vLLM 0.35.0 requires; with 13.0.0 it gives the same values on the 62 cases that both ran. vLLM ignores a request's `size` and the PIL backend, so those cases give the crate the checkpoint's bounds and the torchvision resize. The `TRANSPARENCY` cases cover each PNG color type and a GIF, and the `GATED` cases the forms that the crate refuses as `decode_native` does. `../hy_v4_vl/` holds the checkpoint's `processor_config.json` and its `config.json` cut to the token ids and the `vision_config` keys that the resolver reads. |
 | `step3.json` | The remote-code `Step3VLProcessor` of `stepfun-ai/step3`, through `ADAPTERS["hf"]` | `hf` | Generated on corpus images (transformers 5.19.0, torch 2.14.1 on its AVX2 CPU dispatch, Pillow 12.3.0). `stepfun-ai/Step-3.7-Flash@5f624407` and `stepfun-ai/Step3-VL-10B@5026053b` run their own copies of the processor. With their own chat templates and token ids, each gives the same pixel values, crop counts and newline flags on all 37 cases, and the crate gives the same ids and pixel values. The `vllm` column differs on the 7 transparent images, which vLLM's loader composites onto white, on the two 728-pixel images (see `step-3.7-flash.json`), and on one of the corpus stretches, because it runs Pillow 13.0.0, whose bilinear filter gives other bytes. |
+| `decode_channels.json` | `channels(Image.open(f))` of `decode_channels.py`: the image that Pillow loads, in one of the four pixel formats of `image::decode::decode_channels` | Pillow (the table has no framework column) | Recorded with Pillow 12.3.0 (its wheel's libjpeg-turbo 3.1.4.1, libwebp 1.6.0 and libtiff 4.7.1) and NumPy 2.3.5, on the files of `images/`, the image files of `../decode/` and the files of `decode_channels/`. See "The decode_channels table". |
 | `step-3.7-flash.json` | The remote-code `Step3VLProcessor` of `stepfun-ai/Step-3.7-Flash`, through `ADAPTERS["hf"]` | `vllm` | The table `vllm` of `families/step3_vl.py`, whose crate spec sets `sizing = vllm`. The `vllm` column runs vLLM `4e3463c87` with Pillow 12.3.0 in place of 13.0.0, because the crate mirrors Pillow 12.2 and 12.3 (`image::PILLOW_VERSIONS`): its environment puts Pillow 12.3.0 ahead of the packages of the environment above. vLLM on `stepfun-ai/step3@e2d67fc9` and on `stepfun-ai/Step-5-Preview@364b3b03` gives the same pixel values, crop counts and newline flags on all 20 cases, and the crate gives the same with each checkpoint's ids. Step-5 ships no processor, so its `hf` column ran the one of `stepfun-ai/step3` with its own tokenizer. |
 
 ## The image corpus
@@ -99,6 +100,77 @@ RGBA or LA corpus image. Pillow resizes RGBA and LA premultiplied. The crate's
 in its `REJECTED`, `KNOWN_GAPS` and `DIVERGES` tables. The test
 `image::decode_table` in `src/image/decode_table.rs` replays the table, and
 fails when an image in `images/` has no row.
+
+## The decode_channels table
+
+`decode_channels.json` gates `image::decode::decode_channels`, the decode for
+a host that hands the pixels to a worker. It has one row per file and two
+columns, which `decode_channels.py` records from Pillow 12.3.0:
+
+| column | Pillow's output | the crate's call |
+| --- | --- | --- |
+| `decode_channels` | `channels(Image.open(f))` | `DecodeOptions::default()` with `other_formats` set |
+| `decode_channels_exif` | `channels(ImageOps.exif_transpose(Image.open(f)))` | the same with `exif: Some(ExifOptions::default())` |
+
+`channels` is the rule of `decode_channels`, and the script is its one
+definition. The loaded image keeps its bytes when its mode is one of the four
+pixel formats, and takes a named Pillow conversion otherwise. The table's
+`rules` key holds the rule of each mode, and a row holds its `mode` and its
+`rule`:
+
+| mode | format | Pillow expression |
+| --- | --- | --- |
+| `L`, `LA`, `RGB`, `RGBA` | `L8`, `La8`, `Rgb8`, `Rgba8` | `im.tobytes()` |
+| `P`, `CMYK` | `Rgb8` | `im.convert("RGB").tobytes()` |
+| `1`, `I;16`, `I`, `F` | `L8` | `im.convert("L").tobytes()` |
+| `L`, `1`, `I;16` with a `transparency` entry (`keyed`) | `La8` | `im.convert("LA").tobytes()` |
+| `RGB`, `P` with a `transparency` entry (`keyed`) | `Rgba8` | `im.convert("RGBA").tobytes()` |
+
+A file of another mode stops the script: add its rule, and the crate's.
+
+For each file the script also rebuilds an image from the cell and checks
+that a loader gets from it what it gets from the file: `convert("RGB")`, and
+the paste on a background color of vLLM 0.35.0's `convert_image_mode`
+(`on_background`). A row where it does not holds `loaders_disagree` with the
+reason. One file does not: Pillow reports `local_ramp_table_40x30.gif` as
+mode `L` and holds a palette image.
+
+The rows are the files of `images/`, the `.jpg`, `.png` and `.gif` files of
+`../decode/`, and the files of `decode_channels/`, which `FILES` of the
+script builds: one file per form that the other two lack (interlaced PNG and
+GIF, the low PNG depths, keys at the edges of Pillow's rule, the gray ramp in
+a GIF and a BMP, EXIF in each container and position, XMP, and the formats
+behind `DecodeOptions::other_formats`).
+
+A cell is one of:
+
+- `{"format", "sha256", "width", "height"}`: Pillow's output. The crate must
+  give the same pixel format, pixels and size.
+- `{"rejected": "<MmError kind>", "pillow_error"}`: both sides refuse. The
+  crate must refuse with this kind.
+- `{"rejected": "<MmError kind>", "known_gap"}`: Pillow decodes and the crate
+  refuses with this kind, for the reason in `known_gap`.
+- `{"rejected": "Unsupported", "known_gap", "format", "sha256", "width", "height"}`:
+  a format behind the crate feature `image-extra-formats`. Without the `image`
+  crate's decoder for it, the crate must refuse the file as `Unsupported`.
+  With the decoder, the crate must give Pillow's output.
+- `{"diverges", "format", "sha256", "width", "height"}`: the crate decodes
+  something else than Pillow (other pixels, other channels or another size),
+  with no error, for the reason in `diverges`. The test fails when the crate
+  starts to match Pillow: then remove the entry from `DIVERGES`.
+- `{"accepted", "pillow_error"}`: Pillow refuses and the crate decodes, for
+  the reason in `accepted`. The test fails when the crate starts to refuse.
+
+`decode_channels_crate.json` holds the crate's own output for each `diverges`
+and `accepted` cell, and the test fails when it changes.
+`MM_DECODE_CHANNELS_RECORD_CRATE=1 cargo test -p dynamo-multimodal --features image-extra-formats --lib image::decode_channels_table`
+records it.
+
+`decode_channels.py` never runs the crate. The crate's error kinds and the
+reasons are in its `REJECTED`, `ACCEPTED`, `KNOWN_GAPS`, `DECODER_GAPS` and
+`DIVERGES` tables. The test `image::decode_channels_table` in
+`src/image/decode_channels_table.rs` replays the table, and fails when a file
+of the three directories has no row.
 
 ## Schema
 
@@ -272,6 +344,9 @@ no GPU.
 ```bash
 python multimodal/tests/fixtures/mm_parity/corpus.py --check
 cargo test -p dynamo-multimodal --lib image::decode_table
+# Needs Pillow 12.3.0 and NumPy only.
+python multimodal/tests/fixtures/mm_parity/decode_channels.py --check
+cargo test -p dynamo-multimodal --features image-extra-formats --lib image::decode_channels_table
 # Each table: <family> is its module in families/, or <module>:<table> for a
 # second table of a module (nemotron_vl:nano_omni); <checkpoint> the config,
 # processor and tokenizer files of the table's `model` at its `revision`.

@@ -161,19 +161,23 @@ pub(super) fn refuse_header_gaps(data: &[u8], format: ImageFormat) -> Result<()>
 /// Pillow paints a frame whose own table is an identity gray ramp with the
 /// global table.
 pub(super) fn refuse_gray_ramp(gif: &GifImage) -> Result<()> {
-    let ramp =
-        |table: &[u8]| (table.chunks_exact(3).zip(0..=u8::MAX)).all(|(rgb, i)| rgb == [i; 3]);
-    if gif.frame.palette.as_deref().is_some_and(ramp)
+    if gif.frame.palette.as_deref().is_some_and(gray_ramp)
         && gif
             .decoder
             .global_palette()
-            .is_some_and(|table| !ramp(table))
+            .is_some_and(|table| !gray_ramp(table))
     {
         return Err(MmError::unsupported(
             "gif: a gray-ramp local color table beside a global one is not mirrored",
         ));
     }
     Ok(())
+}
+
+/// A GIF color table whose entry `i` is the gray `i`. Pillow drops such a
+/// table and opens the frame in mode `L`.
+pub(super) fn gray_ramp(table: &[u8]) -> bool {
+    (table.chunks_exact(3).zip(0..=u8::MAX)).all(|(rgb, i)| rgb == [i; 3])
 }
 
 fn png_interlace_text(data: &[u8]) -> bool {

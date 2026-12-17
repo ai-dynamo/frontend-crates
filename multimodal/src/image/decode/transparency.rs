@@ -54,7 +54,7 @@ fn png_key(data: &[u8]) -> Result<Option<Option<[u8; 3]>>> {
     decoder.set_ignore_iccp_chunk(true);
     let reader = decoder.read_info().map_err(invalid("png probe failed"))?;
     let info = reader.info();
-    let Some((trns, before_idat)) = png_trns_chunk(data) else {
+    let Some((trns, before_idat)) = png_last_chunk(data, b"tRNS") else {
         return Ok(None);
     };
     // The png crate reads only a tRNS chunk before IDAT, and Pillow the last one.
@@ -109,8 +109,9 @@ fn png_key(data: &[u8]) -> Result<Option<Option<[u8; 3]>>> {
     })
 }
 
-/// The data of the last tRNS chunk, and whether it comes before IDAT.
-fn png_trns_chunk(data: &[u8]) -> Option<(&[u8], bool)> {
+/// The data of the last `tag` chunk of a PNG, and whether it comes before
+/// IDAT. Pillow reads the chunks after IDAT too, and the last one wins.
+pub(super) fn png_last_chunk<'a>(data: &'a [u8], tag: &[u8; 4]) -> Option<(&'a [u8], bool)> {
     let mut rest = data.get(8..)?;
     let (mut before_idat, mut last) = (true, None);
     while let Some((head, body)) = rest.split_at_checked(8) {
@@ -118,8 +119,8 @@ fn png_trns_chunk(data: &[u8]) -> Option<(&[u8], bool)> {
         let Some(chunk) = body.get(..size) else { break };
         match &head[4..] {
             b"IDAT" => before_idat = false,
-            b"tRNS" => last = Some((chunk, before_idat)),
             b"IEND" => break,
+            name if name == tag => last = Some((chunk, before_idat)),
             _ => {}
         }
         let Some(next) = body.get(size.saturating_add(4)..) else {
@@ -157,7 +158,7 @@ fn gif_transparency_color(data: &[u8]) -> Result<Option<[u8; 3]>> {
 
 /// The index of the last Graphic Control Extension before the image that
 /// sets one: Pillow keeps it when a later extension sets none.
-fn gif_transparent_index(data: &[u8]) -> Option<u8> {
+pub(super) fn gif_transparent_index(data: &[u8]) -> Option<u8> {
     let table = |flags: &u8| usize::from(flags >> 7) * (3 << ((flags & 7) + 1));
     let mut at = 13 + data.get(10).map_or(0, table);
     let mut index = None;

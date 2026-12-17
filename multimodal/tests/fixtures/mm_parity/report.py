@@ -316,7 +316,12 @@ def page(table, stem, notes, problems):
 
 def render():
     """{path: text} of every page, or exit with each difference that has no sentence."""
-    decode_tables = {"decode.json", "decode_crate.json"}
+    decode_tables = {
+        "decode.json",
+        "decode_crate.json",
+        "decode_channels.json",
+        "decode_channels_crate.json",
+    }
     tables = sorted(path for path in HERE.glob("*.json") if path.name not in decode_tables)
     pages, index, problems = {}, [], []
     for path in tables:
