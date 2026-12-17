@@ -486,15 +486,31 @@ where the crate gives something else have a row and a reason
   and whose alpha mask Pillow ignores; gaps in RLE data; an 8-bit file with a
   black and white palette, which Pillow reads one bit per pixel. A 4-bit file
   with the gray ramp decodes, and Pillow refuses it.
-- PNG: a text chunk named `interlace`; palette alpha `FF* 00 FF* 0A`.
 - PNM: RGB samples over 8 bits, which Pillow scales by `255 / maxval`.
 - Refused where Pillow decodes: a GIF frame with no color table; a palette
   PNG whose last `tRNS` chunk follows IDAT or another `tRNS` chunk and has
-  more entries than the palette; TIFF with float gray, gray and alpha, or a
-  palette; DDS, AVIF and TGA.
+  more entries than the palette; a PNG with a text chunk named `interlace`
+  before IDAT; TIFF with float gray, gray and alpha, or a palette; DDS, AVIF
+  and TGA.
 
 A palette PNG takes its alpha from the last `tRNS` chunk of the file, before
 or after IDAT, as Pillow does.
+
+Two PNG forms that Pillow reads otherwise than the file says:
+
+- Palette alpha of the bytes `FF* 00 FF* 0A`. Pillow reads one transparent
+  entry and takes the last entry, whose alpha is 10, as opaque: its pattern
+  for a single transparent entry also matches before a final newline byte.
+  `decode_channels` gives what Pillow gives. The misreading is one alpha
+  value, the image is whole, and both Pillow 12.3.0 and 13.0.0 read it so. A
+  refusal would turn away a valid file that the engine's loader accepts.
+- A text chunk named `interlace` before IDAT. Pillow keeps a text chunk in
+  `info` under its keyword and reads `interlace` back as its switch for
+  interlaced rows. For a file whose rows are not interlaced it then fails
+  (`load()` raises), or, where the row sizes happen to fit, gives the rows
+  in another order. `decode_channels` refuses the file as `Unsupported`: it
+  gives neither the rows of the file, which no loader on Pillow sees, nor a
+  copy of the misreading, which is a broken image or an error.
 
 `DecodeOptions` holds the caps. A file over a cap is `LimitExceeded`. The
 size and byte caps are checked from the header, before any pixel is decoded:

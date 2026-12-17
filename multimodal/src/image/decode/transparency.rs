@@ -163,12 +163,17 @@ fn png_chunks(data: &[u8]) -> impl Iterator<Item = PngChunk<'_>> {
 
 /// A palette PNG whose `tRNS` chunk the png crate does not read as Pillow
 /// reads it, written again so that it does. `None` for a file that needs no
-/// change, which is every file with one such chunk before the pixel data and
-/// every file of another color type.
+/// change: a file of another color type, and a file with one such chunk
+/// before the pixel data, unless its bytes are the form below.
 ///
 /// Pillow keeps the last `tRNS` chunk of the file, before or after the pixel
 /// data. The png crate reads the chunk only before IDAT, and keeps the first.
 /// The file that comes back has the last chunk alone, before the first IDAT.
+///
+/// Pillow reads the alpha bytes `FF* 00 FF* 0A` as one transparent entry:
+/// its pattern for that form, `^\xff*\x00\xff*$`, also matches before a
+/// final newline byte. So the last entry, whose alpha is 10, is opaque in
+/// Pillow, and the chunk that comes back holds 255 for it.
 ///
 /// `Unsupported` when that chunk has more entries than the palette: Pillow
 /// uses the alpha values of such a chunk, and the png crate drops them.
@@ -189,12 +194,16 @@ pub(super) fn png_palette_trns_as_pillow(data: &[u8]) -> Result<Option<Vec<u8>>>
     let (Some(idat), Some(last)) = (idat, chunks.last()) else {
         return Ok(None);
     };
-    if chunks.len() == 1 && last.span.start < idat {
+    let newline = last.data.strip_suffix(b"\n").is_some_and(|alpha| {
+        alpha.iter().filter(|&&alpha| alpha == 0).count() == 1
+            && alpha.iter().all(|&alpha| alpha == 0 || alpha == u8::MAX)
+    });
+    if chunks.len() == 1 && last.span.start < idat && !newline {
         return Ok(None);
     }
     if last.data.len() > entries {
         return Err(MmError::unsupported(
-            "png: a late or repeated tRNS chunk with more entries than the palette is not mirrored",
+            "png: a tRNS chunk that the png crate reads otherwise than Pillow has more entries than the palette",
         ));
     }
     // An empty chunk leaves every entry opaque, and Pillow still gives the
@@ -207,6 +216,10 @@ pub(super) fn png_palette_trns_as_pillow(data: &[u8]) -> Result<Option<Vec<u8>>>
     let mut trns = (alpha.len() as u32).to_be_bytes().to_vec();
     trns.extend(b"tRNS");
     trns.extend(alpha);
+    if newline {
+        trns.pop();
+        trns.push(u8::MAX);
+    }
     trns.extend(crc32(&trns[4..]).to_be_bytes());
     // The file without its `tRNS` chunks, and `trns` before the first IDAT.
     let mut png = Vec::with_capacity(data.len() + trns.len());
@@ -461,6 +474,28 @@ mod tests {
         let png = png_palette_trns_as_pillow(&file(3, &[&plte, &first, &idat, &empty, &iend]));
         let expected = file(3, &[&plte, &opaque, &idat, &iend]);
         assert_eq!(png.unwrap().as_deref(), Some(expected.as_slice()));
+        // `FF* 00 FF* 0A`: the last entry is opaque, wherever the chunk is.
+        let (newline, opaque) = (chunk(b"tRNS", &[0, 10]), chunk(b"tRNS", &[0, 255]));
+        let expected = file(3, &[&plte, &opaque, &idat, &iend]);
+        for chunks in [
+            [&plte, &newline, &idat, &iend],
+            [&plte, &idat, &newline, &iend],
+        ] {
+            let chunks: Vec<&[u8]> = chunks.iter().map(|chunk| chunk.as_slice()).collect();
+            let png = png_palette_trns_as_pillow(&file(3, &chunks)).unwrap();
+            assert_eq!(png.as_deref(), Some(expected.as_slice()));
+        }
+        // No single zero before the newline byte: the bytes stay.
+        for alpha in [
+            [10].as_slice(),
+            &[0, 0, 10],
+            &[255, 10],
+            &[0, 7, 10],
+            &[0, 10, 10],
+        ] {
+            let png = file(3, &[&plte, &chunk(b"tRNS", alpha), &idat, &iend]);
+            assert_eq!(png_palette_trns_as_pillow(&png).unwrap(), None, "{alpha:?}");
+        }
         // Three alpha values for a palette of two entries.
         let long = chunk(b"tRNS", &[255, 7, 9]);
         assert!(matches!(

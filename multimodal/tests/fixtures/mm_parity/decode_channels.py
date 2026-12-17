@@ -444,6 +444,20 @@ FILES = {
     "palette_trns_then_empty_after_idat_12x8.png": lambda: late_trns_png([[255, 0, 90]], [[]]),
     # Five alpha values for a palette of four entries.
     "palette_trns_long_after_idat_12x8.png": lambda: late_trns_png(after=[[255, 0, 90, 7, 3]]),
+    # Palette alpha FF* 00 FF* 0A, which Pillow reads as one transparent entry:
+    # 00 0A before the pixel data and FF 00 FF 0A after it. 00 0A 0A is not
+    # that form.
+    "palette_trns_zero_newline_12x8.png": lambda: late_trns_png([[0, 10]]),
+    "palette_trns_newline_after_idat_12x8.png": lambda: late_trns_png(after=[[255, 0, 255, 10]]),
+    "palette_trns_two_newlines_12x8.png": lambda: late_trns_png([[0, 10, 10]]),
+    # A text chunk with the keyword `interlace` in a file whose rows are not
+    # interlaced: before the pixel data, there with an empty text, and after
+    # the pixel data. The pixels are those of interlaced_rgb_12x8.png.
+    "interlace_text_12x8.png": lambda: png(gradient(12, 8, 20), 8, 2, before=[(b"tEXt", b"interlace\x001")]),
+    "interlace_text_empty_12x8.png": lambda: png(gradient(12, 8, 20), 8, 2, before=[(b"tEXt", b"interlace\x00")]),
+    "interlace_text_after_idat_12x8.png": lambda: png(
+        gradient(12, 8, 20), 8, 2, after=[(b"tEXt", b"interlace\x001")]
+    ),
     # 16-bit samples at the edges of the narrowing: 0, 255, 256, 30000, 65535.
     "gray16_edges_5x1.png": lambda: png([[[0], [255], [256], [30000], [65535]]], 16, 0),
     "gray16_trns_edges_3x1.png": lambda: png(
@@ -580,6 +594,9 @@ REJECTED = {
     "images/truncated_96x80.png": "InvalidInput",
     # Over Pillow's decompression-bomb limit, and over the crate's output cap.
     "images/huge_palette_14000x13000.png": "LimitExceeded",
+    # Pillow reads the text chunk named interlace as its deinterlace switch,
+    # and then finds no interlaced rows in the pixel data.
+    "decode_channels/interlace_text_12x8.png": "Unsupported",
     # Formats that the first bytes name and Pillow does not open.
     "decode_channels/rgba_4x3.ff": "Unsupported",
     "decode_channels/rgbe_2x1.hdr": "Unsupported",
@@ -627,6 +644,16 @@ KNOWN_GAPS = {
         "InvalidInput",
         "the gif crate refuses a frame with no color table, which Pillow opens as mode L",
     ),
+    "images/interlace_text_1x32.png": (
+        "Unsupported",
+        "Pillow reads a text chunk named interlace back as its deinterlace switch, and reads the rows of "
+        "this plain file in Adam7 order; the crate refuses a PNG with such a chunk before IDAT",
+    ),
+    "decode_channels/interlace_text_empty_12x8.png": (
+        "Unsupported",
+        "the crate refuses every PNG with a text chunk named interlace before IDAT; Pillow reads an empty "
+        "text as no switch, and decodes this file",
+    ),
     "decode_channels/palette_trns_long_after_idat_12x8.png": (
         "Unsupported",
         "Pillow uses the alpha values of a tRNS chunk with more entries than the palette, and the png "
@@ -669,15 +696,6 @@ DIVERGES = {
     "images/two_color_8bit_40x30.bmp": (
         BOTH,
         "Pillow reads an 8-bit BMP with a black and white palette as mode 1, one bit per pixel",
-    ),
-    "images/interlace_text_1x32.png": (
-        BOTH,
-        "Pillow reads a text chunk named interlace back as its deinterlace switch, and reads the rows of "
-        "this plain file in Adam7 order",
-    ),
-    "images/palette_trns_newline_40x30.png": (
-        BOTH,
-        "Pillow reads palette alpha FF* 00 FF* 0A as one transparent entry, and the last entry as opaque",
     ),
     "images/local_ramp_table_40x30.gif": (
         [EXIF],

@@ -6,7 +6,7 @@
 //! loader, before the loader converts to RGB, composites alpha or applies the
 //! EXIF orientation. See [`decode_channels`] for the rule of each Pillow mode.
 
-use super::native::gray_ramp;
+use super::native::{gray_ramp, refuse_interlace_text};
 use super::transparency::{gif_transparent_index, png_last_chunk, png_palette_trns_as_pillow};
 use super::{
     DEFAULT_DECODE_BUDGET, DecodeLimits, ExifOptions, GifImage, dimensions, exif, format, invalid,
@@ -246,6 +246,16 @@ pub struct DecodedImage {
 /// decoders of `decode_rgb` (libjpeg-turbo, libwebp, the gif crate), and PNG
 /// and BMP pixels come from `image::ImageReader::decode`.
 ///
+/// Two PNG forms that Pillow reads otherwise than the file says:
+///
+/// - Palette alpha of the bytes `FF* 00 FF* 0A` gives what Pillow reads
+///   there: one transparent entry, and the last entry opaque, where the file
+///   says alpha 10.
+/// - A text chunk named `interlace` before the pixel data is `Unsupported`.
+///   Pillow takes the text for its switch for interlaced rows, and then
+///   gives the rows in another order or fails. This function gives neither
+///   those rows nor the rows of the file.
+///
 /// `tests/fixtures/mm_parity/decode_channels.json` holds Pillow's output for
 /// a file of each form, and names the forms where this function gives
 /// something else.
@@ -269,6 +279,11 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
         return Err(MmError::unsupported(format!(
             "{format:?} images decode only with DecodeOptions::other_formats"
         )));
+    }
+    // Pillow takes a PNG text chunk named `interlace` for its switch for
+    // interlaced rows.
+    if format == ImageFormat::Png {
+        refuse_interlace_text(data)?;
     }
     // Pillow reads the last `tRNS` chunk of a palette PNG, wherever it is.
     let moved = match format {
@@ -670,6 +685,11 @@ mod tests {
         "truncated_96x80.png",
     ];
 
+    /// The corpus file that `decode_rgb` decodes and `decode_channels`
+    /// refuses. Pillow reads its rows in another order than the file holds
+    /// them, and `decode_rgb` gives the rows of the file.
+    const INTERLACE_TEXT: &str = "interlace_text_1x32.png";
+
     /// The color samples are those of `decode_rgb`, which the decode table
     /// compares with Pillow, on every corpus file of the five formats.
     #[test]
@@ -682,6 +702,10 @@ mod tests {
             }
             let expected = decode_rgb(&data, &DecodeLimits::default()).ok();
             let actual = decode(&data).ok();
+            if name == INTERLACE_TEXT {
+                assert!(expected.is_some() && actual.is_none(), "{name}");
+                continue;
+            }
             assert_eq!(actual.is_some(), expected.is_some(), "{name}");
             let (Some(actual), Some((pixels, height, width))) = (actual, expected) else {
                 refused.push(name);
@@ -694,8 +718,9 @@ mod tests {
             );
             compared += 1;
         }
-        // Every corpus file but `garbage.bin`, the TIFF and the refused three.
-        assert_eq!(compared, 77);
+        // Every corpus file but `garbage.bin`, the TIFF, the refused three and
+        // the file with the `interlace` text chunk.
+        assert_eq!(compared, 76);
         assert_eq!(refused, REFUSED);
     }
 
@@ -907,6 +932,81 @@ mod tests {
             Err(MmError::Unsupported { message, .. })
                 if message.contains("more entries than the palette")
         ));
+    }
+
+    /// Pillow reads palette alpha `FF* 00 FF* 0A` as one transparent entry,
+    /// so the last entry, whose alpha byte is 10, is opaque. The expected
+    /// bytes are those of Pillow 12.3.0:
+    /// `Image.open(f).convert("RGBA").tobytes()`.
+    #[test]
+    fn palette_alpha_that_ends_in_a_newline_byte_is_one_transparent_entry() {
+        // The first eight pixels have the palette indices 3, 2, 2, 3, 2, 0,
+        // 3 and 1.
+        const COLORS: [[u8; 3]; 8] = [
+            [255, 1, 43],
+            [190, 9, 34],
+            [190, 9, 34],
+            [255, 1, 43],
+            [190, 9, 34],
+            [19, 14, 18],
+            [255, 1, 43],
+            [105, 15, 15],
+        ];
+        let alpha = |name: &str| -> Vec<u8> {
+            let image = decode(&form(name)).unwrap();
+            assert_eq!(image.pixel_format, PixelFormat::Rgba8, "{name}");
+            let pixels = image.pixels.chunks_exact(4).take(8);
+            for (pixel, color) in pixels.clone().zip(COLORS) {
+                assert_eq!(pixel[..3], color, "{name}");
+            }
+            pixels.map(|pixel| pixel[3]).collect()
+        };
+        // The bytes 00 0A: entry 0 is transparent and entry 1 is opaque.
+        assert_eq!(
+            alpha("palette_trns_zero_newline_12x8.png"),
+            [255, 255, 255, 255, 255, 0, 255, 255]
+        );
+        // The bytes FF 00 FF 0A after IDAT: entry 1 is transparent and entry
+        // 3 is opaque.
+        assert_eq!(
+            alpha("palette_trns_newline_after_idat_12x8.png"),
+            [255, 255, 255, 255, 255, 255, 255, 0]
+        );
+        // The bytes 00 0A 0A are not that form: each entry has its alpha.
+        assert_eq!(
+            alpha("palette_trns_two_newlines_12x8.png"),
+            [255, 10, 10, 255, 10, 0, 255, 10]
+        );
+    }
+
+    /// Pillow takes a text chunk named `interlace` for its switch for
+    /// interlaced rows. Pillow 12.3.0 fails to load interlace_text_12x8.png
+    /// ("unrecognized data stream contents"), and gives the rows of
+    /// interlace_text_1x32.png in Adam7 order.
+    #[test]
+    fn a_png_text_chunk_named_interlace_before_the_pixel_data_is_refused() {
+        let files = [
+            form("interlace_text_12x8.png"),
+            // An empty text, which Pillow reads as no switch.
+            form("interlace_text_empty_12x8.png"),
+            corpus_image(INTERLACE_TEXT),
+        ];
+        for data in files {
+            for options in [
+                DecodeOptions::default(),
+                with_exif(ExifSources::Pillow, true),
+            ] {
+                assert!(matches!(
+                    decode_channels(&data, &options),
+                    Err(MmError::Unsupported { message, .. })
+                        if message == "png: a text chunk named interlace is not mirrored"
+                ));
+            }
+        }
+        // After the pixel data the chunk decides nothing: the image decodes
+        // to the pixels of the same image with interlaced rows.
+        let after = decode(&form("interlace_text_after_idat_12x8.png")).unwrap();
+        assert_eq!(after, decode(&form("interlaced_rgb_12x8.png")).unwrap());
     }
 
     #[test]
