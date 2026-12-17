@@ -810,7 +810,13 @@ mod tests {
                 };
                 let mut data: Vec<u8> = sets(i).iter().flat_map(|n| prefixed(n)).collect();
                 data.extend(prefixed(&slice));
-                Packet::new(Payload::Owned(data), i as f64 / 30.0, true, false, key)
+                Packet::new(
+                    Payload::Owned(data),
+                    (i as f64 / 30.0, i as i64),
+                    true,
+                    false,
+                    key,
+                )
             })
             .collect();
         track
