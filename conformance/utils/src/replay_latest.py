@@ -120,12 +120,17 @@ def compare_unsupported(job, document, implementation, version, job_bytes):
     return {"unsupported_capability": len(job["cases"])}
 
 
-def replay(root, work, *, pin_test_release=False):
+def replay(root, work, *, pin_test_release=False, family=None):
     store = root / capture_sources.STORE / "families"
-    families = sorted(path.parent.name for path in store.glob("*/inputs_and_golden.yaml"))
     registered = yaml.safe_load(parser_families_path().read_bytes())["unified"]
-    if set(families) != set(registered):
-        raise ValueError("Latest authored families differ from the registered corpus")
+    if family is not None:
+        if family not in registered or not (store / family / "inputs_and_golden.yaml").is_file():
+            raise ValueError(f"Unknown Latest replay family: {family}")
+        families = [family]
+    else:
+        families = sorted(path.parent.name for path in store.glob("*/inputs_and_golden.yaml"))
+        if set(families) != set(registered):
+            raise ValueError("Latest authored families differ from the registered corpus")
     # Model-bound admitted pieces cannot run through the published v1 text API.
     # Exclude that declared interface, never families with missing v1 evidence.
     families = [family for family in families if registered[family].get("input_mode") != "admitted_pieces"]
@@ -135,7 +140,7 @@ def replay(root, work, *, pin_test_release=False):
         shutil.copyfile(root / "rust-toolchain.toml", work / "rust-toolchain.toml")
         (work / ".cargo").mkdir()
         (work / ".cargo/config.toml").write_text("[profile.dev]\ndebug = 0\n")
-    catalog = capture_sources.current(root)
+    catalog = capture_sources.current(root, family)
     jobs, recorded, versions = [], {}, set()
     for family in families:
         job = build_job(store, family, mode="batch")

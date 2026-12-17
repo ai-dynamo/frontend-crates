@@ -78,7 +78,7 @@ multimodal_checks() {
   run 'Multimodal ignored tests' cargo nextest run -p dynamo-multimodal --all-targets --all-features --locked --run-ignored only --no-tests=warn -E 'not test(/^video_decode::/)'
 }
 
-# Keep this mode the dynamo-multimodal part of the steps below. It skips cargo deny and the dev-dependency check: tools/scope.sh selects all when their inputs change.
+# Cargo-only fallback for multimodal. Manifest and policy changes select all.
 if [[ "$mode" == multimodal ]]; then
   run 'Unused dependencies' cargo machete multimodal
   run 'Formatting' cargo fmt -p dynamo-multimodal -- --check
@@ -105,10 +105,17 @@ if [[ "$mode" == multimodal ]]; then
   run 'Publishability' cargo publish -p dynamo-multimodal --dry-run --locked
   exit 0
 fi
-run 'Unused dependencies' cargo machete
+# The normal push lane keeps registry policy, Git-backed capture checks and
+# the Cargo lint configurations that the Bazel graph does not cover.
+if [[ "$mode" == full ]]; then
+  run 'Unused dependencies' cargo machete
+fi
+# Cargo deny resolves the full workspace against the crates.io registry.
 run 'Dependency policy' cargo deny --all-features check bans licenses
+if [[ "$mode" == full ]]; then
+  run 'Formatting' cargo fmt --all -- --check
+fi
 run 'Dev-dependency versions' python3 tools/check_dev_dependencies.py
-run 'Formatting' cargo fmt --all -- --check
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
 run 'Tokenizer minimal features' cargo test -p dynamo-tokenizers --all-targets --no-default-features --locked
@@ -119,15 +126,46 @@ if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   run 'Grammar dependencies' "$runtime/structural-tag-venv/bin/pip" install --no-deps -r conformance/utils/structural-tag-requirements.in
   export CONFORMANCE_GRAMMAR_PYTHON="$runtime/structural-tag-venv/bin/python"
 fi
-run 'Structural-tag contracts' cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
 
-run 'Workspace test build' cargo test --workspace --all-targets --locked --no-run
+# The report tests read Git provenance or write capture receipts.
+cargo_tests=(-p dynamo-conformance-fixtures-v2
+  --test unified_render --test capture_cross_version --test unified_parity)
+if [[ "$mode" == full ]]; then
+  run 'Structural-tag contracts' cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+  run 'Workspace test build' cargo test --workspace --all-targets --locked --no-run
+else
+  run 'Capture test build' cargo test --locked "${cargo_tests[@]}" --no-run
+fi
+
 # Publish receipts after test failures, but never when an earlier check skipped the tests.
 tests_started=true
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   printf 'capture_report_directory=%s\n' "$CONFORMANCE_CAPTURE_REPORT_DIR" >> "$GITHUB_OUTPUT"
 fi
+
+if [[ "$mode" == all ]]; then
+  run 'Capture tests' cargo nextest run --locked "${cargo_tests[@]}" \
+    -E 'not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)'
+  run 'Clippy' cargo clippy --all-targets --all-features --locked -p dynamo-parsers-v2-py \
+    -p dynamo-parsers-v2 -- -D warnings
+  # Bazel builds no bench targets.
+  run 'Clippy benches' cargo clippy --benches --all-features --locked -p dynamo-tokenizers -- -D warnings
+  # Bazel fixes multimodal's feature dependencies in MODULE.bazel, so only
+  # Cargo sees what a manifest change does to them.
+  run 'Multimodal all features' cargo check --locked -p dynamo-multimodal --all-targets --all-features
+  run 'Native TLS fetch has no rustls or ring' native_tls_graph
+  run 'Parser minimal features' cargo test -p dynamo-parsers-v2 --no-default-features --all-targets --locked
+  run 'Parser minimal doctests' cargo test -p dynamo-parsers-v2 --no-default-features --doc --locked
+  run 'Parser minimal dependency graph' parser_minimal_graph
+  run 'Publishability' cargo publish --workspace --dry-run --locked
+  exit 0
+fi
+
 run 'Workspace tests' cargo nextest run --workspace --all-targets --locked
+run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing
+run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
+run 'Protocol schema' cargo test -p dynamo-protocols --features protocol-schema --locked
+run 'Parser arbitrary precision' cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
 # CI runs every ignored test except these. Add a new exception here with its reason.
 not_run=(
   # Other steps run these.
@@ -157,15 +195,11 @@ not_run=(
   'binary_id(dynamo-renderer::qwen4_reference) & test(=formatter_and_tokenizer_match_the_python_reference)'
 )
 run 'Ignored tests' cargo nextest run --workspace --all-targets --locked --run-ignored only --no-tests=warn -E "$(IFS='|'; echo "not (${not_run[*]})")"
-run 'Optimized Python grammar' env PYTHONOPTIMIZE=1 cargo test --workspace --locked --test unified_parity structural_response_case_checks_the_schema_before_parsing
 multimodal_checks
 run 'Parser minimal features' cargo test -p dynamo-parsers-v2 --no-default-features --all-targets --locked
 run 'Parser minimal doctests' cargo test -p dynamo-parsers-v2 --no-default-features --doc --locked
 run 'Parser minimal dependency graph' parser_minimal_graph
-run 'Parser recovery work bounds' cargo test --locked -p dynamo-parsers-v2 --features test-utils --test gemma4_native_recovery
-# nextest excludes doctests, so they need their own invocation.
+# Nextest excludes doctests, so they need their own invocation.
 run 'Doctests' cargo test --workspace --doc --locked
-run 'Protocol schema' cargo test -p dynamo-protocols --features protocol-schema --locked
-run 'Parser arbitrary precision' cargo test --locked -p dynamo-parsers-v2 --features arbitrary-precision --lib --test harmony_continuation_allocations
 run 'Clippy' cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 run 'Publishability' cargo publish --workspace --dry-run --locked

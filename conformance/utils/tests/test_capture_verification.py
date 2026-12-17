@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 import report_capture_verification
+from bazel_test_support import STUB_PYTHON
 
 IGNORED_FILTER = "not (" + "|".join([
     "binary_id(dynamo-parsers-v2::structural_tag_xgrammar)",
@@ -106,6 +107,86 @@ def test_required_rust_job_runs_full_checks_on_schedule_and_manual_dispatch():
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
+def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    cargo = commands / "cargo"
+    cargo.write_text(f"#!{STUB_PYTHON}\n" + textwrap.dedent("""\
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        args = sys.argv[1:]
+        with open(os.environ["RUST_CI_TRACE"], "a") as trace:
+            trace.write(json.dumps(args) + "\\n")
+        if args[:1] == ["metadata"]:
+            print(json.dumps({"workspace_root": "/", "packages": []}))
+        if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
+            directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
+            for row in json.loads(os.environ["RUST_CI_RECEIPTS"]):
+                (directory / row["name"]).write_text(json.dumps(row["document"]))
+    """))
+    cargo.chmod(0o755)
+    receipts = []
+    for suite, blocking in report_capture_verification.SUITES.items():
+        families = report_capture_verification.EXPECTED_FAMILIES if suite in report_capture_verification.FAMILY_SUITES else (None,)
+        for family in families:
+            document = {"schema": 1, "suite": suite, "checked": 1, "blocking": blocking, "differences": []}
+            if family is not None:
+                document["family"] = family
+            suffix = f".{family}" if family is not None else ""
+            receipts.append({"name": f"{suite}{suffix}.json", "document": document})
+    environment = {
+        **{key: value for key, value in os.environ.items()
+           if key not in {"GITHUB_SHA", "CONFORMANCE_CANDIDATE_TREE"}},
+        "PATH": f"{commands}{os.pathsep}{os.defpath}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "RUST_CI_TRACE": str(tmp_path / "trace"),
+        "RUST_CI_RECEIPTS": json.dumps(receipts),
+        "CONFORMANCE_GRAMMAR_PYTHON": sys.executable,
+    }
+    result = subprocess.run([str(root / "tools/rust.sh"), "full"], cwd=root, env=environment,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [json.loads(line) for line in (tmp_path / "trace").read_text().splitlines()] == [
+        ["machete"],
+        ["deny", "--all-features", "check", "bans", "licenses"],
+        ["fmt", "--all", "--", "--check"],
+        ["metadata", "--no-deps", "--format-version", "1", "--locked"],
+        ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
+        ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal", "--target", "all",
+         "--prefix", "none", "--format", "{p}"],
+        ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
+        ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
+        ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
+        ["nextest", "run", "--workspace", "--all-targets", "--locked"],
+        ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],
+        ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
+        ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
+        ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "arbitrary-precision",
+         "--lib", "--test", "harmony_continuation_allocations"],
+        ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn", "-E", IGNORED_FILTER],
+        ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
+        ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch", "--locked", "fetch::"],
+        ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch-native-tls", "--locked", "fetch::"],
+        ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
+         "--prefix", "none", "--format", "{p}"],
+        ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only", "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
+        ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--all-targets", "--locked"],
+        ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--doc", "--locked"],
+        ["tree", "--locked", "-p", "dynamo-parsers-v2", "--no-default-features", "-e", "normal", "--target", "all",
+         "--prefix", "none", "--format", "{p}"],
+        ["test", "--workspace", "--doc", "--locked"],
+        ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
+        ["publish", "--workspace", "--dry-run", "--locked"],
+    ]
+    assert "Capture verification" in (tmp_path / "summary").read_text()
+
+
 def test_receipt_inventory_matches_native_unified_family_manifest():
     root = Path(__file__).resolve().parents[3]
     manifest = yaml.safe_load((root / "conformance/utils/src/parser_families.yaml").read_text())
@@ -179,7 +260,7 @@ def test_family_receipt_path_and_shape_must_match(tmp_path, monkeypatch):
     ("after-tests", 23, True), ("during-tests-missing", 23, True),
     ("missing", 1, True), ("test-build", 101, False),
     ("managed-grammar", 0, True), ("grammar-setup", 23, False), ("grammar-deps", 23, False),
-    ("actions", 0, True), ("actions-sudo", 100, True), ("local-sudo", 0, True), ("false-actions", 0, True),
+    ("actions", 0, True), ("multimodal-actions-sudo", 100, False), ("local-sudo", 0, True), ("false-actions", 0, True),
     ("multimodal", 0, False), ("multimodal-tests-fail", 24, False), ("multimodal-features-fail", 25, False),
     ("parser-minimal-image", 1, True),
 ])
@@ -187,7 +268,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     root = Path(__file__).resolve().parents[3]
     commands = tmp_path / "commands"
     commands.mkdir()
-    stub = f"#!{sys.executable}\n" + textwrap.dedent(f"""\
+    stub = f"#!{STUB_PYTHON}\n" + textwrap.dedent(f"""\
         import json
         import os
         import sys
@@ -219,7 +300,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             os.execv(sys.executable, [sys.executable, *args])
         if tool == "pip" and fault == "grammar-deps":
             sys.exit(23)
-        if tool == "sudo" and fault in {{"actions-sudo", "local-sudo", "false-actions"}}:
+        if tool == "sudo" and fault in {{"multimodal-actions-sudo", "local-sudo", "false-actions"}}:
             sys.exit(100)
         if tool == "cargo":
             if args[:1] == ["metadata"]:
@@ -228,7 +309,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                 print("image v0.25.8")
             if fault == "test-build" and "--no-run" in args:
                 sys.exit(101)
-            if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
+            if args[:2] == ["nextest", "run"] and "--test" in args and "unified_parity" in args:
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
@@ -251,7 +332,7 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                 sys.exit(25)
             if ((fault == "before-tests" and args[0] == "fmt")
                     or (fault in {{"during-tests", "during-tests-missing"}} and args[0] == "nextest")
-                    or (fault == "after-tests" and args[0] == "publish")):
+                    or (fault == "after-tests" and args[0] == "clippy")):
                 sys.exit(23)
         """)
     for name in ("cargo", "sudo", "python3"):
@@ -265,13 +346,17 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     }
     if fault not in {"managed-grammar", "grammar-setup", "grammar-deps"}:
         environment["CONFORMANCE_GRAMMAR_PYTHON"] = sys.executable
-    if fault in {"actions", "actions-sudo"}:
+    if fault in {"actions", "multimodal-actions-sudo"}:
         environment["GITHUB_ACTIONS"] = "true"
     elif fault == "false-actions":
         environment["GITHUB_ACTIONS"] = "false"
+    command = [str(root / "tools/rust.sh")]
+    if fault == "before-tests":
+        command.append("full")
+    elif fault.startswith("multimodal"):
+        command.append("multimodal")
     for _ in range(2 if fault == "managed-grammar" else 1):
-        mode = ["multimodal"] if fault.startswith("multimodal") else ["full"] if fault == "success" else []
-        result = subprocess.run([str(root / "tools/rust.sh"), *mode], capture_output=True, text=True, env=environment)
+        result = subprocess.run(command, capture_output=True, text=True, env=environment)
         assert result.returncode == code, result.stdout + result.stderr
     summary = (tmp_path / "summary").read_text()
     assert ("Capture verification" in summary) == started
@@ -298,45 +383,36 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         assert last_cargo[:1] == ["tree"] and "dynamo-parsers-v2" in last_cargo
     sudo = [item["args"] for item in trace if item["tool"] == "sudo"]
     expected_sudo = [["apt-get", "update"], ["apt-get", "install", "-y", "--no-install-recommends", "libvpx9"]]
-    assert sudo == (expected_sudo if fault == "actions" else expected_sudo[:1] if fault == "actions-sudo" else [])
+    assert sudo == (expected_sudo[:1] if fault == "multimodal-actions-sudo" else [])
     if fault == "success":
         cargo = [item for item in trace if item["tool"] == "cargo"]
+        cargo_tests = ["-p", "dynamo-conformance-fixtures-v2",
+                       "--test", "unified_render", "--test", "capture_cross_version", "--test", "unified_parity"]
         assert [item["args"] for item in cargo] == [
-            ["machete"], ["deny", "--all-features", "check", "bans", "licenses"],
-            ["metadata", "--no-deps", "--format-version", "1", "--locked"], ["fmt", "--all", "--", "--check"],
+            ["deny", "--all-features", "check", "bans", "licenses"],
+            ["metadata", "--no-deps", "--format-version", "1", "--locked"],
             ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
             ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
             ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
-            ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
-            ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
-            ["nextest", "run", "--workspace", "--all-targets", "--locked"],
-            ["nextest", "run", "--workspace", "--all-targets", "--locked", "--run-ignored", "only", "--no-tests=warn",
-             "-E", IGNORED_FILTER],
-            ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],
-            ["test", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked"],
-            ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch", "--locked", "fetch::"],
-            ["nextest", "run", "-p", "dynamo-multimodal", "--lib", "--features", "fetch-native-tls", "--locked", "fetch::"],
+            ["test", "--locked", *cargo_tests, "--no-run"],
+            ["nextest", "run", "--locked", *cargo_tests,
+             "-E", "not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)"],
+            ["clippy", "--all-targets", "--all-features", "--locked", "-p", "dynamo-parsers-v2-py",
+             "-p", "dynamo-parsers-v2", "--", "-D", "warnings"],
+            ["clippy", "--benches", "--all-features", "--locked", "-p", "dynamo-tokenizers", "--", "-D", "warnings"],
+            ["check", "--locked", "-p", "dynamo-multimodal", "--all-targets", "--all-features"],
             ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
-            ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only",
-             "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
             ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--all-targets", "--locked"],
             ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--doc", "--locked"],
             ["tree", "--locked", "-p", "dynamo-parsers-v2", "--no-default-features", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
-            ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "test-utils", "--test", "gemma4_native_recovery"],
-            ["test", "--workspace", "--doc", "--locked"], ["test", "-p", "dynamo-protocols", "--features", "protocol-schema", "--locked"],
-            ["test", "--locked", "-p", "dynamo-parsers-v2", "--features", "arbitrary-precision", "--lib", "--test",
-             "harmony_continuation_allocations"],
-            ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "--workspace", "--dry-run", "--locked"],
         ]
-        optimized = next(item for item in cargo if "unified_parity" in item["args"])
-        assert optimized["optimized"] == "1"
-        assert len({item["golden_root"] for item in cargo[4:]}) == 1
+        assert len({item["golden_root"] for item in cargo[2:]}) == 1
     if fault.startswith("multimodal"):
-        args = [item["args"] for item in trace]
+        args = [item["args"] for item in trace if item["tool"] == "cargo"]
         tests = ["nextest", "run", "--workspace", "--all-targets", "--locked", "-E", "package(dynamo-multimodal)"]
         assert args[:3] == [["machete", "multimodal"], ["fmt", "-p", "dynamo-multimodal", "--", "--check"],
                             [*tests, "--no-run"]]
@@ -356,7 +432,9 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["clippy", "--workspace", "--all-targets", "--all-features", "--locked", "--", "-D", "warnings"],
             ["publish", "-p", "dynamo-multimodal", "--dry-run", "--locked"],
         ]
-        if fault == "multimodal-features-fail":
+        if fault == "multimodal-actions-sudo":
+            assert args[3:] == multimodal_args[:1]
+        elif fault == "multimodal-features-fail":
             assert args[3:] == multimodal_args[:2]
         elif fault == "multimodal-tests-fail":
             assert args[3:] == multimodal_args[:-2]
