@@ -108,6 +108,8 @@ workspace_crate(
     path = "tokenizers",
     crate_name = "dynamo_tokenizers",
     crate_features = ["baseten", "fastokens", "hf", "parallel"],
+    # The unit tests take about 300 s on CI runners, the "medium" timeout.
+    unit_size = "large",
     test_compile_data = {"kimi_chunked_exactness": [
         "tokenizers/README.md",
         "tokenizers/src/cache/l1.rs",
