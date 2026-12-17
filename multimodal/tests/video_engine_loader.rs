@@ -94,7 +94,7 @@ fn loader_facts_are_what_the_engines_libraries_report() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(table.lines().count(), 80);
+    assert_eq!(table.lines().count(), 82);
 }
 
 /// The frame rate is FFmpeg's reduced `avg_frame_rate`, the ticks are the
@@ -447,4 +447,51 @@ fn the_frame_count_and_the_frames_kept_are_vllms() {
         "{:?}",
         none_kept.map(|frames| frames.indices)
     );
+}
+
+/// Colour, by picture size. A frame of odd width converts as one of even
+/// width: for `vp9_odd_width.webm` (two 17x16 frames) vLLM v0.35.0's loader
+/// on OpenCV 5.1.0 (opencv-python-headless 5.1.0.95) and torchcodec 0.17.0
+/// (FFmpeg 6.1.1) return the same bytes, pinned here as `content_hash_bytes`.
+///
+/// A frame of odd height does not: FFmpeg converts it with its scaler, and
+/// for `vp9_odd.webm` (130x129) the two libraries return different pixels
+/// (37,993 of the 50,310 samples differ between them, by up to 3). That
+/// conversion is not reproduced, so the video is refused, by a strict and by
+/// a lenient decode, before anything is decoded.
+#[test]
+fn an_odd_width_converts_as_the_engines_do_and_an_odd_height_is_refused() {
+    let mut limits = VideoDecodeLimits::default();
+    limits.backend = VideoBackend::Cpu;
+    let bytes = fixture("vp9_odd_width.webm");
+    let video = Video::open(&bytes, &limits).unwrap();
+    let info = video.info();
+    assert_eq!((info.width, info.height, info.frame_count), (17, 16, 2));
+    let frames = video
+        .decode_with(&[0, 1], None, &limits, RgbConversion::Swscale)
+        .unwrap();
+    assert_eq!(content_hash_bytes(frames.rgb()), 8_857_416_670_717_983_510);
+
+    let bytes = fixture("vp9_odd.webm");
+    let video = Video::open(&bytes, &limits).unwrap();
+    let info = video.info();
+    assert_eq!((info.width, info.height), (130, 129));
+    let strict = video
+        .decode_with(&[0], None, &limits, RgbConversion::Swscale)
+        .map(|frames| frames.frame_count());
+    let lenient = video
+        .decode_lenient(&[0], None, &limits, RgbConversion::Swscale)
+        .map(|kept| kept.indices.len());
+    for refused in [strict, lenient] {
+        match refused {
+            Err(MmError::Unsupported { .. }) => {
+                let message = refused.unwrap_err().to_string();
+                assert!(
+                    message.contains("130x129 video has an odd height"),
+                    "{message}"
+                );
+            }
+            other => panic!("an odd height was not refused: {other:?}"),
+        }
+    }
 }
