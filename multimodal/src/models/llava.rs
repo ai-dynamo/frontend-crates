@@ -18,7 +18,7 @@ use crate::{MmError, Result};
 
 /// Resolved processor params: the ids and the vision tower from `config.json`,
 /// the knobs from `preprocessor_config.json`.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct LlavaSpec {
     /// `<image>`: the chat-template placeholder and every feature position.
     pub image_token_id: i32,
@@ -37,7 +37,7 @@ pub struct LlavaSpec {
 }
 
 /// `vision_feature_select_strategy`: `default` drops one token (the CLS).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FeatureSelect {
     Default,

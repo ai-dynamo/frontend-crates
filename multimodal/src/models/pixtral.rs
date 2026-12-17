@@ -26,7 +26,7 @@ use crate::{MmError, Result, execution};
 
 /// Resolved processor params: ids from `params.json` `vision_encoder`, knobs
 /// from the HF `PixtralProcessor` config.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct PixtralSpec {
     /// `[IMG]`: the chat-template placeholder and every feature position.
     pub image_token_id: i32,
