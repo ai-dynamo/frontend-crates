@@ -7,7 +7,7 @@
 //! EXIF orientation. See [`decode_channels`] for the rule of each Pillow mode.
 
 use super::native::gray_ramp;
-use super::transparency::{gif_transparent_index, png_last_chunk};
+use super::transparency::{gif_transparent_index, png_last_chunk, png_palette_trns_as_pillow};
 use super::{
     DEFAULT_DECODE_BUDGET, DecodeLimits, ExifOptions, GifImage, dimensions, exif, format, invalid,
     jpeg_pixels, oriented_dimensions, webp, within_budget,
@@ -237,10 +237,14 @@ pub struct DecodedImage {
 /// | WebP | `RGBA` when libwebp reports alpha, else `RGB`; the first frame of an animation |
 /// | BMP | `RGBA` with an alpha mask; `1` or `L` when the palette is black and white or the gray ramp, else `P`; else `RGB` |
 ///
-/// A PNG `tRNS` chunk counts wherever it is in a gray or RGB file, and the
-/// last one wins. JPEG, WebP and GIF use the decoders of `decode_rgb`
-/// (libjpeg-turbo, libwebp, the gif crate), and PNG and BMP pixels come from
-/// `image::ImageReader::decode`.
+/// A PNG `tRNS` chunk counts wherever it is in the file, before or after the
+/// pixel data, and the last one wins, as in Pillow. For a palette whose last
+/// `tRNS` chunk is not the only one before the pixel data, the decoder reads
+/// a copy of the file with that chunk moved there: the copy has the size of
+/// the encoded file, and `decode_budget` does not count it. Such a chunk with
+/// more entries than the palette is `Unsupported`. JPEG, WebP and GIF use the
+/// decoders of `decode_rgb` (libjpeg-turbo, libwebp, the gif crate), and PNG
+/// and BMP pixels come from `image::ImageReader::decode`.
 ///
 /// `tests/fixtures/mm_parity/decode_channels.json` holds Pillow's output for
 /// a file of each form, and names the forms where this function gives
@@ -266,6 +270,12 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
             "{format:?} images decode only with DecodeOptions::other_formats"
         )));
     }
+    // Pillow reads the last `tRNS` chunk of a palette PNG, wherever it is.
+    let moved = match format {
+        ImageFormat::Png => png_palette_trns_as_pillow(data)?,
+        _ => None,
+    };
+    let data = moved.as_deref().unwrap_or(data);
     let budget = options.decode_budget;
     let (stored_height, stored_width, pixel_format) = probe(data, format, budget)?;
     let orientation = match &options.exif {
@@ -626,6 +636,13 @@ mod tests {
         std::fs::read(images.join(name)).unwrap()
     }
 
+    /// A file of `mm_parity/decode_channels/`, which `decode_channels.py` builds.
+    fn form(name: &str) -> Vec<u8> {
+        let files =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mm_parity/decode_channels");
+        std::fs::read(files.join(name)).unwrap()
+    }
+
     /// Pillow's `convert("RGB")` of these channels: gray three times, no alpha.
     fn rgb(image: &DecodedImage) -> Vec<u8> {
         let pixels = image.pixels.chunks_exact(image.pixel_format.channels());
@@ -839,6 +856,57 @@ mod tests {
         short.extend(b"tRNS\x01");
         short.extend(png[at + 6..].iter());
         assert!(decode(&short).is_err());
+    }
+
+    /// Pillow keeps the last `tRNS` chunk of a palette PNG, before or after
+    /// the pixel data. The expected bytes are those of Pillow 12.3.0:
+    /// `Image.open(f).convert("RGBA").tobytes()`.
+    #[test]
+    fn the_last_palette_trns_chunk_counts_wherever_it_is() {
+        // The alpha table 255, 0, 90 after IDAT. The first six pixels have
+        // the palette indices 3, 2, 2, 3, 2 and 0.
+        let after = decode(&form("palette_trns_after_idat_12x8.png")).unwrap();
+        assert_eq!(
+            (after.pixel_format, after.height, after.width),
+            (PixelFormat::Rgba8, 8, 12)
+        );
+        assert_eq!(
+            after.pixels[..24],
+            [
+                255, 1, 43, 255, 190, 9, 34, 90, 190, 9, 34, 90, 255, 1, 43, 255, 190, 9, 34, 90,
+                19, 14, 18, 255
+            ]
+        );
+        // The same table as the last of two chunks: one before IDAT and one
+        // after, and two before.
+        for name in [
+            "palette_trns_before_and_after_idat_12x8.png",
+            "palette_trns_twice_before_idat_12x8.png",
+        ] {
+            assert_eq!(decode(&form(name)).unwrap(), after, "{name}");
+        }
+        // An empty chunk after a table: every entry is opaque, and the image
+        // keeps the alpha channel of Pillow's `transparency` entry.
+        let opaque = decode(&form("palette_trns_then_empty_after_idat_12x8.png")).unwrap();
+        assert_eq!(opaque.pixel_format, PixelFormat::Rgba8);
+        let pairs = opaque
+            .pixels
+            .chunks_exact(4)
+            .zip(after.pixels.chunks_exact(4));
+        assert!(
+            pairs
+                .clone()
+                .all(|(opaque, after)| opaque[..3] == after[..3])
+        );
+        assert!(pairs.clone().all(|(opaque, _)| opaque[3] == 255));
+        assert!(pairs.clone().any(|(_, after)| after[3] != 255));
+        // Five alpha values for a palette of four entries: Pillow uses them,
+        // and the png crate drops such a chunk.
+        assert!(matches!(
+            decode(&form("palette_trns_long_after_idat_12x8.png")),
+            Err(MmError::Unsupported { message, .. })
+                if message.contains("more entries than the palette")
+        ));
     }
 
     #[test]
