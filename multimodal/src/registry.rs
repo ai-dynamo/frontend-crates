@@ -40,6 +40,8 @@ use serde_json::{Map, Value, json};
 mod facts;
 pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
 
+pub use facts::Marker;
+
 /// Resolved parameters of one family processor, one variant per family.
 /// Built directly or deserialized via [`processor_from_spec`], where the
 /// `family` key selects the variant. [`ProcessorSpec::model_facts`] and
