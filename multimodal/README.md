@@ -301,7 +301,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | when | API | in → out |
 | --- | --- | --- |
 | boot, per model | `registry::spec_from_model_dir` (Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe`), or `serde_json::from_str::<Qwen3VlVideo>` | model dir → `QwenVlSpec.video`, or `None` when the video config cannot be honored (`capabilities()` then reports no video); `video_preprocessor_config.json` → the Qwen3-VL / Cosmos3 sizing rule |
-| boot | `VideoDecodeLimits::default()` | operator caps: 8192² frames, 512 MiB output, 512 MiB WebM / Matroska file |
+| boot | `VideoDecodeLimits::default()` | operator caps: 8192² frames, 512 MiB output, 512 MiB WebM / Matroska file; every codec, NVDEC or libvpx. Set `codecs` (`VideoCodecs::only(&[..])`) to refuse the other codecs, and `backend` (`VideoBackend::Cpu` or `Hardware`) to name the one decoder that may run |
 | per video | `video_decode::Video::open` | `&bytes` or any `ByteSource` (a file, a ranged download) + limits → the demuxed video; `info()` gives `VideoInfo` (codec, size, duration, fps, torchcodec's `average_fps`, frame count) without decoding |
 | per video | `video::resolve_num_frames` | request `VideoOptions` (`fps` / `max_frames` / `num_frames`) + duration + frame count → frames to keep |
 | per video | `Video::decode` (`decode_with` takes an `RgbConversion`) | indices (display order, non-decreasing) + `Option<&dyn Fit>` + limits → `VideoFrames` |
@@ -330,6 +330,15 @@ the decode. NVDEC needs the driver's `libnvcuvid.so.1`: in a container,
 `NVIDIA_DRIVER_CAPABILITIES` must include `video` (the NVIDIA Container
 Toolkit's default, for an image that does not set it, is `compute,utility`),
 e.g. `-e NVIDIA_DRIVER_CAPABILITIES=compute,utility,video`.
+
+A host that must not use the GPU sets `VideoDecodeLimits::backend` to
+`VideoBackend::Cpu`: VP8 and VP9 decode through libvpx, every other codec is
+`MmError::Unsupported`, and the NVIDIA driver libraries are never loaded, so
+no CUDA context is created (`tests/video_cpu_only.rs`). `VideoBackend::Hardware`
+is NVDEC without the move to libvpx. `VideoDecodeLimits::codecs` refuses a
+codec outside the set when the container is read, before any decoder exists:
+`Video::open` and every decode return `MmError::Unsupported` naming the codec
+and the set. `probe` is not bound by it.
 
 A successful decode keeps its NVDEC decoder on that GPU for the next video
 with the same codec, size and number of decode surfaces, because destroying a
