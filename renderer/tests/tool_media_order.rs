@@ -105,6 +105,10 @@ const FORMATTERS: &[(&str, &str)] = &[
     ("DeepSeekV4Formatter", "not applicable: renders no images"),
     ("DeepSeekV32Formatter", "not applicable: renders no images"),
     ("NoOpFormatter", "not applicable: renders no images"),
+    (
+        "WholeText",
+        "wrapper: forwards the order of the native formatter it wraps",
+    ),
 ];
 
 fn families() -> Vec<Family> {

@@ -19,6 +19,9 @@ pub struct ModelFacts {
     pub positions: PositionKind,
     pub token_ids: MediaTokenIds,
     pub resize: ResizeOwner,
+    /// How the prompt marks each image. It is `Marker::Id(token_ids.image)`
+    /// for every family but Llama 4 and Phi-3 Vision.
+    pub image_marker: Marker,
 }
 
 /// The position scheme that the family's processor returns.
@@ -45,6 +48,19 @@ pub struct MediaTokenIds {
     pub image_start: Option<i32>,
     /// The id right after them, under the same condition.
     pub image_end: Option<i32>,
+}
+
+/// How the prompt marks each item before the layout expands it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Marker {
+    /// An unexpanded prompt holds this id once per item.
+    Id(i32),
+    /// The prompt holds `-k` for item `k` (from 1, in prompt order), and the
+    /// layout keeps `-k` at each of its feature positions. The model reads
+    /// this id there, so a host writes it over each negative id after the
+    /// layout.
+    Ordinal(i32),
 }
 
 /// The code that selects the resize kernel.
@@ -189,10 +205,17 @@ impl ProcessorSpec {
                 return Err(MmError::unsupported("qwen3_asr has no image facts"));
             }
         };
+        let image_marker = match self {
+            // `<|image|>` marks the image; its features sit at `<|patch|>`.
+            ProcessorSpec::Llama4(spec) => Marker::Id(spec.image_id),
+            ProcessorSpec::Phi3V(spec) => Marker::Ordinal(spec.image_token_id),
+            _ => Marker::Id(token_ids.image),
+        };
         Ok(ModelFacts {
             positions,
             token_ids,
             resize,
+            image_marker,
         })
     }
 
