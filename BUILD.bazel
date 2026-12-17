@@ -376,7 +376,8 @@ filegroup(
     # `cargo publish --workspace --dry-run` packages every crate, so their
     # sources select the job. Multimodal sources would select the Cargo-only
     # multimodal fallback, which Bazel replaces; release and nightly runs
-    # package it.
+    # package it. Cargo also builds multimodal entry points that Bazel does
+    # not declare, so those select the job.
     srcs = glob([
         "decisions/**",
         "examples/dynamo-demo-server/**",
@@ -389,7 +390,11 @@ filegroup(
         "parsers/v1/tests/**",
         "**/__pycache__/**",
         "**/target/**",
-    ]) + [
+    ]) + glob([
+        "multimodal/build.rs",
+        "multimodal/benches/**",
+        "multimodal/examples/**",
+    ], allow_empty = True) + [
         "//conformance:cargo_job_inputs",
         "multimodal/Cargo.toml",
         "deny.toml",

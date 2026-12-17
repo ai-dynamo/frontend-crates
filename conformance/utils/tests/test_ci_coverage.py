@@ -608,6 +608,7 @@ def test_bazel_multimodal_feature_repositories_use_workspace_cargo_checksums():
     (["multimodal/src/x.rs"], False, False, False, {}),
     (["multimodal/Cargo.toml"], False, True, False, {}),
     (["server/src/x.rs"], False, True, False, {}),
+    (["multimodal/examples/x.rs"], False, True, False, {}),
     (["parsers/v2/src/lib.rs"], True, True, True, {}),
     ([".github/workflows/ci.yml"], True, True, True, {}),
     (["Cargo.lock"], True, True, True, {}),
@@ -711,7 +712,7 @@ def test_bazel_scope_uses_task_dependencies_and_fails_closed(tmp_path, paths, co
         "doc = '//:parsers/v2/CUSTOM_PARSERS.md'\n"
         "corpus = '//:conformance/README.md'\n"
         "tasks = {\n"
-        "    'cargo_rust': common | {parser, qwen, doc, '//:deny.toml', '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/Cargo.toml', '//:server/src/x.rs', '//:tools/check_dev_dependencies.py'},\n"
+        "    'cargo_rust': common | {parser, qwen, doc, '//:deny.toml', '//:parsers/v2/README.md', '//:tools/rust.sh', '//:multimodal/Cargo.toml', '//:server/src/x.rs', '//:tools/check_dev_dependencies.py', '//:multimodal/examples/x.rs'},\n"
         "    'conformance': common | {parser, qwen, corpus, doc, '//:parsers/v2/README.md', '//:tools/rust.sh', '//:tools/check_dev_dependencies.py'},\n"
         "    'structural_tag_compat': common | {parser, qwen},\n"
         "}\n"
@@ -790,6 +791,8 @@ def test_ci_task_graph_matches_repository_readers():
             "conformance/utils/src/parser_families.yaml", "parsers/v2/CUSTOM_PARSERS.md",
             "parsers/v2-py/Cargo.toml", "multimodal/Cargo.toml"} <= cargo
     assert "multimodal/src/lib.rs" not in cargo
+    # Cargo builds the multimodal examples; Bazel builds only the ones it declares.
+    assert "multimodal/examples/audio_preprocess.rs" in cargo
     assert {"decisions/src/lib.rs", "examples/dynamo-demo-server/src/main.rs", "server/src/lib.rs"} <= cargo
     # The Cargo compatibility job builds dynamo-parsers, which reads these manifests.
     assert {"parsers/v1/Cargo.toml", "protocols/Cargo.toml"} <= compat
