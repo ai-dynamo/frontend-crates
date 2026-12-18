@@ -23,6 +23,7 @@ use crate::models::kimi_k25::{KimiK25Processor, KimiK25Spec};
 use crate::models::llama4::{Llama4Processor, Llama4Spec};
 use crate::models::llava::{LlavaProcessor, LlavaSpec};
 use crate::models::llava_next::{LlavaNextProcessor, LlavaNextSpec};
+use crate::models::minimax_m3::{MiniMaxM3Processor, MiniMaxM3Spec};
 use crate::models::muse_spark::{
     MuseSparkAudioSpec, MuseSparkOmniSpec, MuseSparkProcessor, MuseSparkSpec, MuseSparkVideoSpec,
 };
@@ -108,6 +109,10 @@ pub enum ProcessorSpec {
     /// Step3-VL, Step3-VL-10B, Step-3.7-Flash and Step-5 images: the remote-code
     /// `Step3VLProcessor`.
     Step3Vl(Step3VlSpec),
+    /// MiniMax-M3 image counts as the checkpoint's remote-code `MiniMaxVLProcessor`
+    /// gives them; pixel processing is unsupported.
+    #[serde(rename = "minimax_m3")]
+    MiniMaxM3(MiniMaxM3Spec),
 }
 
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
@@ -185,6 +190,13 @@ impl TryFrom<Value> for ProcessorSpec {
             Some("hy_v4_vl") => serde_json::from_value(value).map(Self::HyV4Vl),
             Some("llava_next") => serde_json::from_value(value).map(Self::LlavaNext),
             Some("step3_vl") => serde_json::from_value(value).map(Self::Step3Vl),
+            Some("minimax_m3") => {
+                // `MiniMaxM3Spec` refuses unknown keys, the tag included.
+                if let Some(spec) = value.as_object_mut() {
+                    spec.remove("family");
+                }
+                serde_json::from_value(value).map(Self::MiniMaxM3)
+            }
             _ => Err(serde::de::Error::custom(
                 "unknown or missing processor family",
             )),
@@ -221,6 +233,7 @@ pub fn build_processor(
         ProcessorSpec::HyV4Vl(spec) => Ok(Box::new(HyV4VlProcessor::new(spec)?)),
         ProcessorSpec::LlavaNext(spec) => Ok(Box::new(LlavaNextProcessor::new(spec)?)),
         ProcessorSpec::Step3Vl(spec) => Ok(Box::new(Step3VlProcessor::new(spec)?)),
+        ProcessorSpec::MiniMaxM3(spec) => Ok(Box::new(MiniMaxM3Processor::new(spec)?)),
     }
 }
 
@@ -384,6 +397,10 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         Some(model_type) if STEP3_VL.contains(&model_type) => Err(MmError::unsupported(format!(
             "{model_type} keeps its image token ids in tokenizer.json; use spec_from_model_dir"
         ))),
+        Some("minimax_m3_vl") => Err(MmError::unsupported(
+            "minimax_m3_vl keeps its start and end of image ids in tokenizer.json; use \
+             spec_from_model_dir",
+        )),
         Some("mistral_large4") => Err(MmError::unsupported(
             "mistral_large4: the [IMG_BREAK] and [IMG_END] ids are only in params.json; \
              use spec_from_model_dir on a directory that holds it",
@@ -1656,7 +1673,10 @@ fn resolve_inkling2(
             "inkling2: tokenizer.json has a flag or a merge that tokenizers refuses",
         ));
     }
-    let loaded = loaded_ids(&added.model.vocab, &added.added_tokens);
+    let loaded = loaded_ids(
+        &added.model.vocab,
+        (added.added_tokens.iter()).map(|row| row.content.as_str()),
+    );
     let decoder = (tokenizer_config["added_tokens_decoder"]
         .as_object()
         .into_iter()
@@ -2134,6 +2154,45 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             resolve_llama4(&config, &processor_sources_in(dir)?, &tokenizer)
                 .map(ProcessorSpec::Llama4)
         }
+        Some("minimax_m3_vl") => {
+            let tokenizer_config =
+                read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
+            // Without `added_tokens_decoder`, `from_pretrained` also reads special_tokens_map.json.
+            let legacy = match tokenizer_config.get("added_tokens_decoder") {
+                None => read_optional_json(dir, "special_tokens_map.json")?.unwrap_or_default(),
+                Some(_) => Value::Null,
+            };
+            // Its keys other than the named special tokens, such as add_bos_token, can add, cut
+            // or move tokens.
+            if let Some(key) = (legacy.as_object().into_iter())
+                .flat_map(|keys| keys.keys())
+                .find(|key| !MINIMAX_M3_LEGACY_KEYS.contains(&key.as_str()))
+            {
+                return Err(MmError::unsupported(format!(
+                    "minimax_m3_vl: special_tokens_map.json {key} cannot be honored"
+                )));
+            }
+            let sources = processor_sources_in(dir)?;
+            // Without a remote reference, transformers loads its own MiniMaxM3VLProcessor.
+            let files = auto_processor_files(dir, &sources, Some(&tokenizer_config));
+            let selectors = files.into_iter().chain([config.as_object()]);
+            let (class, remote) = processor_class(selectors.map(Ok))?;
+            let reference = remote.and_then(Value::as_str).unwrap_or_default();
+            if !MINIMAX_M3_CODE.contains(&("AutoProcessor", reference)) {
+                let selected = (remote.or(class))
+                    .map_or_else(|| "of transformers".to_string(), Value::to_string);
+                return Err(MmError::unsupported(format!(
+                    "minimax_m3_vl: AutoProcessor {selected} cannot be honored"
+                )));
+            }
+            resolve_minimax_m3(
+                &config,
+                &sources,
+                &[tokenizer_config, legacy],
+                &tokenizer()?,
+            )
+            .map(ProcessorSpec::MiniMaxM3)
+        }
         Some("phi3_v") => {
             let tokenizer: Value = serde_json::from_str(&tokenizer()?).map_err(|error| {
                 MmError::invalid_input_with_source("invalid tokenizer.json", error)
@@ -2303,16 +2362,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                         "hy_v4_vl: tokenizer_config.json added_tokens_decoder gives {token} another id than tokenizer.json, which cannot be honored"
                     )));
                 }
-                // The tokenizer encodes the token by its `model.vocab` entry when it has one,
-                // the last one in a Unigram list.
-                let vocab = &tokenizer.model["vocab"];
-                let entry = match vocab.as_array() {
-                    Some(pieces) => (pieces.iter())
-                        .rposition(|piece| piece[0] == token)
-                        .map(|at| json!(at)),
-                    None => vocab.get(&token).cloned(),
-                };
-                if let Some(vocab) = entry
+                if let Some(vocab) = vocab_id(&tokenizer.model, &token)
                     && vocab.as_i64() != Some(mapped.into())
                 {
                     return Err(MmError::unsupported(format!(
@@ -2761,6 +2811,32 @@ struct Inkling2Row {
     normalized: Option<Value>,
 }
 
+/// The `tokenizer.json` fields that the MiniMax-M3 resolver checks. Serde refuses a repeated
+/// key only in a field that it reads.
+#[derive(serde::Deserialize)]
+struct MiniMaxM3Tokenizer {
+    added_tokens: Vec<MiniMaxM3Row>,
+    #[serde(default)]
+    model: Vocabulary,
+    #[serde(default)]
+    truncation: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    padding: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    post_processor: Option<Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct MiniMaxM3Row {
+    content: String,
+    #[serde(default)]
+    single_word: bool,
+    #[serde(default)]
+    lstrip: bool,
+    #[serde(default)]
+    rstrip: bool,
+}
+
 /// The vocabulary of a `tokenizer.json` model; a Unigram list fails to parse.
 #[derive(Default, serde::Deserialize)]
 struct Vocabulary {
@@ -2811,12 +2887,11 @@ fn flag<'de, D: serde::Deserializer<'de>>(
 /// takes the next id from the vocabulary size up.
 fn loaded_ids<'a>(
     vocab: &std::collections::HashMap<String, u32>,
-    added: &'a [Inkling2Row],
+    added: impl IntoIterator<Item = &'a str>,
 ) -> std::collections::HashMap<&'a str, u32> {
     let mut next = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
     let mut ids = std::collections::HashMap::new();
-    for token in added.iter().filter(|token| !token.content.is_empty()) {
-        let content = token.content.as_str();
+    for content in added.into_iter().filter(|content| !content.is_empty()) {
         if ids.contains_key(content) {
             continue;
         }
@@ -2831,6 +2906,18 @@ fn loaded_ids<'a>(
         ids.insert(content, id);
     }
     ids
+}
+
+/// The tokenizer encodes a token by its `model.vocab` entry when it has one, the last one
+/// in a Unigram list.
+fn vocab_id(model: &Value, token: &str) -> Option<Value> {
+    let vocab = &model["vocab"];
+    match vocab.as_array() {
+        Some(pieces) => (pieces.iter())
+            .rposition(|piece| piece[0] == token)
+            .map(|at| json!(at)),
+        None => vocab.get(token).cloned(),
+    }
 }
 
 /// The vocabulary of a `tokenizer.json` model. `tokenizers` gives an added
@@ -3688,13 +3775,26 @@ fn processor_selector(settings: &Map<String, Value>) -> (Option<&Value>, Option<
     )
 }
 
-/// Transformers 5.19 `AutoProcessor` reads the image settings only when
-/// `preprocessor_config.json` exists, and the video settings only when it does not.
 fn check_auto_processor_class(
     dir: &ModelDir,
     config: &Value,
     sources: &ProcessorSources,
 ) -> Result<()> {
+    let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
+    check_processor_class(
+        config,
+        auto_processor_files(dir, sources, tokenizer.as_ref()),
+    )
+}
+
+/// The settings that Transformers 5.19 `AutoProcessor` reads before `config.json`, in its
+/// order. It reads the image settings only when `preprocessor_config.json` exists, and the
+/// video settings only when it does not.
+fn auto_processor_files<'a>(
+    dir: &ModelDir,
+    sources: &'a ProcessorSources,
+    tokenizer: Option<&'a Value>,
+) -> [Option<&'a Map<String, Value>>; 3] {
     let settings = if dir.join("preprocessor_config.json").is_file() {
         sources.image.as_ref()
     } else if dir.join("video_preprocessor_config.json").is_file() {
@@ -3702,15 +3802,11 @@ fn check_auto_processor_class(
     } else {
         None
     };
-    let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
-    check_processor_class(
-        config,
-        [
-            Some(&sources.processor),
-            settings.and_then(Value::as_object),
-            tokenizer.as_ref().and_then(Value::as_object),
-        ],
-    )
+    [
+        Some(&sources.processor),
+        settings.and_then(Value::as_object),
+        tokenizer.and_then(Value::as_object),
+    ]
 }
 
 /// The `processor_class` and the `auto_map` reference that `AutoProcessor` reads from
@@ -4901,6 +4997,373 @@ fn resolve_gemma4_video(
         ..spec.clone()
     })?;
     Ok(video)
+}
+
+/// The remote code that MiniMax-M3 checkpoints name in `auto_map`: the classes whose
+/// rules [`MiniMaxM3Processor`] follows.
+const MINIMAX_M3_CODE: &[(&str, &str)] = &[
+    (
+        "AutoConfig",
+        "configuration_minimax_m3_vl.MiniMaxM3VLConfig",
+    ),
+    ("AutoProcessor", "processing_minimax.MiniMaxVLProcessor"),
+    (
+        "AutoImageProcessor",
+        "image_processor.MiniMaxM3VLImageProcessor",
+    ),
+    (
+        "AutoVideoProcessor",
+        "video_processor.MiniMaxM3VLVideoProcessor",
+    ),
+];
+
+/// Image processor knobs that do not change the token count: `_preprocess` reads
+/// `size` and the pixel knobs only for pixels, and the rest not at all.
+const MINIMAX_M3_INERT: &[&str] = &[
+    "size",
+    "image_mean",
+    "image_std",
+    "rescale_factor",
+    "do_rescale",
+    "do_normalize",
+    "do_convert_rgb",
+    "resample",
+    "process_image_mode",
+    "img_token_compression_config",
+    "add_start_end_special_tokens",
+    "disable_grouping",
+    "return_tensors",
+    "data_format",
+    "device",
+];
+
+/// The keys of `special_tokens_map.json` that resolution models: the named special tokens.
+const MINIMAX_M3_LEGACY_KEYS: &[&str] = &[
+    "bos_token",
+    "eos_token",
+    "unk_token",
+    "sep_token",
+    "pad_token",
+    "cls_token",
+    "mask_token",
+];
+
+/// `auto_map` of `file`: every reference must be one of [`MINIMAX_M3_CODE`].
+fn check_minimax_m3_code(file: &str, auto_map: &Value) -> Result<()> {
+    let map = match auto_map {
+        Value::Null => &Map::new(),
+        Value::Object(map) => map,
+        other => {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: {file} auto_map {other} cannot be honored"
+            )));
+        }
+    };
+    for (key, class) in map {
+        if !class.is_null()
+            && !MINIMAX_M3_CODE.contains(&(key.as_str(), class.as_str().unwrap_or("")))
+        {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: {file} auto_map {key} = {class} cannot be honored"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// `minimax_m3_vl` (MiniMax-M3, MiniMax-M3.1-Flash): the checkpoint's remote-code
+/// `MiniMaxVLProcessor` and `MiniMaxM3VLImageProcessor` with the knobs of the image
+/// processor and their class defaults, the image token ids from `tokenizer.json`, and
+/// the vision geometry of `config.json`.
+fn resolve_minimax_m3(
+    config: &Value,
+    sources: &ProcessorSources,
+    tokenizer_configs: &[Value; 2],
+    tokenizer: &str,
+) -> Result<MiniMaxM3Spec> {
+    check_minimax_m3_code("config.json", &config["auto_map"])?;
+    // transformers loads the versioned config that `configuration_files` names for its version.
+    let versioned = &config["configuration_files"];
+    if !versioned.is_null() {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: config.json configuration_files {versioned} cannot be honored"
+        )));
+    }
+    // These tokenizer_config.json keys override the image processor, truncate or pad the
+    // expanded prompt, or name another tokenizer file.
+    let overrides = [
+        "do_resize",
+        "patch_size",
+        "merge_size",
+        "max_pixels",
+        "temporal_patch_size",
+        "fast_tokenizer_files",
+        "input_data_format",
+        "truncation",
+        "padding",
+        "max_length",
+        "tokenizer_file",
+    ];
+    if let Some(key) = overrides
+        .iter()
+        .find(|key| tokenizer_configs.iter().any(|doc| doc.get(**key).is_some()))
+    {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: tokenizer_config.json {key} cannot be honored"
+        )));
+    }
+    // `split_special_tokens` encodes the markers as text.
+    if (tokenizer_configs.iter()).any(|doc| {
+        !matches!(
+            doc.get("split_special_tokens"),
+            None | Some(Value::Bool(false))
+        )
+    }) {
+        return Err(MmError::unsupported(
+            "minimax_m3_vl: tokenizer split_special_tokens cannot be honored",
+        ));
+    }
+    // A tokenizer class can install its own post-processor. AutoTokenizer takes a remote class
+    // from an `auto_map` list or its `AutoTokenizer` entry, then the class of
+    // tokenizer_config.json, then that of config.json.
+    let auto_map = &tokenizer_configs[0]["auto_map"];
+    if !(auto_map.is_null() || (auto_map.is_object() && auto_map["AutoTokenizer"].is_null())) {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: tokenizer_config.json auto_map {auto_map} cannot be honored"
+        )));
+    }
+    let class =
+        (tokenizer_configs[0].get("tokenizer_class")).or_else(|| config.get("tokenizer_class"));
+    if let Some(class) = class.filter(|class| {
+        !matches!(
+            class.as_str(),
+            Some("PreTrainedTokenizerFast" | "TokenizersBackend")
+        )
+    }) {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: tokenizer_class {class} cannot be honored"
+        )));
+    }
+    for (key, value) in &sources.processor {
+        let honored = match key.as_str() {
+            "image_processor" | "video_processor" => true,
+            "auto_map" => {
+                check_minimax_m3_code("processor_config.json", value)?;
+                true
+            }
+            "processor_class" => value == "MiniMaxVLProcessor",
+            _ => value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: processor_config.json {key} = {value} cannot be honored"
+            )));
+        }
+    }
+    let knobs = sources.image_knobs()?;
+    let auto_map = knobs.get("auto_map").unwrap_or(&Value::Null);
+    check_minimax_m3_code("the image processor", auto_map)?;
+    // AutoImageProcessor reads config.json only when the image settings name no
+    // image_processor_type. An AutoImageProcessor entry there, even a null one, replaces theirs.
+    let mut image_processor = &auto_map["AutoImageProcessor"];
+    if knobs.get("image_processor_type").is_none_or(Value::is_null)
+        && let Some(entry) = config["auto_map"].get("AutoImageProcessor")
+    {
+        image_processor = entry;
+    }
+    let reference = image_processor.as_str().unwrap_or_default();
+    if !MINIMAX_M3_CODE.contains(&("AutoImageProcessor", reference)) {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: AutoImageProcessor {image_processor} cannot be honored"
+        )));
+    }
+    for (knob, value) in knobs {
+        let honored = match knob.as_str() {
+            "processor_class" => value == "MiniMaxVLProcessor",
+            "image_processor_type" => value.is_null() || value == "MiniMaxM3VLImageProcessor",
+            "do_resize" => value == true,
+            "temporal_patch_size" => value.as_u64().is_some_and(|size| size > 0),
+            "auto_map" => true,
+            "patch_size" | "merge_size" | "max_pixels" => !value.is_null(),
+            knob => MINIMAX_M3_INERT.contains(&knob) || value.is_null(),
+        };
+        if !honored {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: image processor knob {knob} = {value} cannot be honored"
+            )));
+        }
+    }
+    let tokenizer: MiniMaxM3Tokenizer = serde_json::from_str(tokenizer)
+        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
+    // tokenizers picks a post-processor by its fields, whatever its `type`. Only the
+    // ByteLevel fields add no token around the expanded prompt.
+    let byte_level = |processor: &Value| {
+        processor.as_object().is_some_and(|fields| {
+            fields.len() == 4
+                && fields.get("type").is_some_and(|kind| kind == "ByteLevel")
+                && (["add_prefix_space", "trim_offsets", "use_regex"].iter())
+                    .all(|key| fields.get(*key).is_some_and(Value::is_boolean))
+        })
+    };
+    if tokenizer.truncation.is_some()
+        || tokenizer.padding.is_some()
+        || (tokenizer.post_processor.as_ref()).is_some_and(|processor| !byte_level(processor))
+    {
+        return Err(MmError::unsupported(
+            "minimax_m3_vl: truncation, padding or a post-processor in tokenizer.json cannot be honored",
+        ));
+    }
+    // The tokenizer encodes a marker by its `model.vocab` id when the vocabulary has one.
+    // transformers also adds each token that `tokenizer_config.json` names.
+    let config_tokens = (tokenizer_configs.iter())
+        .flat_map(|doc| doc.as_object().into_iter().flatten())
+        .filter(|(key, _)| {
+            key.ends_with("_token") || key.ends_with("_tokens") || *key == "added_tokens_decoder"
+        })
+        .flat_map(|(key, value)| match value {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            Value::Object(map) if !key.ends_with("_token") => map.values().collect(),
+            value => vec![value],
+        })
+        .filter_map(|value| {
+            let content = value.as_str().or_else(|| value["content"].as_str())?;
+            let flags = ["single_word", "lstrip", "rstrip"];
+            Some((content, flags.iter().any(|flag| value[*flag] == true)))
+        });
+    let tokens: Vec<_> = (tokenizer.added_tokens.iter())
+        .map(|token| {
+            let flags = [token.single_word, token.lstrip, token.rstrip];
+            (token.content.as_str(), flags.contains(&true))
+        })
+        .chain(config_tokens)
+        .collect();
+    let loaded = loaded_ids(
+        &tokenizer.model.vocab,
+        (tokenizer.added_tokens.iter()).map(|token| token.content.as_str()),
+    );
+    let token_id = |marker: &str| {
+        // A word-boundary or strip flag on the marker, or another token that holds it,
+        // changes how the tokenizer encodes the marker and the text beside it.
+        if (tokens.iter()).any(|(content, flagged)| match *content == marker {
+            true => *flagged,
+            false => content.contains(marker),
+        }) {
+            return Err(MmError::unsupported(format!(
+                "minimax_m3_vl: a token flag or another token changes how the tokenizer encodes {marker}"
+            )));
+        }
+        let Some(&id) = loaded.get(marker) else {
+            return Err(MmError::invalid_input(format!(
+                "tokenizer.json has no added token {marker}"
+            )));
+        };
+        // Another piece at the marker's id puts image ids outside the images.
+        let vocab = &tokenizer.model.vocab;
+        if (vocab.iter().map(|(piece, at)| (piece.as_str(), *at)))
+            .chain(loaded.iter().map(|(content, at)| (*content, *at)))
+            .any(|(piece, at)| at == id && piece != marker)
+        {
+            return Err(MmError::invalid_input(format!(
+                "minimax_m3_vl: text other than {marker} can take its id {id}"
+            )));
+        }
+        Ok(id)
+    };
+    let knob = |name: &str, default: Value| knobs.get(name).cloned().unwrap_or(default);
+    let spec: MiniMaxM3Spec = serde_json::from_value(json!({
+        "image_token_id": token_id("]<]image[>[")?,
+        "image_start_token_id": token_id("]<]start of image[>[")?,
+        "image_end_token_id": token_id("]<]end of image[>[")?,
+        // `MiniMaxM3VLImageProcessor`'s class defaults.
+        "patch_size": knob("patch_size", json!(14)),
+        "merge_size": knob("merge_size", json!(2)),
+        "max_pixels": knob("max_pixels", json!(451584)),
+    }))
+    .map_err(|error| {
+        MmError::invalid_input_with_source(
+            "minimax_m3_vl: the image processor's patch_size, merge_size or max_pixels is invalid",
+            error,
+        )
+    })?;
+    MiniMaxM3Processor::new(spec.clone())?;
+    // The model fills the positions of `image_token_index`, which `MiniMaxVLBaseConfig`
+    // defaults to 200025. The transformers config, used without an AutoConfig reference, sets it
+    // from its alias `image_token_id`.
+    let index = (config.get("image_token_index").cloned()).unwrap_or(json!(200025));
+    let declared = [
+        ("image_token_index", Some(&index)),
+        ("image_token_id", config.get("image_token_id")),
+    ];
+    for (key, model_id) in declared {
+        if let Some(model_id) = model_id
+            && *model_id != spec.image_token_id
+        {
+            return Err(MmError::invalid_input(format!(
+                "minimax_m3_vl: config.json {key} {model_id} is not the tokenizer's \
+                 ]<]image[>[ id {}",
+                spec.image_token_id
+            )));
+        }
+    }
+    // The vision tower embeds `vision_config.patch_size` patches and merges the cells of
+    // `img_token_compression_config`. Without an AutoConfig reference, the transformers vision
+    // config defaults the patch to 14. The checkpoint's config keeps `vision_config` as a plain
+    // config, which has no patch default.
+    let default_patch = config["auto_map"]["AutoConfig"]
+        .is_null()
+        .then(|| json!(14));
+    let Some(patch) = (config["vision_config"].get("patch_size").cloned()).or(default_patch) else {
+        return Err(MmError::unsupported(
+            "minimax_m3_vl: config.json vision_config sets no patch_size",
+        ));
+    };
+    let merges = [
+        &config["img_token_compression_config"],
+        &config["vision_config"]["img_token_compression_config"],
+    ];
+    let merged = |merge: &&Value| {
+        merge.is_null() || merge["image_token_compression_method"] == "patch_merge"
+    };
+    // SGLang reads the sizes in `vision_config.img_token_compression_config` and vLLM reads them
+    // in `vision_config`. Both use 2 for a size that the file leaves out.
+    let sizes = |key: &str| {
+        [merges[0], merges[1], &config["vision_config"]]
+            .map(|cell| cell.get(key).cloned().unwrap_or(json!(2)))
+    };
+    if patch != spec.patch_size
+        || merges[0].is_null()
+        || !merges.iter().all(merged)
+        || sizes("spatial_merge_size")
+            .iter()
+            .any(|size| *size != spec.merge_size)
+    {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: config.json vision_config patch_size {patch} or \
+             img_token_compression_config {} does not take {}x{} patches merged {}x{}",
+            merges[0], spec.patch_size, spec.patch_size, spec.merge_size, spec.merge_size
+        )));
+    }
+    // The image processor packs RGB pixels.
+    if let Some(channels) = config["vision_config"].get("num_channels")
+        && *channels != 3
+    {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: config.json vision_config num_channels {channels} is not 3"
+        )));
+    }
+    // The vision tower unpacks the frames that the image processor packs in groups of
+    // `temporal_patch_size`.
+    let temporal = knob("temporal_patch_size", json!(2));
+    if let Some(model) = sizes("temporal_patch_size")
+        .into_iter()
+        .find(|size| *size != temporal)
+    {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: image processor temporal_patch_size {temporal} is not the vision \
+             tower's temporal_patch_size {model}"
+        )));
+    }
+    Ok(spec)
 }
 
 #[cfg(test)]

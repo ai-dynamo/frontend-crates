@@ -50,7 +50,7 @@ def multimodal_tests():
         "kimi_k3_golden": _fixtures("kimi_k3/*.json", "mm_parity/kimi-k3.json") + parity_images,
         "media_settings": _fixtures("qwen3_vl_video/models/qwen3_5/*.json"),
         "mm_parity": _fixtures("mm_parity/*.json") + parity_images,
-        "model_dir_resolution": _fixtures("kimi_k3/family.json", "pixtral/geometry.json", "muse_spark/cases.json", "inkling/checkpoint.json", "inkling2/checkpoint.json", "hy_v4_vl/*.json"),
+        "model_dir_resolution": _fixtures("kimi_k3/family.json", "pixtral/geometry.json", "muse_spark/cases.json", "inkling/checkpoint.json", "inkling2/checkpoint.json", "hy_v4_vl/*.json", "minimax_m3/checkpoint.json", "mm_parity/minimax-m3.json"),
         "muse_spark_golden": _fixtures("muse_spark/*.json") + parity_images,
         "nemotron_omni_video": _fixtures("nemotron_vl_video/vllm_nano_omni*.json"),
         "nemotron_vl_planning": _fixtures("nemotron_vl/*.json"),

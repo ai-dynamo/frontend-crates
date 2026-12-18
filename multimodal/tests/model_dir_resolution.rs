@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::MmError;
+use dynamo_multimodal::models::minimax_m3::MiniMaxM3Spec;
 use dynamo_multimodal::models::qwen_vl::Resampler;
 use dynamo_multimodal::models::step3_vl::Step3VlSizing;
 use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, PositionOutput};
@@ -767,7 +768,23 @@ fn step3_checkpoints() -> [Checkpoint; 4] {
     ]
 }
 
-fn checkpoints() -> [Checkpoint; 19] {
+fn minimax_m3() -> Checkpoint {
+    let checkpoint = fixture("minimax_m3/checkpoint.json");
+    Checkpoint {
+        name: "minimax_m3",
+        files: ["config.json", "preprocessor_config.json", "tokenizer.json"]
+            .map(|name| (name, checkpoint[name].clone()))
+            .into(),
+        facts: (
+            Rope1D,
+            Family,
+            false,
+            (200025, None, Some(200029), Some(200030)),
+        ),
+    }
+}
+
+fn checkpoints() -> [Checkpoint; 20] {
     [
         qwen25_vl(),
         qwen3_vl(),
@@ -788,6 +805,7 @@ fn checkpoints() -> [Checkpoint; 19] {
         phi3_v(),
         gemma4(),
         hy_v4_vl(),
+        minimax_m3(),
     ]
 }
 
@@ -822,6 +840,33 @@ fn every_model_dir_family_gives_its_facts() {
         let spec = spec_from_model_dir(&checkpoint.dir().0).unwrap();
         let name = checkpoint.name;
         assert_eq!(checked_facts(name, &spec), checkpoint.facts, "{name}");
+    }
+}
+
+/// transformers loads a tokenizer.json row that repeats a key, and serde refuses a repeated
+/// key only in a field that the reader names.
+#[test]
+fn a_tokenizer_row_that_repeats_an_unread_key_resolves() {
+    let gemma4_row = r#""content":"<|image>""#;
+    for (checkpoint, from, to) in [
+        (
+            gemma4(),
+            gemma4_row,
+            format!(r#"{gemma4_row},"single_word":true,"single_word":false"#),
+        ),
+        (
+            minimax_m3(),
+            r#""special":true"#,
+            r#""special":true,"special":true"#.to_owned(),
+        ),
+    ] {
+        let dir = checkpoint.dir();
+        let path = dir.0.join("tokenizer.json");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{}", checkpoint.name);
+        std::fs::write(&path, text.replace(from, &to)).unwrap();
+        let spec = spec_from_model_dir(&dir.0).unwrap();
+        assert_eq!(checked_facts(checkpoint.name, &spec), checkpoint.facts);
     }
 }
 
@@ -1149,4 +1194,467 @@ fn step3_vl_sizing_follows_the_checkpoint_processor() {
     let off = json!({"model_type": "step5_vl", "image_token_id": 128001, "vision_config": {"enable_patch": false}});
     let step5 = step3("step5_vl", STEP3_IDS, vec![("config.json", off)]);
     assert_eq!(sizing(&step5), (Step3VlSizing::Vllm, false));
+}
+
+fn minimax_m3_spec(files: &[(&str, Value)]) -> dynamo_multimodal::Result<MiniMaxM3Spec> {
+    match spec_from_model_dir(&ModelDir::new(files).0)? {
+        ProcessorSpec::MiniMaxM3(spec) => Ok(spec),
+        _ => panic!("minimax_m3_vl resolves to another spec"),
+    }
+}
+
+#[test]
+fn minimax_m3_resolves_to_the_table_spec() {
+    let table = fixture("mm_parity/minimax-m3.json")["spec_shared"].clone();
+    let Ok(ProcessorSpec::MiniMaxM3(table)) = serde_json::from_value(table) else {
+        panic!("the table spec is not a minimax_m3 spec");
+    };
+    assert_eq!(minimax_m3_spec(&minimax_m3().files).unwrap(), table);
+}
+
+/// The layout that transformers `save_pretrained` writes: processor_config.json holds the
+/// image processor and the processor's `auto_map`.
+#[test]
+fn minimax_m3_resolves_a_saved_processor_config() {
+    let mut checkpoint = minimax_m3();
+    let (_, image_processor) = checkpoint.files.remove(1);
+    let processor = json!({
+        "auto_map": {"AutoProcessor": image_processor["auto_map"]["AutoProcessor"]},
+        "image_processor": image_processor,
+        "processor_class": "MiniMaxVLProcessor",
+    });
+    checkpoint.files.push(("processor_config.json", processor));
+    assert_eq!(
+        minimax_m3_spec(&checkpoint.files).unwrap(),
+        minimax_m3_spec(&minimax_m3().files).unwrap()
+    );
+}
+
+/// With trust_remote_code, `AutoProcessor` takes the remote reference of the files it reads up
+/// to the first class. Without one, transformers 5.19.0 loads `MiniMaxM3VLProcessor`.
+#[test]
+fn minimax_m3_resolves_only_the_remote_processor() {
+    let stock = minimax_m3_spec(&minimax_m3().files).unwrap();
+    let selector = |remote: Value| {
+        (
+            "tokenizer_config.json",
+            json!({"auto_map": {"AutoProcessor": remote}}),
+        )
+    };
+    let unclassed = || {
+        let mut checkpoint = minimax_m3();
+        let image_processor = checkpoint.files[1].1.as_object_mut().unwrap();
+        image_processor.remove("processor_class");
+        checkpoint
+    };
+    let mut tokenizer_null = unclassed();
+    tokenizer_null.files.push(selector(json!(null)));
+    let mut model_null = unclassed();
+    model_null.files[0].1["auto_map"]["AutoProcessor"] = json!(null);
+    let mut nested = unclassed();
+    let (_, image_processor) = nested.files.remove(1);
+    let processor = json!({"image_processor": image_processor, "video_processor": image_processor});
+    nested.files.push(("processor_config.json", processor));
+    for checkpoint in [tokenizer_null, model_null, nested] {
+        let refused = minimax_m3_spec(&checkpoint.files);
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{refused:?}"
+        );
+    }
+    let mut shadowed = minimax_m3();
+    shadowed.files.push(selector(json!(null)));
+    let mut tokenizer_remote = unclassed();
+    let auto_map = tokenizer_remote.files[1].1["auto_map"]
+        .as_object_mut()
+        .unwrap();
+    auto_map.remove("AutoProcessor");
+    let remote = json!("processing_minimax.MiniMaxVLProcessor");
+    tokenizer_remote.files.push(selector(remote));
+    for checkpoint in [shadowed, unclassed(), tokenizer_remote] {
+        assert_eq!(minimax_m3_spec(&checkpoint.files).unwrap(), stock);
+    }
+}
+
+/// Without an `image_processor_type` in the image settings, `AutoImageProcessor` takes the
+/// `config.json` entry, even a null one. Without a remote reference, transformers 5.19.0 loads
+/// its own `MiniMaxM3VLImageProcessor`.
+#[test]
+fn minimax_m3_resolves_only_the_remote_image_processor() {
+    let stock = minimax_m3_spec(&minimax_m3().files).unwrap();
+    let model_null = || {
+        let mut checkpoint = minimax_m3();
+        checkpoint.files[0].1["auto_map"]["AutoImageProcessor"] = json!(null);
+        checkpoint
+    };
+    let unmapped = || {
+        let mut checkpoint = minimax_m3();
+        let auto_map = checkpoint.files[1].1["auto_map"].as_object_mut().unwrap();
+        auto_map.remove("AutoImageProcessor");
+        checkpoint
+    };
+    let mut nested = model_null();
+    let (_, image_processor) = nested.files.remove(1);
+    let processor = json!({
+        "auto_map": {"AutoProcessor": image_processor["auto_map"]["AutoProcessor"]},
+        "processor_class": "MiniMaxVLProcessor",
+        "image_processor": image_processor,
+        "video_processor": image_processor,
+    });
+    nested.files.push(("processor_config.json", processor));
+    let mut untyped = model_null();
+    untyped.files[1].1["image_processor_type"] = json!(null);
+    for checkpoint in [model_null(), nested, untyped, unmapped()] {
+        let refused = minimax_m3_spec(&checkpoint.files);
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{refused:?}"
+        );
+    }
+    let mut typed = model_null();
+    typed.files[1].1["image_processor_type"] = json!("MiniMaxM3VLImageProcessor");
+    let mut model_remote = unmapped();
+    let remote = json!("image_processor.MiniMaxM3VLImageProcessor");
+    model_remote.files[0].1["auto_map"]["AutoImageProcessor"] = remote;
+    for checkpoint in [typed, model_remote] {
+        assert_eq!(minimax_m3_spec(&checkpoint.files).unwrap(), stock);
+    }
+}
+
+/// transformers lets these tokenizer_config.json keys change the image count or the
+/// tokenizer, so the resolver refuses them.
+#[test]
+fn minimax_m3_refuses_tokenizer_config_overrides() {
+    for (key, value) in [
+        ("max_pixels", json!(60367)),
+        ("max_pixels", json!(null)),
+        ("input_data_format", json!("channels_last")),
+        ("fast_tokenizer_files", json!(["tokenizer.5.0.0.json"])),
+        ("split_special_tokens", json!(true)),
+        (
+            "added_tokens_decoder",
+            json!({"200025": {"content": "]<]image[>[", "single_word": true}}),
+        ),
+        (
+            "added_tokens_decoder",
+            json!({"200029": {"content": "]<]start of image[>[", "lstrip": true}}),
+        ),
+        (
+            "added_tokens_decoder",
+            json!({"200030": {"content": "]<]end of image[>[", "rstrip": true}}),
+        ),
+        ("max_length", json!(6)),
+        ("truncation", json!(true)),
+        ("padding", json!("max_length")),
+        ("tokenizer_file", json!("alt.json")),
+        (
+            "added_tokens_decoder",
+            json!({"200061": {"content": "]<]image[>[Describe"}}),
+        ),
+        (
+            "additional_special_tokens",
+            json!(["]<]start of image[>[Describe"]),
+        ),
+        ("tokenizer_class", json!("RobertaTokenizer")),
+        (
+            "auto_map",
+            json!({"AutoTokenizer": [null, "tokenization_alt.RobertaTokenizer"]}),
+        ),
+        (
+            "auto_map",
+            json!(["tokenization_alt.RobertaTokenizer", null]),
+        ),
+    ] {
+        let mut checkpoint = minimax_m3();
+        checkpoint
+            .files
+            .push(("tokenizer_config.json", json!({ key: value })));
+        let refused = minimax_m3_spec(&checkpoint.files);
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{key}: {refused:?}"
+        );
+    }
+    // Without added_tokens_decoder, transformers also reads special_tokens_map.json, and it
+    // adds the tokens that either file names.
+    let mut checkpoint = minimax_m3();
+    let named = |token: &str| json!({"additional_special_tokens": [token]});
+    checkpoint
+        .files
+        .push(("tokenizer_config.json", named("]<]image[>[Describe")));
+    checkpoint
+        .files
+        .push(("special_tokens_map.json", named("benign")));
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(matches!(refused, Err(MmError::Unsupported { .. })));
+    let decoder = json!({"200025": {"content": "]<]image[>[", "special": true}});
+    for (key, value) in [
+        ("max_length", json!(6)),
+        ("max_pixels", json!(3136)),
+        ("add_bos_token", json!(true)),
+        ("add_eos_token", json!(true)),
+    ] {
+        let mut checkpoint = minimax_m3();
+        let legacy = ("special_tokens_map.json", json!({ key: value }));
+        checkpoint.files.push(legacy);
+        let refused = minimax_m3_spec(&checkpoint.files);
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{key}: {refused:?}"
+        );
+        let config = (
+            "tokenizer_config.json",
+            json!({"added_tokens_decoder": decoder}),
+        );
+        checkpoint.files.push(config);
+        assert_eq!(
+            minimax_m3_spec(&checkpoint.files).unwrap(),
+            minimax_m3_spec(&minimax_m3().files).unwrap()
+        );
+    }
+    let mut checkpoint = minimax_m3();
+    let legacy = json!({"bos_token": {"content": "]~b]", "special": true}, "eos_token": "[e~["});
+    checkpoint.files.push(("special_tokens_map.json", legacy));
+    let config = json!({
+        "tokenizer_class": "PreTrainedTokenizerFast",
+        "auto_map": {"AutoProcessor": "processing_minimax.MiniMaxVLProcessor"},
+    });
+    checkpoint.files.push(("tokenizer_config.json", config));
+    assert_eq!(
+        minimax_m3_spec(&checkpoint.files).unwrap(),
+        minimax_m3_spec(&minimax_m3().files).unwrap()
+    );
+}
+
+#[test]
+fn minimax_m3_refuses_a_file_it_cannot_honor() {
+    let edits = [
+        (1, &["do_resize"][..], json!(false), "unsupported"),
+        (1, &["do_resize"], json!(null), "unsupported"),
+        (1, &["temporal_patch_size"], json!(0), "unsupported"),
+        (1, &["temporal_patch_size"], json!(4), "unsupported"),
+        (
+            0,
+            &["configuration_files"],
+            json!(["config.5.19.0.json"]),
+            "unsupported",
+        ),
+        (1, &["temporal_patch_size"], json!(null), "unsupported"),
+        (1, &["patch_size"], json!(null), "unsupported"),
+        (1, &["merge_size"], json!(null), "unsupported"),
+        (1, &["max_pixels"], json!(null), "unsupported"),
+        (
+            1,
+            &["input_data_format"],
+            json!("channels_last"),
+            "unsupported",
+        ),
+        (
+            1,
+            &["processor_class"],
+            json!("Qwen2VLProcessor"),
+            "unsupported",
+        ),
+        (
+            1,
+            &["auto_map", "AutoImageProcessor"],
+            json!("other.ImageProcessor"),
+            "unsupported",
+        ),
+        (
+            0,
+            &["vision_config", "patch_size"],
+            json!(16),
+            "unsupported",
+        ),
+        (
+            0,
+            &["img_token_compression_config", "spatial_merge_size"],
+            json!(3),
+            "unsupported",
+        ),
+        (
+            0,
+            &["vision_config", "spatial_merge_size"],
+            json!(3),
+            "unsupported",
+        ),
+        (
+            0,
+            &["vision_config", "temporal_patch_size"],
+            json!(4),
+            "unsupported",
+        ),
+        (
+            2,
+            &["model", "vocab", "]<]image[>["],
+            json!(199999),
+            "invalid",
+        ),
+        (
+            0,
+            &["vision_config", "num_channels"],
+            json!(1),
+            "unsupported",
+        ),
+        (0, &["image_token_index"], json!(200026), "invalid"),
+        (0, &["image_token_id"], json!(200012), "invalid"),
+        (
+            2,
+            &["truncation"],
+            json!({"direction": "Right", "max_length": 6, "strategy": "LongestFirst", "stride": 0}),
+            "unsupported",
+        ),
+        (
+            2,
+            &["padding"],
+            json!({"strategy": {"Fixed": 16}, "direction": "Left", "pad_to_multiple_of": null,
+                   "pad_id": 0, "pad_type_id": 0, "pad_token": "<pad>"}),
+            "unsupported",
+        ),
+        (
+            2,
+            &["post_processor"],
+            json!({"type": "TemplateProcessing",
+                   "single": [{"SpecialToken": {"id": "]~b]", "type_id": 0}},
+                              {"Sequence": {"id": "A", "type_id": 0}}],
+                   "pair": [{"Sequence": {"id": "A", "type_id": 0}},
+                            {"Sequence": {"id": "B", "type_id": 1}}],
+                   "special_tokens": {"]~b]": {"id": "]~b]", "ids": [200019], "tokens": ["]~b]"]}}}),
+            "unsupported",
+        ),
+        (
+            2,
+            &["post_processor"],
+            json!({"type": "ByteLevel", "cls": ["[CLS]", 101], "sep": ["[SEP]", 102]}),
+            "unsupported",
+        ),
+        (1, &["max_pixels"], json!(0), "invalid"),
+    ];
+    for (file, path, value, kind) in edits {
+        let mut checkpoint = minimax_m3();
+        let mut target = &mut checkpoint.files[file].1;
+        for key in path {
+            target = &mut target[*key];
+        }
+        *target = value;
+        let refused = minimax_m3_spec(&checkpoint.files);
+        let matched = match kind {
+            "unsupported" => matches!(refused, Err(MmError::Unsupported { .. })),
+            _ => matches!(refused, Err(MmError::InvalidInput { .. })),
+        };
+        assert!(matched, "{path:?}: {refused:?}");
+    }
+    // The image, start and end markers, in that order.
+    for (marker, flag) in [(0, "single_word"), (1, "lstrip"), (2, "rstrip")] {
+        let mut checkpoint = minimax_m3();
+        checkpoint.files[2].1["added_tokens"][marker][flag] = json!(true);
+        let refused = minimax_m3_spec(&checkpoint.files);
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{flag}"
+        );
+    }
+    let mut checkpoint = minimax_m3();
+    let added = checkpoint.files[2].1["added_tokens"]
+        .as_array_mut()
+        .unwrap();
+    added.push(json!({"id": 200061, "content": "]<]end of image[>[Describe"}));
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(matches!(refused, Err(MmError::Unsupported { .. })));
+    // Without an AutoConfig reference, the transformers vision config defaults patch_size to 14.
+    let mut native = minimax_m3();
+    native.files[0]
+        .1
+        .as_object_mut()
+        .unwrap()
+        .remove("auto_map");
+    let vision = native.files[0].1["vision_config"].as_object_mut().unwrap();
+    vision.remove("patch_size");
+    assert_eq!(
+        minimax_m3_spec(&native.files).unwrap(),
+        minimax_m3_spec(&minimax_m3().files).unwrap()
+    );
+    native.files[1].1["patch_size"] = json!(32);
+    let refused = minimax_m3_spec(&native.files);
+    assert!(
+        matches!(refused, Err(MmError::Unsupported { .. })),
+        "{refused:?}"
+    );
+    // The checkpoint's config class gives vision_config no patch default.
+    for model_type in [None, Some("siglip_vision_model")] {
+        let mut checkpoint = minimax_m3();
+        let vision = checkpoint.files[0].1["vision_config"]
+            .as_object_mut()
+            .unwrap();
+        vision.remove("patch_size");
+        if let Some(model_type) = model_type {
+            vision.insert("model_type".into(), json!(model_type));
+        }
+        let refused = minimax_m3_spec(&checkpoint.files);
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{model_type:?}: {refused:?}"
+        );
+    }
+    // Without an AutoConfig reference, the transformers config takes the image id from the
+    // alias `image_token_id`, whatever the order of the keys.
+    let mut checkpoint = minimax_m3();
+    checkpoint.files[0]
+        .1
+        .as_object_mut()
+        .unwrap()
+        .remove("auto_map");
+    checkpoint.files[0].1["image_token_id"] = json!(200012);
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(
+        matches!(refused, Err(MmError::InvalidInput { .. })),
+        "{refused:?}"
+    );
+    checkpoint.files[0].1["image_token_id"] = json!(200025);
+    assert_eq!(
+        minimax_m3_spec(&checkpoint.files).unwrap(),
+        minimax_m3_spec(&minimax_m3().files).unwrap()
+    );
+    let mut checkpoint = minimax_m3();
+    checkpoint.files[2].1["model"]["vocab"]["]<]image[>["] = json!(199999);
+    checkpoint.files[0].1["image_token_index"] = json!(199999);
+    let spec = minimax_m3_spec(&checkpoint.files).unwrap();
+    assert_eq!(spec.image_token_id, 199999);
+    // tokenizers loads an added token that the vocabulary lacks at the next id from the
+    // vocabulary size up, whatever id tokenizer.json declares.
+    let mut checkpoint = minimax_m3();
+    checkpoint.files[2].1["model"]["vocab"] = json!({"a": 0});
+    checkpoint.files[2].1["added_tokens"][1]["id"] = json!(220000);
+    checkpoint.files[0].1["image_token_index"] = json!(1);
+    let spec = minimax_m3_spec(&checkpoint.files).unwrap();
+    let ids = [
+        spec.image_token_id,
+        spec.image_start_token_id,
+        spec.image_end_token_id,
+    ];
+    assert_eq!(ids, [1, 2, 3]);
+    checkpoint.files[2].1["model"]["vocab"] = json!({"a": 1});
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(matches!(refused, Err(MmError::InvalidInput { .. })));
+    // A ByteLevel post-processor adds no token.
+    let mut checkpoint = minimax_m3();
+    checkpoint.files[2].1["post_processor"] = json!({"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": false, "use_regex": true});
+    assert_eq!(
+        minimax_m3_spec(&checkpoint.files).unwrap(),
+        minimax_m3_spec(&minimax_m3().files).unwrap()
+    );
+    // The vision tower packs 2 frames when config.json leaves temporal_patch_size out.
+    let mut checkpoint = minimax_m3();
+    let merge = json!({"image_token_compression_method": "patch_merge", "spatial_merge_size": 2});
+    checkpoint.files[0].1["img_token_compression_config"] = merge.clone();
+    checkpoint.files[0].1["vision_config"]["img_token_compression_config"] = merge;
+    assert!(minimax_m3_spec(&checkpoint.files).is_ok());
+    checkpoint.files[1].1["temporal_patch_size"] = json!(4);
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(matches!(refused, Err(MmError::Unsupported { .. })));
+    let checkpoint = minimax_m3();
+    let [config, processor] = [0, 1].map(|file| checkpoint.files[file].1.to_string());
+    let refused = spec_from_hf_configs(&config, &processor);
+    assert!(matches!(refused, Err(MmError::Unsupported { .. })));
 }
