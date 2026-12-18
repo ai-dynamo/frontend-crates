@@ -5287,14 +5287,23 @@ fn resolve_minimax_m3(
     })?;
     MiniMaxM3Processor::new(spec.clone())?;
     // The model fills the positions of `image_token_index`, which `MiniMaxVLBaseConfig`
-    // defaults to 200025.
-    let model_id = (config.get("image_token_index").cloned()).unwrap_or(json!(200025));
-    if model_id != spec.image_token_id {
-        return Err(MmError::invalid_input(format!(
-            "minimax_m3_vl: config.json image_token_index {model_id} is not the tokenizer's \
-             ]<]image[>[ id {}",
-            spec.image_token_id
-        )));
+    // defaults to 200025. The transformers config, used without an AutoConfig reference, sets it
+    // from its alias `image_token_id`.
+    let index = (config.get("image_token_index").cloned()).unwrap_or(json!(200025));
+    let declared = [
+        ("image_token_index", Some(&index)),
+        ("image_token_id", config.get("image_token_id")),
+    ];
+    for (key, model_id) in declared {
+        if let Some(model_id) = model_id
+            && *model_id != spec.image_token_id
+        {
+            return Err(MmError::invalid_input(format!(
+                "minimax_m3_vl: config.json {key} {model_id} is not the tokenizer's \
+                 ]<]image[>[ id {}",
+                spec.image_token_id
+            )));
+        }
     }
     // The vision tower embeds `vision_config.patch_size` patches (CLIP's default is 32)
     // and merges the cells of `img_token_compression_config`.

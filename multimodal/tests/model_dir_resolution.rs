@@ -1498,6 +1498,7 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
             "unsupported",
         ),
         (0, &["image_token_index"], json!(200026), "invalid"),
+        (0, &["image_token_id"], json!(200012), "invalid"),
         (
             2,
             &["truncation"],
@@ -1561,6 +1562,25 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
     added.push(json!({"id": 200061, "content": "]<]end of image[>[Describe"}));
     let refused = minimax_m3_spec(&checkpoint.files);
     assert!(matches!(refused, Err(MmError::Unsupported { .. })));
+    // Without an AutoConfig reference, the transformers config takes the image id from the
+    // alias `image_token_id`, whatever the order of the keys.
+    let mut checkpoint = minimax_m3();
+    checkpoint.files[0]
+        .1
+        .as_object_mut()
+        .unwrap()
+        .remove("auto_map");
+    checkpoint.files[0].1["image_token_id"] = json!(200012);
+    let refused = minimax_m3_spec(&checkpoint.files);
+    assert!(
+        matches!(refused, Err(MmError::InvalidInput { .. })),
+        "{refused:?}"
+    );
+    checkpoint.files[0].1["image_token_id"] = json!(200025);
+    assert_eq!(
+        minimax_m3_spec(&checkpoint.files).unwrap(),
+        minimax_m3_spec(&minimax_m3().files).unwrap()
+    );
     let mut checkpoint = minimax_m3();
     checkpoint.files[2].1["model"]["vocab"]["]<]image[>["] = json!(199999);
     checkpoint.files[0].1["image_token_index"] = json!(199999);

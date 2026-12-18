@@ -2024,7 +2024,8 @@ quarter for random noise.
   patch, merge or temporal size in `config.json` that does not fit the image
   processor. It reads a merge or temporal size that `config.json` leaves out
   as 2, as vLLM and SGLang do. A
-  `config.json` `image_token_index` other than the tokenizer's image id, or
+  `config.json` `image_token_index` (200025 when absent) or `image_token_id` other than
+  the tokenizer's image id, or
   text other than a marker at the marker's id, is `InvalidInput`.
 
 vLLM and SGLang size images with rules of their own, so their counts differ
