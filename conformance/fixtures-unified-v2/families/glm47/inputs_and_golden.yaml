@@ -89,6 +89,17 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_75dd58c153074b2e:
+  - name: run
+    parameters:
+      type: object
+      properties:
+        cmd:
+          type: string
+  - name: get_time
+    parameters:
+      type: object
+      properties: {}
   tools_387de911bb2ab3d2:
   - name: get_weather
     parameters:
@@ -816,17 +827,6 @@ tools:
         text:
           not:
             type: integer
-  tools_75dd58c153074b2e:
-  - name: run
-    parameters:
-      type: object
-      properties:
-        cmd:
-          type: string
-  - name: get_time
-    parameters:
-      type: object
-      properties: {}
   tools_fbb97c1a6a0aceda:
   - name: schema_probe
     parameters:
@@ -1989,6 +1989,14 @@ requests:
     - 12
     - 12
     finish_step: true
+  06a261701eb6c41792efcde3900f76bf30f203607d4e5ab596c6bdab10196a85:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_key></arg_key><arg_value>Paris</arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 36
+    - 47
+    - 12
+    finish_step: true
   078f6ea99d9d438691a92ed97f139402196aad33fa282ca0141c548ed0834959:
     input: <tool_call>get_weather<arg_key>value</arg_key><arg_value>42.0</arg_value></tool_call>
     tools: tools_387de911bb2ab3d2
@@ -2062,6 +2070,15 @@ requests:
     - 10
     - 11
     - 7
+    - 12
+    - 12
+    finish_step: true
+  0b62a18a22490140b0e57c58c293595288b61808166eaebab3191f7c782ad1b4:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>prefix</tool_call><tool_call> after</arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 53
+    - 29
     - 12
     - 12
     finish_step: true
@@ -2719,6 +2736,14 @@ requests:
     - 12
     - 12
     finish_step: true
+  2b7851ac715b4352401b96b84fcbfa04f7d2e38bb157475e4156db6448dab027:
+    input: <tool_call>run<arg_key></arg_key><arg_value><arg_key>cmd</arg_key><arg_key></arg_key><arg_value>Paris</arg_value></arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 44
+    - 69
+    - 24
+    finish_step: true
   2bb5954210567ce4f5cc95ce00d38cefdbc45506643e29b1b42202306071e160:
     input: <tool_call>echo<arg_key>city</arg_key><arg_value>Paris</arg_value><arg_key>value</arg_key><arg_value>1e400</arg_value></tool_call>
     tools: tools_81ef407beab6fe3e
@@ -3045,6 +3070,14 @@ requests:
     - 4
     - 12
     - 12
+    finish_step: true
+  40b9395338903cd97e2111ac80f153c32953cd1a76c35c3779f7dbca2158edb4:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_key> </arg_key><arg_value><arg_key>cmd</arg_key><arg_value>hidden</arg_value></arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 67
+    - 51
+    - 24
     finish_step: true
   4156f50eedf1ef7287bc2acf92924b01fcb1aa52ffa41a13cb1e8271b9101972:
     init:
@@ -3392,6 +3425,14 @@ requests:
     - 11
     - 4
     - 12
+    - 12
+    finish_step: true
+  50b403511fd86f4fbc030c32066cd5589c041192a5a51f0e4e655ad37bd91800:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_key>bad<junk></arg_key><arg_value>Paris</arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 36
+    - 56
     - 12
     finish_step: true
   51571e40a6365a09853006529e4c49a891d3587159f1a3048f129c684bec3d59:
@@ -4483,7 +4524,6 @@ requests:
     - 12
     finish_step: true
   908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959:
-    input: '{"note":"</think>"}'
     init:
       starting_state: None
       tool_output_mode: Native
@@ -4503,6 +4543,7 @@ requests:
         - '{"note":1}'
         - '{}'
         - '{"note":"x","analysis":"leaked"}'
+    input: '{"note":"</think>"}'
     tools: tools_9db8284c68087826
   910211c49320022ba9c021c14a7bc476cfbc937ad39333030c0cbd993deb9c0d:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
@@ -4742,6 +4783,14 @@ requests:
     - 12
     - 12
     finish_step: true
+  9c2eda1be37129c18403774ff25393c45b39db021d82ab4f6e1f3af5fd6fbc0e:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_key></arg_key><arg_value><arg_key>cmd</arg_key><arg_value>recovered</arg_value></arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 66
+    - 54
+    - 24
+    finish_step: true
   9c54c5a5b6d5a7ab55549dbca23802a6358961be93971fce6894fd218f4e9fd8:
     input: <tool_call>capture_payload<arg_key>metrics</arg_key><arg_value>["temperature","humidity"]</arg_value><arg_key>count</arg_key><arg_value>5</arg_value></tool_call>
     tools: tools_7f03b4392817a770
@@ -4919,6 +4968,14 @@ requests:
     chunk_sizes:
     - 8
     - 57
+    finish_step: true
+  a5a0bee68418f66b4eff1476de43c9e9ea30f150a24fcd51cbba6ee68cabb0ac:
+    input: <tool_call>run<arg_key>broken<bad></arg_key><arg_value><arg_key>cmd</arg_key><arg_key></arg_key><arg_value>Paris</arg_value></arg_value></tool_call>
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 55
+    - 69
+    - 24
     finish_step: true
   a670662fead6237578fc663ff5a9854c0ec8ec82f47649d6041cb4b9d71e6f01:
     init:
@@ -5099,6 +5156,14 @@ requests:
     chunk_sizes:
     - 11
     - 47
+    - 12
+    finish_step: true
+  b1ff93a242190efd5a432e93ed68b09ca7a1f82a4797aa9b7c6df72db624a5c4:
+    input: "<tool_call>run<arg_key>cmd</arg_key><arg_key> \t </arg_key><arg_value>Paris</arg_value></tool_call>"
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 36
+    - 50
     - 12
     finish_step: true
   b2c8dc6305b90675d0bfd5ad91f787bb519fbbb782d5339e3aa3c44b52036cea:
@@ -5807,7 +5872,6 @@ requests:
     - 6
     finish_step: true
   d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432:
-    input: Plan.</think>{"note":"</think>"}
     init:
       starting_state: Reasoning
       tool_output_mode: Native
@@ -5827,6 +5891,7 @@ requests:
         - Plan.</think>{"note":1}
         - Plan.</think>{}
         - Plan.</think>{"note":"x","analysis":"leaked"}
+    input: Plan.</think>{"note":"</think>"}
     tools: tools_9db8284c68087826
   d204d73cc11e6c19653ffc0cdd376c24897f5b76c89792329fa406b9935bd095:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
@@ -6102,6 +6167,15 @@ requests:
     - 4
     - 12
     - 12
+    finish_step: true
+  e1f42f4fdd9968ede04c252542bab4baacbe87e2d0b95080a46b3f9e772c4b35:
+    input: <tool_call>run<arg_key>cmd</arg_key><arg_value>prefix</tool_call> first second
+    tools: tools_75dd58c153074b2e
+    chunk_sizes:
+    - 53
+    - 12
+    - 6
+    - 7
     finish_step: true
   e30b7ad7188129773911a3a42c908c10c9d06b25b06b4c83d46e25f3ced4f303:
     init:
@@ -11304,20 +11378,20 @@ cases:
       arguments:
         cmd: prefix</tool_call> first second
   structured_response_reasoning_closer_in_string:
-    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
     request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
     golden:
     - kind: text
       text: '{"note":"</think>"}'
   structured_response_reasoning_closer_in_string_after_reasoning:
-    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
     request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
     golden:
@@ -11325,3 +11399,89 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  glm47_ambiguous_outer_close_eof_alternative:
+    description: 'The same open-value prefix as the literal holdback case ends at EOF: recover the first outer fence and preserve the suffix as text.'
+    policy:
+    - I7
+    - P2
+    display_id: UNIFIED.glm5-ambiguous_outer_close_eof_alternative
+    request: e1f42f4fdd9968ede04c252542bab4baacbe87e2d0b95080a46b3f9e772c4b35
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        cmd: prefix
+    - kind: text
+      text: ' first second'
+  glm47_literal_nested_opener_closes_without_eof:
+    description: A nested opener followed by an impossible invoke name is literal data. Flush at value-close and complete at the real outer close, without EOF.
+    policy:
+    - I7
+    - P2
+    display_id: UNIFIED.glm5-literal_nested_opener_closes_without_eof
+    request: 0b62a18a22490140b0e57c58c293595288b61808166eaebab3191f7c782ad1b4
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        cmd: prefix</tool_call><tool_call> after
+  glm47_missing_value_empty_key_leaves_inner_pair_unowned:
+    description: A raw empty key cannot claim its apparent value; its valid inner pair still recovers the missing argument.
+    policy:
+    - I7
+    - P2
+    display_id: UNIFIED.glm5-missing_value_empty_key_leaves_inner_pair_unowned
+    request: 9c2eda1be37129c18403774ff25393c45b39db021d82ab4f6e1f3af5fd6fbc0e
+    golden:
+    - kind: tool_call
+      name: run
+      arguments:
+        cmd: recovered
+  glm47_missing_value_empty_replacement:
+    description: GLM does not complete an abandoned argument when the replacement key is empty. The turn emits nothing.
+    policy:
+    - I7
+    - P2
+    display_id: UNIFIED.glm5-missing_value_empty_replacement
+    request: 06a261701eb6c41792efcde3900f76bf30f203607d4e5ab596c6bdab10196a85
+    golden: []
+  glm47_missing_value_malformed_replacement:
+    description: GLM does not complete an abandoned argument when the replacement key contains malformed XML. The turn emits nothing.
+    policy:
+    - I7
+    - P2
+    display_id: UNIFIED.glm5-missing_value_malformed_replacement
+    request: 50b403511fd86f4fbc030c32066cd5589c041192a5a51f0e4e655ad37bd91800
+    golden: []
+  glm47_missing_value_whitespace_owns_inner_pair:
+    description: An apparent pair inside a whitespace key's claimed value cannot validate recovery of an earlier missing value. The turn emits nothing.
+    policy:
+    - I7
+    - P2
+    display_id: UNIFIED.glm5-missing_value_whitespace_owns_inner_pair
+    request: 40b9395338903cd97e2111ac80f153c32953cd1a76c35c3779f7dbca2158edb4
+    golden: []
+  glm47_missing_value_whitespace_replacement:
+    description: A raw whitespace key is discarded after claiming its value; it cannot validate missing-value recovery. The turn emits nothing.
+    policy:
+    - I7
+    - P2
+    display_id: UNIFIED.glm5-missing_value_whitespace_replacement
+    request: b1ff93a242190efd5a432e93ed68b09ca7a1f82a4797aa9b7c6df72db624a5c4
+    golden: []
+  glm47_unowned_empty_wrapper_cannot_hide_missing_value:
+    description: An initial raw empty key owns no value, so its apparent value cannot hide a real missing key and invalid replacement. The turn emits nothing.
+    policy:
+    - I7
+    - P2
+    display_id: UNIFIED.glm5-unowned_empty_wrapper_cannot_hide_missing_value
+    request: 2b7851ac715b4352401b96b84fcbfa04f7d2e38bb157475e4156db6448dab027
+    golden: []
+  glm47_unowned_malformed_wrapper_cannot_hide_missing_value:
+    description: An initial malformed raw key owns no value; inspect later keys before accepting recovery. The turn emits nothing.
+    policy:
+    - I7
+    - P2
+    display_id: UNIFIED.glm5-unowned_malformed_wrapper_cannot_hide_missing_value
+    request: a5a0bee68418f66b4eff1476de43c9e9ea30f150a24fcd51cbba6ee68cabb0ac
+    golden: []
