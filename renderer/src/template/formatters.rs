@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use super::effort::EffortTemplate;
 use super::minimax_m2::{adapt_minimax_m2_thinking_template_source, is_minimax_m2_template_source};
@@ -255,6 +255,1390 @@ fn detect_tool_calls_arguments_string(
     template
         .render(&ctx)
         .is_ok_and(|rendered| rendered.contains(arguments))
+}
+
+/// Conservative load-time extension of SGLang's tool-result ID-read gate.
+/// Reading an ID does not prove sorting; canonicalizing eligible media runs
+/// before rendering gives call-order and arrival-order templates the same input.
+/// Recognized ID-value orderings instead retain main's root-template GLM gate.
+fn template_may_reorder_tool_results(env: &Environment, template_name: &str) -> bool {
+    let legacy_glm = env.get_template(template_name).is_ok_and(|template| {
+        template.source().contains("ns_chk.can_sort") && template.source().contains("tc_id_exists")
+    });
+    let mut reads_id = false;
+    let mut pending = vec![template_name.to_owned()];
+    let mut visited = HashSet::new();
+    while let Some(name) = pending.pop() {
+        if !visited.insert(name.clone()) {
+            continue;
+        }
+        let Ok(template) = env.get_template(&name) else {
+            continue;
+        };
+        // The gate retains recognized prefix reads even if a later tag is incomplete.
+        let (tags, _) = walk_template_tags(env, template.source());
+        for tag in tags {
+            let (tokens, block) = match tag {
+                OrderStatement::Tag(tokens) => (tokens, true),
+                OrderStatement::Output(tokens) => (tokens, false),
+                _ => continue,
+            };
+            if code_orders_tool_results_by_id(&tokens) {
+                return legacy_glm;
+            }
+            reads_id |= code_reads_tool_call_id(&tokens);
+            if block && tokens.first().is_some_and(|token| token.name("include")) {
+                if let Some(names) = included_template_names(&tokens[1..]) {
+                    pending.extend(names);
+                } else {
+                    // A request-selected include may choose any registered source.
+                    pending.extend(env.templates().map(|(name, _)| name.to_owned()));
+                }
+            }
+        }
+    }
+    reads_id
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReadGateToken<'a> {
+    Name(&'a str),
+    String(String),
+    Symbol(char),
+}
+
+impl ReadGateToken<'_> {
+    fn name(&self, expected: &str) -> bool {
+        matches!(self, Self::Name(name) if *name == expected)
+    }
+
+    fn symbol(&self, expected: char) -> bool {
+        matches!(self, Self::Symbol(symbol) if *symbol == expected)
+    }
+}
+
+/// Keep literals distinct from executable names. MiniJinja decodes escaped
+/// constants at load time; no expression from a request is evaluated here.
+fn read_gate_tokens<'a>(env: &Environment, code: &'a str) -> Vec<ReadGateToken<'a>> {
+    let mut tokens = Vec::new();
+    let mut offset = 0;
+    while offset < code.len() {
+        let ch = code[offset..].chars().next().unwrap();
+        if ch.is_whitespace() {
+            offset += ch.len_utf8();
+            continue;
+        }
+        let start = offset;
+        offset += ch.len_utf8();
+        if ch == '\'' || ch == '"' {
+            let mut escaped = false;
+            while offset < code.len() {
+                let next = code[offset..].chars().next().unwrap();
+                offset += next.len_utf8();
+                if escaped {
+                    escaped = false;
+                } else if next == '\\' {
+                    escaped = true;
+                } else if next == ch {
+                    break;
+                }
+            }
+            let literal = &code[start..offset];
+            let decoded = if !literal.contains('\\') {
+                Some(literal[1..literal.len() - 1].to_owned())
+            } else {
+                env.compile_expression(literal)
+                    .ok()
+                    .and_then(|expression| expression.eval(()).ok())
+                    .and_then(|value| value.as_str().map(str::to_owned))
+            };
+            if let Some(decoded) = decoded {
+                // Jinja joins adjacent string literals into one constant.
+                if let Some(ReadGateToken::String(previous)) = tokens.last_mut() {
+                    previous.push_str(&decoded);
+                } else {
+                    tokens.push(ReadGateToken::String(decoded));
+                }
+            } else {
+                tokens.push(ReadGateToken::Symbol('?'));
+            }
+        } else if ch.is_ascii_alphanumeric() || ch == '_' || !ch.is_ascii() {
+            while offset < code.len() {
+                let next = code[offset..].chars().next().unwrap();
+                if !(next.is_ascii_alphanumeric() || next == '_' || !next.is_ascii()) {
+                    break;
+                }
+                offset += next.len_utf8();
+            }
+            tokens.push(ReadGateToken::Name(&code[start..offset]));
+        } else {
+            tokens.push(ReadGateToken::Symbol(ch));
+        }
+    }
+    tokens
+}
+
+/// Parentheses and adjacent quoted pieces still form a constant AST argument.
+fn string_argument<'a>(tokens: &'a [ReadGateToken<'_>], start: usize) -> Option<(&'a str, usize)> {
+    let mut cursor = start;
+    while tokens.get(cursor).is_some_and(|token| token.symbol('(')) {
+        cursor += 1;
+    }
+    let parentheses = cursor - start;
+    let ReadGateToken::String(value) = tokens.get(cursor)? else {
+        return None;
+    };
+    cursor += 1;
+    for _ in 0..parentheses {
+        if !tokens.get(cursor)?.symbol(')') {
+            return None;
+        }
+        cursor += 1;
+    }
+    Some((value, cursor))
+}
+
+fn argument_ends(tokens: &[ReadGateToken<'_>], cursor: usize) -> bool {
+    tokens
+        .get(cursor)
+        .is_some_and(|token| token.symbol(',') || token.symbol(')'))
+}
+
+fn literal_filter_attribute<'a>(
+    tokens: &'a [ReadGateToken<'_>],
+    pipe: usize,
+) -> Option<(&'a str, std::ops::Range<usize>, usize)> {
+    if !tokens.get(pipe + 2)?.symbol('(') {
+        return None;
+    }
+    let start = pipe + 3;
+    let mut attribute = None;
+    let mut depth = 0usize;
+    for cursor in start..tokens.len() {
+        let token = &tokens[cursor];
+        if depth == 0 {
+            if token.symbol(')') {
+                return attribute.map(|(value, range)| (value, range, cursor + 1));
+            }
+            let value = if (cursor == start || tokens[cursor - 1].symbol(','))
+                && token.name("attribute")
+                && tokens
+                    .get(cursor + 1)
+                    .is_some_and(|token| token.symbol('='))
+            {
+                Some(cursor + 2)
+            } else if cursor == start && tokens[pipe + 1].name("groupby") {
+                Some(cursor)
+            } else {
+                None
+            };
+            if let Some(value) = value
+                && let Some((key, end)) = string_argument(tokens, value)
+                && argument_ends(tokens, end)
+            {
+                attribute = Some((key, value..end));
+            }
+        }
+        match token {
+            ReadGateToken::Symbol('(' | '[' | '{') => depth += 1,
+            ReadGateToken::Symbol(')' | ']' | '}') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A closed subset of template statements, used only to recognize the common
+/// ID-ordering layouts. Unknown statements fall back to the existing policy.
+#[derive(Debug)]
+enum OrderStatement<'a> {
+    Text(&'a str),
+    Output(Vec<ReadGateToken<'a>>),
+    Tag(Vec<ReadGateToken<'a>>),
+    Block {
+        head: Vec<ReadGateToken<'a>>,
+        body: Vec<OrderStatement<'a>>,
+        branches: Vec<(Vec<ReadGateToken<'a>>, Vec<OrderStatement<'a>>)>,
+    },
+}
+
+/// Flat executable tags and literal text. The gate uses an incomplete prefix;
+/// the ordering recognizer requires a complete walk before nesting statements.
+fn walk_template_tags<'a>(env: &Environment, source: &'a str) -> (Vec<OrderStatement<'a>>, bool) {
+    let mut tags = Vec::new();
+    let mut offset = 0;
+    let mut leading = (false, b'+');
+    while offset < source.len() {
+        let rest = &source[offset..];
+        let next = ["{{", "{%", "{#"]
+            .iter()
+            .filter_map(|tag| rest.find(tag))
+            .min();
+        let Some(next) = next else {
+            tags.push(OrderStatement::Text(order_text(
+                env,
+                rest,
+                leading,
+                (false, b'+'),
+                "",
+            )));
+            break;
+        };
+        let open = offset + next;
+        let block = source[open..].starts_with("{%");
+        let comment = source[open..].starts_with("{#");
+        if next > 0 {
+            tags.push(OrderStatement::Text(order_text(
+                env,
+                &rest[..next],
+                leading,
+                (
+                    block || comment,
+                    source.as_bytes().get(open + 2).copied().unwrap_or_default(),
+                ),
+                &source[..open],
+            )));
+        }
+        offset = open;
+        let Some(end) = find_tag_end(
+            source,
+            offset + 2,
+            if comment {
+                "#}"
+            } else if block {
+                "%}"
+            } else {
+                "}}"
+            },
+        ) else {
+            return (tags, false);
+        };
+        leading = (block || comment, source.as_bytes()[end - 3]);
+        if !comment {
+            let code = source[offset + 2..end - 2]
+                .trim()
+                .trim_matches(['-', '+'])
+                .trim();
+            if block && is_jinja_block_name(code, "raw") {
+                let Some(raw_end) = find_raw_block_end(source, end) else {
+                    return (tags, false);
+                };
+                let close = end + source[end..raw_end].rfind("{%").unwrap();
+                tags.push(OrderStatement::Text(order_text(
+                    env,
+                    &source[end..close],
+                    leading,
+                    (true, source.as_bytes()[close + 2]),
+                    &source[end..close],
+                )));
+                leading = (true, source.as_bytes()[raw_end - 3]);
+                offset = raw_end;
+                continue;
+            }
+            let tokens = read_gate_tokens(env, code);
+            tags.push(if block {
+                OrderStatement::Tag(tokens)
+            } else {
+                OrderStatement::Output(tokens)
+            });
+        }
+        offset = end;
+    }
+    (tags, true)
+}
+
+/// Apply only the source whitespace controls that affect constant output.
+fn order_text<'a>(
+    env: &Environment,
+    mut text: &'a str,
+    leading: (bool, u8),
+    trailing: (bool, u8),
+    prefix: &str,
+) -> &'a str {
+    if leading.1 == b'-' {
+        text = text.trim_start();
+    } else if leading.0 && leading.1 != b'+' && env.trim_blocks() {
+        text = text.strip_prefix('\r').unwrap_or(text);
+        text = text.strip_prefix('\n').unwrap_or(text);
+    }
+    if trailing.1 == b'-' {
+        text = text.trim_end();
+    } else if trailing.0
+        && trailing.1 != b'+'
+        && env.lstrip_blocks()
+        && prefix
+            .rsplit(['\r', '\n'])
+            .next()
+            .is_none_or(|line| line.chars().all(char::is_whitespace))
+    {
+        text = text.trim_end_matches(|c: char| c.is_whitespace() && c != '\r' && c != '\n');
+    }
+    text
+}
+
+fn order_statements<'a>(env: &Environment, source: &'a str) -> Option<Vec<OrderStatement<'a>>> {
+    let (tags, complete) = walk_template_tags(env, source);
+    if !complete {
+        return None;
+    }
+    let mut tags = tags.into_iter().peekable();
+    let statements = nest_order_statements(&mut tags, 0)?;
+    tags.next().is_none().then_some(statements)
+}
+
+fn nest_order_statements<'a>(
+    tags: &mut std::iter::Peekable<std::vec::IntoIter<OrderStatement<'a>>>,
+    depth: usize,
+) -> Option<Vec<OrderStatement<'a>>> {
+    if depth > 64 {
+        return None;
+    }
+    let mut result = Vec::new();
+    while let Some(tag) = tags.peek() {
+        if let OrderStatement::Tag(tokens) = tag
+            && tokens.first().is_some_and(|token| {
+                ["endfor", "endif", "endmacro", "elif", "else"]
+                    .iter()
+                    .any(|name| token.name(name))
+            })
+        {
+            break;
+        }
+        let tag = tags.next()?;
+        if let OrderStatement::Tag(head) = tag {
+            let end = match head.first()? {
+                ReadGateToken::Name("for") => "endfor",
+                ReadGateToken::Name("if") => "endif",
+                ReadGateToken::Name("macro") => "endmacro",
+                _ => {
+                    result.push(OrderStatement::Tag(head));
+                    continue;
+                }
+            };
+            let body = nest_order_statements(tags, depth + 1)?;
+            let mut branches = Vec::new();
+            loop {
+                let OrderStatement::Tag(close) = tags.next()? else {
+                    return None;
+                };
+                if close.len() == 1 && close[0].name(end) {
+                    break;
+                }
+                if end != "endif"
+                    || !close
+                        .first()
+                        .is_some_and(|t| t.name("elif") || t.name("else"))
+                {
+                    return None;
+                }
+                branches.push((close, nest_order_statements(tags, depth + 1)?));
+            }
+            result.push(OrderStatement::Block {
+                head,
+                body,
+                branches,
+            });
+        } else {
+            result.push(tag);
+        }
+    }
+    Some(result)
+}
+
+struct OrderTokens<'t, 'a> {
+    tokens: &'t [ReadGateToken<'a>],
+    at: usize,
+}
+
+impl<'t, 'a> OrderTokens<'t, 'a> {
+    fn new(tokens: &'t [ReadGateToken<'a>]) -> Self {
+        Self { tokens, at: 0 }
+    }
+
+    fn name(&mut self, name: &str) -> bool {
+        let matched = self.tokens.get(self.at).is_some_and(|t| t.name(name));
+        self.at += usize::from(matched);
+        matched
+    }
+
+    fn symbol(&mut self, symbol: char) -> bool {
+        let matched = self.tokens.get(self.at).is_some_and(|t| t.symbol(symbol));
+        self.at += usize::from(matched);
+        matched
+    }
+
+    fn string(&mut self, string: &str) -> bool {
+        let matched =
+            matches!(self.tokens.get(self.at), Some(ReadGateToken::String(s)) if s == string);
+        self.at += usize::from(matched);
+        matched
+    }
+
+    fn identifier(&mut self) -> Option<&'a str> {
+        let ReadGateToken::Name(name) = self.tokens.get(self.at)? else {
+            return None;
+        };
+        if name.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        self.at += 1;
+        Some(name)
+    }
+
+    fn property(&mut self, name: &str, property: &str) -> bool {
+        self.name(name) && self.symbol('.') && self.name(property)
+    }
+
+    fn done(&self) -> bool {
+        self.at == self.tokens.len()
+    }
+
+    fn boolean(&mut self) -> Option<bool> {
+        if self.name("true") || self.name("True") {
+            Some(true)
+        } else if self.name("false") || self.name("False") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+fn order_scope(tokens: &mut OrderTokens<'_, '_>, binding: Option<&str>) -> bool {
+    if binding.is_some_and(|name| tokens.name(name)) {
+        return true;
+    }
+    if !(tokens.name("messages")
+        && tokens.symbol('|')
+        && tokens.name("selectattr")
+        && tokens.symbol('(')
+        && tokens.string("role")
+        && tokens.symbol(',')
+        && tokens.string("equalto")
+        && tokens.symbol(',')
+        && tokens.string("tool")
+        && tokens.symbol(')'))
+    {
+        return false;
+    }
+    if tokens.tokens.get(tokens.at).is_some_and(|t| t.symbol('|'))
+        && tokens
+            .tokens
+            .get(tokens.at + 1)
+            .is_some_and(|t| t.name("list"))
+    {
+        tokens.at += 2;
+    }
+    true
+}
+
+fn order_filter_options(
+    tokens: &mut OrderTokens<'_, '_>,
+    plan: &mut super::tool_result_order::CommonOrderPlan,
+    attribute: bool,
+) -> Option<()> {
+    use super::tool_result_order::CommonOrderShape;
+    if !tokens.symbol('(') {
+        return (!attribute).then_some(());
+    }
+    let mut found_attribute = !attribute;
+    if plan.shape == CommonOrderShape::GroupBy && tokens.string("tool_call_id") {
+        found_attribute = true;
+        if !tokens.symbol(',') {
+            return tokens.symbol(')').then_some(());
+        }
+    }
+    while !tokens.symbol(')') {
+        let key = tokens.identifier()?;
+        if !tokens.symbol('=') {
+            return None;
+        }
+        match key {
+            "attribute" if attribute && !found_attribute => {
+                if !tokens.string("tool_call_id") {
+                    return None;
+                }
+                found_attribute = true;
+            }
+            "reverse" if plan.shape != CommonOrderShape::GroupBy && plan.sort_reverse.is_none() => {
+                plan.sort_reverse = Some(tokens.boolean()?);
+            }
+            "case_sensitive" if plan.case_sensitive.is_none() => {
+                plan.case_sensitive = Some(tokens.boolean()?);
+            }
+            _ => return None,
+        }
+        if !tokens.symbol(',') {
+            return (tokens.symbol(')') && found_attribute).then_some(());
+        }
+    }
+    found_attribute.then_some(())
+}
+
+fn common_order_header<'a>(
+    head: &[ReadGateToken<'a>],
+    binding: Option<&str>,
+) -> Option<(super::tool_result_order::CommonOrderPlan, &'a str)> {
+    let mut tokens = OrderTokens::new(head);
+    if !tokens.name("for") {
+        return None;
+    }
+    let variable = tokens.identifier()?;
+    if variable == "messages"
+        || binding == Some(variable)
+        || !tokens.name("in")
+        || !order_scope(&mut tokens, binding)
+    {
+        return None;
+    }
+    common_order_pipeline(&mut tokens).map(|plan| (plan, variable))
+}
+
+fn common_order_pipeline(
+    tokens: &mut OrderTokens<'_, '_>,
+) -> Option<super::tool_result_order::CommonOrderPlan> {
+    use super::tool_result_order::{CommonOrderLayout, CommonOrderPlan, CommonOrderShape};
+    if !tokens.symbol('|') {
+        return None;
+    }
+    let shape = match tokens.identifier()? {
+        "sort" => CommonOrderShape::Sort,
+        "groupby" => CommonOrderShape::GroupBy,
+        "map" => CommonOrderShape::MapSortLookup,
+        _ => return None,
+    };
+    let mut plan = CommonOrderPlan {
+        shape,
+        sort_reverse: None,
+        case_sensitive: None,
+        reverse_sequence: false,
+        layout: CommonOrderLayout::ToolsOnly,
+    };
+    if shape == CommonOrderShape::MapSortLookup {
+        if !(tokens.symbol('(')
+            && tokens.name("attribute")
+            && tokens.symbol('=')
+            && tokens.string("tool_call_id")
+            && tokens.symbol(')')
+            && tokens.symbol('|')
+            && tokens.name("sort"))
+        {
+            return None;
+        }
+        order_filter_options(tokens, &mut plan, false)?;
+    } else {
+        order_filter_options(tokens, &mut plan, true)?;
+        if shape == CommonOrderShape::Sort && tokens.symbol('|') {
+            if !tokens.name("reverse") {
+                return None;
+            }
+            plan.reverse_sequence = true;
+        }
+    }
+    tokens.done().then_some(plan)
+}
+
+fn one_order_statement<'n, 'a>(nodes: &'n [OrderStatement<'a>]) -> Option<&'n OrderStatement<'a>> {
+    let mut nodes = nodes
+        .iter()
+        .filter(|node| !matches!(node, OrderStatement::Text(text) if text.trim().is_empty()));
+    let node = nodes.next()?;
+    nodes.next().is_none().then_some(node)
+}
+
+fn one_order_output(
+    nodes: &[OrderStatement<'_>],
+    predicate: impl Fn(&[ReadGateToken<'_>]) -> bool,
+) -> bool {
+    matches!(one_order_statement(nodes), Some(OrderStatement::Output(tokens)) if predicate(tokens))
+}
+
+fn order_property(tokens: &[ReadGateToken<'_>], variable: &str, property: &str) -> bool {
+    let mut tokens = OrderTokens::new(tokens);
+    tokens.property(variable, property) && tokens.done()
+}
+
+fn order_literal<'a>(node: &'a OrderStatement<'_>) -> Option<&'a str> {
+    match node {
+        OrderStatement::Text(text) => Some(text),
+        OrderStatement::Output(tokens) => match tokens.as_slice() {
+            [ReadGateToken::String(text)] => Some(text),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct OrderLiterals {
+    image: Option<String>,
+    runs: Vec<String>,
+    pending: String,
+}
+
+impl OrderLiterals {
+    fn boundary(&mut self) {
+        if !self.pending.is_empty() {
+            self.runs.push(std::mem::take(&mut self.pending));
+        }
+    }
+
+    fn image(&mut self, value: String) -> bool {
+        self.boundary();
+        if value.trim().is_empty() || self.image.as_ref().is_some_and(|image| *image != value) {
+            return false;
+        }
+        self.image = Some(value);
+        true
+    }
+
+    fn exclusive(mut self, markers: &super::oai::ControlMarkers) -> bool {
+        self.boundary();
+        let Some(image) = self.image else {
+            return false;
+        };
+        let mut needles = markers.spellings_in(&image);
+        if needles.is_empty() {
+            needles.push(&image);
+        }
+        // Whitespace controls may join literal fragments. Ignoring whitespace
+        // here is conservative: ambiguity can only disable this optional path.
+        let compact = |text: &str| {
+            text.chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>()
+        };
+        let runs: Vec<_> = self
+            .runs
+            .iter()
+            .map(|run| compact(run))
+            .filter(|run| !run.is_empty())
+            .collect();
+        needles.into_iter().map(compact).all(|needle| {
+            if runs.iter().any(|run| run.contains(&needle)) {
+                return false;
+            }
+            // Treat framing runs as repeatable in any order. This over-approximates
+            // loops and empty dynamic output without interpreting template control flow.
+            let mut reachable = vec![false; needle.len() + 1];
+            for (at, _) in needle.char_indices().skip(1) {
+                reachable[at] |= runs.iter().any(|run| run.ends_with(&needle[..at]));
+                if !reachable[at] {
+                    continue;
+                }
+                for run in &runs {
+                    let rest = &needle[at..];
+                    if run.starts_with(rest) {
+                        return false;
+                    }
+                    if rest.starts_with(run) {
+                        reachable[at + run.len()] = true;
+                    }
+                }
+            }
+            true
+        })
+    }
+}
+
+fn order_image_constant(
+    nodes: &[OrderStatement<'_>],
+    macros: &[OrderMacro<'_, '_>],
+) -> Option<String> {
+    let node = one_order_statement(nodes)?;
+    if let Some(value) = order_literal(node) {
+        return Some(value.to_owned());
+    }
+    let OrderStatement::Output(tokens) = node else {
+        return None;
+    };
+    let mut call = OrderTokens::new(tokens);
+    let name = call.identifier()?;
+    if !(call.symbol('(') && call.symbol(')') && call.done()) {
+        return None;
+    }
+    let mac = macros
+        .iter()
+        .find(|mac| mac.name == name && mac.parameter.is_none())?;
+    mac.body
+        .iter()
+        .map(order_literal)
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.concat())
+}
+
+fn order_content_body(
+    node: &OrderStatement<'_>,
+    variable: &str,
+    macros: &[OrderMacro<'_, '_>],
+    literals: &mut OrderLiterals,
+) -> bool {
+    let OrderStatement::Block {
+        head,
+        body,
+        branches,
+    } = node
+    else {
+        return false;
+    };
+    let mut tokens = OrderTokens::new(head);
+    if !(tokens.name("if")
+        && tokens.property(variable, "content")
+        && tokens.name("is")
+        && tokens.name("string")
+        && tokens.done()
+        && one_order_output(body, |t| order_property(t, variable, "content")))
+        || branches.len() != 1
+        || branches[0].0.len() != 1
+        || !branches[0].0[0].name("else")
+    {
+        return false;
+    }
+    let Some(OrderStatement::Block {
+        head,
+        body,
+        branches,
+    }) = one_order_statement(&branches[0].1)
+    else {
+        return false;
+    };
+    let mut tokens = OrderTokens::new(head);
+    if !tokens.name("for") {
+        return false;
+    }
+    let Some(part) = tokens.identifier() else {
+        return false;
+    };
+    if part == variable
+        || !tokens.name("in")
+        || !tokens.property(variable, "content")
+        || !tokens.done()
+        || !branches.is_empty()
+    {
+        return false;
+    }
+    let Some(OrderStatement::Block {
+        head,
+        body,
+        branches,
+    }) = one_order_statement(body)
+    else {
+        return false;
+    };
+    let mut tokens = OrderTokens::new(head);
+    if !(tokens.name("if")
+        && tokens.property(part, "type")
+        && tokens.symbol('=')
+        && tokens.symbol('=')
+        && tokens.string("text")
+        && tokens.done()
+        && one_order_output(body, |t| order_property(t, part, "text")))
+        || branches.len() != 1
+    {
+        return false;
+    }
+    let mut tokens = OrderTokens::new(&branches[0].0);
+    if !tokens.name("elif") || !tokens.property(part, "type") {
+        return false;
+    }
+    let image_test = if tokens.name("in") {
+        tokens.symbol('[')
+            && tokens.string("image")
+            && tokens.symbol(',')
+            && tokens.string("image_url")
+            && tokens.symbol(']')
+    } else {
+        tokens.symbol('=') && tokens.symbol('=') && tokens.string("image")
+    };
+    image_test
+        && tokens.done()
+        && order_image_constant(&branches[0].1, macros).is_some_and(|image| literals.image(image))
+}
+
+#[derive(Clone, Copy)]
+struct OrderMacro<'a, 'n> {
+    name: &'a str,
+    parameter: Option<&'a str>,
+    body: &'n [OrderStatement<'a>],
+}
+
+fn order_emitter(
+    body: &[OrderStatement<'_>],
+    variable: &str,
+    macros: &[OrderMacro<'_, '_>],
+    empty_guard: bool,
+    literals: &mut OrderLiterals,
+) -> bool {
+    let mut content = 0;
+    for node in body {
+        if let Some(text) = order_literal(node) {
+            literals.pending.push_str(text);
+            continue;
+        }
+        match node {
+            OrderStatement::Output(tokens) => {
+                if order_property(tokens, variable, "role")
+                    || order_property(tokens, variable, "tool_call_id")
+                {
+                    literals.boundary();
+                    continue;
+                }
+                let mut call = OrderTokens::new(tokens);
+                let Some(name) = call.identifier() else {
+                    return false;
+                };
+                let Some(mac) = macros
+                    .iter()
+                    .find(|mac| mac.name == name && name != variable)
+                else {
+                    return false;
+                };
+                if !(call.symbol('(') && call.name(variable) && call.symbol(')')) {
+                    return false;
+                }
+                if !(call.done()
+                    || empty_guard
+                        && call.name("if")
+                        && call.property(variable, "content")
+                        && call.name("else")
+                        && call.string(""))
+                {
+                    return false;
+                }
+                let Some(parameter) = mac.parameter else {
+                    return false;
+                };
+                let constants: Vec<_> = macros
+                    .iter()
+                    .copied()
+                    .filter(|mac| mac.parameter.is_none())
+                    .collect();
+                if !call.done() || !order_emitter(mac.body, parameter, &constants, false, literals)
+                {
+                    return false;
+                }
+                content += 1;
+            }
+            node if order_content_body(node, variable, macros, literals) => content += 1,
+            _ => return false,
+        }
+    }
+    content == 1
+}
+
+fn order_shape_body(
+    plan: &super::tool_result_order::CommonOrderPlan,
+    variable: &str,
+    body: &[OrderStatement<'_>],
+    binding: Option<&str>,
+    macros: &[OrderMacro<'_, '_>],
+    literals: &mut OrderLiterals,
+) -> bool {
+    use super::tool_result_order::CommonOrderShape;
+    if plan.shape == CommonOrderShape::Sort {
+        return order_emitter(body, variable, macros, false, literals);
+    }
+    let Some(OrderStatement::Block {
+        head,
+        body,
+        branches,
+    }) = one_order_statement(body)
+    else {
+        return false;
+    };
+    let mut tokens = OrderTokens::new(head);
+    if !tokens.name("for") {
+        return false;
+    }
+    let Some(message) = tokens.identifier() else {
+        return false;
+    };
+    if message == variable
+        || message == "messages"
+        || binding == Some(message)
+        || !tokens.name("in")
+        || !branches.is_empty()
+    {
+        return false;
+    }
+    if plan.shape == CommonOrderShape::GroupBy {
+        if !tokens.property(variable, "list") {
+            return false;
+        }
+    } else if !(order_scope(&mut tokens, binding)
+        && tokens.name("if")
+        && tokens.property(message, "tool_call_id")
+        && tokens.symbol('=')
+        && tokens.symbol('=')
+        && tokens.name(variable))
+    {
+        return false;
+    }
+    tokens.done() && order_emitter(body, message, macros, false, literals)
+}
+
+fn order_name_count(nodes: &[OrderStatement<'_>], name: &str) -> usize {
+    nodes
+        .iter()
+        .map(|node| {
+            let (tokens, children, branches): (&[_], &[_], &[_]) = match node {
+                OrderStatement::Text(_) => return 0,
+                OrderStatement::Output(tokens) | OrderStatement::Tag(tokens) => {
+                    (tokens.as_slice(), &[], &[])
+                }
+                OrderStatement::Block {
+                    head,
+                    body,
+                    branches,
+                } => (head.as_slice(), body.as_slice(), branches.as_slice()),
+            };
+            tokens.iter().filter(|token| token.name(name)).count()
+                + order_name_count(children, name)
+                + branches
+                    .iter()
+                    .map(|(tokens, nodes)| {
+                        tokens.iter().filter(|t| t.name(name)).count()
+                            + order_name_count(nodes, name)
+                    })
+                    .sum::<usize>()
+        })
+        .sum()
+}
+
+fn order_pure_read(tokens: &[ReadGateToken<'_>]) -> bool {
+    let mut cursor = OrderTokens::new(tokens);
+    match cursor.tokens.first() {
+        Some(ReadGateToken::Name(_) | ReadGateToken::String(_)) => cursor.at += 1,
+        _ => return false,
+    }
+    loop {
+        if cursor.symbol('.') {
+            if cursor.identifier().is_none() {
+                return false;
+            }
+        } else if cursor.symbol('[') {
+            if !matches!(
+                cursor.tokens.get(cursor.at),
+                Some(ReadGateToken::String(_) | ReadGateToken::Name(_))
+            ) {
+                return false;
+            }
+            cursor.at += 1;
+            if !cursor.symbol(']') {
+                return false;
+            }
+        } else {
+            break;
+        }
+    }
+    if cursor.done() {
+        return true;
+    }
+    // An unused native ID-ordering chain is pure, but never an unknown call.
+    common_order_pipeline(&mut cursor).is_some()
+}
+
+fn order_unrelated(
+    nodes: &[OrderStatement<'_>],
+    loop_variable: Option<&str>,
+    literals: &mut OrderLiterals,
+) -> bool {
+    nodes.iter().all(|node| match node {
+        OrderStatement::Text(text) => {
+            literals.pending.push_str(text);
+            true
+        }
+        OrderStatement::Output(tokens) => match tokens.as_slice() {
+            [ReadGateToken::String(text)] => {
+                literals.pending.push_str(text);
+                true
+            }
+            [ReadGateToken::Name("bos_token" | "eos_token" | "unk_token")] => {
+                literals.boundary();
+                true
+            }
+            _ => loop_variable.is_some_and(|name| {
+                literals.boundary();
+                let mut tokens = OrderTokens::new(tokens);
+                tokens.name(name) && {
+                    while tokens.symbol('.') {
+                        if tokens.identifier().is_none() {
+                            return false;
+                        }
+                    }
+                    tokens.done()
+                }
+            }),
+        },
+        OrderStatement::Block {
+            head,
+            body,
+            branches,
+        } => {
+            let mut tokens = OrderTokens::new(head);
+            if tokens.name("if") && tokens.name("add_generation_prompt") && tokens.done() {
+                branches.is_empty() && order_unrelated(body, loop_variable, literals)
+            } else {
+                let mut tokens = OrderTokens::new(head);
+                if !tokens.name("for") {
+                    return false;
+                }
+                let Some(variable) = tokens.identifier() else {
+                    return false;
+                };
+                variable != "messages"
+                    && variable != "content"
+                    && tokens.name("in")
+                    && tokens.name("tools")
+                    && tokens.done()
+                    && branches.is_empty()
+                    && order_unrelated(body, Some(variable), literals)
+            }
+        }
+        _ => false,
+    })
+}
+
+fn recognize_common_order(
+    env: &Environment,
+    name: &str,
+    markers: &super::oai::ControlMarkers,
+) -> Option<super::tool_result_order::CommonOrderPlan> {
+    use super::tool_result_order::CommonOrderLayout;
+    let template = env.get_template(name).ok()?;
+    let nodes = order_statements(env, template.source())?;
+    let mut binding = None;
+    let mut macros = Vec::new();
+    // Declarations are collected first; reassignment and namespace shadowing
+    // are rejected before any ordering loop can be admitted.
+    let mut declared = HashSet::new();
+    for node in &nodes {
+        match node {
+            OrderStatement::Tag(tokens) if tokens.first().is_some_and(|t| t.name("set")) => {
+                let mut cursor = OrderTokens::new(tokens);
+                cursor.name("set");
+                let variable = cursor.identifier()?;
+                if variable == "messages" || !declared.insert(variable) || !cursor.symbol('=') {
+                    return None;
+                }
+                let expression = cursor.at;
+                if order_scope(&mut cursor, None) && cursor.done() {
+                    if binding.replace(variable).is_some() {
+                        return None;
+                    }
+                } else if order_name_count(&nodes, variable) != 1
+                    || !order_pure_read(&tokens[expression..])
+                {
+                    return None;
+                }
+            }
+            OrderStatement::Block {
+                head,
+                body,
+                branches,
+            } if head.first().is_some_and(|t| t.name("macro")) => {
+                let mut cursor = OrderTokens::new(head);
+                cursor.name("macro");
+                let name = cursor.identifier()?;
+                if name == "messages" || !declared.insert(name) {
+                    return None;
+                }
+                // Unused macros cannot affect the execution path.
+                if order_name_count(&nodes, name) == 1 {
+                    continue;
+                }
+                if !cursor.symbol('(') {
+                    return None;
+                }
+                let parameter = if cursor.symbol(')') {
+                    None
+                } else {
+                    let parameter = cursor.identifier()?;
+                    if !cursor.symbol(')') {
+                        return None;
+                    }
+                    Some(parameter)
+                };
+                if !cursor.done() || !branches.is_empty() {
+                    return None;
+                }
+                macros.push(OrderMacro {
+                    name,
+                    parameter,
+                    body,
+                });
+            }
+            _ => (),
+        }
+    }
+    let mut plan = None;
+    let mut literals = OrderLiterals::default();
+    let mut prefix = false;
+    let mut available_binding = None;
+    let mut available_macro_count = 0;
+    for node in &nodes {
+        let available_macros = &macros[..available_macro_count];
+        match node {
+            OrderStatement::Tag(tokens) if tokens.first().is_some_and(|t| t.name("set")) => {
+                if tokens
+                    .get(1)
+                    .is_some_and(|token| binding.is_some_and(|name| token.name(name)))
+                {
+                    available_binding = binding;
+                }
+            }
+            OrderStatement::Block { head, .. } if head.first().is_some_and(|t| t.name("macro")) => {
+                if macros
+                    .get(available_macro_count)
+                    .is_some_and(|mac| head.get(1).is_some_and(|token| token.name(mac.name)))
+                {
+                    available_macro_count += 1;
+                }
+            }
+            OrderStatement::Block {
+                head,
+                body,
+                branches,
+            } if head.first().is_some_and(|t| t.name("for")) => {
+                if let Some((mut recognized, variable)) =
+                    common_order_header(head, available_binding)
+                {
+                    if plan.is_some()
+                        || !branches.is_empty()
+                        || available_macros.iter().any(|mac| mac.name == variable)
+                        || !order_shape_body(
+                            &recognized,
+                            variable,
+                            body,
+                            available_binding,
+                            available_macros,
+                            &mut literals,
+                        )
+                    {
+                        return None;
+                    }
+                    if prefix {
+                        recognized.layout = CommonOrderLayout::NonToolsThenTools;
+                    }
+                    plan = Some(recognized);
+                    continue;
+                }
+                let mut cursor = OrderTokens::new(head);
+                cursor.name("for");
+                let variable = cursor.identifier()?;
+                if variable != "messages"
+                    && binding != Some(variable)
+                    && cursor.name("in")
+                    && cursor.name("messages")
+                    && cursor.name("if")
+                    && cursor.property(variable, "role")
+                    && cursor.symbol('!')
+                    && cursor.symbol('=')
+                    && cursor.string("tool")
+                    && cursor.done()
+                {
+                    if prefix
+                        || plan.is_some()
+                        || !branches.is_empty()
+                        || !order_emitter(body, variable, available_macros, true, &mut literals)
+                    {
+                        return None;
+                    }
+                    prefix = true;
+                } else if !order_unrelated(std::slice::from_ref(node), None, &mut literals) {
+                    return None;
+                }
+            }
+            _ if order_unrelated(std::slice::from_ref(node), None, &mut literals) => (),
+            _ => return None,
+        }
+    }
+    plan.filter(|_| literals.exclusive(markers))
+}
+
+fn common_order_plan(
+    env: &Environment,
+    default_reorders: bool,
+    tool_use_reorders: bool,
+    markers: &super::oai::ControlMarkers,
+    protect: bool,
+) -> Option<super::tool_result_order::CommonOrderPlan> {
+    if protect
+        && [
+            "tool",
+            "role",
+            "tool_call_id",
+            "content",
+            "type",
+            "text",
+            "image",
+            "image_url",
+        ]
+        .iter()
+        .any(|word| markers.is_spelled_in(word, false))
+    {
+        return None;
+    }
+    let mut found = None;
+    for (name, reorders) in [
+        ("default", default_reorders),
+        ("tool_use", tool_use_reorders),
+    ] {
+        if env.get_template(name).is_err() {
+            continue;
+        }
+        if reorders {
+            return None;
+        }
+        let candidate = recognize_common_order(env, name, markers)?;
+        if found.is_some_and(|previous| previous != candidate) {
+            return None;
+        }
+        found = Some(candidate);
+    }
+    found
+}
+
+fn code_orders_tool_results_by_id(tokens: &[ReadGateToken<'_>]) -> bool {
+    tokens.iter().enumerate().any(|(index, token)| {
+        if !token.symbol('|') {
+            return false;
+        }
+        let Some(filter) = tokens.get(index + 1) else {
+            return false;
+        };
+        if !(filter.name("sort") || filter.name("groupby") || filter.name("map")) {
+            return false;
+        }
+        let Some((key, _, end)) = literal_filter_attribute(tokens, index) else {
+            return false;
+        };
+        if filter.name("sort") {
+            return key.split(',').any(|key| key.trim() == "tool_call_id");
+        }
+        key == "tool_call_id"
+            && (filter.name("groupby") || mapped_ids_are_sorted(tokens, index, end))
+    })
+}
+
+fn mapped_ids_are_sorted(tokens: &[ReadGateToken<'_>], pipe: usize, mut cursor: usize) -> bool {
+    let mut groups = None;
+    loop {
+        if tokens.get(cursor).is_some_and(|token| token.symbol(')')) {
+            let groups = groups.get_or_insert_with(|| {
+                let mut groups = Vec::new();
+                for (index, token) in tokens[..pipe].iter().enumerate() {
+                    match token {
+                        ReadGateToken::Symbol('(' | '[' | '{') => groups.push(index),
+                        ReadGateToken::Symbol(')' | ']' | '}') => {
+                            groups.pop();
+                        }
+                        _ => {}
+                    }
+                }
+                groups
+            });
+            let Some(open) = groups.pop() else {
+                return false;
+            };
+            // Only unwrap grouping, not a function argument or a tuple.
+            if open > 0
+                && match &tokens[open - 1] {
+                    ReadGateToken::Name(name) => {
+                        !matches!(*name, "in" | "if" | "else" | "and" | "or" | "not")
+                    }
+                    ReadGateToken::Symbol(')' | ']') => true,
+                    _ => false,
+                }
+            {
+                return false;
+            }
+            let mut depth = 0usize;
+            for token in &tokens[open + 1..cursor] {
+                match token {
+                    ReadGateToken::Symbol(',') if depth == 0 => return false,
+                    ReadGateToken::Symbol('(' | '[' | '{') => depth += 1,
+                    ReadGateToken::Symbol(')' | ']' | '}') => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            cursor += 1;
+        } else if tokens.get(cursor).is_some_and(|token| token.symbol('|'))
+            && let Some(filter) = tokens.get(cursor + 1)
+        {
+            if filter.name("sort") {
+                return true;
+            }
+            if !filter.name("list") {
+                return false;
+            }
+            cursor += 2;
+            if tokens.get(cursor).is_some_and(|token| token.symbol('(')) {
+                if !tokens
+                    .get(cursor + 1)
+                    .is_some_and(|token| token.symbol(')'))
+                {
+                    return false;
+                }
+                cursor += 2;
+            }
+        } else {
+            return false;
+        }
+    }
+}
+
+fn code_reads_tool_call_id(tokens: &[ReadGateToken<'_>]) -> bool {
+    let mut sort_attributes = HashSet::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if token.symbol('|')
+            && tokens
+                .get(index + 1)
+                .is_some_and(|token| token.name("sort"))
+            && let Some((_, range, _)) = literal_filter_attribute(tokens, index)
+        {
+            sort_attributes.extend(range);
+        }
+    }
+    tokens.iter().enumerate().any(|(index, token)| match token {
+        ReadGateToken::Name("tool_call_id") => index > 0 && tokens[index - 1].symbol('.'),
+        // Broad constants cover filters, aliases and computed-key lookups.
+        // `tool_call` also covers the common 'tool_call' ~ '_id' spelling.
+        ReadGateToken::String(value) => {
+            matches!(value.as_str(), "tool_call_id" | "tool_call")
+                && !sort_attributes.contains(&index)
+        }
+        _ => false,
+    })
+}
+
+fn included_template_names(tokens: &[ReadGateToken<'_>]) -> Option<Vec<String>> {
+    let modifier = |cursor: usize| {
+        tokens
+            .get(cursor)
+            .is_none_or(|token| token.name("ignore") || token.name("with") || token.name("without"))
+    };
+    if let Some((name, end)) = string_argument(tokens, 0) {
+        return modifier(end).then(|| vec![name.to_owned()]);
+    }
+    if !tokens.first()?.symbol('[') {
+        return None;
+    }
+    let mut names = Vec::new();
+    let mut cursor = 1;
+    loop {
+        if tokens.get(cursor)?.symbol(']') {
+            return modifier(cursor + 1).then_some(names);
+        }
+        let (name, end) = string_argument(tokens, cursor)?;
+        names.push(name.to_owned());
+        cursor = end;
+        if tokens.get(cursor)?.symbol(',') {
+            cursor += 1;
+        } else if !tokens.get(cursor)?.symbol(']') {
+            return None;
+        }
+    }
 }
 
 /// Detects whether a template renders a string `reasoning_content` but not the
@@ -916,6 +2300,11 @@ impl HfTokenizerConfigJsonFormatter {
             }
         }
 
+        let default_template_may_reorder_tool_results =
+            template_may_reorder_tool_results(&env, "default");
+        let tool_use_template_may_reorder_tool_results =
+            template_may_reorder_tool_results(&env, "tool_use");
+
         // Detect at model load time whether this template requires content arrays
         let requires_content_arrays = detect_content_array_usage(&env);
 
@@ -1054,14 +2443,6 @@ impl HfTokenizerConfigJsonFormatter {
         };
         let default_template_handles_native_tools = handles_native_tools("default");
         let tool_use_template_handles_native_tools = handles_native_tools("tool_use");
-        let sorts_tool_results = |name| {
-            env.get_template(name).ok().is_some_and(|template| {
-                super::tool_result_order::sorts_tool_results(template.source())
-            })
-        };
-        let default_template_sorts_tool_results = sorts_tool_results("default");
-        let tool_use_template_sorts_tool_results = sorts_tool_results("tool_use");
-
         let default_preserves_think_literals_with_reasoning = default_template_handles_reasoning
             && preserves_think_literals_with_reasoning(
                 &env,
@@ -1077,6 +2458,13 @@ impl HfTokenizerConfigJsonFormatter {
                 &probe_tokens,
             );
         let control_markers = super::oai::ControlMarkers::from_config(&config);
+        let common_order_plan = common_order_plan(
+            &env,
+            default_template_may_reorder_tool_results,
+            tool_use_template_may_reorder_tool_results,
+            &control_markers,
+            control_markers.is_harmony || config.request_control_tokens_as_text.unwrap_or(true),
+        );
         let explicit_reasoning_control_markers = (default_preserves_think_literals_with_reasoning
             || tool_use_preserves_think_literals_with_reasoning)
             .then(|| control_markers.with_literal_think_markers());
@@ -1097,8 +2485,9 @@ impl HfTokenizerConfigJsonFormatter {
             exclude_tools_when_tool_choice_none,
             default_template_handles_native_tools,
             tool_use_template_handles_native_tools,
-            default_template_sorts_tool_results,
-            tool_use_template_sorts_tool_results,
+            default_template_may_reorder_tool_results,
+            tool_use_template_may_reorder_tool_results,
+            common_order_plan,
             default_template_handles_reasoning,
             tool_use_template_handles_reasoning,
             default_template_requires_reasoning_string,
@@ -1128,6 +2517,324 @@ impl HfTokenizerConfigJsonFormatter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn recognized_order(
+        env: &Environment,
+    ) -> Option<super::super::tool_result_order::CommonOrderPlan> {
+        let markers = super::super::oai::ControlMarkers::from_config(&ChatTemplate::default());
+        recognize_common_order(env, "default", &markers)
+    }
+
+    const ORDER_EMITTER: &str = r#"{% macro emit(m) %}{% if m.content is string %}{{ m.content }}{% else %}{% for p in m.content %}{% if p.type == 'text' %}{{ p.text }}{% elif p.type in ['image', 'image_url'] %}{{ '<|image|>' }}{% endif %}{% endfor %}{% endif %}{% endmacro %}{% set results = messages | selectattr('role', 'equalto', 'tool') | list %}"#;
+    const ORDER_SORT: &str =
+        "{% for m in results | sort(attribute='tool_call_id') %}{{ emit(m) }}{% endfor %}";
+
+    #[test]
+    fn common_order_recognizes_only_closed_shapes_and_layouts() {
+        use super::super::tool_result_order::{CommonOrderLayout, CommonOrderShape};
+        for (shape, header, body, reverse) in [
+            (
+                CommonOrderShape::Sort,
+                "sort(attribute='tool_call_id')",
+                "{{ emit(m) }}",
+                false,
+            ),
+            (
+                CommonOrderShape::Sort,
+                "sort(attribute='tool_call_id') | reverse",
+                "{{ emit(m) }}",
+                true,
+            ),
+            (
+                CommonOrderShape::GroupBy,
+                "groupby('tool_call_id')",
+                "{% for child in m.list %}{{ emit(child) }}{% endfor %}",
+                false,
+            ),
+            (
+                CommonOrderShape::MapSortLookup,
+                "map(attribute='tool_call_id') | sort",
+                "{% for child in results if child.tool_call_id == m %}{{ emit(child) }}{% endfor %}",
+                false,
+            ),
+        ] {
+            for (layout, prefix) in [
+                (CommonOrderLayout::ToolsOnly, ""),
+                (
+                    CommonOrderLayout::NonToolsThenTools,
+                    "{% for msg in messages if msg.role != 'tool' %}<|{{ msg.role }}|>{{ emit(msg) if msg.content else '' }}{% endfor %}",
+                ),
+            ] {
+                let source = format!(
+                    "{ORDER_EMITTER}{prefix}{{% for m in results | {header} %}}{body}{{% endfor %}}"
+                );
+                let env = env_with_default(&source);
+                let plan = recognized_order(&env).unwrap_or_else(|| panic!("{source}"));
+                assert_eq!(plan.shape, shape);
+                assert_eq!(plan.layout, layout);
+                assert_eq!(plan.reverse_sequence, reverse);
+                assert!(!template_may_reorder_tool_results(&env, "default"));
+            }
+        }
+    }
+
+    #[test]
+    fn common_order_rejects_unclosed_output_and_shadowing() {
+        let valid = format!("{ORDER_EMITTER}{ORDER_SORT}");
+        let cases = [
+            valid.replace("{{ emit(m) }}", "{{ emit(m) }}{{ emit(m) }}"),
+            valid.replace("{{ m.content }}", "{{ m.content }}{{ m.content }}"),
+            valid.replace("{{ '<|image|>' }}", "{{ '<|image|>' }}{{ '<|image|>' }}"),
+            valid.replace(
+                "{{ emit(m) }}",
+                "{% set x %}{{ emit(m) }}{% endset %}{{ x }}{{ x }}",
+            ),
+            valid.replace(
+                ORDER_SORT,
+                &format!("{{% if enabled %}}{ORDER_SORT}{{% endif %}}"),
+            ),
+            valid.replace(
+                ORDER_SORT,
+                &format!("{{% for x in other %}}{ORDER_SORT}{{% endfor %}}"),
+            ),
+            valid.replace("{{ emit(m) }}", "{{ other(m) }}"),
+            valid.replace("{{ emit(m) }}", "{{ emit(m) | trim }}"),
+            valid.replace(ORDER_SORT, "{% for emit in results | groupby('tool_call_id') %}{% for child in emit.list %}{{ emit(child) }}{% endfor %}{% endfor %}"),
+            valid.replace(ORDER_SORT, "{% for emit in results | map(attribute='tool_call_id') | sort %}{% for child in results if child.tool_call_id == emit %}{{ emit(child) }}{% endfor %}{% endfor %}"),
+            valid.replace("for m in results |", "for m in results[:] |"),
+            valid.replace("{% macro emit(m) %}", "{% macro messages(m) %}"),
+            format!("{{% set messages = tools %}}{valid}"),
+            format!("{valid}{{% set results = tools %}}"),
+            format!("{{% include 'part' %}}{valid}"),
+            format!("{valid}{{{{ emit(messages[0]) }}}}"),
+            format!("{valid}{{{{ '<|image|>' }}}}"),
+            valid.replace("{{ emit(m) }}", "{{ '<|im' }}{{ 'age|>' }}{{ emit(m) }}"),
+            format!("{valid}{{{{ '<|i' }}}}{{{{ bos_token }}}}{{{{ 'ma' }}}}{{{{ bos_token }}}}{{{{ 'ge|>' }}}}"),
+            valid.replace("{{ emit(m) }}", "age|>{{ emit(m) }}<|im"),
+            valid.replace(
+                "{{ m.content }}",
+                "{{ '<|im' }}{{ m.content }}{{ 'age|>' }}",
+            ),
+        ];
+        for source in cases {
+            assert!(
+                recognized_order(&env_with_default(&source)).is_none(),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn common_order_accepts_pure_unused_code_and_literal_sort_options() {
+        let source = format!(
+            "{ORDER_EMITTER}{{% macro ignored() %}}{{{{ unknown(messages) }}}}{{% endmacro %}}{{% set unused = results[0].tool_call_id %}}{{{{ bos_token }}}}{ORDER_SORT}{{% if add_generation_prompt %}}<|assistant|>{{% endif %}}"
+        );
+        assert!(recognized_order(&env_with_default(&source)).is_some());
+        let source = source.replace(
+            "sort(attribute='tool_call_id')",
+            "sort(case_sensitive=True, attribute='tool_call_id', reverse=false,)",
+        );
+        let plan = recognized_order(&env_with_default(&source)).unwrap();
+        assert_eq!(plan.case_sensitive, Some(true));
+        assert_eq!(plan.sort_reverse, Some(false));
+        for options in [
+            "reverse=enabled",
+            "attribute=key",
+            "default='a'",
+            "attribute='tool_call_id', reverse=true, reverse=false",
+        ] {
+            let source = format!(
+                "{ORDER_EMITTER}{{% for m in results | sort({options}) %}}{{{{ emit(m) }}}}{{% endfor %}}"
+            );
+            assert!(
+                recognized_order(&env_with_default(&source)).is_none(),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn common_order_has_no_plan_for_bundled_templates() {
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat_templates");
+        for file in std::fs::read_dir(fixtures).unwrap() {
+            let file = file.unwrap();
+            if file.path().extension().is_some_and(|ext| ext == "jinja") {
+                let source = std::fs::read_to_string(file.path()).unwrap();
+                let config = serde_json::from_value(json!({"chat_template": source})).unwrap();
+                let formatter =
+                    HfTokenizerConfigJsonFormatter::new(config, ContextMixins::new(&[]))
+                        .unwrap_or_else(|error| panic!("{}: {error}", file.path().display()));
+                assert!(
+                    formatter.common_order_plan.is_none(),
+                    "{}",
+                    file.path().display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tool_result_read_gate_covers_executable_ids_except_id_orderings() {
+        for expression in [
+            "m.tool_call_id",
+            "m['tool_call_id']",
+            "m[(('tool_call_id'))]",
+            "m.get('tool_call_id', '')",
+            "((m.get))('tool_call_id')",
+            "m.get(('tool_' 'call_id'))",
+            "results | selectattr('tool_call_id', 'defined')",
+            "results | rejectattr(attribute='tool_call_id')",
+            "results | map(attribute=('tool_call_id'))",
+            "results | map('tool_call_id')",
+            "'tool_call_id'",
+            "'tool_call'",
+            "['tool_call_id']",
+            "m | attr('tool_call_id')",
+            "m['tool_call' ~ '_id']",
+            "results | unique(attribute='tool_call_id')",
+            "results | selectattr('role', 'equalto', 'tool_call_id')",
+            "m.get(key='tool_call_id')",
+            "results | sort(attribute=m.get('tool_call_id'))",
+            "results | sort(attribute=('content' if m.tool_call_id else 'role'))",
+            "results | sort(attribute='content', reverse=(m | attr('tool_call_id')))",
+            r#"m["tool\u005fcall_id"]"#,
+        ] {
+            let env = env_with_default(&format!("{{{{ {expression} }}}}"));
+            assert!(
+                template_may_reorder_tool_results(&env, "default"),
+                "{expression}"
+            );
+        }
+        for expression in [
+            "m.content",
+            "'m.tool_call_id'",
+            "results | sort(attribute='tool_call_id')",
+            "results | sort(attribute=(('tool_call_id')), reverse=true)",
+            "results | sort(reverse=false, attribute=('tool_' 'call_id'),)",
+            "results | sort(attribute='tool_call_id') | sort(attribute='tool_call_id')",
+            "results | sort(attribute='tool_call')",
+            "results | groupby('tool_call_id')",
+            "results | sort(attribute='tool_call_id', reverse=m.get('tool_call_id'))",
+            "results | sort(attribute='tool_call_id') ~ 'tool_call_id'",
+            "results | map(attribute='tool_call_id') | sort",
+        ] {
+            let env = env_with_default(&format!("{{{{ {expression} }}}}"));
+            assert!(
+                !template_may_reorder_tool_results(&env, "default"),
+                "{expression}"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_result_id_orderings_retain_main_root_template_classification() {
+        let env = env_with_default("{# ns_chk.can_sort tc_id_exists #}{{ m.content }}");
+        assert!(!template_may_reorder_tool_results(&env, "default"));
+        for expression in [
+            "results | sort(attribute='tool_call_id')",
+            "results | sort(attribute=(('tool_' 'call_id')), reverse=m.tool_call_id)",
+            "results | sort(attribute='role, tool_call_id') | reverse",
+            "results | groupby('tool_call_id')",
+            "results | groupby(attribute='tool_call_id')",
+            "results | map(attribute='tool_call_id') | sort",
+            "results | map(default=m.tool_call_id, attribute='tool_call_id') | list() | sort",
+            "((results | map(attribute=(('tool_call_id'))))) | sort(reverse=true)",
+        ] {
+            for legacy in [false, true] {
+                // This deliberately freezes main's source check, not a proof
+                // that the GLM block executes or that an ID sort is supported.
+                let prefix = if legacy {
+                    "{# ns_chk.can_sort tc_id_exists #}"
+                } else {
+                    ""
+                };
+                let source =
+                    format!("{prefix}{{% set unused = m.tool_call_id %}}{{{{ {expression} }}}}");
+                let env = env_with_default(&source);
+                assert_eq!(
+                    template_may_reorder_tool_results(&env, "default"),
+                    legacy,
+                    "{expression}, legacy={legacy}"
+                );
+            }
+        }
+        for expression in [
+            "['tool_call_id'] | sort",
+            "results | sort(attribute=m.get('tool_call_id'))",
+            "results | sort(attribute='content', reverse=m.tool_call_id)",
+            "results | map(attribute='tool_call_id') ~ (other | sort)",
+            "results | map(attribute='tool_call_id') | select('equalto', other | sort)",
+            "f(results | map(attribute='tool_call_id')) | sort",
+            "('sentinel', results | map(attribute='tool_call_id')) | sort",
+            "results | map(attribute='role,tool_call_id') | sort",
+            "results | groupby('role,tool_call_id')",
+            "results | dictsort",
+        ] {
+            let env = env_with_default(&format!("{{{{ m.tool_call_id }}}}{{{{ {expression} }}}}"));
+            assert!(
+                template_may_reorder_tool_results(&env, "default"),
+                "unrelated or unrecognized order: {expression}"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_result_id_orderings_follow_includes_without_inheriting_legacy_markers() {
+        let mut env = env_with_default("{{ m.tool_call_id }}{% include 'order' %}");
+        env.add_template_owned(
+            "order",
+            "{# ns_chk.can_sort tc_id_exists #}{{ results | groupby('tool_call_id') }}".to_owned(),
+        )
+        .unwrap();
+        assert!(!template_may_reorder_tool_results(&env, "default"));
+        env.add_template_owned(
+            "tool_use",
+            "{# ns_chk.can_sort tc_id_exists #}{% include 'order' %}".to_owned(),
+        )
+        .unwrap();
+        assert!(template_may_reorder_tool_results(&env, "tool_use"));
+        env.add_template_owned("dynamic", "{% include selected_template %}".to_owned())
+            .unwrap();
+        assert!(!template_may_reorder_tool_results(&env, "dynamic"));
+    }
+
+    #[test]
+    fn tool_result_read_gate_skips_literal_template_text() {
+        let env = env_with_default(concat!(
+            "m.tool_call_id {# {{ m.tool_call_id }} #}",
+            "{% raw %}{{ m.tool_call_id }}{% endraw %}",
+            "{{ 'escaped quote \\' m.tool_call_id' }}",
+        ));
+        assert!(!template_may_reorder_tool_results(&env, "default"));
+        let env = env_with_default("{% set key = 'tool_call_id' %}{{ m[key] }}");
+        assert!(template_may_reorder_tool_results(&env, "default"));
+        let env = env_with_default(concat!(
+            "{{ m.tool_call_id }}{# {{ results | groupby('tool_call_id') }} #}",
+            "{% raw %}{{ results | sort(attribute='tool_call_id') }}{% endraw %}",
+        ));
+        assert!(template_may_reorder_tool_results(&env, "default"));
+    }
+
+    #[test]
+    fn tool_result_read_gate_follows_registered_includes_per_variant() {
+        let mut env = env_with_default("{% include 'settings' %}");
+        for (name, source) in [
+            ("settings", "{% include 'cycle' %}"),
+            ("cycle", "{% include 'settings' %}"),
+            ("tool_use", "{% include ['missing', 'ids'] %}"),
+            ("ids", "{{ m.get('tool_call_id') }}"),
+            ("dynamic", "{% include selected_template %}"),
+        ] {
+            env.add_template_owned(name, source.to_owned()).unwrap();
+        }
+        assert!(!template_may_reorder_tool_results(&env, "default"));
+        assert!(template_may_reorder_tool_results(&env, "tool_use"));
+        assert!(template_may_reorder_tool_results(&env, "dynamic"));
+        env.add_template_owned("cycle", "{% include 'ids' %}".to_owned())
+            .unwrap();
+        assert!(template_may_reorder_tool_results(&env, "default"));
+    }
 
     /// Builds the same `default`-template env the production renderer uses
     /// (`JinjaEnvironment::default()`), with `src` registered as `default`.
