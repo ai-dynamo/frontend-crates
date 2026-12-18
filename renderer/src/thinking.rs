@@ -27,7 +27,9 @@ impl ReasoningMode {
                 crate::thinking_bool_from_args(args).unwrap_or(default)
             }
             Self::TemplateModeDefault(default) => template_mode_reasoning_enabled(args, default),
-            Self::Effort => value("reasoning_effort").is_some_and(|effort| effort != "none"),
+            Self::Effort => value("reasoning_effort").is_some_and(|effort| {
+                !crate::request_rules::reasoning_effort_disables_thinking(effort)
+            }),
             Self::Adaptive => value("thinking_mode") != Some("disabled"),
         }
     }
@@ -164,4 +166,23 @@ pub fn apply_normalized_thinking_aliases(
         "enable_thinking".to_string(),
         serde_json::Value::Bool(normalized),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mistral_gates_read_both_spellings_of_reasoning_off() {
+        let mistral = Some("mistral");
+        for (effort, enabled) in [("high", true), ("none", false), ("off", false)] {
+            let args = json!({"reasoning_effort": effort});
+            let args: TemplateArgs = serde_json::from_value(args).unwrap();
+            assert_eq!(sglang_reasoning_enabled(mistral, Some(&args)), enabled);
+            assert_eq!(legacy_reasoning_disabled(mistral, Some(&args)), !enabled);
+        }
+        assert!(!sglang_reasoning_enabled(mistral, None));
+        assert!(legacy_reasoning_disabled(mistral, None));
+    }
 }

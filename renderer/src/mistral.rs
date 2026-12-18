@@ -157,7 +157,7 @@ impl MistralFormatter {
         let applied_thinking = settings
             .get("reasoning_effort")
             .and_then(Value::as_str)
-            .map(|effort| effort != "none");
+            .map(|effort| !crate::request_rules::reasoning_effort_disables_thinking(effort));
         let settings_json = (!settings.is_empty()).then(|| json_dumps(&Value::Object(settings)));
         let messages = aggregate_messages(messages, self.version);
         // Without a generation prompt, a final assistant turn is continued: it
@@ -1109,6 +1109,23 @@ mod tests {
                 "parameters": {"type": "object", "properties": {"expression": {"type": "string", "description": "Math expression."}}}
             }
         }])
+    }
+
+    /// The stock builder accepts only `none`; one that also accepts `off`
+    /// must report it as thinking off, like the request rules do.
+    #[test]
+    fn applied_thinking_reads_both_spellings_of_reasoning_off() {
+        let mut builder = settings_builder();
+        builder["reasoning_effort"]["values"] = json!(["none", "off", "high"]);
+        let formatter = MistralFormatter::new(15, Some(&builder)).unwrap();
+        for (effort, applied) in [("high", true), ("none", false), ("off", false)] {
+            let mut request = Request::new(json!([{"role": "user", "content": "hi"}]));
+            request
+                .args
+                .insert("reasoning_effort".to_string(), json!(effort));
+            let rendered = formatter.render_prompt(&request).unwrap();
+            assert_eq!(rendered.applied_thinking(), Some(applied), "{effort}");
+        }
     }
 
     /// mistral-common `tests/test_tokenizer_v15.py::EXPECTED_TEXT_V15`.
