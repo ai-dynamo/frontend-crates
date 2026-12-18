@@ -415,6 +415,10 @@ UNIFIED_TAX = {
     "gpt_oss_quoted_call_header_then_visible_prose": ("gpt_oss", "76"),
 
 
+    "gpt_oss_unfinished_analysis_eof": ("gpt_oss", "77"),
+    "gpt_oss_unfinished_analysis_before_final": ("gpt_oss", "78"),
+    "gpt_oss_unfinished_analysis_recipient": ("gpt_oss", "79"),
+
     # Group 40 — Prefilled reasoning, happy
     "prefilled_reasoning_with_tool": (40, "1"), "prefilled_reasoning_with_guided_json": (40, "2"),
     "prefilled_reasoning_then_text_then_tool": (40, "3"), "prefilled_reasoning_then_text": (40, "4"),

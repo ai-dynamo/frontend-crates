@@ -170,6 +170,7 @@ struct HarmonyRuntime {
     handoff_id: u32,
     inside_message: bool,
     in_body: bool,
+    replaced_channel_header: bool,
     route: Option<Route>,
     call_content: SharedInput<str>,
     call_cursor: Option<super::GuidedJsonCursor>,
@@ -204,6 +205,7 @@ impl HarmonyRuntime {
             handoff_id: self.handoff_id,
             inside_message: self.inside_message,
             in_body: self.in_body,
+            replaced_channel_header: self.replaced_channel_header,
             route: self.route.clone(),
             call_content: self.call_content.clone(),
             call_cursor: self.call_cursor.clone(),
@@ -237,6 +239,7 @@ impl HarmonyRuntime {
             marker_ids,
             inside_message: false,
             in_body: false,
+            replaced_channel_header: false,
             route: None,
             call_content: SharedInput::default(),
             call_cursor: None,
@@ -455,6 +458,7 @@ impl HarmonyRuntime {
             }
             if id == self.start_id {
                 self.inside_message = true;
+                self.replaced_channel_header = false;
                 self.call_content.clear();
                 self.call_json = Default::default();
                 self.process_parser_token(id, output)?;
@@ -503,6 +507,7 @@ impl HarmonyRuntime {
         if !self.legacy_tool_compatibility && !self.in_body && marker_text == Some(CHANNEL) {
             let skipped_tokens = self.parser.restart_channel_header(id)?;
             if skipped_tokens > 0 {
+                self.replaced_channel_header = true;
                 tracing::warn!(
                     why = "harmony_replaced_unfinished_channel",
                     skipped_tokens,
@@ -584,6 +589,11 @@ impl HarmonyRuntime {
         }
 
         if id == self.start_id {
+            // Preserve text held by an incomplete header before resynchronizing.
+            // Recovery keeps analysis out of visible text and rejects recipients.
+            if !self.in_body {
+                self.recover_header(output)?;
+            }
             tracing::warn!(
                 why = "harmony_resync_at_start",
                 recovered_tokens = 1,
@@ -591,6 +601,7 @@ impl HarmonyRuntime {
             );
             self.parser = DeltaReader::new(self.encoding.clone())?;
             self.inside_message = true;
+            self.replaced_channel_header = false;
             self.in_body = false;
             self.route = None;
             self.call_content.clear();
@@ -621,6 +632,7 @@ impl HarmonyRuntime {
             if id == self.message_id && !self.legacy_tool_compatibility {
                 self.parser.suppress_body();
                 self.inside_message = true;
+                self.replaced_channel_header = false;
                 self.in_body = true;
                 self.route = Some(Route::Suppress);
             }
@@ -1028,7 +1040,7 @@ impl HarmonyRuntime {
             && !self.in_body
             && let Err(error) = self.parser.process_eos()
         {
-            self.recover_final_header(output)?;
+            self.recover_header(output)?;
             tracing::warn!(why = "unterminated_harmony_header", error = %error,
                 "finalized Harmony input with an incomplete header");
         }
@@ -1044,16 +1056,22 @@ impl HarmonyRuntime {
         Ok(())
     }
 
-    fn recover_final_header(&self, output: &mut UnifiedParserOutput) -> Result<()> {
+    fn recover_header(&self, output: &mut UnifiedParserOutput) -> Result<()> {
         let Some(header_tokens) = self.parser.header_tokens() else {
             return Ok(());
         };
         let mut header_bytes = self.encoding.tokenizer().decode_bytes(header_tokens)?;
         let (header, _) = take_utf8_prefix(&mut header_bytes, &[]);
-        // Only an undirected assistant final is safe to surface as visible text.
-        let Some(mut text) = header.strip_prefix("assistant<|channel|>final") else {
-            return Ok(());
-        };
+        // Recover only recognized, undirected assistant channels. Analysis stays
+        // reasoning; it must never be promoted to visible response text.
+        let (mut text, reasoning) =
+            if let Some(text) = header.strip_prefix("assistant<|channel|>analysis") {
+                (text, true)
+            } else if let Some(text) = header.strip_prefix("assistant<|channel|>final") {
+                (text, false)
+            } else {
+                return Ok(());
+            };
         if text.starts_with(|ch: char| ch.is_alphanumeric() || ch == '_')
             || text.trim_start().starts_with("to=")
         {
@@ -1069,7 +1087,16 @@ impl HarmonyRuntime {
         if CONTROL_MARKERS.iter().any(|marker| text.contains(marker)) {
             return Ok(());
         }
-        output.push_text(text);
+        if reasoning {
+            // A newer channel may replace unfinished metadata in the reader.
+            // That rewrite must not make an ambiguous header recoverable.
+            if self.replaced_channel_header {
+                return Ok(());
+            }
+            output.push_reasoning(text);
+        } else {
+            output.push_text(text);
+        }
         Ok(())
     }
 
@@ -2620,6 +2647,99 @@ mod tests {
     }
 
     #[test]
+    fn malformed_analysis_header_recovers_reasoning_without_tool_leaks() {
+        for (input, reasoning, text) in [
+            (
+                "<|channel|>analysis\":\"Checking the result.",
+                "\":\"Checking the result.",
+                "",
+            ),
+            (
+                "<|start|>assistant<|channel|>analysis}: checking hé🙂<|return|>",
+                "}: checking hé🙂",
+                "",
+            ),
+            (
+                "<|channel|>analysis: first<|end|><|start|>assistant<|channel|>final<|message|>done<|return|>",
+                ": first",
+                "done",
+            ),
+            (
+                "<|channel|>analysis: first<|end|><|start|>assistant<|channel|>commentary to=container.exec code<|message|>{\"cmd\":\"test\"}",
+                ": first",
+                "",
+            ),
+            (
+                "<|channel|>analysis<|message|>healthy<|end|><|start|>assistant<|channel|>final<|message|>done<|return|>",
+                "healthy",
+                "done",
+            ),
+            ("<|channel|>analysis", "", ""),
+            ("<|channel|>analysisx: unknown", "", ""),
+            ("<|channel|>final<|channel|>analysis private", "", ""),
+            ("<|channel|>analysis<|channel|>analysis private", "", ""),
+            (
+                "<|channel|>analysis to=functions.lookup {\"q\":\"private\"}",
+                "",
+                "",
+            ),
+            (
+                "<|start|>assistant to=functions.lookup<|channel|>analysis: private",
+                "",
+                "",
+            ),
+            ("<|start|>user<|channel|>analysis: private", "", ""),
+            ("<|channel|>analysis<|constrain|>json private", "", ""),
+            ("<|channel|>analysis: safe<|end|>private", "", ""),
+        ] {
+            let mut expected = Vec::new();
+            if !reasoning.is_empty() {
+                expected.push(UnifiedEvent::Reasoning {
+                    text: reasoning.into(),
+                });
+            }
+            if !text.is_empty() {
+                expected.push(UnifiedEvent::Text { text: text.into() });
+            }
+            for seeded in [false, true] {
+                let init = UnifiedParserInit {
+                    prompt_token_ids: if seeded {
+                        encode_harmony("<|start|>assistant").unwrap()
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                };
+                for split in input.char_indices().map(|(at, _)| at).chain([input.len()]) {
+                    let mut parser = gpt_oss_unified(&[]);
+                    parser.initialize_request(init.clone()).unwrap();
+                    let mut events = parser.push(&input[..split]).unwrap();
+                    events.extend(parser.push(&input[split..]).unwrap());
+                    events.extend(parser.finish().unwrap().events);
+                    assert_eq!(
+                        crate::unified::assemble(&events),
+                        expected,
+                        "text split={split} seeded={seeded} input={input}"
+                    );
+                }
+                let ids = encode_harmony(input).unwrap();
+                for split in 0..=ids.len() {
+                    let mut parser = gpt_oss_unified(&[]);
+                    parser.initialize_request(init.clone()).unwrap();
+                    let mut events = parser.push_tokens(&ids[..split]).unwrap();
+                    events.extend(parser.push_tokens(&ids[split..]).unwrap());
+                    events.extend(parser.finish().unwrap().events);
+                    assert_eq!(
+                        crate::unified::assemble(&events),
+                        expected,
+                        "tokens split={split} seeded={seeded} input={input}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn malformed_final_header_recovers_only_unemitted_final_text() {
         let reasoning = "<|channel|>analysis<|message|>thought<|end|>";
         for (tail, text) in [
@@ -2632,7 +2752,6 @@ mod tests {
                 "<|start|>assistant<|channel|>finalx<|message|>Hello!",
                 "Hello!",
             ),
-            ("<|start|>assistant<|channel|>analysis*)__private", ""),
             (
                 "<|start|>assistant to=functions.lookup<|channel|>final*)__private",
                 "",
