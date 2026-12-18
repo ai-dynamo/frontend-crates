@@ -139,16 +139,83 @@ pub(crate) fn declared_tool_schema(tool: &Tool, schema_mode: StructuralTagSchema
 /// [`declared_tool_schema`] for the builders that must not take this spelling.
 pub(crate) fn resolve_tool_schema(tool: &Tool, schema_mode: StructuralTagSchemaMode) -> Value {
     if uses_declared_tool_schema(tool, schema_mode) {
-        canonicalize_local_refs(tool.parameters.clone())
+        let mut schema = canonicalize_local_refs(tool.parameters.clone());
+        open_arrays_without_items(&mut schema);
+        schema
     } else {
         // xgrammar uses `true` for syntactically valid, schema-unconstrained JSON.
         json!(true)
     }
 }
 
+/// Add `"items": {}` to each array schema that declares neither `items` nor
+/// `unevaluatedItems`.
+///
+/// JSON Schema admits any item there. xgrammar compiles a structural-tag schema
+/// in strict mode, where such an array admits no item after its `prefixItems`
+/// (mlc-ai/xgrammar#833). xgrammar reads a schema without `type` that has
+/// `prefixItems` as an array. Only schema-valued keywords are entered, so
+/// `enum`, `const`, `default` and `examples` data stay as written.
+fn open_arrays_without_items(schema: &mut Value) {
+    let Value::Object(keywords) = schema else {
+        return;
+    };
+    let is_array = match keywords.get("type") {
+        Some(Value::String(name)) => name == "array",
+        Some(Value::Array(names)) => names.iter().any(|name| name == "array"),
+        Some(_) => false,
+        None => keywords.contains_key("prefixItems"),
+    };
+    if is_array && !keywords.contains_key("items") && !keywords.contains_key("unevaluatedItems") {
+        keywords.insert("items".to_string(), json!({}));
+    }
+    for (keyword, value) in keywords.iter_mut() {
+        match (keyword.as_str(), value) {
+            (
+                "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas",
+                Value::Object(schemas),
+            ) => schemas.values_mut().for_each(open_arrays_without_items),
+            ("anyOf" | "oneOf" | "allOf" | "prefixItems" | "items", Value::Array(schemas)) => {
+                schemas.iter_mut().for_each(open_arrays_without_items)
+            }
+            (
+                "items"
+                | "additionalItems"
+                | "unevaluatedItems"
+                | "additionalProperties"
+                | "unevaluatedProperties"
+                | "propertyNames"
+                | "contains"
+                | "not"
+                | "if"
+                | "then"
+                | "else",
+                schema,
+            ) => open_arrays_without_items(schema),
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrays_without_items_are_opened_in_schema_positions_only() {
+        let closed = json!({"type": "array"});
+        let open = json!({"type": "array", "items": {}});
+        let mut schema = json!({
+            "anyOf": [closed], "items": closed, "$defs": {"list": closed},
+            "enum": [closed], "default": closed, "properties": {"enum": closed}
+        });
+        let expected = json!({
+            "anyOf": [open], "items": open, "$defs": {"list": open},
+            "enum": [closed], "default": closed, "properties": {"enum": open}
+        });
+        open_arrays_without_items(&mut schema);
+        assert_eq!(schema, expected);
+    }
 
     #[test]
     fn required_and_named_modes_remain_distinct_at_equal_cardinality() {
