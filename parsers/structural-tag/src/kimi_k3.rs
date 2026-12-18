@@ -35,7 +35,12 @@ const CALL_CLOSE: &str = "<|close|>call<|sep|>";
 const ARGUMENT_CLOSE: &str = "<|close|>argument<|sep|>";
 const MESSAGE_CLOSE: &str = "<|close|>message<|sep|>";
 
+/// One character of a raw string argument, or `<` with the character after it, so the value
+/// never contains `<|`.
 const STRING_ATOM: &str = r"(?:[^<]|<[^|])";
+/// The last character of a raw string argument: an atom or a lone `<`. Without the lone `<`,
+/// an atom takes the first `<` of the closing `<|close|>` and the argument cannot end.
+const STRING_LAST_ATOM: &str = r"(?:[^<]|<[^|]?)";
 const CALL_INDEX_PATTERN: &str = "[1-9][0-9]*";
 const MAX_SCHEMA_REF_DEPTH: usize = 16;
 const MAX_SCHEMA_NODES: usize = 4096;
@@ -366,11 +371,24 @@ fn string_length_regex(schema: &Map<String, Value>) -> Option<String> {
     if min_len > 4096 || max_len.is_some_and(|max_len| max_len > 4096 || min_len > max_len) {
         return None;
     }
-    match max_len {
-        Some(max_len) => Some(format!("{STRING_ATOM}{{{min_len},{max_len}}}")),
-        None if schema.contains_key("minLength") => Some(format!("{STRING_ATOM}{{{min_len},}}")),
-        None => None,
-    }
+    // The last character is `STRING_LAST_ATOM`, so the atoms before it number one fewer.
+    let before_last = min_len.saturating_sub(1);
+    let atoms = match max_len {
+        Some(0) => return Some(format!("{STRING_ATOM}{{0,0}}")),
+        Some(max_len) => format!("{STRING_ATOM}{{{before_last},{}}}", max_len - 1),
+        // A fixed count, then `*`: XGrammar masks an open-ended `{n,}` far more slowly.
+        None if schema.contains_key("minLength") && before_last > 0 => {
+            format!("{STRING_ATOM}{{{before_last}}}{STRING_ATOM}*")
+        }
+        None if schema.contains_key("minLength") => format!("{STRING_ATOM}*"),
+        None => return None,
+    };
+    let pattern = format!("{atoms}{STRING_LAST_ATOM}");
+    Some(if min_len == 0 {
+        format!("(?:{pattern})?")
+    } else {
+        pattern
+    })
 }
 
 fn has_unescaped_trailing_dollar(pattern: &str) -> bool {
@@ -551,12 +569,12 @@ fn string_content_format(schema: &Value) -> anyhow::Result<Option<Format>> {
         let prefix = if anchored_start {
             String::new()
         } else {
-            format!("{STRING_ATOM}*")
+            format!("{STRING_ATOM}*<?")
         };
         let suffix = if anchored_end {
             String::new()
         } else {
-            format!("{STRING_ATOM}*")
+            format!("{STRING_ATOM}*<?")
         };
         return Ok(Some(Format::Regex(RegexFormat {
             pattern: format!("{prefix}(?:{pattern}){suffix}"),
@@ -1261,7 +1279,43 @@ mod tests {
         .unwrap();
 
         assert_eq!(value["type"], "regex");
-        assert_eq!(value["pattern"], format!("{STRING_ATOM}{{2,}}"));
+        assert_eq!(
+            value["pattern"],
+            format!("{STRING_ATOM}{{1}}{STRING_ATOM}*{STRING_LAST_ATOM}")
+        );
+    }
+
+    #[test]
+    fn string_arguments_may_end_with_a_lone_lt() {
+        // `<|close|>` follows the value, so a final `<` must not need a second character.
+        for (schema, accepted, rejected) in [
+            (
+                json!({"minLength": 1}),
+                &["avg<", "<", "a<b"][..],
+                &["", "a<|b"][..],
+            ),
+            (
+                json!({"maxLength": 4}),
+                &["", "<", "avg<"],
+                &["abcde", "a<|"],
+            ),
+            (json!({"pattern": "^avg"}), &["avg<", "avg<T>"], &["avg<|"]),
+            (
+                json!({"pattern": "abc"}),
+                &["<abc", "a<abc<", "abc"],
+                &["<|abc", "abc<|"],
+            ),
+        ] {
+            let value = serde_json::to_value(string_content_format(&schema).unwrap()).unwrap();
+            let pattern = format!("^(?:{})$", value["pattern"].as_str().unwrap());
+            let regex = regex::Regex::new(&pattern).unwrap();
+            for text in accepted {
+                assert!(regex.is_match(text), "{schema} should accept {text:?}");
+            }
+            for text in rejected {
+                assert!(!regex.is_match(text), "{schema} should reject {text:?}");
+            }
+        }
     }
 
     #[test]
@@ -1296,7 +1350,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(value["type"], "regex");
-        assert_eq!(value["pattern"], format!(r"(?:price\$){STRING_ATOM}*"));
+        assert_eq!(value["pattern"], format!(r"(?:price\$){STRING_ATOM}*<?"));
     }
 
     #[test]
