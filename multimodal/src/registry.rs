@@ -2172,9 +2172,22 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                     "minimax_m3_vl: special_tokens_map.json {key} cannot be honored"
                 )));
             }
+            let sources = processor_sources_in(dir)?;
+            // Without a remote reference, transformers loads its own MiniMaxM3VLProcessor.
+            let files = auto_processor_files(dir, &sources, Some(&tokenizer_config));
+            let selectors = files.into_iter().chain([config.as_object()]);
+            let (class, remote) = processor_class(selectors.map(Ok))?;
+            let reference = remote.and_then(Value::as_str).unwrap_or_default();
+            if !MINIMAX_M3_CODE.contains(&("AutoProcessor", reference)) {
+                let selected = (remote.or(class))
+                    .map_or_else(|| "of transformers".to_string(), Value::to_string);
+                return Err(MmError::unsupported(format!(
+                    "minimax_m3_vl: AutoProcessor {selected} cannot be honored"
+                )));
+            }
             resolve_minimax_m3(
                 &config,
-                &processor_sources_in(dir)?,
+                &sources,
                 &[tokenizer_config, legacy],
                 &tokenizer()?,
             )
@@ -3762,13 +3775,26 @@ fn processor_selector(settings: &Map<String, Value>) -> (Option<&Value>, Option<
     )
 }
 
-/// Transformers 5.19 `AutoProcessor` reads the image settings only when
-/// `preprocessor_config.json` exists, and the video settings only when it does not.
 fn check_auto_processor_class(
     dir: &ModelDir,
     config: &Value,
     sources: &ProcessorSources,
 ) -> Result<()> {
+    let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
+    check_processor_class(
+        config,
+        auto_processor_files(dir, sources, tokenizer.as_ref()),
+    )
+}
+
+/// The settings that Transformers 5.19 `AutoProcessor` reads before `config.json`, in its
+/// order. It reads the image settings only when `preprocessor_config.json` exists, and the
+/// video settings only when it does not.
+fn auto_processor_files<'a>(
+    dir: &ModelDir,
+    sources: &'a ProcessorSources,
+    tokenizer: Option<&'a Value>,
+) -> [Option<&'a Map<String, Value>>; 3] {
     let settings = if dir.join("preprocessor_config.json").is_file() {
         sources.image.as_ref()
     } else if dir.join("video_preprocessor_config.json").is_file() {
@@ -3776,15 +3802,11 @@ fn check_auto_processor_class(
     } else {
         None
     };
-    let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
-    check_processor_class(
-        config,
-        [
-            Some(&sources.processor),
-            settings.and_then(Value::as_object),
-            tokenizer.as_ref().and_then(Value::as_object),
-        ],
-    )
+    [
+        Some(&sources.processor),
+        settings.and_then(Value::as_object),
+        tokenizer.and_then(Value::as_object),
+    ]
 }
 
 /// The `processor_class` and the `auto_map` reference that `AutoProcessor` reads from
@@ -5151,7 +5173,7 @@ fn resolve_minimax_m3(
     check_minimax_m3_code(
         "the image processor",
         knobs.get("auto_map").unwrap_or(&Value::Null),
-        &["AutoProcessor", "AutoImageProcessor"],
+        &["AutoImageProcessor"],
     )?;
     for (knob, value) in knobs {
         let honored = match knob.as_str() {

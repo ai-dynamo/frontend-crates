@@ -2002,7 +2002,9 @@ quarter for random noise.
   image processor, with the class defaults 14, 2 and 451,584. It refuses as
   `Unsupported` a remote-code reference other than the four classes of the
   checkpoint, a
-  processor class other than `MiniMaxVLProcessor`, an image processor class
+  processor that `AutoProcessor` selects other than the remote `MiniMaxVLProcessor`
+  (it reads the processor, image or video, tokenizer and model settings in that
+  order), a processor class other than `MiniMaxVLProcessor`, an image processor class
   other than `MiniMaxM3VLImageProcessor`, a `do_resize` other than true, a
   null `patch_size`, `merge_size` or `max_pixels`, a
   `vision_config.num_channels` other than 3, a marker with `single_word`,
