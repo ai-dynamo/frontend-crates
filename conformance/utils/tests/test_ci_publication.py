@@ -7,9 +7,12 @@ import subprocess
 import sys
 
 import pytest
+from bazel_test_support import STUB_PYTHON
 
 import ci_publication
 import ci_publication_cache
+import ci_plan
+import verify_ci_selection
 
 
 @pytest.fixture
@@ -119,7 +122,7 @@ def test_generation_phases_reject_latest_mode_before_launching_tools(publication
 
 def test_publisher_failure_preserves_real_exit_code(publication):
     publication.publisher.parent.mkdir(parents=True, exist_ok=True)
-    publication.publisher.write_text(f"#!{sys.executable}\nraise SystemExit(23)\n")
+    publication.publisher.write_text(f"#!{STUB_PYTHON}\nraise SystemExit(23)\n")
     publication.publisher.chmod(0o700)
     with pytest.raises(subprocess.CalledProcessError) as failure:
         publication.publish()
@@ -250,22 +253,26 @@ def test_partial_cleanup_restores_accounting_even_when_native_transfer_survives(
     baseline.write_bytes(b"complete baseline")
     assignment = retained / "ci-evidence/conformance-selection-conformance-check-0/selected.json"
     assignment.parent.mkdir()
-    assignment.write_bytes(b"previous assignment")
+    retained_receipt = json.dumps({"plan": {"entry": "core-0"}, "selected": ["retained"]}).encode()
+    assignment.write_bytes(retained_receipt)
     (retained / "publication-status.json").write_text(json.dumps({"commit": "a" * 40,
         "run_url": "https://github.com/example/repo/actions/runs/123"}))
     publication.selections()
     assert (publication.temporary / "baseline-selection/complete.json").read_bytes() == b"complete baseline"
-    assert (publication.temporary / "assignments/selected.json").read_bytes() == b"previous assignment"
+    assert (publication.temporary / "assignments/selected.json").read_bytes() == retained_receipt
     assert (publication.payload / "native-pages.tar").read_bytes() == b"surviving native transfer"
     fresh = publication.temporary / "fresh-selections/conformance-selection-conformance-check-0/new-uuid.json"
     fresh.parent.mkdir(parents=True)
-    fresh.write_bytes(b"fresh assignment")
+    fresh_receipt = json.dumps({"plan": {"entry": "core-0"}, "selected": ["fresh"]}).encode()
+    fresh.write_bytes(fresh_receipt)
     untouched = retained / "ci-evidence/conformance-selection-conformance-check-1/other-uuid.json"
     untouched.parent.mkdir()
-    untouched.write_bytes(b"untouched lane")
+    untouched_receipt = json.dumps({"plan": {"entry": "core-1"}, "selected": ["untouched"]}).encode()
+    untouched.write_bytes(untouched_receipt)
     publication.selections()
     assert sorted(path.name for path in (publication.temporary / "assignments").iterdir()) == ["new-uuid.json", "other-uuid.json"]
-    assert (publication.temporary / "assignments/new-uuid.json").read_bytes() == b"fresh assignment"
+    assert (publication.temporary / "assignments/new-uuid.json").read_bytes() == fresh_receipt
+    assert (publication.temporary / "assignments/other-uuid.json").read_bytes() == untouched_receipt
     fresh_baseline = publication.temporary / "fresh-baseline/new-baseline-uuid.json"
     fresh_baseline.parent.mkdir()
     fresh_baseline.write_bytes(b"fresh complete baseline")
@@ -277,3 +284,101 @@ def test_partial_cleanup_restores_accounting_even_when_native_transfer_survives(
 def test_missing_baseline_fails_even_when_download_failure_was_expected(publication):
     with pytest.raises(ValueError, match="baseline is unavailable"):
         publication.selections()
+
+
+def _publication_receipts():
+    revision = "a" * 40
+    entries = [ci_plan.entry("fixtures", 0, 1), *ci_plan.plan()]
+    fixture_node = "conformance/utils/tests/test_sample.py::test_bazel"
+    inventory = {}
+    for item in entries:
+        if item["lane"] == "fixtures":
+            nodes = list(ci_plan.BAZEL_FIXTURE_REMAINDER)
+        elif item["lane"] == "qualification":
+            nodes = list(ci_plan.qualification_nodes())
+        else:
+            nodes = [f"{item['lane']}::test_{index}" for index in range(3)]
+        if item["lane"] != "fixtures":
+            nodes.extend(f"{ci_plan.TESTS}/{key}" for key in ci_plan.lane_config(item["lane"]).test_seconds)
+        inventory[item["id"]] = nodes
+    baseline_nodes = sorted({fixture_node, *(node for nodes in inventory.values() for node in nodes)})
+    mode = {"include_history": True, "coverage": "exhaustive", "revision": revision}
+    baseline = [{**mode, "scope": None, "group": None, "eligible": baseline_nodes,
+                 "selected": baseline_nodes, "bazel_owned": [fixture_node]}]
+    assignments = []
+    for item in entries:
+        eligible = inventory[item["id"]]
+        group = ci_plan.test_group(item)
+        selected = sorted(eligible)
+        if group:
+            selected = ci_plan.select_test_group(eligible, item["index"], item["count"],
+                                                 ci_plan.lane_config(item["lane"]))
+        assignments.append({**mode, "eligible": sorted(eligible), "selected": selected, "group": group,
+                            "resource_shard": ci_plan.resource_shard(item),
+                            "plan": {"id": ci_plan.plan_digest(), "entry": item["id"],
+                                     "lane": item["lane"], "index": item["index"],
+                                     "count": item["count"]}})
+    return baseline, assignments
+
+
+def test_fresh_fixture_remainder_replaces_retained_receipt_with_bazel_ownership(publication, monkeypatch):
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/repo")
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    baseline, assignments = _publication_receipts()
+    fixture = next(item for item in assignments if item["plan"]["lane"] == "fixtures")
+    stale_fixture = {**fixture, "eligible": sorted([*fixture["eligible"], *baseline[0]["bazel_owned"]]),
+                     "selected": sorted([*fixture["selected"], *baseline[0]["bazel_owned"]])}
+
+    retained = publication.temporary / "retained-publication"
+    baseline_path = retained / "ci-evidence/conformance-test-baseline/baseline.json"
+    baseline_path.parent.mkdir(parents=True)
+    baseline_path.write_text(json.dumps(baseline[0]))
+    (retained / "publication-status.json").write_text(json.dumps({
+        "commit": "a" * 40, "run_url": "https://github.com/example/repo/actions/runs/123"}))
+    for receipt in assignments:
+        lane = receipt["plan"]["lane"]
+        entry = receipt["plan"]["entry"]
+        old = stale_fixture if lane == "fixtures" else receipt
+        directory = retained / f"ci-evidence/conformance-selection-old-{entry}"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"{entry}.json").write_text(json.dumps(old))
+
+    fresh_baseline = publication.temporary / "fresh-baseline/baseline.json"
+    fresh_baseline.parent.mkdir(parents=True)
+    fresh_baseline.write_text(json.dumps(baseline[0]))
+    fresh_fixture_path = (publication.temporary /
+                          "fresh-selections/conformance-selection-conformance-fixtures-0/fixture.json")
+    fresh_fixture_path.parent.mkdir(parents=True)
+    fresh_fixture_path.write_text(json.dumps(fixture))
+
+    publication.selections()
+    selected = [json.loads(path.read_bytes()) for path in
+                (publication.temporary / "assignments").glob("*.json")]
+    assert sum(item["plan"]["entry"] == "fixtures-0" for item in selected) == 1
+    with pytest.warns(UserWarning, match="publication timing keys are not eligible in fixtures"):
+        result = verify_ci_selection.verify(baseline, selected, require_history=True, revision="a" * 40)
+    assert result["unique_tests"] == len(baseline[0]["selected"])
+
+
+def test_fresh_duplicate_ordinary_receipts_remain_visible_to_accounting(publication):
+    baseline, assignments = _publication_receipts()
+    baseline_path = publication.temporary / "fresh-baseline/baseline.json"
+    baseline_path.parent.mkdir(parents=True)
+    baseline_path.write_text(json.dumps(baseline[0]))
+    ordinary = next(item for item in assignments if item["plan"]["lane"] == "core")
+    with pytest.warns(UserWarning, match="publication timing keys are not eligible in fixtures"):
+        control = verify_ci_selection.verify(baseline, assignments, require_history=True, revision="a" * 40)
+    assert control["unique_tests"] == len(baseline[0]["selected"])
+    for index, receipt in enumerate([*assignments, ordinary]):
+        suffix = f"receipt-{index}"
+        directory = publication.temporary / f"fresh-selections/conformance-selection-current-{suffix}"
+        directory.mkdir(parents=True)
+        (directory / f"{suffix}.json").write_text(json.dumps(receipt))
+
+    publication.selections()
+    selected = [json.loads(path.read_bytes()) for path in
+                (publication.temporary / "assignments").glob("*.json")]
+    assert sum(item["plan"]["entry"] == ordinary["plan"]["entry"] for item in selected) == 2
+    with pytest.raises(ValueError, match="publication plan entries differ"):
+        verify_ci_selection.verify(baseline, selected, require_history=True, revision="a" * 40)

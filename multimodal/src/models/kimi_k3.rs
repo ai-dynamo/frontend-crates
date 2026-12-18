@@ -36,21 +36,21 @@ use crate::{MmError, Result, execution, token_layout};
 pub use crate::models::moonvit::NavitPlan;
 
 /// The only `transparent_bg_config.pattern` the pipeline mirrors.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BgPattern {
     Chessboard,
 }
 
 /// The only `transparent_bg_fill_stage` the pipeline mirrors.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FillStage {
     AfterResize,
 }
 
 /// `media_utils.TransparentBgConfig`.
-#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransparentBgConfig {
     pub pattern: BgPattern,
@@ -88,7 +88,7 @@ fn needs_text() -> MmError {
 }
 
 /// The `media_proc_cfg` image knobs, plus the pad token id.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct KimiK3Spec {
     pub image_token_id: i32,

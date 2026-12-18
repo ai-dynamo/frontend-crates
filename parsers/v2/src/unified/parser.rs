@@ -117,6 +117,16 @@ pub trait UnifiedParser: Send {
         anyhow::bail!("this unified parser does not support token-id ingestion")
     }
 
+    /// Feed visible pieces to a parser constructed for decoded input. Ordinary
+    /// text may contain literal marker spellings. Unknown controls fail the push.
+    fn parse_decoded_pieces_into(
+        &mut self,
+        _pieces: &[super::DecodedPiece<'_>],
+        _output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        anyhow::bail!("this unified parser does not support decoded pieces")
+    }
+
     /// Flush buffered partial state at end of stream.
     ///
     /// Open reasoning is promoted here rather than dropped or leaked as text,

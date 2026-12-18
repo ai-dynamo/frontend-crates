@@ -1,0 +1,191 @@
+module(name = "frontend_crates")
+
+bazel_dep(name = "rules_rust", version = "0.75.0")
+# Seed Cargo's feature-specific resolutions without rewriting the workspace lock.
+single_version_override(
+    module_name = "rules_rust",
+    patches = ["//tools/bazel:rules_rust_lock_seed.patch"],
+    patch_strip = 1,
+)
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_python", version = "1.7.0")
+bazel_dep(name = "rules_shell", version = "0.6.1")
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2024",
+    # rules_rust defaults rustfmt to a nightly; match rust-toolchain.toml instead.
+    rustfmt_version = "1.96.1",
+    versions = ["1.96.1"],
+)
+use_repo(rust, "rust_toolchains")
+register_toolchains("@rust_toolchains//:all")
+
+rust_host_tools = use_extension("@rules_rust//rust:extensions.bzl", "rust_host_tools")
+rust_host_tools.host_tools(name = "frontend_host_tools", version = "1.96.1")
+use_repo(rust_host_tools, "frontend_host_tools")
+
+# Cargo.toml and Cargo.lock stay the dependency authority; Bazel only reads them.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+
+# Match Cargo's test profile for the hot regex and tokenizer paths.
+crate.annotation(crate = "regex", repositories = ["crates"], rustc_flags = ["-Copt-level=3", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
+crate.annotation(crate = "regex-automata", repositories = ["crates"], rustc_flags = ["-Copt-level=3", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
+crate.annotation(crate = "regex-syntax", repositories = ["crates"], rustc_flags = ["-Copt-level=3", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
+crate.annotation(crate = "openai-harmony", repositories = ["crates"], rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
+crate.annotation(crate = "tiktoken-rs", repositories = ["crates"], rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"])
+cmake_build_env = {"CMAKE": "$(execpath @cmake//:bin/cmake)"}
+cmake_build_tools = ["@cmake//:bin/cmake", "@cmake//:modules"]
+cmake_labels = {"@cmake//:bin/cmake": "@cmake"}
+crate.annotation(
+    crate = "sentencepiece-sys",
+    repositories = ["crates"],
+    build_script_env = cmake_build_env,
+    build_script_tools = cmake_build_tools,
+    label_injections = cmake_labels,
+    # The Rust crate links statically. Omit unused shared-library symlinks
+    # from the output tree that Bazel restores from its disk cache.
+    patch_args = ["-p1"],
+    patches = ["//tools/bazel:sentencepiece_static.patch"],
+)
+crate.annotation(
+    crate = "turbojpeg-sys",
+    repositories = ["crates"],
+    build_script_env = cmake_build_env,
+    build_script_tools = cmake_build_tools,
+    label_injections = cmake_labels,
+)
+# Cargo's optional multimodal dependencies are absent from default-feature resolution.
+crate.spec(package = "ipnet", version = "=2.12.0", repositories = ["multimodal_feature_deps"])
+crate.spec(package = "matroska-demuxer", version = "=0.8.1", repositories = ["multimodal_feature_deps"])
+crate.spec(package = "realfft", version = "=3.5.1", repositories = ["multimodal_feature_deps"])
+crate.spec(package = "rubato", version = "=0.16.2", repositories = ["multimodal_feature_deps"])
+crate.spec(
+    package = "symphonia",
+    version = "=0.6.1",
+    default_features = False,
+    features = ["wav", "pcm", "flac", "mp3", "ogg", "vorbis"],
+    repositories = ["multimodal_feature_deps"],
+)
+crate.from_specs(
+    name = "multimodal_feature_deps",
+    cargo_lockfile_seed = "//:Cargo.lock",
+    skip_cargo_lockfile_overwrite = True,
+    host_tools = "@frontend_host_tools",
+    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+)
+crate.from_cargo(
+    name = "crates",
+    cargo_lockfile = "//:Cargo.lock",
+    host_tools = "@frontend_host_tools",
+    skip_cargo_lockfile_overwrite = True,
+    manifests = ["//:Cargo.toml"],
+    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+)
+use_repo(crate, "crates", "multimodal_feature_deps")
+
+# Keep the TLS backends separate. The existing workspace uses Rustls. The two
+# additional Reqwest variants share the workspace Tokio runtime and URL type.
+crate.spec(
+    package = "reqwest",
+    version = "=0.12.28",
+    default_features = False,
+    features = ["native-tls"],
+    repositories = ["reqwest_native_tls"],
+)
+crate.spec(
+    package = "reqwest",
+    version = "=0.12.28",
+    default_features = False,
+    features = ["native-tls", "rustls-tls"],
+    repositories = ["reqwest_both_tls"],
+)
+crate.annotation(
+    crate = "tokio",
+    override_target_lib = "@crates//:tokio",
+    repositories = ["reqwest_native_tls", "reqwest_both_tls"],
+)
+crate.annotation(
+    crate = "url",
+    override_target_lib = "@crates//:url",
+    repositories = ["reqwest_native_tls", "reqwest_both_tls"],
+)
+# Reqwest passes the URL's serializer to serde_urlencoded.
+crate.annotation(
+    crate = "form_urlencoded",
+    override_target_lib = "@@rules_rust++crate+crates__form_urlencoded-1.2.2//:form_urlencoded",
+    repositories = ["reqwest_native_tls", "reqwest_both_tls"],
+)
+crate.from_specs(
+    name = "reqwest_native_tls",
+    cargo_lockfile_seed = "//:Cargo.lock",
+    skip_cargo_lockfile_overwrite = True,
+    host_tools = "@frontend_host_tools",
+    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+)
+crate.from_specs(
+    name = "reqwest_both_tls",
+    cargo_lockfile_seed = "//:Cargo.lock",
+    skip_cargo_lockfile_overwrite = True,
+    host_tools = "@frontend_host_tools",
+    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+)
+use_repo(crate, "reqwest_both_tls", "reqwest_native_tls")
+
+# Python for tests that start a Python worker, with hash-pinned wheels.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.12")
+
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "pypi",
+    python_version = "3.12",
+    requirements_lock = "//tools/bazel:requirements.txt",
+)
+pip.parse(
+    hub_name = "pypi_xgrammar_0_2_7",
+    python_version = "3.12",
+    requirements_lock = "//tools/bazel:requirements-xgrammar-0.2.7.txt",
+)
+use_repo(pip, "pypi", "pypi_xgrammar_0_2_7")
+
+# Host tools and test assets, pinned to their published checksums.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+debian_library = use_repo_rule("//tools/bazel:debian_library.bzl", "debian_library")
+
+debian_library(
+    name = "multimodal_libvpx",
+    files = ["libvpx.so.9", "libvpx.so.9.0.0"],
+    sha256 = "a8555944c01f7308f3436b6f109328ebe680969e72066eab0a1f4c82a95e1740",
+    urls = ["https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/pool/main/libv/libvpx/libvpx9_1.14.0-1ubuntu2.3_amd64.deb"],
+)
+
+http_file(
+    name = "o200k_base_tiktoken",
+    urls = ["https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken"],
+    sha256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+    downloaded_file_path = "o200k_base.tiktoken",
+)
+
+http_archive(
+    name = "cmake",
+    build_file_content = """
+exports_files(["bin/cmake"])
+filegroup(name = "modules", srcs = glob(["share/**"]), visibility = ["//visibility:public"])
+""",
+    sha256 = "931e3c0d546ee03ca72bb147ccd9b49e3b6252f765f66bf21b9d165519940458",
+    strip_prefix = "cmake-3.28.6-linux-x86_64",
+    urls = [
+        "https://cmake.org/files/v3.28/cmake-3.28.6-linux-x86_64.tar.gz",
+        "https://github.com/Kitware/CMake/releases/download/v3.28.6/cmake-3.28.6-linux-x86_64.tar.gz",
+    ],
+)
+
+http_archive(
+    name = "cargo_machete",
+    build_file_content = 'exports_files(["cargo-machete"])',
+    sha256 = "48200087f54c55aabcd4db4af1e25742b49846c02a1b1bfa134711945b35b2e9",
+    strip_prefix = "cargo-machete-v0.9.2-x86_64-unknown-linux-musl",
+    urls = ["https://github.com/bnjbvr/cargo-machete/releases/download/v0.9.2/cargo-machete-v0.9.2-x86_64-unknown-linux-musl.tar.gz"],
+)

@@ -43,7 +43,7 @@ pub struct MropeItem {
 
 /// Resolved processor params, deserialized from the consumer-side spec JSON
 /// (unknown fields like `family` are ignored here).
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct QwenVlSpec {
     pub image_token_id: i32,
     pub patch_size: usize,
@@ -68,7 +68,7 @@ pub struct QwenVlSpec {
 
 /// Video parameters of HF's `Qwen3VLProcessor`: the token ids its prompt
 /// expansion inserts, and its `Qwen3VLVideoProcessor`.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct QwenVlVideoSpec {
     pub video_token_id: i32,
     pub vision_start_token_id: i32,
@@ -116,7 +116,7 @@ enum ItemExpansion<'a> {
 
 /// The HF image processor the pipeline must match bit-exactly. Defaults to
 /// the one a default server runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Resampler {
     /// `Qwen2VLImageProcessor` / `…Fast` — torchvision on a uint8 tensor.

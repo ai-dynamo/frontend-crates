@@ -360,6 +360,22 @@ impl TryFrom<RawQwen3VlVideo> for Qwen3VlVideo {
     }
 }
 
+impl serde::Serialize for Qwen3VlVideo {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let raw = serde_json::json!({
+            "video_processor_type": QWEN3_VL_VIDEO_PROCESSOR,
+            "patch_size": self.patch_size,
+            "merge_size": self.merge_size,
+            "temporal_patch_size": self.temporal_patch_size,
+            "size": {"shortest_edge": self.min_pixels, "longest_edge": self.max_pixels},
+        });
+        serde::Serialize::serialize(&raw, serializer)
+    }
+}
+
 impl Qwen3VlVideo {
     /// The sizing of a `Qwen3VLVideoProcessor` with these values, checked as
     /// its deserialized config is (`min_pixels` and `max_pixels` are

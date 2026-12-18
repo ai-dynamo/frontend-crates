@@ -23,7 +23,7 @@ use crate::{MmError, Result};
 
 /// Resolved processor params: token ids from `tokenizer.json`, knobs from
 /// `preprocessor_config.json`.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Llama4Spec {
     pub image_start_id: i32,
     pub image_end_id: i32,

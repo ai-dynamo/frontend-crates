@@ -43,7 +43,7 @@ const STD: [f32; 3] = [0.268_629_54, 0.261_302_6, 0.275_777_1];
 const FAILED: &str = "step3_vl: cannot allocate the pixels";
 
 /// The token ids of the expansion, from the checkpoint's tokenizer.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Step3VlSpec {
     /// `<im_patch>`: the chat-template placeholder and every feature position.
     pub image_token_id: i32,
@@ -69,7 +69,7 @@ fn enabled() -> bool {
 }
 
 /// The engine whose `determine_window_size` the processor follows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Step3VlSizing {
     /// The checkpoint's remote code, which SGLang shares: a long side of at

@@ -34,7 +34,7 @@ pub const MAX_SOFT_TOKENS: [u32; 5] = [70, 140, 280, 560, 1120];
 
 /// Resolved processor params: the ids from `config.json`, the knobs from the
 /// image processor.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Gemma4Spec {
     /// `<|image|>`: the prompt's placeholder and every feature position.
     pub image_token_id: i32,
@@ -62,7 +62,7 @@ pub struct Gemma4Spec {
 /// limit, and vLLM samples 32 frames at 70 tokens each whatever the checkpoint
 /// sets. Each frame pads to the whole `max_soft_tokens` budget whatever its
 /// size.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Gemma4VideoSpec {
     /// `<|video|>`: the prompt's placeholder and every feature position.
     pub video_token_id: i32,
@@ -83,7 +83,7 @@ pub struct Gemma4VideoSpec {
 }
 
 /// Which source frames a clip keeps.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Gemma4FramePick {
     /// `num_frames` frames at `floor(i * total / num_frames)`, so a clip of
@@ -100,7 +100,7 @@ pub enum Gemma4FramePick {
 }
 
 /// How each sampled frame becomes patch values.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Gemma4FramePixels {
     /// `Gemma4VideoProcessor`: torchvision's uint8 bicubic, then the fused

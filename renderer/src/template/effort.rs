@@ -92,7 +92,11 @@ impl EffortTemplate {
         };
         let explicit = has_explicit_effort
             .then_some(native_effort)
-            .or_else(|| req.reasoning_effort())
+            .or_else(|| {
+                req.reasoning_effort().filter(|effort| {
+                    !(matches!(self, Self::Beam) && effort.as_str() == Some("none"))
+                })
+            })
             .or_else(|| args?.get("reasoning_effort").map(Value::from_serialize));
         if let Some(effort) = explicit.filter(|v| !v.is_none() && !v.is_undefined()) {
             let overrides = Value::from_iter([
