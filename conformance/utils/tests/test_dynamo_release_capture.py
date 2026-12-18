@@ -595,5 +595,12 @@ def test_structural_tool_recovery_agrees_with_shared_corpus_policy(family):
         expected_with_text = [
             {"kind": "text", "text": "before"}, call, {"kind": "text", "text": "after"},
         ]
+        if family == "intellect4":
+            # INTELLECT-4 reasoning is untagged, so its nested case gives the
+            # thought text that resumes after the call.
+            expected = [
+                {"kind": "reasoning", "text": "I should check. "}, call,
+                {"kind": "reasoning", "text": " now answer"},
+            ]
     assert cases[f"UNIFIED.tool_in_reason.{family}"]["golden"] == expected
     assert cases[f"UNIFIED.tool_in_reason_with_text.{family}"]["golden"] == expected_with_text

@@ -140,7 +140,8 @@ def _assert_golden_schemas(cases, tools):
                     # The malformed generation surfaces as a nameless call no schema offers.
                     continue
                 if case_id.startswith(("UNIFIED.solar_open2_unknown_tool_untyped_values.",
-                                       "UNIFIED.solar_open2_unknown_tool_null_value.")):
+                                       "UNIFIED.solar_open2_unknown_tool_null_value.",
+                                       "UNIFIED.intellect4_unknown_tool_values_decoded.")):
                     # The request deliberately does not offer the called tool.
                     assert event["name"] == "lookup_stock"
                     continue
