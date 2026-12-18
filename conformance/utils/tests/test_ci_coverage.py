@@ -1679,7 +1679,10 @@ def test_local_ci_wrapper_delegates_to_the_shared_runner(tmp_path, include_histo
 
 
 def test_publication_identity_surfaces_compiler_diagnostics(tmp_path: Path) -> None:
-    root = Path(__file__).resolve().parents[3]
+    root = _context_repo(tmp_path)
+    utils = root / "conformance/utils"
+    utils.mkdir(parents=True)
+    (utils / "src").symlink_to(Path(__file__).resolve().parents[1] / "src", target_is_directory=True)
     rustc = tmp_path / "rustc"
     rustc.write_text("#!/bin/sh\necho 'publication rustc failed' >&2\nexit 1\n")
     rustc.chmod(0o700)
