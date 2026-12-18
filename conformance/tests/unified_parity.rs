@@ -237,7 +237,8 @@ fn tool_call_ids_follow_family_contract_across_turns() {
 
     let mut checked = BTreeSet::new();
     for file in load_native_golden() {
-        let family = canonical_unified_family(&file.family).unwrap();
+        let family =
+            canonical_unified_family(capture::native_parser_selector(&file.family)).unwrap();
         checked.insert(family);
         let case = &file.cases[&format!("UNIFIED.tool_call_ids_unique.{}", file.family)];
         let tools = common::unified_tools_for_schemas(case.tools.as_ref());
@@ -594,9 +595,11 @@ fn whole_chunks(case: &GoldenCase) -> Vec<capture::InputChunk> {
 #[test]
 fn string_quote_controls_survive_every_split_for_every_family() {
     let mut covered = std::collections::BTreeSet::new();
-    for file in load_native_golden().into_iter().filter(|file| {
-        dynamo_parsers_v2::canonical_unified_family(&file.family) == Some(file.family.as_str())
-    }) {
+    for file in load_native_golden() {
+        let family = capture::native_parser_selector(&file.family);
+        if dynamo_parsers_v2::canonical_unified_family(family) != Some(family) {
+            continue;
+        }
         let mut count = 0;
         for (id, case) in file.cases {
             if !id.contains("xml_string_type_") {
@@ -646,7 +649,7 @@ fn string_quote_controls_survive_every_split_for_every_family() {
             }
         }
         assert_eq!(count, 2, "{}: missing quote control", file.family);
-        covered.insert(file.family);
+        covered.insert(family.to_owned());
     }
     assert_eq!(
         covered,
@@ -733,6 +736,7 @@ fn missing_inner_closers_obey_family_argument_ownership() {
             "minimax_m3",
             "muse_glimmer",
             "muse_spark",
+            "nemotron_shortcut",
             "nemotron_v3",
             "qwen3",
             "qwen3_coder",
@@ -1019,7 +1023,8 @@ fn assert_delivery_lifecycle(family: &str, case: &GoldenCase, id: &str) {
         Ok(case.golden.clone()),
         "{id}: independently authored oracle"
     );
-    let mut parser = create_unified_parser_for_family(family, &tools).unwrap();
+    let mut parser =
+        create_unified_parser_for_family(capture::native_parser_selector(family), &tools).unwrap();
     for _ in 0..2 {
         case.init.apply(&mut parser, family);
         let mut output = parser.push(&case.input).unwrap();
@@ -1146,7 +1151,7 @@ fn native_review_variants_share_split_and_finish_coverage() {
             }
         }
     }
-    assert_eq!(checked, 22);
+    assert_eq!(checked, 23);
 }
 
 #[test]
@@ -1264,6 +1269,7 @@ fn reference_argument_and_dotted_name_cases_preserve_results_at_every_split() {
         "mistral_4",
         "muse_glimmer",
         "muse_spark",
+        "nemotron_shortcut",
         "nemotron_v3",
         "qwen3",
         "qwen3_coder",
@@ -1350,8 +1356,11 @@ fn unified_parser_has_stream_batch_parity() {
                 // is the batch representation of the exact same model pieces.
                 events(&file.family, &whole_chunks(case), &case.init, &case_tools)
             } else {
-                let mut parser =
-                    create_unified_parser_for_family(&file.family, &case_tools).unwrap();
+                let mut parser = create_unified_parser_for_family(
+                    capture::native_parser_selector(&file.family),
+                    &case_tools,
+                )
+                .unwrap();
                 case.init.apply(&mut parser, id);
                 parser
                     .parse_complete(&case.input)
@@ -1505,13 +1514,17 @@ fn manifest_and_parser_registry_agree_on_native_families() {
         .iter()
         .filter(|(_, row)| row.native)
         .flat_map(|(family, row)| {
-            [family.as_str(), row.registry_key(family)]
-                .into_iter()
-                .filter_map(dynamo_parsers_v2::canonical_unified_family)
-                .map(str::to_string)
+            [
+                capture::native_parser_selector(family),
+                row.registry_key(family),
+            ]
+            .into_iter()
+            .filter_map(dynamo_parsers_v2::canonical_unified_family)
+            .map(str::to_string)
         })
         .collect();
     for (family, row) in common::unified_families() {
+        let selector = capture::native_parser_selector(&family);
         let constructs = if dynamo_parsers_v2::TOKEN_NATIVE_UNIFIED_FAMILIES
             .contains(&family.as_str())
         {
@@ -1527,7 +1540,7 @@ fn manifest_and_parser_registry_agree_on_native_families() {
                         })
                 })
         } else {
-            create_unified_parser_for_family(&family, &[]).is_ok()
+            create_unified_parser_for_family(selector, &[]).is_ok()
         };
         if row.native && !constructs {
             wrong.push(format!(
@@ -1539,7 +1552,7 @@ fn manifest_and_parser_registry_agree_on_native_families() {
             &family,
             row.native,
             constructs,
-            dynamo_parsers_v2::canonical_unified_family(&family),
+            dynamo_parsers_v2::canonical_unified_family(selector),
             &declared,
         ) && !row.native
         {

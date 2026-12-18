@@ -205,6 +205,8 @@ pub enum ArgumentFraming {
     /// admitted types are read the way the serving grammar read them (a schema's own
     /// `type` UNIONED with its `anyOf`/`oneOf` branches), which is a framing decision
     /// and deliberately not the conjunctive rule ordinary argument typing applies.
+    /// For Nemotron Shortcut's structural tags, an open XML parameter also owns
+    /// tool boundary tokens until its parameter closer.
     SchemaConstrained,
 }
 

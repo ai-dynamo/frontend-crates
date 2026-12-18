@@ -99,7 +99,7 @@ def _assert_golden_schemas(cases, tools):
         if custom_probe is not None:
             # These exact native compatibility requests deliberately use an invalid
             # JSON Schema type. Preserve the strict schema oracle for every other case.
-            assert case_id.rsplit(".", 1)[1] in {"minimax_m2", "nemotron_nano", "nemotron_v3", "qwen3", "qwen3_coder"}
+            assert case_id.rsplit(".", 1)[1] in {"minimax_m2", "nemotron_nano", "nemotron_shortcut", "nemotron_v3", "qwen3", "qwen3_coder"}
             assert case["tools"] == schema_tools(custom_probe)
             assert case["golden"] == [{"kind": "tool_call", "name": "schema_probe",
                                        "arguments": {"value": {"a": 1}}}]

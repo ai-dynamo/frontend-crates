@@ -57,15 +57,24 @@ pub(crate) fn collect_allowed_types(
     remaining: &mut usize,
 ) -> (HashSet<SchemaType>, bool) {
     let scope = RefScope::new(root);
+    collect_allowed_types_with_scope(&scope, schema, literals, remaining)
+}
+
+pub(crate) fn collect_allowed_types_with_scope(
+    scope: &RefScope<'_>,
+    schema: &Value,
+    literals: LiteralTypes<'_>,
+    remaining: &mut usize,
+) -> (HashSet<SchemaType>, bool) {
     let mut active_refs = HashSet::new();
     let mut context = TypeConstraintContext {
         inherited_nullable: false,
         literals,
-        refs_allowed: !has_dynamic_ref_scope(root),
+        refs_allowed: !has_dynamic_ref_scope(scope.root()),
         has_type_constraints: false,
     };
     let allowed_types =
-        collect_type_constraints(&scope, schema, 0, remaining, &mut active_refs, &mut context)
+        collect_type_constraints(scope, schema, 0, remaining, &mut active_refs, &mut context)
             .filter(|types| types.len() < ALL_SCHEMA_TYPES.len())
             .unwrap_or_default();
     (
