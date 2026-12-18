@@ -655,6 +655,46 @@ const SCHEMA_VALUE_KEYWORDS: &[&str] = &[
 // Each array element in these keyword values is a subschema.
 const SCHEMA_ARRAY_KEYWORDS: &[&str] = &["allOf", "anyOf", "oneOf", "prefixItems"];
 
+// Assertion keywords from the JSON Schema validation vocabulary. Every other
+// keyword that can sit beside a `$ref` is an annotation — including unknown and
+// `x-*` keywords, which the specification treats as annotations — or a
+// definition container, so it can be folded into the resolved target instead
+// of being intersected through `allOf`.
+const CONSTRAINING_VALIDATION_KEYWORDS: &[&str] = &[
+    "const",
+    "enum",
+    "type",
+    "multipleOf",
+    "maximum",
+    "exclusiveMaximum",
+    "minimum",
+    "exclusiveMinimum",
+    "maxLength",
+    "minLength",
+    "pattern",
+    "maxItems",
+    "minItems",
+    "uniqueItems",
+    "maxContains",
+    "minContains",
+    "required",
+    "dependentRequired",
+    "maxProperties",
+    "minProperties",
+    // OpenAI strict mode and most validators treat `format` as an assertion.
+    "format",
+];
+
+fn is_constraining_sibling(key: &str) -> bool {
+    if matches!(key, "$defs" | "definitions") {
+        return false;
+    }
+    CONSTRAINING_VALIDATION_KEYWORDS.contains(&key)
+        || SCHEMA_MAP_KEYWORDS.contains(&key)
+        || SCHEMA_VALUE_KEYWORDS.contains(&key)
+        || SCHEMA_ARRAY_KEYWORDS.contains(&key)
+}
+
 fn local_ref_with_prefix(reference: &str, prefix: &str) -> Option<String> {
     if reference == "#" {
         Some(prefix.to_string())
@@ -840,8 +880,39 @@ fn resolve_local_refs_inner(
                 if siblings.is_empty() {
                     return Some(resolved);
                 }
+                // Fold non-constraining siblings into the target; only assertion or
+                // applicator keywords keep `allOf`, which xgrammar fails to enforce
+                // on nested objects.
+                let mut merged = match resolved {
+                    Value::Object(object) => object,
+                    other => {
+                        return Some(serde_json::json!({
+                            "allOf": [other, Value::Object(siblings)]
+                        }));
+                    }
+                };
+                let mut constraining = Map::new();
+                for (key, value) in siblings {
+                    if is_constraining_sibling(&key) {
+                        constraining.insert(key, value);
+                        continue;
+                    }
+                    if matches!(key.as_str(), "$defs" | "definitions")
+                        && let Value::Object(sibling_defs) = &value
+                        && let Some(Value::Object(merged_defs)) = merged.get_mut(&key)
+                    {
+                        for (name, def) in sibling_defs {
+                            merged_defs.entry(name.clone()).or_insert_with(|| def.clone());
+                        }
+                        continue;
+                    }
+                    merged.entry(key).or_insert(value);
+                }
+                if constraining.is_empty() {
+                    return Some(Value::Object(merged));
+                }
                 return Some(serde_json::json!({
-                    "allOf": [resolved, Value::Object(siblings)]
+                    "allOf": [Value::Object(merged), Value::Object(constraining)]
                 }));
             }
 
@@ -1613,5 +1684,238 @@ mod tests {
 
         assert_eq!(format["type"], "const_string");
         assert_eq!(format["value"], "code-42");
+    }
+
+    #[test]
+    fn annotation_siblings_fold_into_the_resolved_reference() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/$defs/db", "title": "Pyrseas yaml"}},
+            "$defs": {"db": {"type": "object", "additionalProperties": false}}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert!(value.get("allOf").is_none(), "must not emit allOf: {value}");
+        assert_eq!(value["type"], "object");
+        assert_eq!(value["additionalProperties"], json!(false));
+        assert_eq!(value["title"], "Pyrseas yaml");
+    }
+
+    #[test]
+    fn constraining_siblings_still_intersect_through_all_of() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/$defs/db", "minLength": 3}},
+            "$defs": {"db": {"type": "string", "minLength": 1}}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert!(value.get("allOf").is_some(), "must keep allOf: {value}");
+        assert_eq!(value["allOf"][0]["minLength"], json!(1));
+        assert_eq!(value["allOf"][1]["minLength"], json!(3));
+    }
+
+    #[test]
+    fn annotation_siblings_do_not_override_the_resolved_target() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/$defs/db", "title": "outer"}},
+            "$defs": {"db": {"type": "object", "title": "inner"}}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+
+        assert_eq!(resolved["properties"]["value"]["title"], "inner");
+    }
+
+    #[test]
+    fn extension_and_openapi_annotation_siblings_fold_into_the_resolved_reference() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {
+                "$ref": "#/$defs/db",
+                "x-order": 1,
+                "example": {"note": "sample"},
+                "$anchor": "db-usage"
+            }},
+            "$defs": {"db": {"type": "object", "additionalProperties": false}}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert!(value.get("allOf").is_none(), "must not emit allOf: {value}");
+        assert_eq!(value["type"], "object");
+        assert_eq!(value["additionalProperties"], json!(false));
+        assert_eq!(value["x-order"], json!(1));
+        assert_eq!(value["example"], json!({"note": "sample"}));
+        assert_eq!(value["$anchor"], json!("db-usage"));
+    }
+
+    #[test]
+    fn mixed_annotation_and_constraining_siblings_split_before_all_of() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {
+                "$ref": "#/$defs/db",
+                "title": "outer",
+                "x-order": 2,
+                "minLength": 3
+            }},
+            "$defs": {"db": {"type": "string", "minLength": 1, "description": "inner"}}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert_eq!(value["allOf"][1], json!({"minLength": 3}));
+        let folded = &value["allOf"][0];
+        assert_eq!(folded["type"], "string");
+        assert_eq!(folded["minLength"], json!(1));
+        assert_eq!(folded["description"], json!("inner"));
+        assert_eq!(folded["title"], json!("outer"));
+        assert_eq!(folded["x-order"], json!(2));
+    }
+
+    #[test]
+    fn sibling_definitions_merge_with_the_targets_definitions() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {
+                "$ref": "#/$defs/db",
+                "$defs": {"local": {"type": "string"}}
+            }},
+            "$defs": {"db": {
+                "type": "object",
+                "additionalProperties": false,
+                "$defs": {"other": {"type": "number"}}
+            }}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert!(value.get("allOf").is_none(), "must not emit allOf: {value}");
+        assert_eq!(value["$defs"]["local"]["type"], json!("string"));
+        assert_eq!(value["$defs"]["other"]["type"], json!("number"));
+    }
+
+    #[test]
+    fn constraining_siblings_of_a_boolean_reference_keep_intersection() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/$defs/anything", "minLength": 3}},
+            "$defs": {"anything": true}
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert_eq!(value["allOf"][0], json!(true));
+        assert_eq!(value["allOf"][1], json!({"minLength": 3}));
+    }
+
+    #[test]
+    fn annotation_siblings_fold_at_every_reference_level() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/$defs/a", "title": "outer"}},
+            "$defs": {
+                "a": {"$ref": "#/$defs/b", "description": "middle"},
+                "b": {"$ref": "#/$defs/c", "x-level": "inner"},
+                "c": {"type": "object", "additionalProperties": false}
+            }
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert!(value.get("allOf").is_none(), "must not emit allOf: {value}");
+        assert_eq!(value["type"], "object");
+        assert_eq!(value["additionalProperties"], json!(false));
+        assert_eq!(value["title"], "outer");
+        assert_eq!(value["description"], "middle");
+        assert_eq!(value["x-level"], "inner");
+    }
+
+    #[test]
+    fn constraining_sibling_at_an_inner_level_keeps_all_of() {
+        let root = json!({
+            "type": "object",
+            "properties": {"value": {"$ref": "#/$defs/a", "title": "outer"}},
+            "$defs": {
+                "a": {"$ref": "#/$defs/b", "minLength": 3},
+                "b": {"type": "string"}
+            }
+        });
+        let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+        let value = &resolved["properties"]["value"];
+
+        assert_eq!(value["allOf"][0]["type"], "string");
+        assert_eq!(value["allOf"][1], json!({"minLength": 3}));
+        assert_eq!(value["title"], "outer");
+    }
+
+    #[test]
+    fn every_standard_constraining_keyword_keeps_the_all_of_remainder() {
+        let vocabulary: &[(&str, Value)] = &[
+            ("type", json!("string")),
+            ("const", json!("a")),
+            ("enum", json!(["a"])),
+            ("multipleOf", json!(2)),
+            ("maximum", json!(5)),
+            ("exclusiveMaximum", json!(5)),
+            ("minimum", json!(1)),
+            ("exclusiveMinimum", json!(1)),
+            ("maxLength", json!(5)),
+            ("minLength", json!(1)),
+            ("pattern", json!("^a")),
+            ("maxItems", json!(5)),
+            ("minItems", json!(1)),
+            ("uniqueItems", json!(true)),
+            ("maxContains", json!(2)),
+            ("minContains", json!(1)),
+            ("required", json!(["k"])),
+            ("dependentRequired", json!({"a": ["b"]})),
+            ("maxProperties", json!(5)),
+            ("minProperties", json!(1)),
+            ("format", json!("email")),
+            ("properties", json!({"k": {"type": "string"}})),
+            ("patternProperties", json!({"^a": true})),
+            ("dependentSchemas", json!({"a": true})),
+            ("dependencies", json!({"a": ["b"]})),
+            ("additionalProperties", json!(true)),
+            ("additionalItems", json!(true)),
+            ("items", json!(true)),
+            ("prefixItems", json!([true])),
+            ("contains", json!(true)),
+            ("propertyNames", json!(true)),
+            ("allOf", json!([true])),
+            ("anyOf", json!([true])),
+            ("oneOf", json!([true])),
+            ("not", json!(true)),
+            ("if", json!(true)),
+            ("then", json!(true)),
+            ("else", json!(true)),
+            ("contentSchema", json!(true)),
+            ("unevaluatedItems", json!(true)),
+            ("unevaluatedProperties", json!(true)),
+        ];
+        for &(keyword, ref sample) in vocabulary {
+            let mut value_schema = Map::new();
+            value_schema.insert("$ref".to_string(), json!("#/$defs/db"));
+            value_schema.insert(keyword.to_string(), sample.clone());
+            let root = json!({
+                "type": "object",
+                "properties": {"value": Value::Object(value_schema)},
+                "$defs": {"db": {"type": "object"}}
+            });
+            let resolved = resolve_local_refs(&root, &root, &HashSet::new())
+                .unwrap_or_else(|| panic!("{keyword} sibling must resolve"));
+            let value = &resolved["properties"]["value"];
+
+            assert!(
+                value.get("allOf").is_some(),
+                "{keyword} sibling must keep allOf: {value}"
+            );
+            assert_eq!(value["allOf"][0]["type"], json!("object"));
+            assert_eq!(value["allOf"][1][keyword], *sample, "{keyword}");
+        }
     }
 }
