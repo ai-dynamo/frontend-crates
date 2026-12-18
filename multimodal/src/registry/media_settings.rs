@@ -327,7 +327,24 @@ fn host_frames(mut spec: ProcessorSpec) -> Result<ProcessorSpec> {
             (spec.planner.video.as_mut()).map(|video| video.pre_sampled = true)
         }
         ProcessorSpec::NemotronVl(spec) => spec.video.as_ref().map(|_| ()),
-        _ => None,
+        ProcessorSpec::Glm5Next(_)
+        | ProcessorSpec::DeepseekV41(_)
+        | ProcessorSpec::Inkling(_)
+        | ProcessorSpec::Inkling2(_)
+        | ProcessorSpec::KimiK3(_)
+        | ProcessorSpec::KimiK25(_)
+        | ProcessorSpec::Pixtral(_)
+        | ProcessorSpec::MuseSpark(_)
+        | ProcessorSpec::MuseSparkOmni(_)
+        | ProcessorSpec::Llava(_)
+        | ProcessorSpec::Llama4(_)
+        | ProcessorSpec::Phi3V(_)
+        | ProcessorSpec::Gemma4(_)
+        | ProcessorSpec::HyV4Vl(_)
+        | ProcessorSpec::LlavaNext(_)
+        | ProcessorSpec::Step3Vl(_) => None,
+        #[cfg(feature = "audio")]
+        ProcessorSpec::Qwen3Asr(_) => None,
     };
     takes_frames
         .ok_or_else(|| MmError::unsupported("the spec takes no frames that the host picks"))?;
