@@ -569,7 +569,7 @@ fn string_content_format(schema: &Value) -> anyhow::Result<Option<Format>> {
         let prefix = if anchored_start {
             String::new()
         } else {
-            format!("{STRING_ATOM}*")
+            format!("{STRING_ATOM}*<?")
         };
         let suffix = if anchored_end {
             String::new()
@@ -1300,6 +1300,11 @@ mod tests {
                 &["abcde", "a<|"],
             ),
             (json!({"pattern": "^avg"}), &["avg<", "avg<T>"], &["avg<|"]),
+            (
+                json!({"pattern": "abc"}),
+                &["<abc", "a<abc<", "abc"],
+                &["<|abc", "abc<|"],
+            ),
         ] {
             let value = serde_json::to_value(string_content_format(&schema).unwrap()).unwrap();
             let pattern = format!("^(?:{})$", value["pattern"].as_str().unwrap());
