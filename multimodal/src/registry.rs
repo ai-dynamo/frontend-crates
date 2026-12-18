@@ -5048,9 +5048,8 @@ const MINIMAX_M3_LEGACY_KEYS: &[&str] = &[
     "mask_token",
 ];
 
-/// `auto_map` of `file`: every reference must be one of [`MINIMAX_M3_CODE`], and
-/// `required` must be present.
-fn check_minimax_m3_code(file: &str, auto_map: &Value, required: &[&str]) -> Result<()> {
+/// `auto_map` of `file`: every reference must be one of [`MINIMAX_M3_CODE`].
+fn check_minimax_m3_code(file: &str, auto_map: &Value) -> Result<()> {
     let map = match auto_map {
         Value::Null => &Map::new(),
         Value::Object(map) => map,
@@ -5069,15 +5068,7 @@ fn check_minimax_m3_code(file: &str, auto_map: &Value, required: &[&str]) -> Res
             )));
         }
     }
-    match required
-        .iter()
-        .find(|key| map.get(**key).is_none_or(Value::is_null))
-    {
-        Some(key) => Err(MmError::unsupported(format!(
-            "minimax_m3_vl: {file} auto_map has no {key}"
-        ))),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 /// `minimax_m3_vl` (MiniMax-M3, MiniMax-M3.1-Flash): the checkpoint's remote-code
@@ -5090,7 +5081,7 @@ fn resolve_minimax_m3(
     tokenizer_configs: &[Value; 2],
     tokenizer: &str,
 ) -> Result<MiniMaxM3Spec> {
-    check_minimax_m3_code("config.json", &config["auto_map"], &[])?;
+    check_minimax_m3_code("config.json", &config["auto_map"])?;
     // transformers loads the versioned config that `configuration_files` names for its version.
     let versioned = &config["configuration_files"];
     if !versioned.is_null() {
@@ -5157,7 +5148,7 @@ fn resolve_minimax_m3(
         let honored = match key.as_str() {
             "image_processor" | "video_processor" => true,
             "auto_map" => {
-                check_minimax_m3_code("processor_config.json", value, &[])?;
+                check_minimax_m3_code("processor_config.json", value)?;
                 true
             }
             "processor_class" => value == "MiniMaxVLProcessor",
@@ -5170,11 +5161,22 @@ fn resolve_minimax_m3(
         }
     }
     let knobs = sources.image_knobs()?;
-    check_minimax_m3_code(
-        "the image processor",
-        knobs.get("auto_map").unwrap_or(&Value::Null),
-        &["AutoImageProcessor"],
-    )?;
+    let auto_map = knobs.get("auto_map").unwrap_or(&Value::Null);
+    check_minimax_m3_code("the image processor", auto_map)?;
+    // AutoImageProcessor reads config.json only when the image settings name no
+    // image_processor_type. An AutoImageProcessor entry there, even a null one, replaces theirs.
+    let mut image_processor = &auto_map["AutoImageProcessor"];
+    if knobs.get("image_processor_type").is_none_or(Value::is_null)
+        && let Some(entry) = config["auto_map"].get("AutoImageProcessor")
+    {
+        image_processor = entry;
+    }
+    let reference = image_processor.as_str().unwrap_or_default();
+    if !MINIMAX_M3_CODE.contains(&("AutoImageProcessor", reference)) {
+        return Err(MmError::unsupported(format!(
+            "minimax_m3_vl: AutoImageProcessor {image_processor} cannot be honored"
+        )));
+    }
     for (knob, value) in knobs {
         let honored = match knob.as_str() {
             "processor_class" => value == "MiniMaxVLProcessor",

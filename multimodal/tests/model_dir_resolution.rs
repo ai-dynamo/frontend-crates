@@ -1276,6 +1276,51 @@ fn minimax_m3_resolves_only_the_remote_processor() {
     }
 }
 
+/// Without an `image_processor_type` in the image settings, `AutoImageProcessor` takes the
+/// `config.json` entry, even a null one. Without a remote reference, transformers 5.19.0 loads
+/// its own `MiniMaxM3VLImageProcessor`.
+#[test]
+fn minimax_m3_resolves_only_the_remote_image_processor() {
+    let stock = minimax_m3_spec(&minimax_m3().files).unwrap();
+    let model_null = || {
+        let mut checkpoint = minimax_m3();
+        checkpoint.files[0].1["auto_map"]["AutoImageProcessor"] = json!(null);
+        checkpoint
+    };
+    let unmapped = || {
+        let mut checkpoint = minimax_m3();
+        let auto_map = checkpoint.files[1].1["auto_map"].as_object_mut().unwrap();
+        auto_map.remove("AutoImageProcessor");
+        checkpoint
+    };
+    let mut nested = model_null();
+    let (_, image_processor) = nested.files.remove(1);
+    let processor = json!({
+        "auto_map": {"AutoProcessor": image_processor["auto_map"]["AutoProcessor"]},
+        "processor_class": "MiniMaxVLProcessor",
+        "image_processor": image_processor,
+        "video_processor": image_processor,
+    });
+    nested.files.push(("processor_config.json", processor));
+    let mut untyped = model_null();
+    untyped.files[1].1["image_processor_type"] = json!(null);
+    for checkpoint in [model_null(), nested, untyped, unmapped()] {
+        let refused = minimax_m3_spec(&checkpoint.files);
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{refused:?}"
+        );
+    }
+    let mut typed = model_null();
+    typed.files[1].1["image_processor_type"] = json!("MiniMaxM3VLImageProcessor");
+    let mut model_remote = unmapped();
+    let remote = json!("image_processor.MiniMaxM3VLImageProcessor");
+    model_remote.files[0].1["auto_map"]["AutoImageProcessor"] = remote;
+    for checkpoint in [typed, model_remote] {
+        assert_eq!(minimax_m3_spec(&checkpoint.files).unwrap(), stock);
+    }
+}
+
 /// transformers lets these tokenizer_config.json keys change the image count or the
 /// tokenizer, so the resolver refuses them.
 #[test]

@@ -2004,7 +2004,10 @@ quarter for random noise.
   checkpoint, a
   processor that `AutoProcessor` selects other than the remote `MiniMaxVLProcessor`
   (it reads the processor, image or video, tokenizer and model settings in that
-  order), a processor class other than `MiniMaxVLProcessor`, an image processor class
+  order), an image processor that `AutoImageProcessor` selects other than the remote
+  `MiniMaxM3VLImageProcessor` (an entry in `config.json`, even a null one, replaces that of
+  the image settings when they name no `image_processor_type`), a processor class
+  other than `MiniMaxVLProcessor`, an image processor class
   other than `MiniMaxM3VLImageProcessor`, a `do_resize` other than true, a
   null `patch_size`, `merge_size` or `max_pixels`, a
   `vision_config.num_channels` other than 3, a marker with `single_word`,
