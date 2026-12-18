@@ -33,6 +33,13 @@
 //! Nothing is linked at build time and no decoder ships in this crate. Without
 //! a decoder for the stream, decoding returns [`MmError::Unsupported`].
 //!
+//! A host decides which codecs it accepts and which decoder may run in its
+//! [`VideoDecodeLimits`]: [`VideoDecodeLimits::codecs`] refuses the others
+//! from the container alone, and [`VideoDecodeLimits::backend`] keeps a
+//! decode on the CPU ([`VideoBackend::Cpu`], which never loads the NVIDIA
+//! driver) or on NVDEC. The defaults accept every codec and pick the decoder
+//! as above.
+//!
 //! 64-bit Linux only: the driver and libvpx structures are transcribed for
 //! the 64-bit (LP64) layout, and their layout checks fail the build on 32-bit
 //! Linux. On other operating systems decoding returns
@@ -49,6 +56,28 @@
 //! Matroska clip's first timestamp sets. An MP4 edit list also hides the
 //! frames it cuts; one that a player would have to seek within (rows that go
 //! back, repeat or skip media, or a rate other than 1) is refused.
+//!
+//! A host that decodes for an engine's worker keeps the frames the engine's
+//! own video loader would keep. [`VideoInfo::loader_facts`] gives the frame
+//! count, rate and duration that the loader's library (OpenCV for vLLM,
+//! torchcodec for SGLang) reports for the clip, and the loader's frame rule
+//! (`video::sample`) turns them and the request's options into the frame
+//! indices to decode.
+//!
+//! The container's own numbers are exact, without decoding: the time of
+//! every shown frame in ticks ([`Video::frame_ticks`]) of the track's time
+//! base ([`VideoInfo::time_base`]), the video track's duration in ticks
+//! ([`VideoInfo::duration_ticks`]) and its frame rate as the reduced fraction
+//! FFmpeg reports ([`VideoInfo::frame_rate`]). The `f64` seconds
+//! ([`Video::frame_times`], [`VideoInfo::video_duration`],
+//! [`VideoInfo::declared_fps`]) are the same values rounded.
+//!
+//! A decode fails as a whole when a frame the caller asked for cannot be
+//! decoded, as SGLang's loader does. [`Video::decode_lenient`] is the other
+//! choice, as vLLM's default loader does: it returns the frames whose data
+//! did decode, with their indices, and says how many it dropped and why;
+//! [`Video::open_lenient`] opens an MP4 whose media data is cut short as the
+//! frames that arrived. See [`LenientFrames`] for which frames are kept.
 //!
 //! Decoding blocks the calling thread. Frames depend on earlier frames, so a
 //! sampled frame is decoded from the last keyframe before it; groups of
@@ -100,6 +129,9 @@ pub enum VideoCodec {
 }
 
 impl VideoCodec {
+    /// Every codec, for listing a [`VideoCodecs`] set.
+    const EVERY: [Self; 5] = [Self::Vp8, Self::Vp9, Self::Av1, Self::H264, Self::Hevc];
+
     fn name(self) -> &'static str {
         match self {
             Self::Vp8 => "VP8",
@@ -109,6 +141,176 @@ impl VideoCodec {
             Self::Hevc => "HEVC",
         }
     }
+
+    /// The codec's bit in a [`VideoCodecs`] set.
+    const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// A set of [`VideoCodec`]s: the codecs a host accepts
+/// ([`VideoDecodeLimits::codecs`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct VideoCodecs(u8);
+
+impl VideoCodecs {
+    /// Every codec this crate decodes, and any it decodes later.
+    pub const ALL: Self = Self(u8::MAX);
+
+    /// Only `codecs`: `VideoCodecs::only(&[VideoCodec::Vp8, VideoCodec::Vp9])`.
+    /// An empty list accepts no video.
+    pub const fn only(codecs: &[VideoCodec]) -> Self {
+        let mut bits = 0;
+        let mut i = 0;
+        while i < codecs.len() {
+            bits |= codecs[i].bit();
+            i += 1;
+        }
+        Self(bits)
+    }
+
+    /// Whether the set holds `codec`.
+    pub const fn contains(self, codec: VideoCodec) -> bool {
+        self.0 & codec.bit() != 0
+    }
+
+    /// The names of the codecs in the set, for an error message.
+    fn names(self) -> String {
+        let names: Vec<&str> = VideoCodec::EVERY
+            .into_iter()
+            .filter(|codec| self.contains(*codec))
+            .map(VideoCodec::name)
+            .collect();
+        if names.is_empty() {
+            "none".into()
+        } else {
+            names.join(", ")
+        }
+    }
+}
+
+impl Default for VideoCodecs {
+    /// [`Self::ALL`].
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+impl std::fmt::Debug for VideoCodecs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "VideoCodecs({})", self.names())
+    }
+}
+
+/// Which decoder a decode may use ([`VideoDecodeLimits::backend`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VideoBackend {
+    /// NVDEC when it can decode the stream; libvpx for VP8, and for VP9 when
+    /// NVDEC cannot (see the module documentation). Loads the NVIDIA driver
+    /// libraries and creates a CUDA context on GPU 0 when they are present,
+    /// for every codec but VP8.
+    #[default]
+    Auto,
+    /// libvpx on the CPU only, so VP8 and VP9 only: any other codec is
+    /// [`MmError::Unsupported`]. Never loads `libcuda` or `libnvcuvid` and
+    /// never creates a CUDA context, whatever GPU the process can see.
+    Cpu,
+    /// NVDEC only: a stream it cannot decode (VP8, no driver, a GPU without
+    /// the codec) is [`MmError::Unsupported`], never decoded on the CPU.
+    Hardware,
+}
+
+/// A positive fraction in lowest terms, as FFmpeg's `AVRational` holds a time
+/// base or a frame rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rational {
+    pub num: u64,
+    pub den: u64,
+}
+
+impl Rational {
+    /// `num / den` in `f64`, as FFmpeg's `av_q2d` and OpenCV's `r2d` compute
+    /// it.
+    pub fn as_f64(self) -> f64 {
+        self.num as f64 / self.den as f64
+    }
+
+    /// `num / den` in lowest terms with neither term above `max`: the nearest
+    /// such fraction when the exact one has a larger term. FFmpeg's
+    /// `av_reduce` (`libavutil/rational.c`, n6.1.1 and n8.0), for positive
+    /// terms.
+    fn reduce(mut num: u64, mut den: u64, max: u64) -> Self {
+        let gcd = {
+            let (mut a, mut b) = (num, den);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            a.max(1)
+        };
+        (num, den) = (num / gcd, den / gcd);
+        if num <= max && den <= max {
+            return Self { num, den };
+        }
+        // Continued fractions: `a1` is the last convergent within `max`.
+        let (mut a0, mut a1) = ((0u64, 1u64), (1u64, 0u64));
+        while den != 0 {
+            let x = num / den;
+            let next_den = num - den * x;
+            let a2 = (
+                x.saturating_mul(a1.0).saturating_add(a0.0),
+                x.saturating_mul(a1.1).saturating_add(a0.1),
+            );
+            if a2.0 > max || a2.1 > max {
+                // `a0` is within `max`; a zero term of `a1` sets no bound.
+                let mut x = (max - a0.0).checked_div(a1.0).unwrap_or(x);
+                if let Some(bound) = (max - a0.1).checked_div(a1.1) {
+                    x = x.min(bound);
+                }
+                let (den, num) = (u128::from(den), u128::from(num));
+                let (x, a1d, a0d) = (u128::from(x), u128::from(a1.1), u128::from(a0.1));
+                if den * (2 * x * a1d + a0d) > num * a1d {
+                    let x = x as u64;
+                    a1 = (x * a1.0 + a0.0, x * a1.1 + a0.1);
+                }
+                break;
+            }
+            (a0, a1) = (a1, a2);
+            (num, den) = (den, next_den);
+        }
+        Self {
+            num: a1.0,
+            den: a1.1,
+        }
+    }
+}
+
+/// The library an engine's video loader reads a clip's frame count, rate and
+/// duration from, for [`VideoInfo::loader_facts`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LoaderLibrary {
+    /// OpenCV's `VideoCapture` on FFmpeg, as vLLM's default video backend
+    /// reads it.
+    OpenCv,
+    /// torchcodec's `VideoDecoder` in its default exact seek mode, as SGLang
+    /// and vLLM's `torchcodec` video backend read it.
+    TorchCodec,
+}
+
+/// What an engine's video loader takes a clip to be before it picks frames:
+/// vLLM's `VideoSourceMetadata`. Pass the three to
+/// [`plan_frames`](crate::video::sample::plan_frames) with the loader's frame
+/// rule, and report them to the worker with the kept frame indices, as the
+/// loader's metadata does (`total_num_frames`, `fps`, `duration`).
+///
+/// `total_frames` is the loader's count, which is not always
+/// [`VideoInfo::frame_count`]: see [`VideoInfo::loader_facts`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoaderFacts {
+    pub total_frames: u64,
+    pub fps: f64,
+    pub duration: f64,
 }
 
 /// What [`probe`] learns from the container, without decoding.
@@ -125,10 +327,33 @@ pub struct VideoInfo {
     /// timestamp; 0 when the video starts at once. Frame timestamps are
     /// player times, so the first is `start_time`.
     pub start_time: f64,
-    /// Seconds the shown frames last, from `start_time`.
+    /// Seconds the video lasts, from `start_time`. For MP4, how long the
+    /// shown frames last (the edit list's window, else the frames' own
+    /// times). For WebM / Matroska, the Segment's `Duration` when it ends
+    /// after the last frame starts, so it also covers an audio track that
+    /// outlasts the video; else [`Self::video_duration`].
     pub duration: f64,
-    /// Frames per second, from the frame count and duration.
+    /// Seconds from the first shown frame to the end of the last one, by the
+    /// video track's own packets. MP4: the same as [`Self::duration`]. WebM /
+    /// Matroska: the latest end of a shown frame, by its `BlockDuration` or
+    /// the track's `DefaultDuration`, when one ends after the last frame
+    /// starts; else the last frame is taken to last as long as the average
+    /// gap between frames. The Segment's `Duration` is not used.
+    pub video_duration: f64,
+    /// Frames per second, from the frame count and [`Self::duration`].
     pub fps: f64,
+    /// The frame rate the container declares for the track, if it declares
+    /// one: for WebM / Matroska, one frame per `DefaultDuration`; for MP4, the
+    /// media timescale over the sample duration, when `stts` gives every
+    /// sample the same one (a single run, or a single run and then one last
+    /// sample). `None` otherwise (a variable-rate or fragmented MP4, a
+    /// Matroska track without `DefaultDuration`).
+    ///
+    /// These are the cases in which FFmpeg's demuxers set a stream's
+    /// `r_frame_rate` themselves (the Matroska one only between 5 and 1000
+    /// fps); elsewhere FFmpeg estimates the rate from the timestamps, which
+    /// is not reproduced here.
+    pub declared_fps: Option<f64>,
     /// torchcodec's `average_fps`: packets over the span from the earliest
     /// packet time to the latest packet end, in the container's time units.
     /// MP4 reports [`Self::fps`], which differs from torchcodec for variable
@@ -138,11 +363,110 @@ pub struct VideoInfo {
     /// are not reproduced, and packets that span no time give [`Self::fps`],
     /// not the header rate.
     pub average_fps: f64,
-    /// Frames in the first video track the container marks for display.
+    /// Frames in the first video track the container marks for display: the
+    /// frames a player built on FFmpeg shows. An MP4 edit list cuts frames,
+    /// and a VP8 or VP9 packet can hold only hidden frames. The invisible
+    /// flag of a Matroska block does not hide its frame, because FFmpeg does
+    /// not read the flag.
     pub frame_count: u64,
+    /// Seconds per tick of the track's clock, in which [`Video::frame_ticks`]
+    /// and [`Self::duration_ticks`] count: for MP4, 1 over the media
+    /// timescale; for WebM / Matroska, the Segment's `TimestampScale` over
+    /// 10^9. This is the stream time base FFmpeg's demuxers set (a Matroska
+    /// `TrackTimestampScale` other than 1 is not reproduced).
+    pub time_base: Rational,
+    /// [`Self::video_duration`] in ticks of [`Self::time_base`], exact.
+    /// `None` when it is not a whole number of ticks (an MP4 edit list that
+    /// ends between two ticks), or when the container does not say when the
+    /// last frame ends (a WebM / Matroska track without `BlockDuration` or
+    /// `DefaultDuration`, where `video_duration` is an estimate). A Matroska
+    /// frame without a `BlockDuration` lasts the `DefaultDuration` in whole
+    /// ticks, rounded down, as in FFmpeg's demuxer.
+    pub duration_ticks: Option<u64>,
+    /// The average frame rate as FFmpeg's demuxers set a stream's
+    /// `avg_frame_rate` from the container alone, which is what OpenCV
+    /// reports as `CAP_PROP_FPS`: for MP4, the media timescale times the
+    /// `stts` sample count over the sum of the `stts` sample durations
+    /// (`mov_read_header`); for WebM / Matroska, 10^9 over the track's
+    /// `DefaultDuration`, as the nearest fraction with terms up to 30000
+    /// (`matroska_parse_tracks`), so 16,666,666 ns is 60 and not
+    /// 60.0000024. `None` where FFmpeg estimates the rate from the packets
+    /// instead, which is not reproduced: a fragmented MP4, and a Matroska
+    /// track without `DefaultDuration`.
+    pub frame_rate: Option<Rational>,
+    /// torchcodec's `duration_seconds` after its scan, when the packet times
+    /// give [`Self::average_fps`]: the span that rate is counted over.
+    packet_span: Option<f64>,
+    /// The frame count of [`LoaderLibrary::OpenCv`]; see
+    /// `Track::opencv_frames`.
+    opencv_frames: u64,
 }
 
-/// Bounds checked before anything large is allocated.
+impl VideoInfo {
+    /// The frame count, rate and duration that an engine's video loader reads
+    /// from `library` for this video, before it picks frames.
+    ///
+    /// [`LoaderLibrary::OpenCv`], as vLLM v0.35.0's
+    /// `OpenCVVideoBackendMixin.get_video_metadata` computes them on OpenCV
+    /// 5.1.0: a frame count, [`Self::frame_rate`] as a float, and their
+    /// quotient.
+    ///
+    /// The frame count is the container's, not [`Self::frame_count`]. vLLM
+    /// starts from OpenCV's `CAP_PROP_FRAME_COUNT`: for MP4 the samples the
+    /// sample tables list, shown or not; for WebM / Matroska the Segment's
+    /// `Duration` times the frame rate, rounded half up (the `Duration`
+    /// counts from 0, also when the first frame comes later). It replaces
+    /// that count by the frames it can present only when the count is above
+    /// them by two or more, and a file without a count (a WebM / Matroska
+    /// file without a `Duration`) has as many frames as the video track has
+    /// packets. So `total_frames` equals `frame_count` for most files, and is
+    /// one above it for an MP4 whose edit list cuts one frame and for a WebM
+    /// whose first frame comes half a frame or more after 0. It is below
+    /// `frame_count` when a WebM's `Duration` ends before its last frame.
+    ///
+    /// A frame rule over `total_frames` can then pick a frame that the video
+    /// does not have. vLLM's reader skips a frame it cannot read and leaves
+    /// it out of `frames_indices`; [`Video::decode_lenient`] drops such an
+    /// index the same way, and a strict decode refuses it.
+    ///
+    /// The frames vLLM can present are where OpenCV's seek to the end of the
+    /// video leaves it, a number OpenCV takes from a timestamp and the frame
+    /// rate. For evenly spaced frames that is `frame_count`. For a video with
+    /// uneven frame times it can be another number, above or below
+    /// `frame_count`, and `total_frames` follows it as vLLM does.
+    ///
+    /// Two limits. Where `frame_rate` is `None`, FFmpeg estimates the rate,
+    /// and this reports [`Self::fps`] and counts the shown frames. For a
+    /// fragmented MP4 FFmpeg estimates the count, and this counts the shown
+    /// frames.
+    ///
+    /// [`LoaderLibrary::TorchCodec`], as SGLang v1.0.0's `VideoDecoderWrapper`
+    /// (`len`, `avg_fps`) and vLLM v0.35.0's
+    /// `TorchCodecVideoBackendMixin.get_torchcodec_metadata` read torchcodec
+    /// 0.17: the shown frames, [`Self::average_fps`] with its documented
+    /// limits, and the span that rate is counted over (else
+    /// [`Self::duration`]).
+    pub fn loader_facts(&self, library: LoaderLibrary) -> LoaderFacts {
+        match library {
+            LoaderLibrary::OpenCv => {
+                let fps = self.frame_rate.map_or(self.fps, Rational::as_f64);
+                LoaderFacts {
+                    total_frames: self.opencv_frames,
+                    fps,
+                    duration: self.opencv_frames as f64 / fps,
+                }
+            }
+            LoaderLibrary::TorchCodec => LoaderFacts {
+                total_frames: self.frame_count,
+                fps: self.average_fps,
+                duration: self.packet_span.unwrap_or(self.duration),
+            },
+        }
+    }
+}
+
+/// What a host lets a decode take in and use: bounds checked before anything
+/// large is allocated, the codecs accepted and the decoder that may run.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct VideoDecodeLimits {
@@ -166,19 +490,43 @@ pub struct VideoDecodeLimits {
     /// size; at the cap of 2^23 samples, about 590 MB to probe and 710 MB to
     /// decode on the CPU. This is outside `max_output_bytes`.
     pub max_input_bytes: usize,
+    /// The codecs accepted. A video in any other codec is refused with
+    /// [`MmError::Unsupported`], naming its codec and the ones accepted, as
+    /// soon as the container says what it holds: by [`Video::open`], and by
+    /// every decode before a decoder is created or a driver library loaded.
+    /// [`probe`] is not bound by it, so a host can still report what it
+    /// refuses.
+    pub codecs: VideoCodecs,
+    /// The decoder that may run; see [`VideoBackend`].
+    pub backend: VideoBackend,
 }
 
 impl Default for VideoDecodeLimits {
     /// 8192 x 8192 frames, 512 MiB of output (the decoded-frame budget
-    /// `ai-dynamo/dynamo` uses for video) and a 512 MiB WebM / Matroska file.
+    /// `ai-dynamo/dynamo` uses for video) and a 512 MiB WebM / Matroska file;
+    /// every codec, on [`VideoBackend::Auto`].
     fn default() -> Self {
         Self {
             max_width: 8192,
             max_height: 8192,
             max_output_bytes: 512 << 20,
             max_input_bytes: 512 << 20,
+            codecs: VideoCodecs::ALL,
+            backend: VideoBackend::Auto,
         }
     }
+}
+
+/// Refuse a video whose codec `limits` does not accept.
+fn check_codec(codec: VideoCodec, limits: &VideoDecodeLimits) -> Result<()> {
+    if limits.codecs.contains(codec) {
+        return Ok(());
+    }
+    Err(MmError::unsupported(format!(
+        "{} video is not accepted: the codecs accepted are {}",
+        codec.name(),
+        limits.codecs.names()
+    )))
 }
 
 /// How frames are sized for a model: from the clip's frame size and the
@@ -229,12 +577,15 @@ enum Payload {
 struct Packet {
     payload: Payload,
     pts: f64,
+    /// `pts` in ticks of the track's time base, from any fixed origin.
+    ticks: i64,
     /// Whether the decoder will output a frame for this packet. `false` only
     /// for a VP8 or VP9 packet whose frames are all hidden (`show_frame = 0`).
     displays: bool,
-    /// Whether the output frame belongs to the video: `false` for a Matroska
-    /// frame marked invisible and for a packet that displays nothing. Every
-    /// packet a decode passes is decoded, since later frames may reference it.
+    /// Whether the output frame belongs to the video: `false` for an MP4
+    /// sample that an edit list cuts and for a packet that displays nothing.
+    /// Every packet a decode passes is decoded, since later frames may
+    /// reference it.
     shown: bool,
     /// Whether the container marks the packet a keyframe, where a decode may
     /// start. Unchecked until a decode starts there (see `seek`).
@@ -242,13 +593,56 @@ struct Packet {
 }
 
 impl Packet {
-    fn new(payload: Payload, pts: f64, displays: bool, invisible: bool, sync: bool) -> Self {
+    fn new(
+        payload: Payload,
+        (pts, ticks): (f64, i64),
+        displays: bool,
+        cut: bool,
+        sync: bool,
+    ) -> Self {
         Self {
             payload,
             pts,
+            ticks,
             displays,
-            shown: displays && !invisible,
+            shown: displays && !cut,
             sync,
+        }
+    }
+}
+
+/// The frame count a container gives for its video track, as OpenCV 5.1.0
+/// reports it in `CAP_PROP_FRAME_COUNT` (`CvCapture_FFMPEG::get_total_frames`
+/// in `cap_ffmpeg_impl.hpp`: the stream's `nb_frames`, else the file's
+/// duration times the frame rate, rounded half up).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContainerFrames {
+    /// The count, at least 1.
+    Count(u64),
+    /// The container gives none (OpenCV reports 0 or less).
+    Missing,
+    /// FFmpeg estimates what the count is made of, which is not reproduced.
+    Estimated,
+}
+
+impl ContainerFrames {
+    /// A WebM / Matroska file's count: its Segment `Duration` (in
+    /// `timestamp_scale` ns) times the frame rate. FFmpeg n6.1.1 keeps the
+    /// `Duration` in whole microseconds, truncated (`matroska_read_header`),
+    /// and reports no duration for 0; OpenCV takes a duration under 25 us
+    /// for none.
+    fn matroska(duration: Option<f64>, timestamp_scale: u64, rate: Option<Rational>) -> Self {
+        let micros = duration.map_or(0, |d| (d * timestamp_scale as f64 * 1000.0 / 1e6) as i64);
+        let seconds = micros as f64 / 1e6;
+        if seconds < 0.000_025 {
+            return Self::Missing;
+        }
+        let Some(rate) = rate else {
+            return Self::Estimated;
+        };
+        match (seconds * rate.as_f64() + 0.5).floor() {
+            count if count >= 1.0 => Self::Count(count as u64),
+            _ => Self::Missing,
         }
     }
 }
@@ -260,6 +654,10 @@ struct Track<'a> {
     height: u32,
     start_time: f64,
     duration: f64,
+    /// [`VideoInfo::video_duration`].
+    video_duration: f64,
+    /// [`VideoInfo::declared_fps`].
+    declared_fps: Option<f64>,
     /// The codec configuration record: `avcC` (H.264), `hvcC` (HEVC) or `av1C`
     /// (AV1), from the MP4 sample entry or Matroska `CodecPrivate`.
     config: Option<Vec<u8>>,
@@ -270,8 +668,17 @@ struct Track<'a> {
     packets: Vec<Packet>,
     /// What a VP9 track's keyframes declare, found while demuxing.
     vp9_colour: Vp9Colour,
-    /// [`VideoInfo::average_fps`], when the container's packet times give it.
-    average_fps: Option<f64>,
+    /// [`VideoInfo::average_fps`] and the span it is counted over, when the
+    /// container's packet times give them.
+    average_fps: Option<(f64, f64)>,
+    /// [`VideoInfo::time_base`].
+    time_base: Rational,
+    /// [`VideoInfo::duration_ticks`].
+    duration_ticks: Option<u64>,
+    /// [`VideoInfo::frame_rate`].
+    frame_rate: Option<Rational>,
+    /// The frame count the container gives.
+    container_frames: ContainerFrames,
     source: &'a dyn ByteSource,
 }
 
@@ -281,6 +688,14 @@ impl Track<'_> {
         match &packet.payload {
             Payload::Owned(data) => Ok(data),
             Payload::Source { offset, len } => {
+                // A source that no longer holds a packet its index listed
+                // when the video was opened: bad input, whatever the
+                // source's own error for a read past its end would be.
+                if offset.saturating_add(*len as u64) > self.source.len() {
+                    return Err(MmError::invalid_input(
+                        "a video packet lies outside the video",
+                    ));
+                }
                 buffer.resize(*len, 0);
                 self.source
                     .read_at(*offset, buffer)
@@ -299,11 +714,97 @@ impl Track<'_> {
             height: self.height,
             start_time: self.start_time,
             duration: self.duration,
+            video_duration: self.video_duration,
             fps,
-            average_fps: self.average_fps.unwrap_or(fps),
+            declared_fps: self.declared_fps,
+            average_fps: self.average_fps.map_or(fps, |(rate, _)| rate),
             frame_count,
+            time_base: self.time_base,
+            duration_ticks: self.duration_ticks,
+            frame_rate: self.frame_rate,
+            packet_span: self.average_fps.map(|(_, span)| span),
+            opencv_frames: self.opencv_frames(frame_count),
         }
     }
+
+    /// The frames vLLM v0.35.0's `OpenCVVideoBackendMixin.get_video_metadata`
+    /// takes the video to have, on OpenCV 5.1.0; `shown` is the frame count.
+    ///
+    /// It keeps the container's count unless OpenCV can present fewer frames
+    /// by two or more ("a one-frame tolerance keeps mere header miscounts
+    /// from being corrected"), and counts the packets of a container that
+    /// gives no count. The frames OpenCV can present are where a seek to the
+    /// end of the video leaves it (`CvCapture_FFMPEG::seek` in
+    /// `cap_ffmpeg_impl.hpp`): it seeks 16 frames before the end, by the
+    /// frame rate, to the key frame at or before that time, numbers that
+    /// frame by its timestamp and the frame rate, and reads on, counting,
+    /// until the count is reached or the video ends. For evenly spaced
+    /// frames that is the shown frames. For uneven ones it is not, and vLLM
+    /// then takes that number, or keeps the container's count when the read
+    /// stopped before the end of the video.
+    fn opencv_frames(&self, shown: u64) -> u64 {
+        let (count, fps) = match (self.container_frames, self.frame_rate) {
+            (ContainerFrames::Missing, _) => return self.packets.len() as u64,
+            (ContainerFrames::Count(count), Some(rate)) if count > 1 => (count, rate.as_f64()),
+            (ContainerFrames::Count(count), Some(_)) => return count,
+            // FFmpeg estimates the rate or the count.
+            (ContainerFrames::Count(_) | ContainerFrames::Estimated, _) => return shown,
+        };
+        let tick = self.time_base.as_f64();
+        let frames = || (self.packets.iter().filter(|p| p.shown)).map(|p| (p.ticks, p.sync));
+        let Some(first) = frames().map(|(ticks, _)| ticks).min() else {
+            return count;
+        };
+        // The key frame at or before the time of frame `count - 16`.
+        let before = (count.saturating_sub(16) as f64 / fps / tick + 0.5) as i64;
+        let limit = first.saturating_add(before);
+        let key = frames()
+            .filter(|(ticks, sync)| *sync && *ticks <= limit)
+            .map(|(ticks, _)| ticks)
+            .max()
+            .unwrap_or(first);
+        let at_key = (fps * (key.abs_diff(first) as f64 * tick) + 0.5) as u64;
+        // The frames after it, read until frame `count - 1`.
+        let after = frames().filter(|(ticks, _)| *ticks > key).count() as u64;
+        let read = after.min((count - 1).saturating_sub(at_key));
+        let presentable = at_key + read + 1;
+        if read == after && presentable < count - 1 {
+            presentable
+        } else {
+            count
+        }
+    }
+
+    /// The time of each shown frame in ticks of the time base, counted from
+    /// the first shown frame, in display order (as [`Self::shown_times`]).
+    fn shown_ticks(&self) -> Vec<u64> {
+        let mut ticks: Vec<i64> = (self.packets.iter().filter(|p| p.shown))
+            .map(|p| p.ticks)
+            .collect();
+        if reorders(self.codec) {
+            ticks.sort_unstable();
+        }
+        let first = ticks.iter().copied().min().unwrap_or(0);
+        ticks.into_iter().map(|t| t.abs_diff(first)).collect()
+    }
+
+    /// The player time of each shown frame, in display order: the order the
+    /// decoders count shown frames in (`seek::Order`).
+    fn shown_times(&self) -> Vec<f64> {
+        let mut times: Vec<f64> = (self.packets.iter().filter(|p| p.shown))
+            .map(|p| p.pts)
+            .collect();
+        if reorders(self.codec) {
+            times.sort_by(f64::total_cmp);
+        }
+        times
+    }
+}
+
+/// Whether the codec's frames can display in another order than they decode
+/// in (H.264 and HEVC B-frames). The others display in decode order.
+fn reorders(codec: VideoCodec) -> bool {
+    matches!(codec, VideoCodec::H264 | VideoCodec::Hevc)
 }
 
 /// Read the container and describe its first video track.
@@ -321,8 +822,9 @@ pub fn probe_from(source: &dyn ByteSource) -> Result<VideoInfo> {
 /// `decode`; [`probe`] followed by [`decode_frames`] reads the container
 /// twice (for WebM / Matroska, every packet twice).
 ///
-/// `limits.max_input_bytes` applies when the video is opened; the frame-size
-/// and output limits apply to each decode.
+/// `limits.max_input_bytes` and `limits.codecs` apply when the video is
+/// opened; `limits.codecs` again, the frame-size and output limits and
+/// `limits.backend` apply to each decode.
 pub struct Video<'a> {
     track: Track<'a>,
 }
@@ -333,18 +835,77 @@ impl<'a> Video<'a> {
     /// as [`decode_frames_from`] before decoding: an unreadable container, or
     /// a source that ends before its declared length, is
     /// [`MmError::InvalidInput`]; a source whose reads fail
-    /// [`MmError::Internal`]; a codec the crate does not handle
-    /// [`MmError::Unsupported`]; a WebM / Matroska file over
-    /// `limits.max_input_bytes` [`MmError::LimitExceeded`].
+    /// [`MmError::Internal`]; a codec the crate does not handle, or one
+    /// `limits.codecs` leaves out, [`MmError::Unsupported`]; a WebM /
+    /// Matroska file over `limits.max_input_bytes`
+    /// [`MmError::LimitExceeded`].
     pub fn open(source: &'a dyn ByteSource, limits: &VideoDecodeLimits) -> Result<Self> {
-        Ok(Self {
-            track: demux_with(source, limits.max_input_bytes)?,
-        })
+        let track = demux_with(source, limits.max_input_bytes, false)?;
+        check_codec(track.codec, limits)?;
+        Ok(Self { track })
+    }
+
+    /// [`Self::open`] that also opens an MP4 whose media data is cut short,
+    /// as a download that stopped early leaves it, when the file's index
+    /// survived (a `moov` box before the media data, or fragments).
+    ///
+    /// The video is then the samples that arrived whole, in decode order up
+    /// to the first that did not: [`Self::info`] counts only those frames
+    /// and ends with the last of them, so a frame rule spreads its picks
+    /// over frames that exist, and every decode works as on a whole file.
+    /// Of a fragmented MP4, a last fragment whose `moof` box is cut is left
+    /// out. The rate the container declares ([`VideoInfo::frame_rate`],
+    /// [`VideoInfo::declared_fps`]) is still the whole file's.
+    ///
+    /// This is how the engines' loaders see such a file. vLLM v0.35.0's
+    /// OpenCV reader lowers its frame count to the frames it can present
+    /// (`OpenCVVideoBackendMixin.get_video_metadata`) and samples over them;
+    /// torchcodec counts the packets it can read. Run on `gop_vp9.mp4` with
+    /// its index first and cut 100 bytes before its end, where 37 of 40
+    /// samples are whole, vLLM's loader returned 37 frames, as this does. For
+    /// some cuts FFmpeg also decodes the sample that is cut, and both
+    /// libraries then count one frame more, with damaged pixels (25 for a
+    /// cut that leaves 24 whole); that frame is not reproduced.
+    ///
+    /// Everything else is refused as by `open`: an MP4 cut inside its `moov`
+    /// box, or with the `moov` box after media data that is cut (it is
+    /// gone), a sample that lies anywhere else outside the media data, a file
+    /// of which no sample arrived, and any truncated WebM / Matroska file.
+    /// (FFmpeg reads a WebM cut inside its clusters as a shorter video; that
+    /// is not reproduced.)
+    pub fn open_lenient(source: &'a dyn ByteSource, limits: &VideoDecodeLimits) -> Result<Self> {
+        let track = demux_with(source, limits.max_input_bytes, true)?;
+        check_codec(track.codec, limits)?;
+        Ok(Self { track })
     }
 
     /// What [`probe`] reports.
     pub fn info(&self) -> VideoInfo {
         self.track.info()
+    }
+
+    /// The presentation time of every shown frame, in seconds, in display
+    /// order: entry `i` is the time of frame index `i` as [`Self::decode`]
+    /// takes it, and the timestamp that decode returns for it, so the list
+    /// has [`VideoInfo::frame_count`] entries. Read from the container;
+    /// nothing is decoded.
+    ///
+    /// These are player times: the first is [`VideoInfo::start_time`].
+    /// Subtract it for times from the first frame. They are rounded to
+    /// `f64`; [`Self::frame_ticks`] has the exact values.
+    pub fn frame_times(&self) -> Vec<f64> {
+        self.track.shown_times()
+    }
+
+    /// The presentation time of every shown frame in ticks of
+    /// [`VideoInfo::time_base`], counted from the first shown frame, in
+    /// display order: entry `i` belongs to frame index `i`, and the first
+    /// entry is 0. These are the container's own integers, so a host that
+    /// needs an exact time computes it from them, where
+    /// [`Self::frame_times`] has already rounded to `f64` seconds. The first
+    /// frame itself is at [`VideoInfo::start_time`].
+    pub fn frame_ticks(&self) -> Vec<u64> {
+        self.track.shown_ticks()
     }
 
     /// [`decode_frames`] of this video.
@@ -366,7 +927,45 @@ impl<'a> Video<'a> {
         conversion: RgbConversion,
     ) -> Result<VideoFrames> {
         check_indices(indices)?;
-        decode_indices(&self.track, indices, fit, limits, conversion, decode_track)
+        let backend = backend_of(limits);
+        decode_indices(&self.track, indices, fit, limits, conversion, backend)
+    }
+
+    /// [`Self::decode_with`] that returns the frames that decoded when the
+    /// data of some does not decode, instead of failing: see
+    /// [`LenientFrames`] for which are kept.
+    ///
+    /// An index at or past [`VideoInfo::frame_count`] names a frame the video
+    /// does not have. It is dropped like a frame that cannot be read, as
+    /// vLLM's reader skips a frame it cannot grab: the frame count of
+    /// [`VideoInfo::loader_facts`] for [`LoaderLibrary::OpenCv`] can be above
+    /// `frame_count`, and a frame rule over it then picks such a frame.
+    ///
+    /// What is wrong before any frame is decoded still fails, with the errors
+    /// of [`decode_frames`]: the indices (none given, out of order, or none
+    /// that names a frame of the video), the limits, a refused codec, a
+    /// missing decoder, what `fit` returns. During the decode, only data that
+    /// does not decode ([`MmError::InvalidInput`]) drops frames. A frame over
+    /// a limit or larger than the container declares
+    /// ([`MmError::LimitExceeded`]), a stream the decoder does not support
+    /// ([`MmError::Unsupported`]) and a failure that is not the video's
+    /// ([`MmError::Internal`]: the source's reads, memory, the driver) fail
+    /// the decode. When no frame at all decodes, the error is the first
+    /// frame's failure. `fit` is asked with the number of frames asked for,
+    /// and the output limit counts them all.
+    pub fn decode_lenient(
+        &self,
+        indices: &[u64],
+        fit: Option<&dyn Fit>,
+        limits: &VideoDecodeLimits,
+        conversion: RgbConversion,
+    ) -> Result<LenientFrames> {
+        check_indices(indices)?;
+        // Past the last frame: refused when the first index is, else dropped
+        // by the decode.
+        check_last_index(&indices[..1], self.track.info().frame_count)?;
+        let backend = backend_of(limits);
+        decode_demuxed_as(&self.track, indices, fit, limits, conversion, backend, true)
     }
 
     /// [`decode_sampled`] of this video.
@@ -376,7 +975,7 @@ impl<'a> Video<'a> {
         limits: &VideoDecodeLimits,
     ) -> Result<VideoFrames> {
         check_count(num_frames)?;
-        decode_count(&self.track, num_frames, limits, decode_track)
+        decode_count(&self.track, num_frames, limits, backend_of(limits))
     }
 }
 
@@ -386,12 +985,72 @@ impl<'a> Video<'a> {
 pub enum RgbConversion {
     /// The BT.601 / BT.709 equations in f32, chroma by nearest neighbour.
     Float,
-    /// FFmpeg 6.1 swscale's x86 SIMD converter (`yuv420_rgb24_ssse3`), as
-    /// torchcodec 0.17's CPU decoder returns frames on x86-64 for widths that
-    /// are multiples of 32: 16-bit fixed point, chroma by nearest neighbour.
-    /// Swscale converts frames of odd height with its generic scaler instead,
-    /// which is not reproduced: those are refused.
+    /// FFmpeg 6.1 swscale's x86 SIMD converter (`yuv420_rgb24_ssse3`): 16-bit
+    /// fixed point, chroma by nearest neighbour. These are the frames the
+    /// engines' loader libraries return on x86-64 for a video of even height
+    /// and any width, odd widths included: torchcodec 0.17's CPU decoder, and
+    /// OpenCV 5.1.0's `VideoCapture` (in BGR order, which vLLM's loader
+    /// swaps).
+    ///
+    /// A video of odd height is refused ([`MmError::Unsupported`], before
+    /// anything is decoded, by a lenient decode too). Swscale converts such
+    /// frames with its scaler instead, which interpolates the chroma, and
+    /// that is not reproduced. It is not one result either: OpenCV and
+    /// torchcodec ask the scaler for different filters and return different
+    /// pixels for the same odd-height frame.
+    ///
+    /// A host that must decode such a video asks for [`RgbConversion::Float`],
+    /// which converts any size. Its frames are then no engine's bytes: they
+    /// show the same picture with small differences in pixel values.
     Swscale,
+}
+
+/// What [`Video::decode_lenient`] kept of the frames it was asked for.
+///
+/// The mode exists because an engine's loader has it: vLLM's default video
+/// loader returns the frames it could read and lists their indices
+/// (`frames_indices`), where a frame that cannot be read is skipped
+/// (v0.35.0, `OpenCVVideoBackendMixin._read_frames_no_recovery`). SGLang's
+/// loader and vLLM's torchcodec backend fail instead, which is
+/// [`Video::decode`].
+///
+/// A frame is kept when its packet, and every packet before it back to its
+/// key frame, decoded without a failure: it is the frame a strict decode
+/// returns for that index. So when the data of a packet does not decode, the
+/// frames asked for from that packet up to the next key frame are dropped,
+/// and decoding goes on from that key frame. Frames before the failure, and
+/// frames in later groups of pictures, are kept. At least one frame is kept:
+/// when none is, [`Video::decode_lenient`] returns the failure. A frame asked
+/// for past the last frame of the video is dropped too, as a frame vLLM's
+/// reader cannot grab.
+///
+/// vLLM's loader keeps the same frames where FFmpeg refuses the packet: run
+/// on `gop_vp9.mp4` (40 frames, a key frame every 8) with every byte of
+/// sample 11 but the first set to zero, it returned frames 0 to 10 and 16 to
+/// 39, as this does. Where FFmpeg decodes a damaged packet without an error (the same
+/// sample with its second half zeroed), vLLM returns all 40 frames, five of
+/// them with damaged pixels; what libvpx does with such a packet decides
+/// here. A frame of another size than the container declares is not a frame
+/// that fails to decode: OpenCV scales it to the declared size and
+/// torchcodec fails. Scaling is not reproduced, so it fails the decode here
+/// in either mode.
+///
+/// This is how a CPU (libvpx) decode behaves. A decode on NVDEC stops at its
+/// first failure: it keeps the frames delivered before it and drops the rest.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct LenientFrames {
+    /// The frames that decoded, in the order asked for. Their timestamps are
+    /// [`VideoFrames::timestamps`].
+    pub frames: VideoFrames,
+    /// The frame index of each frame in `frames`: the indices asked for,
+    /// without the dropped ones (an index asked for twice is kept or dropped
+    /// twice).
+    pub indices: Vec<u64>,
+    /// How many of the frames asked for were dropped.
+    pub dropped: usize,
+    /// Why the first dropped frame was dropped; `None` when none was.
+    pub first_failure: Option<MmError>,
 }
 
 /// Decode `bytes` and keep the shown frames at `indices` (counted from 0 in
@@ -399,9 +1058,11 @@ pub enum RgbConversion {
 /// each resized to the size `fit` gives, if any. An index may repeat; the
 /// list must not decrease, since frames are kept as they are decoded.
 ///
-/// Errors: [`MmError::Unsupported`] for a stream neither NVDEC (no driver, or
-/// a GPU without the codec) nor, for VP8 and VP9, libvpx (not installed) can
-/// decode here, and for anything other than 8-bit 4:2:0 in a supported colour
+/// Errors: [`MmError::Unsupported`] for a codec `limits.codecs` leaves out,
+/// for a stream neither NVDEC (no driver, or a GPU without the codec) nor,
+/// for VP8 and VP9, libvpx (not installed) can decode here, or the one
+/// decoder `limits.backend` allows cannot, and for anything other than 8-bit
+/// 4:2:0 in a supported colour
 /// matrix; [`MmError::LimitExceeded`] when a source or resized frame, or the
 /// output, exceeds `limits`; [`MmError::InvalidInput`] for an unreadable
 /// container or bitstream, no indices, an index past the last frame or out of
@@ -427,7 +1088,7 @@ pub fn decode_frames_from(
     fit: Option<&dyn Fit>,
     limits: &VideoDecodeLimits,
 ) -> Result<VideoFrames> {
-    decode_frames_with(source, indices, fit, limits, decode_track)
+    decode_frames_with(source, indices, fit, limits, backend_of(limits))
 }
 
 /// Decode `bytes` and keep `num_frames` frames spread evenly over the clip,
@@ -450,7 +1111,7 @@ pub fn decode_sampled_from(
     num_frames: u64,
     limits: &VideoDecodeLimits,
 ) -> Result<VideoFrames> {
-    decode_sampled_with(source, num_frames, limits, decode_track)
+    decode_sampled_with(source, num_frames, limits, backend_of(limits))
 }
 
 /// A decoder: decodes a track and feeds its displayed frames to the sampler.
@@ -495,6 +1156,53 @@ fn decode_track(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
     ))
 }
 
+/// The decoder `limits.backend` allows.
+#[cfg(target_os = "linux")]
+fn backend_of(limits: &VideoDecodeLimits) -> Backend {
+    match limits.backend {
+        VideoBackend::Auto => decode_track,
+        VideoBackend::Cpu => cpu_only,
+        VideoBackend::Hardware => nvdec::decode,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn backend_of(_: &VideoDecodeLimits) -> Backend {
+    decode_track
+}
+
+/// Why this host cannot decode VP8 and VP9 on the CPU, or `None` when it can.
+///
+/// The CPU decoder is libvpx, loaded at run time (`libvpx.so.9`, `.8`, `.7`
+/// or `libvpx.so`). A decode on a host without it fails with
+/// [`MmError::Unsupported`], the same kind of error as a video this crate
+/// does not decode, because for the caller of one decode both mean "not
+/// here". A host asks this to tell them apart: `Some` is its own deployment
+/// (the library is not installed, or it is a libvpx with another decoder
+/// ABI), and with `None` an `Unsupported` from [`VideoBackend::Cpu`] is about
+/// the video. The answer is the library's for the life of the process: it is
+/// loaded once. Nothing of NVDEC is touched.
+pub fn cpu_decoder_unavailable() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return vpx::unavailable();
+    #[cfg(not(target_os = "linux"))]
+    Some("video decoding is only built on Linux".into())
+}
+
+/// libvpx, and nothing else: a codec it does not decode is refused here,
+/// before libvpx is loaded, and no path from here reaches `nvdec::decode`,
+/// the only caller of the NVIDIA driver.
+#[cfg(target_os = "linux")]
+fn cpu_only(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()> {
+    if !matches!(track.codec, VideoCodec::Vp8 | VideoCodec::Vp9) {
+        return Err(MmError::unsupported(format!(
+            "{} is not decoded on the CPU, and this decode may not use NVDEC",
+            track.codec.name()
+        )));
+    }
+    vpx::decode(track, sampler)
+}
+
 fn decode_sampled_with(
     source: &dyn ByteSource,
     num_frames: u64,
@@ -503,7 +1211,7 @@ fn decode_sampled_with(
 ) -> Result<VideoFrames> {
     // Checked before the container is read: a bad count is a cheap error.
     check_count(num_frames)?;
-    let track = demux_with(source, limits.max_input_bytes)?;
+    let track = demux_with(source, limits.max_input_bytes, false)?;
     decode_count(&track, num_frames, limits, backend)
 }
 
@@ -541,7 +1249,7 @@ fn decode_frames_with(
 ) -> Result<VideoFrames> {
     // Checked before the container is read: a bad list is a cheap error.
     check_indices(indices)?;
-    let track = demux_with(source, limits.max_input_bytes)?;
+    let track = demux_with(source, limits.max_input_bytes, false)?;
     decode_indices(&track, indices, fit, limits, RgbConversion::Float, backend)
 }
 
@@ -575,7 +1283,12 @@ fn decode_indices(
     conversion: RgbConversion,
     backend: Backend,
 ) -> Result<VideoFrames> {
-    let frame_count = track.info().frame_count;
+    check_last_index(indices, track.info().frame_count)?;
+    decode_demuxed(track, indices, fit, limits, conversion, backend)
+}
+
+/// Refuse indices (non-decreasing) that name a frame the video does not have.
+fn check_last_index(indices: &[u64], frame_count: u64) -> Result<()> {
     if let Some(&last) = indices.last()
         && last >= frame_count
     {
@@ -583,7 +1296,7 @@ fn decode_indices(
             "frame index {last} is past the last frame of a video with {frame_count}"
         )));
     }
-    decode_demuxed(track, indices, fit, limits, conversion, backend)
+    Ok(())
 }
 
 /// Decode `track` and keep the shown frames at `targets`, resized if asked.
@@ -595,13 +1308,34 @@ fn decode_demuxed(
     conversion: RgbConversion,
     backend: Backend,
 ) -> Result<VideoFrames> {
+    decode_demuxed_as(track, targets, fit, limits, conversion, backend, false).map(|kept| {
+        debug_assert_eq!(kept.dropped, 0);
+        kept.frames
+    })
+}
+
+/// [`decode_demuxed`], failing on the first frame that does not decode or,
+/// when `lenient`, keeping the frames that do (see [`LenientFrames`]). Only a
+/// lenient decode may ask for frames past the last one (after one that the
+/// video has): they are dropped.
+fn decode_demuxed_as(
+    track: &Track<'_>,
+    targets: &[u64],
+    fit: Option<&dyn Fit>,
+    limits: &VideoDecodeLimits,
+    conversion: RgbConversion,
+    backend: Backend,
+    lenient: bool,
+) -> Result<LenientFrames> {
+    // From the container alone, before any decoder or driver is touched.
+    check_codec(track.codec, limits)?;
     // Refused once here rather than by each decoder in turn.
     track.vp9_colour.get()?;
     let info = track.info();
     check_size(info.width, info.height, limits)?;
     if conversion == RgbConversion::Swscale && info.height % 2 == 1 {
         return Err(MmError::unsupported(format!(
-            "swscale converts {}x{} frames (odd height) with its generic scaler, which is not reproduced",
+            "{}x{} video has an odd height: FFmpeg's swscale converts such frames with its scaler, which is not reproduced",
             info.width, info.height
         )));
     }
@@ -643,8 +1377,10 @@ fn decode_demuxed(
     let room =
         limits.max_output_bytes - out_width as usize * out_height as usize * 3 * targets.len();
 
+    // The frames asked for that the video has; the others are never decoded.
+    let have = targets.partition_point(|target| *target < info.frame_count);
     let mut sampler = Sampler {
-        targets,
+        targets: &targets[..have],
         next: 0,
         width: info.width,
         height: info.height,
@@ -661,16 +1397,41 @@ fn decode_demuxed(
         appended: 0,
         in_flight: 0,
         results: std::sync::mpsc::channel(),
+        lenient,
+        indices: Vec::new(),
+        dropped: 0,
+        failure: None,
     };
-    backend(track, &mut sampler)?;
-    sampler.flush();
+    let decoded = backend(track, &mut sampler);
+    if lenient || decoded.is_ok() {
+        sampler.flush();
+    }
+    // A decoder that stops at a failure leaves the rest undecoded.
+    if let Err(error) = decoded {
+        sampler.fail(error, Some(u64::MAX))?;
+    }
     if let Some(missing) = sampler.targets.get(sampler.next) {
-        return Err(MmError::invalid_input(format!(
+        let error = MmError::invalid_input(format!(
             "frame {missing} of the {} the video declares did not decode",
             info.frame_count
-        )));
+        ));
+        sampler.fail(error, Some(u64::MAX))?;
     }
-    VideoFrames::new(
+    if let Some(past) = targets.get(have) {
+        sampler.dropped += targets.len() - have;
+        sampler.failure.get_or_insert_with(|| {
+            MmError::invalid_input(format!(
+                "frame index {past} is past the last frame of a video with {}",
+                info.frame_count
+            ))
+        });
+    }
+    if sampler.timestamps.is_empty()
+        && let Some(error) = sampler.failure.take()
+    {
+        return Err(error);
+    }
+    let frames = VideoFrames::new(
         out_width as usize,
         out_height as usize,
         sampler.rgb,
@@ -680,7 +1441,13 @@ fn decode_demuxed(
             source_start: info.start_time,
             source_duration: info.duration,
         },
-    )
+    )?;
+    Ok(LenientFrames {
+        frames,
+        indices: sampler.indices,
+        dropped: sampler.dropped,
+        first_failure: sampler.failure,
+    })
 }
 
 fn check_size(width: u32, height: u32, limits: &VideoDecodeLimits) -> Result<()> {
@@ -742,6 +1509,16 @@ struct Sampler<'t> {
     appended: usize,
     in_flight: usize,
     results: (mpsc::Sender<Converted>, mpsc::Receiver<Converted>),
+    /// Whether a frame that fails to decode is dropped rather than failing
+    /// the decode (see [`LenientFrames`]). A decoder that can go on after a
+    /// failure reports it with [`Self::fail`]; one that returns the error
+    /// has stopped there.
+    lenient: bool,
+    /// The frame index of each kept frame, one per timestamp.
+    indices: Vec<u64>,
+    /// Sampled frames dropped by [`Self::fail`], and the first failure.
+    dropped: usize,
+    failure: Option<MmError>,
 }
 
 /// A frame converted on the pool: its index in `Sampler::sent` and its RGB.
@@ -760,6 +1537,27 @@ impl Sampler<'_> {
         self.timestamps.clear();
         self.sent.clear();
         self.appended = 0;
+        self.indices.clear();
+        self.dropped = 0;
+        self.failure = None;
+    }
+
+    /// Take a failure to decode: drop the sampled frames not yet kept, up to
+    /// shown frame `through` (none for `None`), and remember the first
+    /// failure. Returns the error instead when the decode is not lenient, or
+    /// when the failure is not data that does not decode
+    /// ([`MmError::InvalidInput`]): a limit, something unsupported and a
+    /// failure that is not the video's fail any decode.
+    fn fail(&mut self, error: MmError, through: Option<u64>) -> Result<()> {
+        if !self.lenient || !matches!(error, MmError::InvalidInput { .. }) {
+            return Err(error);
+        }
+        while (self.targets.get(self.next)).is_some_and(|t| Some(*t) <= through) {
+            self.next += 1;
+            self.dropped += 1;
+        }
+        self.failure.get_or_insert(error);
+        Ok(())
     }
 
     /// Whether shown frame `index` is the next sampled one.
@@ -835,6 +1633,7 @@ impl Sampler<'_> {
         let mut copies = 0;
         while self.targets.get(self.next) == Some(&index) {
             self.timestamps.push(pts);
+            self.indices.push(index);
             self.next += 1;
             copies += 1;
         }
@@ -980,19 +1779,25 @@ fn read_error(e: std::io::Error, what: &str) -> MmError {
 /// [`demux_with`] under the default input limit.
 #[cfg(test)]
 fn demux(source: &dyn ByteSource) -> Result<Track<'_>> {
-    demux_with(source, VideoDecodeLimits::default().max_input_bytes)
+    demux_with(source, VideoDecodeLimits::default().max_input_bytes, false)
 }
 
 /// Read the container's video track. A WebM / Matroska file, whose packets
 /// are held in memory, must be at most `max_input_bytes`; MP4 holds none.
-fn demux_with(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'_>> {
+/// `cut_short` also reads an MP4 whose media data ends early (see
+/// [`Video::open_lenient`]).
+fn demux_with(
+    source: &dyn ByteSource,
+    max_input_bytes: usize,
+    cut_short: bool,
+) -> Result<Track<'_>> {
     let mut magic = [0u8; 8];
     let magic = &mut magic[..source.len().min(8) as usize];
     source
         .read_at(0, magic)
         .map_err(|e| read_error(e, "the container header"))?;
     let track = if magic.get(4..8) == Some(b"ftyp") {
-        demux_mp4(source)?
+        demux_mp4(source, cut_short)?
     } else if magic.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         demux_matroska(source, max_input_bytes)?
     } else {
@@ -1022,8 +1827,17 @@ fn packet_displays(codec: VideoCodec, packet: &[u8], vp9_colour: &mut Vp9Colour)
     }
 }
 
-fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
-    let mut movie = mp4::read(source)?;
+fn demux_mp4(source: &dyn ByteSource, cut_short: bool) -> Result<Track<'_>> {
+    let mut movie = mp4::read(source, cut_short)?;
+    if cut_short {
+        // The video is the samples that arrived whole, in decode order up to
+        // the first that did not: what FFmpeg's demuxer reads of such a file
+        // before its reads fail, less the sample that is cut.
+        let arrived = (movie.samples.iter())
+            .position(|s| s.offset.saturating_add(u64::from(s.size)) > source.len())
+            .unwrap_or(movie.samples.len());
+        movie.samples.truncate(arrived);
+    }
     let codec = movie.codec;
     // Only VP8 and VP9 need a look inside the packets, for hidden frames and
     // colour, before the edit list is applied; the other codecs' packets are
@@ -1051,7 +1865,7 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
         let pts = video.start_time + sample.cts as f64 / timescale;
         packets.push(Packet::new(
             payload,
-            pts,
+            (pts, sample.cts),
             sample.displays,
             !sample.shown,
             sample.sync,
@@ -1063,6 +1877,9 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
         height: video.height,
         start_time: video.start_time,
         duration: video.duration,
+        // An MP4's duration is already its video track's: the shown frames'.
+        video_duration: video.duration,
+        declared_fps: video.declared_fps,
         config: match codec {
             VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Av1 => video.config,
             _ => None,
@@ -1071,6 +1888,20 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
         packets,
         vp9_colour,
         average_fps: None,
+        time_base: Rational {
+            num: 1,
+            den: video.timescale,
+        },
+        duration_ticks: video.duration_ticks,
+        // FFmpeg's `mov_read_header`: `av_reduce` within `INT_MAX`.
+        frame_rate: video
+            .frame_rate
+            .map(|(num, den)| Rational::reduce(num, den, i32::MAX as u64)),
+        // FFmpeg's `nb_frames`: every sample of the tables, also in a file
+        // that is cut short.
+        container_frames: video
+            .table_samples
+            .map_or(ContainerFrames::Estimated, ContainerFrames::Count),
         source,
     })
 }
@@ -1134,7 +1965,10 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
     let timestamp_scale = file.info().timestamp_scale().get();
     let scale = timestamp_scale as f64 / 1e9;
     let default_duration = entry.default_duration().map(|ns| ns.get() as f64 / 1e9);
-    let declared = file.info().duration().map(|d| d * scale);
+    let declared_fps = entry.default_duration().map(|ns| 1e9 / ns.get() as f64);
+    let entry_default_duration = entry.default_duration().map(|ns| ns.get());
+    let segment_duration = file.info().duration();
+    let declared = segment_duration.map(|d| d * scale);
 
     let mut packets = Vec::new();
     let mut vp9_colour = Vp9Colour::default();
@@ -1153,6 +1987,8 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         .default_duration()
         .map_or(0, |ns| ns.get() / timestamp_scale);
     let (mut first_ts, mut end_ts) = (u64::MAX, 0);
+    // The same for the shown frames only, where the file says when one ends.
+    let mut shown_end_ts: Option<u64> = None;
     let mut frame = Frame::default();
     let mut frames = 0;
     while file.next_frame(&mut frame).map_err(invalid)? {
@@ -1170,6 +2006,7 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
             .saturating_add(duration.filter(|&d| d != 0).unwrap_or(default_units));
         first_ts = first_ts.min(frame.timestamp);
         end_ts = end_ts.max(end);
+        let end_ts_of_frame = end;
         held += frame.data.len() as u64;
         if packets.len() >= MAX_PACKETS || held > source.len() {
             return Err(MmError::invalid_input(
@@ -1177,12 +2014,16 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
             ));
         }
         let pts = frame.timestamp as f64 * scale;
+        let ticks = i64::try_from(frame.timestamp)
+            .map_err(|_| MmError::invalid_input("video timestamp out of range"))?;
         let displays = packet_displays(codec, &frame.data, &mut vp9_colour)?;
         let packet = Packet::new(
             Payload::Owned(std::mem::take(&mut frame.data)),
-            pts,
+            (pts, ticks),
             displays,
-            frame.is_invisible,
+            // A block's invisible flag hides nothing: FFmpeg's demuxer does
+            // not read it, so the engines' loaders show the frame.
+            false,
             // A Block in a BlockGroup has no keyframe flag: not a start.
             frame.is_keyframe == Some(true),
         );
@@ -1192,6 +2033,10 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
                 .or_else(|| default_duration.map(|d| pts + d));
             if let Some(end) = end {
                 last_end = Some(last_end.map_or(end, |e: f64| e.max(end)));
+            }
+            if duration.is_some_and(|d| d != 0) || default_units != 0 {
+                shown_end_ts =
+                    Some(shown_end_ts.map_or(end_ts_of_frame, |e| e.max(end_ts_of_frame)));
             }
         }
         packets.push(packet);
@@ -1213,31 +2058,48 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
     let last = shown.iter().copied().fold(first, f64::max) - first;
     // The segment duration and block end times are measured from the segment
     // start; the duration is measured from the first shown frame.
-    let duration = matroska_duration(
-        declared.map(|d| d - first),
-        last_end.map(|end| end - first),
-        last,
-        shown.len(),
-    );
+    let last_end = last_end.map(|end| end - first);
+    let duration = matroska_duration(declared.map(|d| d - first), last_end, last, shown.len());
+    // The same without the segment duration, which also covers other tracks.
+    let video_duration = matroska_duration(None, last_end, last, shown.len());
     let average_fps = packet_rate(packets.len(), first_ts, end_ts, timestamp_scale);
+    // In ticks: from the first shown frame to the latest end of a shown
+    // frame, when that is after the last shown frame starts.
+    let shown_ticks = || packets.iter().filter(|p| p.shown).map(|p| p.ticks);
+    let (first_tick, last_tick) = (shown_ticks().min(), shown_ticks().max());
+    let duration_ticks = match (shown_end_ts, first_tick, last_tick) {
+        (Some(end), Some(first), Some(last)) => i64::try_from(end)
+            .ok()
+            .filter(|end| *end > last)
+            .map(|end| end.abs_diff(first)),
+        _ => None,
+    };
+    // FFmpeg's `matroska_parse_tracks`: `av_reduce` within 30000.
+    let frame_rate = entry_default_duration.map(|ns| Rational::reduce(1_000_000_000, ns, 30_000));
     Ok(Track {
         codec,
         width,
         height,
         start_time: first,
         duration,
+        video_duration,
+        declared_fps,
         config,
         inband_parameter_sets: matches!(codec, VideoCodec::H264 | VideoCodec::Hevc),
         packets,
         vp9_colour,
         average_fps,
+        time_base: Rational::reduce(timestamp_scale, 1_000_000_000, u64::MAX),
+        duration_ticks,
+        frame_rate,
+        container_frames: ContainerFrames::matroska(segment_duration, timestamp_scale, frame_rate),
         source,
     })
 }
 
 /// torchcodec's `average_fps` after its scan: `count` packets over
 /// `[first, end)` in units of `timestamp_scale` ns, each in f64 seconds.
-fn packet_rate(count: usize, first: u64, end: u64, timestamp_scale: u64) -> Option<f64> {
+fn packet_rate(count: usize, first: u64, end: u64, timestamp_scale: u64) -> Option<(f64, f64)> {
     // torchcodec's `units * num / den` in FFmpeg's time base, `timestamp_scale`
     // / 1e9 in lowest terms: exact where `units * timestamp_scale` is not.
     let (mut gcd, mut rest) = (timestamp_scale, 1_000_000_000);
@@ -1247,7 +2109,7 @@ fn packet_rate(count: usize, first: u64, end: u64, timestamp_scale: u64) -> Opti
     let (num, den) = (timestamp_scale / gcd, 1_000_000_000 / gcd);
     let seconds = |units: u64| units as f64 * num as f64 / den as f64;
     let span = seconds(end) - seconds(first);
-    (span > 0.0).then(|| count as f64 / span)
+    (span > 0.0).then(|| (count as f64 / span, span))
 }
 
 /// A Matroska clip's duration from the segment duration or the latest frame
@@ -1948,6 +2810,120 @@ mod tests {
         assert!((info.fps - 10.0).abs() < 0.5, "{}", info.fps);
     }
 
+    #[test]
+    fn frame_times_are_the_times_of_the_frame_indices() {
+        let limits = VideoDecodeLimits::default();
+        let open = |name: &str| {
+            let bytes = fixture(name);
+            let video = Video::open(&bytes, &limits).unwrap();
+            (video.info(), video.frame_times())
+        };
+        // Ten frames at 10 fps. H.264 and HEVC decode in another order than
+        // they display in; the times are in display order.
+        for name in [
+            "vp8.webm", "vp9.webm", "vp9.mp4", "av1.mp4", "h264.mp4", "hevc.mp4",
+        ] {
+            let (info, times) = open(name);
+            assert_eq!(times.len() as u64, info.frame_count, "{name}");
+            for (i, t) in times.iter().enumerate() {
+                assert!((t - i as f64 * 0.1).abs() < 1e-9, "{name}: {times:?}");
+            }
+        }
+        // Player times: the first is the start time, and only shown frames
+        // have one (an edit list cuts 15 of cut.mp4's 120). The third block
+        // of vp9_invisible.webm, at 0.2 s, is flagged invisible, which hides
+        // nothing.
+        for (name, start, count) in [
+            ("vp9_offset.webm", 5.0, 10),
+            ("delay.mp4", 1.5, 40),
+            ("cut.mp4", 0.0, 105),
+            ("gop_h264.mp4", 0.0, 40),
+            ("gop_hevc.mp4", 0.0, 40),
+            ("vp9_invisible.webm", 0.0, 10),
+        ] {
+            let (info, times) = open(name);
+            assert_eq!((times[0], info.start_time), (start, start), "{name}");
+            assert_eq!((times.len(), info.frame_count), (count, count as u64));
+            assert!(times.windows(2).all(|w| w[0] < w[1]), "{name}: {times:?}");
+        }
+        let (_, times) = open("vp9_invisible.webm");
+        assert!((times[2] - 0.2).abs() < 1e-9, "{times:?}");
+    }
+
+    /// The decoders count shown frames with `seek::Order`; the times must be
+    /// in that order whatever the codec.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn frame_times_are_in_the_order_the_decoders_count_frames_in() {
+        for name in [
+            "h264.mp4",
+            "hevc.mp4",
+            "gop_h264.mp4",
+            "gop_h264_open.mp4",
+            "gop_hevc.mp4",
+            "gop_hev1.mp4",
+            "gop_frag.mp4",
+            "gop_av1.mp4",
+            "gop_vp8.webm",
+            "cut.mp4",
+            "delay.mp4",
+            "vp9_altref.webm",
+            "vp9_invisible.webm",
+        ] {
+            let bytes = fixture(name);
+            let track = demux(&bytes).unwrap();
+            let order = seek::Order::new(&track);
+            let mut want = vec![f64::NAN; track.info().frame_count as usize];
+            for (packet, shown) in track.packets.iter().zip(&order.shown) {
+                if let Some(index) = shown {
+                    want[*index as usize] = packet.pts;
+                }
+            }
+            assert_eq!(track.shown_times(), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_container_declares_a_rate_and_the_video_track_has_its_own_duration() {
+        // 10 fps: one `stts` run in MP4, `DefaultDuration` in WebM.
+        for name in [
+            "vp8.webm", "vp9.webm", "vp9.mp4", "av1.mp4", "h264.mp4", "hevc.mp4",
+        ] {
+            let info = probe(&fixture(name)).unwrap();
+            assert_eq!(info.declared_fps, Some(10.0), "{name}");
+            assert!((info.video_duration - 1.0).abs() < 1e-9, "{name}");
+        }
+        // A fragmented MP4 has no `stts` run to declare one.
+        assert_eq!(probe(&fixture("gop_frag.mp4")).unwrap().declared_fps, None);
+        // An MP4's duration is its video track's, edit list or not; so is a
+        // WebM's whose segment duration ends with the video, or is absent.
+        for name in [
+            "delay.mp4",
+            "cut.mp4",
+            "gop_frag.mp4",
+            "vp9_offset.webm",
+            "vp9_duration_after.webm",
+            "vp9_duration_switch.webm",
+            "vp9_duration_same_time.webm",
+        ] {
+            let info = probe(&fixture(name)).unwrap();
+            assert_eq!(info.video_duration, info.duration, "{name}");
+        }
+        // Audio that outlasts the video (a fixture of `ai-dynamo/dynamo`):
+        // six frames 0.5 s apart from 0 s, in a segment of 5.008 s. The
+        // existing fields keep the segment's length; the new one is the
+        // video's.
+        let info = probe(&fixture("dynamo/webm_audio_outlasts_video_6.webm")).unwrap();
+        assert_eq!(info.frame_count, 6);
+        assert!((info.duration - 5.008).abs() < 1e-9, "{}", info.duration);
+        assert!((info.fps - 6.0 / 5.008).abs() < 1e-9, "{}", info.fps);
+        assert_eq!((info.video_duration, info.declared_fps), (3.0, Some(2.0)));
+        // A first frame at 5 s (also Dynamo's): the video lasts 3 s from it.
+        let info = probe(&fixture("dynamo/webm_nonzero_start_6.webm")).unwrap();
+        assert_eq!((info.start_time, info.video_duration), (5.0, 3.0));
+        assert_eq!((info.duration, info.declared_fps), (3.0, Some(2.0)));
+    }
+
     /// Ten frames from 0 s to the latest frame end (see generate.py).
     #[test]
     fn matroska_block_durations_count_in_either_order() {
@@ -1975,6 +2951,58 @@ mod tests {
             10,
             &VideoDecodeLimits::default(),
         );
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn a_fragmented_mp4_cut_short_opens_with_the_fragments_that_arrived() {
+        // gop_frag.mp4: `moov`, five fragments (`moof`, `mdat`) of eight
+        // frames, then `mfra`.
+        let bytes = fixture("gop_frag.mp4");
+        let limits = VideoDecodeLimits::default();
+        let frames = |cut: usize| {
+            let short = &bytes[..cut];
+            let r = Video::open(&short, &limits).map(drop);
+            assert!(
+                matches!(r, Err(MmError::InvalidInput { .. })),
+                "{cut}: {r:?}"
+            );
+            Video::open_lenient(&short, &limits).map(|video| video.info().frame_count)
+        };
+        let (mfra, _) = mp4_box_range(&bytes, b"mfra");
+        let last_mdat = mfra as usize - 8;
+        // In `mfra`, which is not read: every frame.
+        assert_eq!(frames(last_mdat + 50).unwrap(), 40);
+        // In the last `mdat`: the samples that arrived whole.
+        let whole = Video::open(&bytes, &limits).unwrap();
+        let cut = last_mdat - 700;
+        let arrived = (whole.track.packets.iter())
+            .take_while(|p| match p.payload {
+                Payload::Source { offset, len } => offset + len as u64 <= cut as u64,
+                Payload::Owned(_) => unreachable!(),
+            })
+            .count() as u64;
+        assert!((32..40).contains(&arrived), "{arrived}");
+        assert_eq!(frames(cut).unwrap(), arrived);
+        // In the last `moof`, or in its header: the four fragments before it.
+        let last_moof = bytes.windows(4).rposition(|w| w == b"moof").unwrap() - 4;
+        for cut in [last_moof + 100, last_moof + 9, last_moof + 3] {
+            assert_eq!(frames(cut).unwrap(), 32, "{cut}");
+        }
+        // The same when the box that is cut has a 64-bit size that did not
+        // arrive whole.
+        let mut wide = bytes[..last_moof + 12].to_vec();
+        wide[last_moof..last_moof + 4].copy_from_slice(&1u32.to_be_bytes());
+        let video = Video::open_lenient(&wide, &limits).unwrap();
+        assert_eq!(video.info().frame_count, 32);
+        assert!(Video::open(&wide, &limits).is_err());
+        // In `moov`: no index.
+        let r = frames(400);
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+        // A truncated WebM is refused either way.
+        let webm = fixture("vp9.webm");
+        let short = &webm[..webm.len() - 40];
+        let r = Video::open_lenient(&short, &limits).map(drop);
         assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
     }
 
@@ -2071,6 +3099,51 @@ mod tests {
         assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
     }
 
+    /// The codecs `ai-dynamo/dynamo`'s frontend accepts.
+    fn vp8_and_vp9() -> VideoDecodeLimits {
+        VideoDecodeLimits {
+            codecs: VideoCodecs::only(&[VideoCodec::Vp8, VideoCodec::Vp9]),
+            ..VideoDecodeLimits::default()
+        }
+    }
+
+    #[test]
+    fn a_codec_the_host_leaves_out_is_refused_when_the_video_is_opened() {
+        let limits = vp8_and_vp9();
+        for name in ["h264.mp4", "hevc.mp4", "av1.mp4"] {
+            let bytes = fixture(name);
+            // `probe` still says what the file holds.
+            let codec = probe(&bytes).unwrap().codec;
+            let err = Video::open(&bytes, &limits).map(drop).unwrap_err();
+            assert!(
+                matches!(err, MmError::Unsupported { .. }),
+                "{name}: {err:?}"
+            );
+            let text = err.to_string();
+            assert!(
+                text.contains(codec.name()) && text.contains("VP8, VP9"),
+                "{name}: {text}"
+            );
+        }
+        for name in ["vp8.webm", "vp9.webm", "vp9.mp4"] {
+            let bytes = fixture(name);
+            assert_eq!(Video::open(&bytes, &limits).unwrap().info().frame_count, 10);
+        }
+        // The default accepts every codec; an empty set none.
+        let all = VideoDecodeLimits::default().codecs;
+        assert_eq!(all, VideoCodecs::ALL);
+        assert!(VideoCodec::EVERY.into_iter().all(|c| all.contains(c)));
+        let none = VideoDecodeLimits {
+            codecs: VideoCodecs::only(&[]),
+            ..limits
+        };
+        let err = Video::open(&fixture("vp9.webm"), &none)
+            .map(drop)
+            .unwrap_err();
+        assert!(err.to_string().ends_with("accepted are none"), "{err}");
+        assert_eq!(format!("{:?}", limits.codecs), "VideoCodecs(VP8, VP9)");
+    }
+
     fn nv12_pixel(y: u8, u: u8, v: u8, matrix: Matrix, full_range: bool) -> Vec<u8> {
         let mut out = Vec::new();
         Nv12 {
@@ -2115,10 +3188,42 @@ mod tests {
     #[test]
     fn packet_rate_matches_torchcodec() {
         let ms = |count, first, end| packet_rate(count, first, end, 1_000_000);
-        assert_eq!(ms(30, 0, 1249), Some(24.019_215_372_297_836));
+        assert_eq!(ms(30, 0, 1249), Some((24.019_215_372_297_836, 1.249)));
         let late = 1_700_000_000_001;
-        assert_eq!(ms(1, late, late + 41), Some(24.390_167_881_046_946));
+        let rate = ms(1, late, late + 41).map(|(rate, _)| rate);
+        assert_eq!(rate, Some(24.390_167_881_046_946));
         assert_eq!(ms(20, 0, 0), None);
+    }
+
+    /// FFmpeg's `av_reduce`, on the values its demuxers pass it.
+    #[test]
+    fn rational_reduce_is_av_reduce() {
+        let reduce = |num, den, max| {
+            let r = Rational::reduce(num, den, max);
+            (r.num, r.den)
+        };
+        // Matroska: 10^9 over DefaultDuration, terms up to 30000.
+        assert_eq!(reduce(1_000_000_000, 16_666_666, 30_000), (60, 1));
+        assert_eq!(reduce(1_000_000_000, 16_666_667, 30_000), (60, 1));
+        assert_eq!(reduce(1_000_000_000, 33_366_667, 30_000), (30_000, 1001));
+        assert_eq!(reduce(1_000_000_000, 41_708_333, 30_000), (24_000, 1001));
+        assert_eq!(reduce(1_000_000_000, 500_000_000, 30_000), (2, 1));
+        assert_eq!(reduce(1_000_000_000, 41_666_666, 30_000), (24, 1));
+        // MP4: timescale times samples over the summed durations, to INT_MAX.
+        let int_max = i32::MAX as u64;
+        assert_eq!(reduce(90_000 * 300, 300 * 3003, int_max), (30_000, 1001));
+        assert_eq!(reduce(15_360 * 40, 40 * 1536, int_max), (10, 1));
+        assert_eq!(reduce(1000 * 7, 233, int_max), (7000, 233));
+        // Time bases: exact.
+        assert_eq!(reduce(1_000_000, 1_000_000_000, u64::MAX), (1, 1000));
+        assert_eq!(
+            Rational {
+                num: 30_000,
+                den: 1001
+            }
+            .as_f64(),
+            30_000.0 / 1001.0
+        );
     }
 
     #[test]
@@ -2229,6 +3334,10 @@ mod tests {
             appended: 0,
             in_flight: 0,
             results: mpsc::channel(),
+            lenient: false,
+            indices: Vec::new(),
+            dropped: 0,
+            failure: None,
         }
     }
 
@@ -2761,30 +3870,31 @@ mod tests {
         assert_bt709(auto, &["vp9_709.webm", "h264_709.mp4"]);
     }
 
-    fn assert_invisible_frames_hidden(decode: Decode) {
+    fn assert_frames_flagged_invisible_are_shown(decode: Decode) {
         // vp9_invisible.webm is vp9_texture.webm with its third block flagged
-        // invisible. The texture moves, so frames are predicted from their
-        // predecessor: the shown frames must equal the original clip's frames
-        // bit for bit, which only holds if the hidden frame was decoded.
+        // invisible. FFmpeg's Matroska demuxer does not read that flag, so
+        // the engines' loaders return the same ten frames for both clips:
+        // vLLM v0.35.0's on OpenCV 5.1.0 (`total_num_frames` 10,
+        // `frames_indices` 0 to 9) and torchcodec 0.17.0 (`len` 10), with
+        // identical frame bytes.
         let full = decode("vp9_texture.webm", 10).unwrap();
         assert_eq!(
             probe(&fixture("vp9_invisible.webm")).unwrap().frame_count,
-            9
+            10
         );
-        let hidden = decode("vp9_invisible.webm", 9).unwrap();
-        let shown: Vec<usize> = (0..10).filter(|i| *i != 2).collect();
-        for (at, index) in shown.into_iter().enumerate() {
+        let flagged = decode("vp9_invisible.webm", 10).unwrap();
+        for index in 0..10 {
             assert!(
-                hidden.frame(at) == full.frame(index),
-                "shown frame {at} differs from original frame {index}"
+                flagged.frame(index) == full.frame(index),
+                "frame {index} differs from the frame of the clip without the flag"
             );
         }
     }
 
     #[test]
     #[ignore = "needs an NVIDIA GPU and driver (NVDEC)"]
-    fn invisible_frames_are_decoded_but_not_shown() {
-        assert_invisible_frames_hidden(auto);
+    fn frames_flagged_invisible_are_shown() {
+        assert_frames_flagged_invisible_are_shown(auto);
     }
 
     fn assert_refused_before_allocation(decode: Decode, names: &[&str]) {
@@ -2973,6 +4083,35 @@ mod tests {
         }
 
         #[test]
+        fn a_refused_codec_reaches_no_decoder() {
+            let limits = vp8_and_vp9();
+            for name in ["h264.mp4", "hevc.mp4", "av1.mp4"] {
+                RUNS.with(|r| r.set((0, 0)));
+                let bytes = fixture(name);
+                let r = decode_frames_with(&bytes.as_slice(), &[0], None, &limits, on_no_gpu);
+                assert!(
+                    matches!(r, Err(MmError::Unsupported { .. })),
+                    "{name}: {r:?}"
+                );
+                assert_eq!(RUNS.with(Cell::get), (0, 0), "{name}");
+                // A video opened under wider limits is still refused by a
+                // decode under these, before the decoder they name is asked.
+                let video = Video::open(&bytes, &VideoDecodeLimits::default()).unwrap();
+                let text = video.decode(&[0], None, &limits).unwrap_err().to_string();
+                assert!(text.contains("is not accepted"), "{name}: {text}");
+            }
+            // An accepted codec goes on to the decoder.
+            let (gpu, cpu, _) = {
+                RUNS.with(|r| r.set((0, 0)));
+                let bytes = fixture("vp9.webm");
+                let r = decode_frames_with(&bytes.as_slice(), &[0], None, &limits, on_no_gpu);
+                let (gpu, cpu) = RUNS.with(Cell::get);
+                (gpu, cpu, r)
+            };
+            assert_eq!((gpu, cpu), (1, 1));
+        }
+
+        #[test]
         fn only_unsupported_vp8_and_vp9_move_to_the_cpu() {
             for name in ["vp8.webm", "vp9.webm", "vp9.mp4"] {
                 let (gpu, cpu, err) = decode(on_no_gpu, name);
@@ -3067,8 +4206,34 @@ mod tests {
 
         #[test]
         fn the_cpu_keeps_hidden_frames_out_of_the_output() {
-            assert_invisible_frames_hidden(cpu);
             assert_alt_refs_in_step(cpu);
+        }
+
+        /// The ten frames that vLLM v0.35.0's default loader returns for
+        /// vp9_invisible.webm on OpenCV 5.1.0 (opencv-python-headless
+        /// 5.1.0.95), and torchcodec 0.17.0 on FFmpeg 6.1.1: the same bytes
+        /// from both, as `content_hash_bytes`.
+        #[test]
+        fn the_cpu_shows_a_frame_flagged_invisible_as_the_engines_do() {
+            assert_frames_flagged_invisible_are_shown(cpu);
+            let bytes = fixture("vp9_invisible.webm");
+            let limits = VideoDecodeLimits::default();
+            let video = Video::open(&bytes, &limits).unwrap();
+            let all: Vec<u64> = (0..video.info().frame_count).collect();
+            let frames = decode_demuxed(
+                &video.track,
+                &all,
+                None,
+                &limits,
+                RgbConversion::Swscale,
+                vpx::decode,
+            )
+            .unwrap();
+            assert_eq!(frames.frame_count(), 10);
+            assert_eq!(
+                crate::content_hash_bytes(frames.rgb()),
+                16_927_509_048_803_465_974
+            );
         }
 
         #[test]
@@ -3174,8 +4339,338 @@ mod tests {
             assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
             let r = video.decode_sampled(0, &limits);
             assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
-            // A video in memory opens the same way.
-            assert_eq!(Video::open(&webm, &limits).unwrap().info(), video.info());
+            // A video in memory opens the same way. The WebM copy of the clip
+            // differs from the MP4 only in its clock: milliseconds.
+            let in_memory = Video::open(&webm, &limits).unwrap().info();
+            assert_eq!(in_memory.time_base, Rational { num: 1, den: 1000 });
+            let same_clock = VideoInfo {
+                time_base: video.info().time_base,
+                duration_ticks: video.info().duration_ticks,
+                packet_span: None,
+                ..in_memory
+            };
+            assert_eq!(same_clock, video.info());
+        }
+
+        #[test]
+        fn decoded_timestamps_are_the_frame_times() {
+            let limits = VideoDecodeLimits::default();
+            for name in [
+                "vp8.webm",
+                "vp9.mp4",
+                "vp9_offset.webm",
+                "vp9_altref.webm",
+                "vp9_invisible.webm",
+                "gop_vp9.mp4",
+            ] {
+                let bytes = fixture(name);
+                let source = bytes.as_slice();
+                let video = Video::open(&source, &limits).unwrap();
+                let times = video.frame_times();
+                let all: Vec<u64> = (0..times.len() as u64).collect();
+                let frames =
+                    decode_indices(&video.track, &all, None, &limits, RgbConversion::Float, {
+                        vpx::decode
+                    })
+                    .unwrap();
+                assert_eq!(frames.timestamps(), times, "{name}");
+            }
+        }
+
+        // -- lenient decodes ------------------------------------------------
+
+        /// A lenient decode of `targets` on the CPU.
+        fn lenient(track: &Track<'_>, targets: &[u64]) -> Result<LenientFrames> {
+            let limits = VideoDecodeLimits::default();
+            let float = RgbConversion::Float;
+            decode_demuxed_as(track, targets, None, &limits, float, vpx::decode, true)
+        }
+
+        /// The same decode, failing on the first frame that does not decode.
+        fn strict(track: &Track<'_>, targets: &[u64]) -> Result<VideoFrames> {
+            let limits = VideoDecodeLimits::default();
+            decode_demuxed(track, targets, None, &limits, RgbConversion::Float, {
+                vpx::decode
+            })
+        }
+
+        /// That `kept` holds exactly frames `indices` of `whole`, a decode of
+        /// every frame of the undamaged clip.
+        fn assert_kept(kept: &LenientFrames, whole: &VideoFrames, indices: &[u64], why: &str) {
+            assert_eq!(kept.indices, indices, "{why}");
+            assert_eq!(kept.frames.frame_count(), indices.len(), "{why}");
+            for (at, &index) in indices.iter().enumerate() {
+                assert!(
+                    kept.frames.frame(at) == whole.frame(index as usize),
+                    "{why}: kept frame {at} is not frame {index}"
+                );
+                assert_eq!(
+                    kept.frames.timestamps()[at],
+                    whole.timestamps()[index as usize],
+                    "{why}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_lenient_decode_of_a_sound_video_is_the_strict_decode() {
+            for name in ["vp8.webm", "gop_vp8.webm", "gop_vp9.webm", "gop_vp9.mp4"] {
+                let bytes = fixture(name);
+                let track = demux(&bytes).unwrap();
+                let n = track.info().frame_count;
+                for targets in [(0..n).collect(), vec![2, 5, 5, n - 1], vec![n - 1]] {
+                    let want = strict(&track, &targets).unwrap();
+                    let got = lenient(&track, &targets).unwrap();
+                    assert!(got.frames.rgb() == want.rgb(), "{name} {targets:?}");
+                    assert_eq!(got.frames.timestamps(), want.timestamps(), "{name}");
+                    assert_eq!(got.indices, targets, "{name}");
+                    assert_eq!(got.dropped, 0, "{name}");
+                    assert!(got.first_failure.is_none(), "{name}");
+                }
+            }
+        }
+
+        /// Packet `index` of `track`, held in memory, for a test to damage.
+        fn owned<'t>(track: &'t mut Track<'_>, index: usize) -> &'t mut Vec<u8> {
+            let data = packet_data(track, index);
+            track.packets[index].payload = Payload::Owned(data);
+            match &mut track.packets[index].payload {
+                Payload::Owned(data) => data,
+                Payload::Source { .. } => unreachable!(),
+            }
+        }
+
+        #[test]
+        fn a_packet_that_fails_drops_the_frames_up_to_the_next_key_frame() {
+            // Forty frames with a key frame every eight. Packet 11 is cut to
+            // its first byte, which is refused before libvpx sees it, or to
+            // half its bytes, which libvpx refuses.
+            for name in ["gop_vp9.webm", "gop_vp9.mp4", "gop_vp8.webm"] {
+                let bytes = fixture(name);
+                let source = bytes.as_slice();
+                let all: Vec<u64> = (0..40).collect();
+                let whole = strict(&demux(&source).unwrap(), &all).unwrap();
+                for keep in [1, usize::MAX] {
+                    let mut track = demux(&source).unwrap();
+                    let data = owned(&mut track, 11);
+                    data.truncate(keep.min(data.len() / 2));
+                    let why = format!("{name} cut to {} bytes", data.len());
+
+                    let r = strict(&track, &all);
+                    assert!(
+                        matches!(r, Err(MmError::InvalidInput { .. })),
+                        "{why}: {r:?}"
+                    );
+
+                    // Frames 11 to 15 are gone; 16 is the next key frame.
+                    let got = lenient(&track, &all).unwrap();
+                    let kept: Vec<u64> = (0..11).chain(16..40).collect();
+                    assert_kept(&got, &whole, &kept, &why);
+                    assert_eq!(got.dropped, 5, "{why}");
+                    let failure = got.first_failure.as_ref().unwrap();
+                    assert!(
+                        matches!(failure, MmError::InvalidInput { .. }),
+                        "{why}: {failure:?}"
+                    );
+
+                    // A frame asked for twice is dropped twice; frames before
+                    // the failure in its group are kept.
+                    let got = lenient(&track, &[3, 9, 12, 12, 20]).unwrap();
+                    assert_kept(&got, &whole, &[3, 9, 20], &why);
+                    assert_eq!(got.dropped, 2, "{why}");
+                    // A decode that needs no packet of the damaged group never
+                    // reads it.
+                    let got = lenient(&track, &[7, 20, 39]).unwrap();
+                    assert_kept(&got, &whole, &[7, 20, 39], &why);
+                    assert_eq!((got.dropped, got.first_failure.is_none()), (0, true));
+                    // Nothing kept: the failure itself.
+                    let r = lenient(&track, &[11, 13]);
+                    assert!(
+                        matches!(r, Err(MmError::InvalidInput { .. })),
+                        "{why}: {r:?}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn a_zeroed_packet_keeps_the_frames_vllm_keeps() {
+            // The damage vLLM v0.35.0's loader was run on (OpenCV 5.1.0):
+            // every byte of sample 11 of gop_vp9.mp4 but the first set to
+            // zero. Its `frames_indices` were 0 to 10 and 16 to 39.
+            let bytes = fixture("gop_vp9.mp4");
+            let source = bytes.as_slice();
+            let all: Vec<u64> = (0..40).collect();
+            let whole = strict(&demux(&source).unwrap(), &all).unwrap();
+            let mut track = demux(&source).unwrap();
+            owned(&mut track, 11)[1..].fill(0);
+            let got = lenient(&track, &all).unwrap();
+            let kept: Vec<u64> = (0..11).chain(16..40).collect();
+            assert_kept(&got, &whole, &kept, "sample 11 zeroed");
+            assert_eq!(got.dropped, 5);
+        }
+
+        #[test]
+        fn a_frame_larger_than_the_container_declares_fails_either_decode() {
+            // Two 16x16 frames, then two of 32x32 behind a second key frame,
+            // in a container that declares 16x16. No engine's loader returns
+            // two frames of it: vLLM's OpenCV reader returns four (the larger
+            // ones scaled to 16x16) and torchcodec fails. Scaling is not
+            // reproduced, so the frames are not dropped as if they were
+            // damaged: the decode fails, lenient or not.
+            let bytes = fixture("dynamo/dynamic_resolution_4.mp4");
+            let track = demux(&bytes).unwrap();
+            let r = strict(&track, &[0, 1, 2, 3]);
+            assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
+            let r = lenient(&track, &[0, 1, 2, 3]);
+            assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
+            // The frames before the change decode in either mode.
+            let got = lenient(&track, &[0, 1]).unwrap();
+            assert_eq!((got.frames.width(), got.frames.height()), (16, 16));
+            assert_eq!((got.indices, got.dropped), (vec![0, 1], 0));
+            assert_eq!(got.frames.timestamps(), [0.0, 0.5]);
+            // The public call, on the CPU.
+            let limits = VideoDecodeLimits {
+                backend: VideoBackend::Cpu,
+                ..VideoDecodeLimits::default()
+            };
+            let video = Video::open(&bytes, &limits).unwrap();
+            let r = video.decode_lenient(&[0, 1, 2, 3], None, &limits, RgbConversion::Float);
+            assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
+            // The checks made before decoding are the strict decode's.
+            for indices in [&[][..], &[3, 1], &[4]] {
+                let r = video.decode_lenient(indices, None, &limits, RgbConversion::Float);
+                assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+            }
+            let tight = VideoDecodeLimits {
+                max_output_bytes: 16 * 16 * 3,
+                ..limits
+            };
+            let r = video.decode_lenient(&[0, 1], None, &tight, RgbConversion::Float);
+            assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
+        }
+
+        #[test]
+        fn a_source_failure_fails_a_lenient_decode() {
+            // Not the video's fault: no frames are returned for it.
+            struct FailsWhenArmed<'a>(&'a [u8], std::cell::Cell<bool>);
+            impl ByteSource for FailsWhenArmed<'_> {
+                fn len(&self) -> u64 {
+                    self.0.len() as u64
+                }
+                fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+                    if self.1.get() && offset > 3000 {
+                        return Err(std::io::Error::other("disk on fire"));
+                    }
+                    self.0.read_at(offset, buf)
+                }
+            }
+            let bytes = fixture("gop_vp9.mp4");
+            let source = FailsWhenArmed(&bytes, std::cell::Cell::new(false));
+            let track = demux(&source).unwrap();
+            source.1.set(true);
+            let r = lenient(&track, &(0..40).collect::<Vec<_>>());
+            assert!(matches!(r, Err(MmError::Internal { .. })), "{r:?}");
+        }
+
+        /// `bytes` (`ftyp`, `free`, `mdat`, `moov`) with the `moov` box moved
+        /// before the media data, where `-movflags faststart` puts it.
+        fn moov_first(bytes: &[u8]) -> Vec<u8> {
+            let (mdat, _) = mp4_box_range(bytes, b"mdat");
+            let (moov, end) = mp4_box_range(bytes, b"moov");
+            let (mdat, moov, end) = (mdat as usize - 8, moov as usize - 8, end as usize);
+            assert!(mdat < moov && end == bytes.len());
+            let mut out = [&bytes[..mdat], &bytes[moov..], &bytes[mdat..moov]].concat();
+            // One chunk: its offset moves by the size of the `moov` box.
+            let stco = out.windows(4).position(|w| w == b"stco").unwrap();
+            assert_eq!(out[stco + 8..stco + 12], 1u32.to_be_bytes());
+            let offset = u32::from_be_bytes(out[stco + 12..stco + 16].try_into().unwrap());
+            let moved = offset + (end - moov) as u32;
+            out[stco + 12..stco + 16].copy_from_slice(&moved.to_be_bytes());
+            out
+        }
+
+        #[test]
+        fn an_mp4_cut_short_is_the_frames_that_arrived() {
+            let limits = VideoDecodeLimits {
+                backend: VideoBackend::Cpu,
+                ..VideoDecodeLimits::default()
+            };
+            let float = RgbConversion::Float;
+            let all: Vec<u64> = (0..40).collect();
+            let full = moov_first(&fixture("gop_vp9.mp4"));
+            let whole = Video::open(&full, &limits).unwrap();
+            let frames = whole.decode(&all, None, &limits).unwrap();
+            assert!(frames.rgb() == cpu("gop_vp9.mp4", 40).unwrap().rgb());
+            let (media, _) = mp4_box_range(&full, b"mdat");
+            // Whole, it opens the same either way.
+            let lenient = Video::open_lenient(&full, &limits).unwrap();
+            assert_eq!(lenient.info(), whole.info());
+            // The samples of the whole file that end at or before `cut`.
+            let arrived_before = |cut: usize| {
+                (whole.track.packets.iter())
+                    .take_while(|p| match p.payload {
+                        Payload::Source { offset, len } => offset + len as u64 <= cut as u64,
+                        Payload::Owned(_) => unreachable!(),
+                    })
+                    .count() as u64
+            };
+
+            // Cut in the media data: the index is whole, and the video is the
+            // samples that arrived. vLLM v0.35.0's loader, run on these three
+            // cuts with OpenCV 5.1.0, returned 40, 37 and 25 frames: for the
+            // first and the last it also decoded the sample that is cut, with
+            // damaged pixels.
+            for (cut, arrived) in [
+                (full.len() - 1, 39),
+                (full.len() - 100, 37),
+                (full.len() - 2000, 24),
+            ] {
+                assert_eq!(arrived_before(cut), arrived, "{cut}");
+                let short = &full[..cut];
+                let r = Video::open(&short, &limits).map(drop);
+                assert!(
+                    matches!(r, Err(MmError::InvalidInput { .. })),
+                    "{cut}: {r:?}"
+                );
+                let video = Video::open_lenient(&short, &limits).unwrap();
+                let info = video.info();
+                assert_eq!(info.frame_count, arrived, "{cut}");
+                // 10 frames a second: it ends with its last frame.
+                assert_eq!(info.duration, arrived as f64 / 10.0, "{cut}");
+                assert_eq!(info.frame_rate, whole.info().frame_rate, "{cut}");
+                let times = whole.frame_times();
+                assert_eq!(video.frame_times(), times[..arrived as usize], "{cut}");
+                // Every frame of it decodes, in either mode.
+                let kept: Vec<u64> = (0..arrived).collect();
+                let got = video.decode_lenient(&kept, None, &limits, float).unwrap();
+                assert_kept(&got, &frames, &kept, &format!("cut at {cut}"));
+                assert_eq!(got.dropped, 0, "{cut}");
+                assert!(got.first_failure.is_none(), "{cut}");
+                let strict = video.decode(&kept, None, &limits).unwrap();
+                assert!(strict.rgb() == got.frames.rgb(), "{cut}");
+                // The frames past the cut are not frames of it.
+                for decoded in [
+                    video.decode(&[arrived], None, &limits).map(drop),
+                    (video.decode_lenient(&[arrived], None, &limits, float)).map(drop),
+                ] {
+                    assert!(
+                        matches!(decoded, Err(MmError::InvalidInput { .. })),
+                        "{cut}: {decoded:?}"
+                    );
+                }
+            }
+            // No sample arrived, the index is cut, or the index follows media
+            // data that is cut: there is no video to open.
+            let original = fixture("gop_vp9.mp4");
+            for short in [
+                &full[..media as usize],
+                &full[..media as usize - 100],
+                &original[..5000],
+            ] {
+                let r = Video::open_lenient(&short, &limits).map(drop);
+                assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+            }
         }
 
         #[test]
@@ -3424,9 +4919,68 @@ mod tests {
                         appended: 0,
                         in_flight: 0,
                         results: std::sync::mpsc::channel(),
+                        // Half the decodes go on after a failure.
+                        lenient: seed % 2 == 1,
+                        indices: Vec::new(),
+                        dropped: 0,
+                        failure: None,
                     };
                     let _ = vpx::decode(&track, &mut sampler);
                 }
+            }
+        }
+
+        #[test]
+        fn the_host_chooses_the_decoder() {
+            let on = |backend| VideoDecodeLimits {
+                backend,
+                ..VideoDecodeLimits::default()
+            };
+            // CPU only: libvpx's frames for VP8 and VP9, by every entry point.
+            let limits = on(VideoBackend::Cpu);
+            for name in ["vp8.webm", "vp9.webm", "vp9.mp4"] {
+                let bytes = fixture(name);
+                let want = cpu(name, 10).unwrap();
+                let sampled = decode_sampled(&bytes, 10, &limits).unwrap();
+                assert!(sampled.rgb() == want.rgb(), "{name}");
+                let all: Vec<u64> = (0..10).collect();
+                let named = decode_frames(&bytes, &all, None, &limits).unwrap();
+                assert!(named.rgb() == want.rgb(), "{name}");
+                let video = Video::open(&bytes, &limits).unwrap();
+                let opened = video.decode(&all, None, &limits).unwrap();
+                assert!(opened.rgb() == want.rgb(), "{name}");
+                let opened = video.decode_sampled(10, &limits).unwrap();
+                assert!(opened.rgb() == want.rgb(), "{name}");
+            }
+            // Nothing else decodes there, with or without a GPU.
+            for name in ["h264.mp4", "hevc.mp4", "av1.mp4"] {
+                let r = decode_sampled(&fixture(name), 1, &limits);
+                assert!(
+                    matches!(r, Err(MmError::Unsupported { .. })),
+                    "{name}: {r:?}"
+                );
+                let text = r.unwrap_err().to_string();
+                assert!(text.contains("not decoded on the CPU"), "{name}: {text}");
+            }
+            // Hardware only: VP8, which NVDEC is not used for, is not moved
+            // to the CPU.
+            let r = decode_sampled(&fixture("vp8.webm"), 1, &on(VideoBackend::Hardware));
+            assert!(matches!(r, Err(MmError::Unsupported { .. })), "{r:?}");
+            assert!(r.unwrap_err().to_string().contains("NVDEC"));
+        }
+
+        #[test]
+        #[ignore = "needs an NVIDIA GPU and driver (NVDEC)"]
+        fn hardware_only_decodes_on_nvdec() {
+            let limits = VideoDecodeLimits {
+                backend: VideoBackend::Hardware,
+                ..VideoDecodeLimits::default()
+            };
+            for name in ["h264.mp4", "hevc.mp4", "av1.mp4", "vp9.webm"] {
+                let bytes = fixture(name);
+                let hardware = decode_sampled(&bytes, 10, &limits).unwrap();
+                let nvdec = on(nvdec::decode, name, 10).unwrap();
+                assert!(hardware.rgb() == nvdec.rgb(), "{name}");
             }
         }
 

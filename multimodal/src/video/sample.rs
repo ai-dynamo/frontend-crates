@@ -141,11 +141,92 @@ pub struct StrideFrames {
 /// vLLM's default video loader: `n = min(num_frames, total_frames,
 /// trunc(duration * fps))`, at least 1, then `np.linspace(0, total_frames - 1,
 /// n)` truncated. A `None` field sets no bound. Parity reference: vLLM
-/// 7d68d76fe0's `VideoBackend.compute_frames_index_to_sample`.
+/// v0.35.0's `VideoBackend.compute_frames_index_to_sample`
+/// (`vllm/multimodal/video.py`), the loader that `VLLM_VIDEO_LOADER_BACKEND`
+/// names by default (`opencv`).
+///
+/// [`Self::vllm`] gives the rule for a deployment's and a request's
+/// `media_io_kwargs`, and [`Self::sglang`] the rule of SGLang's
+/// `sample_video_frames`, which has the same arithmetic.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinspaceFrames {
     pub num_frames: Option<u64>,
     pub fps: Option<f64>,
+}
+
+/// The `video` map of vLLM's `media_io_kwargs`, as far as its default video
+/// loader reads it: the deployment's (`--media-io-kwargs`) or a request's. A
+/// key that the map does not hold is `None` (so is a JSON `null`), which is
+/// not the same as a key set to `-1`: vLLM's merge asks which keys a request
+/// holds. Other keys are ignored: that loader reads no `max_frames`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+pub struct VllmLoaderOptions {
+    /// The most frames to keep. `0` or less keeps every frame, as vLLM's
+    /// `-1` does.
+    #[serde(default)]
+    pub num_frames: Option<i64>,
+    /// Frames to keep per second of video. `0` or less sets no rate.
+    #[serde(default)]
+    pub fps: Option<f64>,
+}
+
+impl LinspaceFrames {
+    /// The `num_frames` of vLLM's `VideoMediaIO` when no map sets one.
+    pub const VLLM_NUM_FRAMES: i64 = 32;
+
+    /// The rule that vLLM's default video loader follows for a `deployment`'s
+    /// and a `request`'s `media_io_kwargs["video"]`. Parity reference: vLLM
+    /// v0.35.0, `VideoMediaIO.merge_kwargs` and `VideoMediaIO.__init__`
+    /// (`vllm/multimodal/media/video.py`), then `VideoBackend.load_bytes`
+    /// (`vllm/multimodal/video.py`):
+    ///
+    /// * a request key replaces the deployment's;
+    /// * a request that holds `num_frames` and no `fps` drops the
+    ///   deployment's `fps`, and one that holds `fps` and no `num_frames`
+    ///   drops the deployment's `num_frames`;
+    /// * `num_frames` is then [`Self::VLLM_NUM_FRAMES`] when no map is left
+    ///   holding one (so a request `fps` alone samples under a cap of 32,
+    ///   whatever the deployment set), and `fps` is unset;
+    /// * a value of `0` or less sets no bound.
+    ///
+    /// A host that decodes for a vLLM worker passes the worker's own
+    /// deployment map. Errors ([`MmError::InvalidInput`]): an `fps` that is
+    /// not finite, where vLLM raises too.
+    pub fn vllm(deployment: &VllmLoaderOptions, request: &VllmLoaderOptions) -> Result<Self> {
+        let mut num_frames = request.num_frames.or(deployment.num_frames);
+        let mut fps = request.fps.or(deployment.fps);
+        match (request.num_frames, request.fps) {
+            (Some(_), None) => fps = None,
+            (None, Some(_)) => num_frames = None,
+            _ => {}
+        }
+        let num_frames = num_frames.unwrap_or(Self::VLLM_NUM_FRAMES);
+        if fps.is_some_and(|fps| !fps.is_finite()) {
+            return Err(MmError::invalid_input(format!(
+                "video fps must be finite, got {fps:?}"
+            )));
+        }
+        Ok(Self {
+            num_frames: u64::try_from(num_frames).ok().filter(|n| *n > 0),
+            fps: fps.filter(|fps| *fps > 0.0),
+        })
+    }
+
+    /// The rule of SGLang's `sample_video_frames(video, desired_fps,
+    /// max_frames)` for a clip that its decoder reports at `source_fps`: at
+    /// most `max_frames` frames, at `desired_fps` or the clip's own rate,
+    /// whichever is lower. Parity reference: SGLang v1.0.0,
+    /// `python/sglang/srt/multimodal/media_io.py`. Plan it with the frame
+    /// count and `average_fps` that torchcodec reports and no duration, as
+    /// SGLang takes the duration to be their quotient. A clip whose rate the
+    /// decoder reports as 0 keeps its first frame in SGLang; here it is an
+    /// error, as for every rule.
+    pub fn sglang(desired_fps: f64, max_frames: u64, source_fps: f64) -> Self {
+        Self {
+            num_frames: Some(max_frames),
+            fps: Some(desired_fps.min(source_fps)),
+        }
+    }
 }
 
 impl FrameRule {
@@ -875,6 +956,97 @@ mod tests {
             (0..34).collect::<Vec<_>>()
         );
         assert!(linspace(Some(0), None).validate().is_err());
+    }
+
+    /// What the engines' own loader functions keep, as
+    /// `tests/fixtures/video/generate.py` records it from vLLM v0.35.0 and
+    /// SGLang v1.0.0.
+    #[test]
+    fn loader_rules_match_the_engines() {
+        let table = include_str!("../../tests/fixtures/video/engine_loader_frames.txt");
+        let option = |text: &str| (text != "-").then(|| text.parse::<f64>().unwrap());
+        for line in table.lines() {
+            let (case, picks) = line.split_once(':').unwrap();
+            let case: Vec<&str> = case.split(' ').collect();
+            let (frames, fps): (u64, f64) = (case[1].parse().unwrap(), case[2].parse().unwrap());
+            let (rule, source_fps) = match case[0] {
+                // `VideoMediaIO.merge_kwargs`, then `VideoBackend`.
+                "vllm" => {
+                    let map = |num_frames: &str, fps: &str| VllmLoaderOptions {
+                        num_frames: option(num_frames).map(|n| n as i64),
+                        fps: option(fps),
+                    };
+                    let rule = LinspaceFrames::vllm(&map(case[3], case[4]), &map(case[5], case[6]));
+                    (FrameRule::Linspace(rule.unwrap()), fps)
+                }
+                // `Qwen3VLVideoBackend`: the request rate is capped at 30, and
+                // a clip of unknown rate is taken to run at 24 fps.
+                "vllm_qwen3_vl" => {
+                    let request: f64 = case[3].parse().unwrap();
+                    let rule = UniformFrames {
+                        fps: request.min(30.0),
+                        ..QWEN3_VL_FRAMES
+                    };
+                    let source_fps = if fps > 0.0 { fps } else { 24.0 };
+                    (FrameRule::Uniform(rule), source_fps)
+                }
+                // `sample_video_frames`.
+                "sglang" => {
+                    let desired: f64 = case[3].parse().unwrap();
+                    let max_frames: u64 = case[4].parse().unwrap();
+                    let rule = LinspaceFrames::sglang(desired, max_frames, fps);
+                    (FrameRule::Linspace(rule), fps)
+                }
+                other => panic!("unknown loader {other}"),
+            };
+            let picked = plan_frames(&rule, frames, source_fps, None).unwrap();
+            let want: Vec<u64> = picks
+                .split_whitespace()
+                .map(|i| i.parse().unwrap())
+                .collect();
+            assert_eq!(picked, want, "{line}");
+        }
+        assert_eq!(table.lines().count(), 358);
+    }
+
+    #[test]
+    fn vllm_merges_a_request_into_the_deployment_options() {
+        let map = |num_frames, fps| VllmLoaderOptions { num_frames, fps };
+        let rule = |deployment, request| LinspaceFrames::vllm(&deployment, &request).unwrap();
+        let linspace = |num_frames, fps| LinspaceFrames { num_frames, fps };
+        let none = map(None, None);
+        // No map sets a count: `VideoMediaIO`'s own 32.
+        assert_eq!(rule(none, none), linspace(Some(32), None));
+        assert_eq!(rule(map(Some(8), None), none), linspace(Some(8), None));
+        // A request rate alone drops the deployment's count, back to 32.
+        assert_eq!(
+            rule(map(Some(8), None), map(None, Some(1.0))),
+            linspace(Some(32), Some(1.0))
+        );
+        // A request count alone drops the deployment's rate.
+        assert_eq!(
+            rule(map(Some(8), Some(1.0)), map(Some(4), None)),
+            linspace(Some(4), None)
+        );
+        // Both in the request: both apply, and the lower count wins later.
+        assert_eq!(
+            rule(map(Some(8), Some(1.0)), map(Some(4), Some(2.0))),
+            linspace(Some(4), Some(2.0))
+        );
+        // -1 and 0 set no bound, and still count as keys the request holds.
+        assert_eq!(rule(none, map(Some(-1), None)), linspace(None, None));
+        assert_eq!(
+            rule(map(Some(8), Some(1.0)), map(None, Some(-1.0))),
+            linspace(Some(32), None)
+        );
+        assert_eq!(rule(map(Some(0), Some(0.0)), none), linspace(None, None));
+        for fps in [f64::NAN, f64::INFINITY] {
+            assert!(LinspaceFrames::vllm(&none, &map(None, Some(fps))).is_err());
+        }
+        // The request map as it arrives, other keys ignored.
+        let request: VllmLoaderOptions =
+            serde_json::from_str(r#"{"fps": 1, "num_frames": null, "max_frames": 4}"#).unwrap();
+        assert_eq!(request, map(None, Some(1.0)));
     }
 
     #[test]
