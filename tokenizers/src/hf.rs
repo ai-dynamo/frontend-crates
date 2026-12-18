@@ -315,6 +315,9 @@ impl Tokenizer for HuggingFaceTokenizer {
 
     fn prefix_split_rules(&self) -> PrefixSplitRules {
         let mut rules = PrefixSplitRules::default();
+        // tokenizers 1.x flattens a config `Sequence` into this chain, so an identity
+        // normalizer (an empty `Sequence`, as in DeepSeek V3) leaves it empty.
+        let rewrites = !self.pipeline.get_normalizers().is_empty();
         let added_tokens = self
             .pipeline
             .get_added_vocabulary()
@@ -322,6 +325,9 @@ impl Tokenizer for HuggingFaceTokenizer {
         for (_, token) in added_tokens {
             if token.rstrip {
                 rules.rstrip.push(token.content.clone());
+            }
+            if token.normalized && rewrites {
+                rules.normalized.push(token.content.clone());
             }
             if token.single_word {
                 rules.single_word.push(token.content);
