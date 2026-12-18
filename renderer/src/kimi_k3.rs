@@ -109,6 +109,9 @@ impl KimiK3Formatter {
         if self.exclude_tools_when_tool_choice_none && tool_choice_kind == Some("none") {
             tools = None;
         }
+        if let Some(tools) = tools.as_mut() {
+            strip_empty_descriptions(tools);
+        }
         let tools = tools.map(deep_sort);
 
         let args = req.chat_template_args();
@@ -601,6 +604,22 @@ fn render_role_message(
     close_tag(segments, "message");
     end_of_msg(segments);
     Ok(())
+}
+
+/// `may_be_fix_tool_schema` backfills missing descriptions with `""` for Jinja
+/// templates. K3 serializes the full tool JSON, so strip them from top-level tools.
+fn strip_empty_descriptions(tools: &mut Value) {
+    let Some(items) = tools.as_array_mut() else {
+        return;
+    };
+    for tool in items {
+        if let Some(function) = tool.get_mut("function")
+            && let Some(obj) = function.as_object_mut()
+            && matches!(obj.get("description"), Some(Value::String(s)) if s.is_empty())
+        {
+            obj.shift_remove("description");
+        }
+    }
 }
 
 fn render_tool_declare(
@@ -2185,6 +2204,72 @@ mod tests {
         assert_eq!(
             invalid_request_message(&error),
             "Kimi K3 system messages carry either `content` or `tools`, not both"
+        );
+    }
+
+    #[test]
+    fn typed_request_omits_empty_tool_descriptions() {
+        let request = typed(json!({
+            "model": "kimi-k3",
+            "messages": [{"role": "user", "content": "Look it up"}],
+            "tools": [
+                {"type": "function", "function": {"name": "missing"}},
+                {"type": "function", "function": {"name": "null_desc", "description": null}},
+                {"type": "function", "function": {"name": "empty_desc", "description": "", "parameters": {}}},
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "described",
+                        "description": "actual description",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"x": {"type": "string", "description": "nested"}}
+                        }
+                    }
+                }
+            ]
+        }));
+
+        let rendered = fmt().render(&request).unwrap();
+
+        assert!(!rendered.contains("\"description\":\"\""), "{rendered}");
+        assert!(rendered.contains(concat!(
+            "[{\"function\":{\"name\":\"missing\"},\"type\":\"function\"},",
+            "{\"function\":{\"name\":\"null_desc\"},\"type\":\"function\"},",
+            "{\"function\":{\"name\":\"empty_desc\",\"parameters\":{\"properties\":{},\"type\":\"object\"}},\"type\":\"function\"},",
+            "{\"function\":{\"description\":\"actual description\",\"name\":\"described\",\"parameters\":{\"properties\":",
+            "{\"x\":{\"description\":\"nested\",\"type\":\"string\"}},\"type\":\"object\"}},\"type\":\"function\"}]"
+        )), "{rendered}");
+    }
+
+    #[test]
+    fn typed_request_preserves_dynamic_tool_descriptions() {
+        let request = typed(json!({
+            "model": "kimi-k3",
+            "messages": [
+                {
+                    "role": "system",
+                    "tools": [
+                        {"type": "function", "function": {"name": "missing"}},
+                        {"type": "function", "function": {"name": "null_desc", "description": null}},
+                        {"type": "function", "function": {"name": "empty_desc", "description": ""}},
+                        {"type": "function", "function": {"name": "described", "description": "actual description"}}
+                    ]
+                },
+                {"role": "user", "content": "Look it up"}
+            ]
+        }));
+
+        let rendered = fmt().render(&request).unwrap();
+
+        assert!(
+            rendered.contains(concat!(
+                "[{\"function\":{\"name\":\"missing\"},\"type\":\"function\"},",
+                "{\"function\":{\"description\":null,\"name\":\"null_desc\"},\"type\":\"function\"},",
+                "{\"function\":{\"description\":\"\",\"name\":\"empty_desc\"},\"type\":\"function\"},",
+                "{\"function\":{\"description\":\"actual description\",\"name\":\"described\"},\"type\":\"function\"}]"
+            )),
+            "{rendered}"
         );
     }
 
