@@ -93,7 +93,7 @@ pub fn may_be_fix_tool_schema(tools: serde_json::Value) -> Option<Value> {
 
 /// Default media type conversions for multimodal content.
 /// Maps source types (e.g., "image_url") to target placeholder types (e.g., "image").
-const DEFAULT_MEDIA_TYPE_CONVERSIONS: &[(&str, &str)] = &[
+pub(super) const DEFAULT_MEDIA_TYPE_CONVERSIONS: &[(&str, &str)] = &[
     ("image_url", "image"),
     ("video_url", "video"),
     ("audio_url", "audio"),
@@ -994,7 +994,6 @@ impl HfTokenizerConfigJsonFormatter {
             .as_array()
             .is_some_and(|messages| messages.iter().any(|message| message["role"] == "tool"))
             && self.template_may_reorder_tool_results(has_tools)
-            && super::tool_result_order::needs_presort(&messages_for_template)
         {
             super::tool_result_order::presort(&mut messages_for_template);
         }
@@ -1261,7 +1260,7 @@ pub(crate) struct ControlMarkers {
     /// when they are too many; `None` when those are too, or on a CPU without one.
     prefixes: Option<packed::Searcher>,
     /// The template writes Harmony framing (`<|start|>`, `<|message|>`).
-    is_harmony: bool,
+    pub(super) is_harmony: bool,
 }
 
 impl ControlMarkers {
@@ -1360,6 +1359,33 @@ impl ControlMarkers {
             }
         }
         markers
+    }
+
+    /// Marker spellings contained in a template-owned image constant. Include
+    /// overlapping and shorter declared prefixes, not only the longest hit.
+    pub(super) fn spellings_in<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        let mut spellings = Vec::new();
+        let mut from = 0;
+        let mut unshaped = 0;
+        while let Some(hit) = self.find(text, from, false, &mut unshaped) {
+            let matched = &text[hit.clone()];
+            if !spellings.contains(&matched) {
+                spellings.push(matched);
+            }
+            for (prefix, _) in &self.spellings {
+                if matched.starts_with(prefix.as_str()) {
+                    let prefix = &matched[..prefix.len()];
+                    if !spellings.contains(&prefix) {
+                        spellings.push(prefix);
+                    }
+                }
+            }
+            from = text[hit.start..]
+                .chars()
+                .next()
+                .map_or(text.len(), |ch| hit.start + ch.len_utf8());
+        }
+        spellings
     }
 
     /// The byte range of the first marker spelling at or after byte `from`.
@@ -1469,7 +1495,7 @@ impl ControlMarkers {
     }
 
     /// Whether `text` spells a marker or ends with the start of one.
-    fn is_spelled_in(&self, text: &str, is_assistant: bool) -> bool {
+    pub(super) fn is_spelled_in(&self, text: &str, is_assistant: bool) -> bool {
         let Some(first) = self.first_start(text) else {
             // No byte a pattern begins with: nothing is spelled or begun.
             return false;
@@ -1736,7 +1762,31 @@ impl OAIPromptFormatter for HfTokenizerConfigJsonFormatter {
         self.template_handles_native_tools(self.renders_tool_use_template(request))
     }
 
+    /// Closed custom ID-ordering templates resolve their media order from IDs;
+    /// other templates and unsupported requests retain the call-order policy.
     fn media_message_order(&self, request: &dyn OAIChatLikeRequest) -> Option<Vec<usize>> {
+        if let Some(plan) = self.common_order_plan {
+            // Installing a common plan requires both legacy gates to be off.
+            // Forced formats and unsupported requests therefore retain arrival order.
+            if self.content_format != ChatTemplateContentFormat::Auto {
+                return None;
+            }
+            let state = self.env.empty_state();
+            return match super::tool_result_order::common_order(plan, request, &state, |id| {
+                self.protects_control_literals() && self.control_markers.is_spelled_in(id, false)
+            }) {
+                Ok(order) => (!order.iter().copied().eq(0..order.len())).then_some(order),
+                Err(reason) => {
+                    tracing::debug!(reason, "media order: common plan not applied");
+                    None
+                }
+            };
+        }
+        if !self.default_template_may_reorder_tool_results
+            && !self.tool_use_template_may_reorder_tool_results
+        {
+            return None;
+        }
         let order = super::tool_result_order::media_order(request)?;
         if order.iter().copied().eq(0..order.len()) {
             return None;
@@ -1785,6 +1835,29 @@ mod tests {
     use super::super::{
         ContextMixins as SysMixins, HfTokenizerConfigJsonFormatter as SysFormatter,
     };
+
+    #[test]
+    fn image_constant_marker_spellings_include_overlaps() {
+        let config: SysChatTemplate = serde_json::from_value(json!({
+            "chat_template": "{{ messages }}"
+        }))
+        .unwrap();
+        let added = json!({"added_tokens": [
+            {"id": 1, "content": "<img>", "special": true, "lstrip": false, "rstrip": false, "normalized": false, "single_word": false},
+            {"id": 2, "content": "<img>tail", "special": true, "lstrip": false, "rstrip": false, "normalized": false, "single_word": false},
+            {"id": 3, "content": "tail", "special": true, "lstrip": false, "rstrip": false, "normalized": false, "single_word": false}
+        ]})
+        .to_string();
+        let markers = ControlMarkers::from_config(&config.with_tokenizer_json(&added).unwrap());
+        assert_eq!(
+            markers
+                .spellings_in("<img>tail")
+                .into_iter()
+                .collect::<HashSet<_>>(),
+            HashSet::from(["<img>", "<img>tail", "tail"])
+        );
+        assert!(markers.spellings_in("ordinary text").is_empty());
+    }
 
     fn formatter_for(template: &str) -> SysFormatter {
         // Dummy tokens: real templates that append eos/bos won't render without them.

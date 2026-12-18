@@ -340,6 +340,8 @@ struct HfTokenizerConfigJsonFormatter {
     /// results are canonicalized before rendering when this flag is set.
     default_template_may_reorder_tool_results: bool,
     tool_use_template_may_reorder_tool_results: bool,
+    /// Closed common ID-ordering layout, shared by the registered variants.
+    common_order_plan: Option<tool_result_order::CommonOrderPlan>,
     /// True if the `default` template natively references `reasoning_content`.
     /// When true and rendering through `default`, skip injection — the template
     /// handles it. Tracked separately for `default` and `tool_use` because HF

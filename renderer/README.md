@@ -108,6 +108,23 @@ Reasoning-effort names and the default follow the model's [official chat templat
 
 Prompt-format tests do not replace live image-fetch, transfer, cache and backend validation. The runtime must collect tool-result images in the same call order as their rendered placeholders.
 
+## Tool-result media ordering
+
+HF templates that read tool-result IDs retain their existing call-order normalization. A separate, narrow path computes media order for custom templates that sort results by `tool_call_id`. It recognizes the complete template at load time and applies MiniJinja's native filters to request IDs. It adds no template renders and does not change prompt bytes.
+
+The supported sequence is `messages | selectattr('role', 'equalto', 'tool')`, optionally followed by `| list`, inline or through one immutable binding. Supported consumers are:
+
+- `sort(attribute='tool_call_id')`, with literal `reverse` and `case_sensitive` options;
+- that sort followed by `| reverse`;
+- `groupby('tool_call_id')`, rendering each group's `list` in order;
+- `map(attribute='tool_call_id') | sort`, with exact-ID lookup against the same sequence.
+
+The template must render either only those tool results, or all non-tool messages in arrival order followed by those results. A closed inline emitter or a directly called macro must emit each text/image part exactly once in part order. Each image part must emit one fixed image token, not printed anywhere else: a string literal, raw text, or a no-argument macro with a constant body. Every emitter must use the same token. Adjacent literal fragments are checked together; special-token components of a composite image token must also be absent from other literal output. This supports GLM-, Qwen-VL- and LLaVA-style tokens and `<tool_response>` wrappers. Unknown control flow, aliases, includes, slices, captures, indirect helpers, or repeated content output prevent recognition. Stock bundled templates retain their previous path.
+
+Only text-and-image requests with string tool IDs and the default `Auto` content format are eligible. Forced `String` or `OpenAi` formats, text-only requests, message overrides, NUL IDs, IDs changed by active control-literal protection, other modalities, and differing default/tool-use plans retain the previous media-order policy. Map/lookup requires unique exact IDs across all tool results, including text-only results. Tool-only templates cannot use this path when omitted non-tool messages contain images. These fallbacks preserve existing behavior; they do not establish correct alignment for unsupported custom ordering. Other forms remain tracked in [#796](https://github.com/ai-dynamo/frontend-crates/issues/796).
+
+The hook returns a full source-message permutation, including text-only messages. Dynamo's existing `continue_final_message` safeguard rejects continuation if the final source message moves before other messages. This can newly reject an image-bearing conversation whose final message is text-only: continuing that earlier message could otherwise remove tool placeholders while still supplying their images. Requests without continuation can use the computed order normally.
+
 ## Relationship to other crates
 - `dynamo-protocols` — OpenAI/wire request types this crate renders from.
 - `dynamo-tokenizers` — tokenization (the *next* step after rendering); re-exported here for convenience.

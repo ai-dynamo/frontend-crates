@@ -14,7 +14,8 @@ use dynamo_renderer::kimi_k3::KimiK3Formatter;
 use dynamo_renderer::mistral::MistralFormatter;
 use dynamo_renderer::qwen4::Qwen4Formatter;
 use dynamo_renderer::{
-    ChatTemplate, ContextMixins, OAIChatLikeRequest, OAIPromptFormatter, PromptFormatter,
+    ChatTemplate, ChatTemplateContentFormat, ContextMixins, MediaPlaceholders, OAIChatLikeRequest,
+    OAIPromptFormatter, PromptFormatter,
 };
 use minijinja::Value;
 use serde_json::json;
@@ -526,6 +527,20 @@ fn glm_formatter_with_options(
     protect_control_literals: bool,
     exclude_tools_when_none: bool,
 ) -> Arc<dyn OAIPromptFormatter> {
+    glm_formatter_with_content_format(
+        templates,
+        protect_control_literals,
+        exclude_tools_when_none,
+        ChatTemplateContentFormat::Auto,
+    )
+}
+
+fn glm_formatter_with_content_format(
+    templates: serde_json::Value,
+    protect_control_literals: bool,
+    exclude_tools_when_none: bool,
+    content_format: ChatTemplateContentFormat,
+) -> Arc<dyn OAIPromptFormatter> {
     let mut config: serde_json::Value = serde_json::from_str(GLM_TOKENIZER_CONFIG).unwrap();
     config["chat_template"] = templates;
     let config = serde_json::from_value::<ChatTemplate>(config)
@@ -533,9 +548,13 @@ fn glm_formatter_with_options(
         .with_tokenizer_json(GLM_ADDED_TOKENS)
         .unwrap()
         .with_request_control_tokens_as_text(protect_control_literals);
-    let PromptFormatter::OAI(formatter) =
-        PromptFormatter::from_parts(config, ContextMixins::new(&[]), exclude_tools_when_none)
-            .unwrap();
+    let PromptFormatter::OAI(formatter) = PromptFormatter::from_parts_with_content_format(
+        config,
+        ContextMixins::new(&[]),
+        exclude_tools_when_none,
+        content_format,
+    )
+    .unwrap();
     formatter
 }
 
@@ -1682,9 +1701,7 @@ fn glm_sort_detection_follows_template_behavior_not_spelling() {
     }
 }
 
-#[test]
-fn id_sorted_templates_keep_arrival_media_order() {
-    let render = r#"
+const ID_ORDER_EMITTER: &str = r#"
 {%- macro render(m) -%}
     {%- if m.content is string -%}
         {{- m.content -}}
@@ -1700,89 +1717,807 @@ fn id_sorted_templates_keep_arrival_media_order() {
 {%- endmacro -%}
 {%- set results = messages | selectattr('role', 'equalto', 'tool') | list -%}
 "#;
-    let shapes = [
-        (
-            "sort",
-            "{%- for m in results | sort(attribute='tool_call_id') -%}{{- render(m) -}}{%- endfor -%}",
-            [0, 1, 2],
-        ),
-        (
-            "sort|reverse",
-            "{%- for m in results | sort(attribute='tool_call_id') | reverse -%}{{- render(m) -}}{%- endfor -%}",
-            [2, 1, 0],
-        ),
-        (
-            "groupby",
-            "{%- for group in results | groupby('tool_call_id') -%}{%- for m in group.list -%}{{- render(m) -}}{%- endfor -%}{%- endfor -%}",
-            [0, 1, 2],
-        ),
-        (
-            "map|sort",
-            "{%- for id in results | map(attribute='tool_call_id') | sort -%}{%- for m in results if m.tool_call_id == id -%}{{- render(m) -}}{%- endfor -%}{%- endfor -%}",
-            [0, 1, 2],
-        ),
-    ];
-    let mut failures = Vec::new();
-    for (shape, loop_source, id_order) in shapes {
-        for extra_read in ["", "{%- set unused_id = results[0].tool_call_id -%}"] {
-            let source = format!("{render}{extra_read}{loop_source}");
-            for protect in [false, true] {
-                let formatter = glm_formatter_with_options(json!(source), protect, true);
-                for arrival in PERMUTATIONS {
-                    let mut body = request("a", arrival);
-                    // Assistant call order b,a,c deliberately differs from ID order.
-                    body["messages"][1]["tool_calls"]
-                        .as_array_mut()
-                        .unwrap()
-                        .swap(0, 1);
-                    let typed: dynamo_protocols::types::CreateChatCompletionRequest =
-                        serde_json::from_value(body.clone()).unwrap();
-                    let raw = RawRequest(body.clone());
-                    let messages = body["messages"].as_array().unwrap();
-                    let expected_slots: Vec<_> = id_order
-                        .into_iter()
-                        .flat_map(|i| LABELS[i].iter().copied())
-                        .collect();
-                    let arrival_images: Vec<_> =
-                        messages.iter().flat_map(message_image_labels).collect();
-                    for (kind, request) in [
-                        ("typed", &typed as &dyn OAIChatLikeRequest),
-                        ("raw", &raw as &dyn OAIChatLikeRequest),
-                    ] {
-                        let context = format!(
-                            "{shape}, extra_read={}, protect={protect}, arrival={arrival:?}, {kind}",
-                            !extra_read.is_empty()
-                        );
-                        let prompt = formatter.render_prompt(request).unwrap();
-                        let slots = prompt_image_labels(prompt.as_str(), "<|image|>");
-                        assert_eq!(slots, expected_slots, "{context}: template ID order");
-                        let order = formatter.media_message_order(request);
-                        if order.is_some() {
-                            failures.push(format!(
-                                "{context}: expected no media-order override, got {order:?}"
-                            ));
-                        }
-                        let images: Vec<_> = order
-                            .unwrap_or_else(|| (0..messages.len()).collect())
-                            .into_iter()
-                            .flat_map(|i| message_image_labels(&messages[i]))
-                            .collect();
-                        if images != arrival_images {
-                            failures.push(format!("{context}: supplied images {images:?}, arrival images {arrival_images:?}"));
-                        }
-                        // Main leaves template-owned ID sorts unsupported: image
-                        // ownership agrees only when arrival matches that ID order.
-                        if (slots == images) != (arrival == id_order) {
-                            failures.push(format!(
-                                "{context}: prompt slots {slots:?}, supplied images {images:?}"
-                            ));
-                        }
-                    }
+
+const ID_ORDER_LOOPS: [&str; 4] = [
+    "{%- for m in results | sort(attribute='tool_call_id') -%}{{- render(m) -}}{%- endfor -%}",
+    "{%- for m in results | sort(attribute='tool_call_id') | reverse -%}{{- render(m) -}}{%- endfor -%}",
+    "{%- for group in results | groupby('tool_call_id') -%}{%- for m in group.list -%}{{- render(m) -}}{%- endfor -%}{%- endfor -%}",
+    "{%- for id in results | map(attribute='tool_call_id') | sort -%}{%- for m in results if m.tool_call_id == id -%}{{- render(m) -}}{%- endfor -%}{%- endfor -%}",
+];
+
+const NON_TOOLS_FIRST: &str = "{%- for m in messages if m.role != 'tool' -%}{{- render(m) if m.content else '' -}}{%- endfor -%}";
+
+fn id_order_source(loop_source: &str, non_tools_first: bool) -> String {
+    format!(
+        "{ID_ORDER_EMITTER}{}{loop_source}",
+        if non_tools_first { NON_TOOLS_FIRST } else { "" }
+    )
+}
+
+fn effective_order(
+    formatter: &dyn OAIPromptFormatter,
+    req: &dyn OAIChatLikeRequest,
+    len: usize,
+) -> Vec<usize> {
+    formatter
+        .media_message_order(req)
+        .unwrap_or_else(|| (0..len).collect())
+}
+
+fn id_order_assertion(
+    formatter: &dyn OAIPromptFormatter,
+    body: &serde_json::Value,
+    expected_order: &[usize],
+    context: &str,
+) {
+    id_order_assertion_with_placeholder(formatter, body, expected_order, "<|image|>", context);
+}
+
+fn id_order_assertion_with_placeholder(
+    formatter: &dyn OAIPromptFormatter,
+    body: &serde_json::Value,
+    expected_order: &[usize],
+    placeholder: &str,
+    context: &str,
+) {
+    let messages = body["messages"].as_array().unwrap();
+    let all: Vec<_> = messages.iter().flat_map(image_labels).collect();
+    let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+        serde_json::from_value(body.clone()).unwrap();
+    let raw = RawRequest(body.clone());
+    let mut numbered = body.clone();
+    let mut number = 0;
+    let mut numbered_by_message = Vec::new();
+    for message in numbered["messages"].as_array_mut().unwrap() {
+        let mut labels = Vec::new();
+        if let Some(parts) = message["content"].as_array_mut() {
+            for part in parts {
+                if part["type"] == "image_url" {
+                    let label = format!("[IMAGE_SLOT_{number:04}]");
+                    number += 1;
+                    *part = json!({"type": "text", "text": label});
+                    labels.push(label);
                 }
             }
         }
+        numbered_by_message.push(labels);
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let expected_numbered: Vec<_> = expected_order
+        .iter()
+        .flat_map(|&i| numbered_by_message[i].clone())
+        .collect();
+    let numbered_prompt = formatter.render_prompt(&RawRequest(numbered)).unwrap();
+    let mut numbered_events: Vec<_> = numbered_by_message
+        .iter()
+        .flatten()
+        .flat_map(|label| {
+            numbered_prompt
+                .as_str()
+                .match_indices(label.as_str())
+                .map(move |(at, _)| (at, label.clone()))
+        })
+        .collect();
+    numbered_events.sort();
+    assert_eq!(
+        numbered_events
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect::<Vec<_>>(),
+        expected_numbered,
+        "{context}: numbered-image oracle"
+    );
+    for (kind, req) in [("typed", &typed as &dyn OAIChatLikeRequest), ("raw", &raw)] {
+        let before = formatter.render_prompt(req).unwrap();
+        let order = effective_order(formatter, req, messages.len());
+        assert_eq!(
+            order, expected_order,
+            "{context}, {kind}: complete source permutation"
+        );
+        let images: Vec<_> = order
+            .iter()
+            .flat_map(|&i| image_labels(&messages[i]))
+            .collect();
+        assert_eq!(
+            before.as_str().matches(placeholder).count(),
+            all.len(),
+            "{context}, {kind}: image inventory"
+        );
+        // Image-only inputs have no text labels; the numbered oracle above and
+        // independently specified source permutation protect their ownership.
+        if messages
+            .iter()
+            .filter_map(|m| m["content"].as_array())
+            .flatten()
+            .any(|p| p["type"] == "text")
+        {
+            assert_eq!(
+                rendered_labels(before.as_str(), placeholder, &all),
+                images,
+                "{context}, {kind}: image ownership"
+            );
+        }
+        assert_eq!(
+            formatter.render_prompt(req).unwrap().as_str(),
+            before.as_str(),
+            "{context}, {kind}: hook changed prompt"
+        );
+    }
+}
+
+fn assert_id_order_matrix(
+    source: &str,
+    reverse: bool,
+    placeholder: &str,
+    image_modes: &[bool],
+    arrivals: &[[usize; 3]],
+    context: &str,
+) {
+    for protect in [false, true] {
+        let formatter = glm_formatter_with_options(json!(source), protect, true);
+        for &image_only in image_modes {
+            for &arrival in arrivals {
+                let mut body = request("a", arrival);
+                body["messages"][1]["tool_calls"]
+                    .as_array_mut()
+                    .unwrap()
+                    .swap(0, 1);
+                if image_only {
+                    for message in body["messages"].as_array_mut().unwrap().iter_mut().skip(2) {
+                        message["content"]
+                            .as_array_mut()
+                            .unwrap()
+                            .retain(|part| part["type"] == "image_url");
+                    }
+                }
+                let ids = if reverse { [2, 1, 0] } else { [0, 1, 2] };
+                let expected: Vec<_> = [0, 1]
+                    .into_iter()
+                    .chain(ids.map(|i| 2 + arrival.iter().position(|&j| j == i).unwrap()))
+                    .collect();
+                id_order_assertion_with_placeholder(
+                    formatter.as_ref(),
+                    &body,
+                    &expected,
+                    placeholder,
+                    &format!(
+                        "{context}, protect={protect}, image_only={image_only}, arrival={arrival:?}"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn id_sorted_templates_align_media_with_prompt_order() {
+    for (shape, loop_source) in ID_ORDER_LOOPS.iter().enumerate() {
+        for non_tools_first in [false, true] {
+            let source = id_order_source(loop_source, non_tools_first);
+            let context = format!("shape={shape}, non_tools_first={non_tools_first}");
+            assert_id_order_matrix(
+                &source,
+                shape == 1,
+                "<|image|>",
+                &[false, true],
+                &PERMUTATIONS,
+                &context,
+            );
+            assert_id_order_matrix(
+                &format!("{source}{{%- set unused_id = results[0].tool_call_id -%}}"),
+                shape == 1,
+                "<|image|>",
+                &[false],
+                &[[2, 1, 0]],
+                &format!("{context}, unused ID read"),
+            );
+        }
+    }
+}
+
+fn id_order_image_source(
+    loop_source: &str,
+    non_tools_first: bool,
+    image_output: &str,
+    image_macro: &str,
+    wrapper: (&str, &str),
+) -> String {
+    let source = id_order_source(loop_source, non_tools_first)
+        .replace("{{- '<|image|>' -}}", image_output)
+        .replace(
+            "{{- render(m) -}}",
+            &format!("{}{{{{- render(m) -}}}}{}", wrapper.0, wrapper.1),
+        );
+    format!("{image_macro}{source}")
+}
+
+#[test]
+fn id_order_fixed_image_tokens_preserve_ownership() {
+    let glm_image = "<|begin_of_image|><|image|><|end_of_image|>";
+    let qwen_image = "<|vision_start|><|image_pad|><|vision_end|>";
+    let cases = [
+        ("GLM inline", glm_image, format!("{{{{- '{glm_image}' -}}}}"), String::new(), ("", "")),
+        ("GLM raw", glm_image, glm_image.to_owned(), String::new(), ("", "")),
+        ("GLM macro", glm_image, "{{- emit_image() -}}".into(), "{%- macro emit_image() -%}<|begin_of_image|>{{- '<|image|>' -}}<|end_of_image|>{%- endmacro -%}".into(), ("", "")),
+        ("Qwen-VL", qwen_image, format!("{{{{- '{qwen_image}' -}}}}"), String::new(), ("", "")),
+        ("LLaVA", "<image>", "{{- '<image>' -}}".into(), String::new(), ("", "")),
+        ("XML wrapper", "<|image|>", "{{- '<|image|>' -}}".into(), String::new(), ("<tool_response>", "</tool_response>")),
+        ("observation wrapper", "<|image|>", "{{- '<|image|>' -}}".into(), String::new(), ("<|observation|>", "")),
+    ];
+    for (name, token, output, image_macro, wrapper) in cases {
+        for (shape, loop_source) in ID_ORDER_LOOPS.iter().enumerate() {
+            for non_tools_first in [false, true] {
+                let source = id_order_image_source(
+                    loop_source,
+                    non_tools_first,
+                    &output,
+                    &image_macro,
+                    wrapper,
+                );
+                assert_id_order_matrix(
+                    &source,
+                    shape == 1,
+                    token,
+                    &[false],
+                    &PERMUTATIONS,
+                    &format!("{name}, shape={shape}, prefix={non_tools_first}"),
+                );
+            }
+        }
+    }
+}
+
+fn id_order_mixed_emitters_source(prefix_token: &str) -> String {
+    let prefix_macro = ID_ORDER_EMITTER
+        .split("{%- set results")
+        .next()
+        .unwrap()
+        .replace("macro render(m)", "macro render_prefix(m)")
+        .replace("'<|image|>'", &format!("'{prefix_token}'"));
+    format!(
+        "{prefix_macro}{}",
+        id_order_source(ID_ORDER_LOOPS[0], true).replace("render(m) if", "render_prefix(m) if")
+    )
+}
+
+fn id_order_ambiguous_image_sources() -> Vec<String> {
+    let simple = id_order_source(ID_ORDER_LOOPS[0], false);
+    let llava = simple.replace("'<|image|>'", "'<image>'");
+    let glm = simple.replace(
+        "'<|image|>'",
+        "'<|begin_of_image|><|image|><|end_of_image|>'",
+    );
+    vec![
+        format!("{simple}{{{{ '<|image|>' }}}}"),
+        format!("{glm}{{{{ '<|image|>' }}}}"),
+        format!("{llava}<im{{{{ 'age>' }}}}"),
+        format!("{llava}<im {{#- join -#}} age>"),
+        llava.replace("{{- render(m) -}}", "age>{{- render(m) -}}<im"),
+        id_order_mixed_emitters_source("<image>"),
+        simple.replace("{{- '<|image|>' -}}", "{{- '' -}}"),
+        simple.replace("{{- '<|image|>' -}}", "{{- '  ' -}}"),
+        format!(
+            "{{% macro emit_image() %}}{{{{ '<|image|>' if add_generation_prompt else '' }}}}{{% endmacro %}}{}",
+            simple.replace("{{- '<|image|>' -}}", "{{- emit_image() -}}")
+        ),
+        format!(
+            "{{% macro emit_image() -%}}\n<image>\n{{%- endmacro %}}{}<image>",
+            simple.replace("{{- '<|image|>' -}}", "{{- emit_image() -}}")
+        ),
+    ]
+}
+
+#[test]
+fn id_order_mixed_emitters_keep_aligned_arrival_order() {
+    // The omitted user-image token and trailing literal compensate: counts
+    // match, so accepting the inferred non-tools-first order would swap images.
+    let source = format!(
+        "{}{{{{- 'IMG_U<|image|>' -}}}}",
+        id_order_mixed_emitters_source("IGNORED")
+    );
+    let body = json!({"model": "test", "messages": [
+        {"role": "user", "content": "Compare"}, assistant(&["a", "b", "c"]),
+        tool("a", &["IMG_A"]), tool("b", &["IMG_B"]), tool("c", &["IMG_C"]),
+        {"role": "user", "content": [{"type": "image_url", "image_url": {
+            "url": "https://example.com/IMG_U.png"
+        }}]}
+    ]});
+    let messages = body["messages"].as_array().unwrap();
+    let images: Vec<_> = messages.iter().flat_map(image_labels).collect();
+    assert_eq!(images, ["IMG_A", "IMG_B", "IMG_C", "IMG_U"]);
+    let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+        serde_json::from_value(body.clone()).unwrap();
+    let raw = RawRequest(body.clone());
+    for protect in [false, true] {
+        let formatter = glm_formatter_with_options(json!(source), protect, true);
+        for (kind, req) in [
+            ("typed", &typed as &dyn OAIChatLikeRequest),
+            ("raw", &raw as &dyn OAIChatLikeRequest),
+        ] {
+            assert!(
+                formatter.media_message_order(req).is_none(),
+                "{kind}, protect={protect}: preserve aligned arrival order"
+            );
+            let prompt = formatter.render_prompt(req).unwrap();
+            assert_eq!(prompt.as_str().matches("<|image|>").count(), 4);
+            assert_eq!(
+                rendered_labels(prompt.as_str(), "<|image|>", &images),
+                images,
+                "{kind}, protect={protect}: four slots retain image ownership"
+            );
+        }
+    }
+}
+
+fn id_order_empty_bos_fragment_formatter() -> Arc<dyn OAIPromptFormatter> {
+    let source = format!(
+        "{}<i{{{{ bos_token }}}}ma{{{{ bos_token }}}}ge>",
+        id_order_source(ID_ORDER_LOOPS[0], false).replace("'<|image|>'", "'<image>'")
+    );
+    let config: ChatTemplate =
+        serde_json::from_value(json!({"chat_template": source, "bos_token": ""})).unwrap();
+    let PromptFormatter::OAI(formatter) =
+        PromptFormatter::from_parts(config, ContextMixins::new(&[]), true).unwrap();
+    formatter
+}
+
+#[test]
+fn id_order_ambiguous_image_emission_keeps_existing_hook() {
+    for source in id_order_ambiguous_image_sources() {
+        let formatter = glm_formatter(&source);
+        let body = request("a", [2, 1, 0]);
+        let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+            serde_json::from_value(body.clone()).unwrap();
+        for req in [&typed as &dyn OAIChatLikeRequest, &RawRequest(body)] {
+            assert!(formatter.media_message_order(req).is_none(), "{source}");
+            formatter.render_prompt(req).unwrap();
+        }
+    }
+    let formatter = id_order_empty_bos_fragment_formatter();
+    let raw = RawRequest(request("a", [2, 1, 0]));
+    assert!(formatter.media_message_order(&raw).is_none());
+    assert_eq!(
+        formatter
+            .render_prompt(&raw)
+            .unwrap()
+            .as_str()
+            .matches("<image>")
+            .count(),
+        5,
+        "empty dynamic outputs can join three literal pieces into an extra image token"
+    );
+}
+
+fn assert_forced_format_keeps_existing_hook(content_format: ChatTemplateContentFormat) {
+    let source = id_order_source(ID_ORDER_LOOPS[0], false).replace(
+        "part.type in ['image', 'image_url']",
+        "part.type == 'image'",
+    );
+    let formatter = glm_formatter_with_content_format(json!(source), true, true, content_format);
+    let body = request("a", [2, 1, 0]);
+    let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+        serde_json::from_value(body.clone()).unwrap();
+    for req in [&typed as &dyn OAIChatLikeRequest, &RawRequest(body)] {
+        assert!(formatter.media_message_order(req).is_none());
+        formatter.render_prompt(req).unwrap();
+    }
+}
+
+#[test]
+fn id_order_forced_string_format_keeps_existing_hook() {
+    assert_forced_format_keeps_existing_hook(ChatTemplateContentFormat::String(
+        MediaPlaceholders {
+            image: "<media_{n}>".into(),
+            ..Default::default()
+        },
+    ));
+}
+
+#[test]
+fn id_order_forced_openai_format_keeps_existing_hook() {
+    assert_forced_format_keeps_existing_hook(ChatTemplateContentFormat::OpenAi);
+}
+
+#[test]
+fn id_order_filters_preserve_native_sort_and_tie_semantics() {
+    for (filter, expected) in [
+        ("sort(attribute='tool_call_id')", vec![3, 4, 2]),
+        (
+            "sort(attribute='tool_call_id', reverse=true)",
+            vec![2, 3, 4],
+        ),
+        ("sort(attribute='tool_call_id') | reverse", vec![2, 4, 3]),
+        (
+            "sort(attribute='tool_call_id', case_sensitive=true)",
+            vec![4, 2, 3],
+        ),
+        ("map(attribute='tool_call_id') | sort", vec![3, 4, 2]),
+        (
+            "map(attribute='tool_call_id') | sort(reverse=true)",
+            vec![2, 3, 4],
+        ),
+        (
+            "map(attribute='tool_call_id') | sort(case_sensitive=true)",
+            vec![4, 2, 3],
+        ),
+        ("groupby('tool_call_id')", vec![3, 4, 2]),
+        (
+            "groupby(attribute='tool_call_id', case_sensitive=true)",
+            vec![4, 2, 3],
+        ),
+    ] {
+        let loop_source = if filter.starts_with("groupby") {
+            format!(
+                "{{% for g in results | {filter} %}}{{% for m in g.list %}}{{{{ render(m) }}}}{{% endfor %}}{{% endfor %}}"
+            )
+        } else if filter.starts_with("map") {
+            format!(
+                "{{% for id in results | {filter} %}}{{% for m in results if m.tool_call_id == id %}}{{{{ render(m) }}}}{{% endfor %}}{{% endfor %}}"
+            )
+        } else {
+            format!("{{% for m in results | {filter} %}}{{{{ render(m) }}}}{{% endfor %}}")
+        };
+        let source = id_order_source(&loop_source, false);
+        let body = json!({"model": "test", "messages": [
+            {"role": "user", "content": "Compare"}, assistant(&["a", "B", "A"]),
+            tool("B", &["IMG_B"]), tool("a", &["IMG_a"]), tool("A", &["IMG_A"])
+        ]});
+        let expected: Vec<_> = [0, 1].into_iter().chain(expected).collect();
+        id_order_assertion(glm_formatter(&source).as_ref(), &body, &expected, filter);
+    }
+    for shape in [0, 2] {
+        let body = json!({"model": "test", "messages": [
+            {"role": "user", "content": "Compare"}, assistant(&["a", "b"]),
+            tool("b", &["IMG_B"]), tool("a", &["IMG_A1"]), tool("a", &["IMG_A2"])
+        ]});
+        id_order_assertion(
+            glm_formatter(&id_order_source(ID_ORDER_LOOPS[shape], false)).as_ref(),
+            &body,
+            &[0, 1, 3, 4, 2],
+            "duplicate IDs remain stable",
+        );
+    }
+}
+
+#[test]
+fn id_order_crosses_rounds_and_user_image_boundaries() {
+    for (shape, loop_source) in ID_ORDER_LOOPS.iter().enumerate() {
+        let source = id_order_source(loop_source, true);
+        let formatter = glm_formatter(&source);
+        let mut user_image = tool("unused", &["IMG_USER"]);
+        user_image["role"] = json!("user");
+        user_image.as_object_mut().unwrap().remove("tool_call_id");
+        for user_at in [0, 3, 6] {
+            let mut messages = vec![
+                assistant(&["c", "a"]),
+                tool("c", &["IMG_C"]),
+                tool("a", &["IMG_A"]),
+                assistant(&["d", "b"]),
+                tool("d", &["IMG_D"]),
+                tool("b", &["IMG_B"]),
+            ];
+            messages.insert(user_at, user_image.clone());
+            let mut expected: Vec<_> = messages
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| (m["role"] != "tool").then_some(i))
+                .collect();
+            let mut tools: Vec<_> = messages
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| (m["role"] == "tool").then_some(i))
+                .collect();
+            tools.sort_by_key(|&i| messages[i]["tool_call_id"].as_str().unwrap());
+            if shape == 1 {
+                tools.reverse();
+            }
+            expected.extend(tools);
+            id_order_assertion(
+                formatter.as_ref(),
+                &json!({"model": "test", "messages": messages}),
+                &expected,
+                &format!("shape={shape}, user_at={user_at}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn id_order_reports_moved_final_text_for_continuation_guard() {
+    for non_tools_first in [false, true] {
+        let formatter = glm_formatter(&id_order_source(ID_ORDER_LOOPS[0], non_tools_first));
+        let body = json!({"model": "test", "messages": [
+            {"role": "user", "content": "Compare"}, assistant(&["b", "a"]),
+            tool("b", &["IMG_B"]), tool("a", &["IMG_A"]),
+            {"role": "assistant", "content": "Answer:"}
+        ]});
+        id_order_assertion(
+            formatter.as_ref(),
+            &body,
+            &[0, 1, 4, 3, 2],
+            "final text-only assistant moved",
+        );
+        let body = json!({"model": "test", "messages": [
+            {"role": "user", "content": "Compare"}, assistant(&["c", "a", "b"]),
+            tool("c", &["IMG_C"]), tool("a", &["IMG_A"]), tool("b", &[])
+        ]});
+        id_order_assertion(
+            formatter.as_ref(),
+            &body,
+            &[0, 1, 3, 4, 2],
+            "final text-only tool moved",
+        );
+        let body = json!({"model": "test", "messages": [
+            {"role": "user", "content": "Compare"}, assistant(&["b", "a"]),
+            tool("a", &["IMG_A"]), tool("b", &["IMG_B"])
+        ]});
+        assert!(
+            formatter.media_message_order(&RawRequest(body)).is_none(),
+            "an unmoved final message retains continuation acceptance"
+        );
+    }
+}
+
+fn id_order_harmless_sources() -> [String; 6] {
+    let source = id_order_source(ID_ORDER_LOOPS[0], false);
+    [
+        source
+            .replace("render", "emit")
+            .replace("results", "answers")
+            .replace("for m in", "for record in")
+            .replace("(m)", "(record)")
+            .replace("m.", "record."),
+        source.replace(" | list", ""),
+        source
+            .replace(
+                "results | sort",
+                "messages | selectattr('role', 'equalto', 'tool') | list | sort",
+            )
+            .replace(
+                "{%- set results = messages | selectattr('role', 'equalto', 'tool') | list -%}",
+                "",
+            ),
+        format!(
+            "{{% macro unused(x) %}}{{{{ x.content }}}}{{% endmacro %}}{{{{ bos_token }}}}{source}{{% if add_generation_prompt %}}assistant{{% endif %}}"
+        ),
+        format!("{source}{{% set unused = messages | sort(attribute='tool_call_id') %}}"),
+        source
+            .replace("{%-", "{% ")
+            .replace("-%}", " %}")
+            .replace("{{-", "{{ ")
+            .replace("-}}", " }}"),
+    ]
+}
+
+#[test]
+fn id_order_harmless_template_variations_keep_ownership() {
+    for varied in id_order_harmless_sources() {
+        let body = request("a", [2, 1, 0]);
+        id_order_assertion(
+            glm_formatter(&varied).as_ref(),
+            &body,
+            &[0, 1, 4, 3, 2],
+            &varied,
+        );
+    }
+}
+
+#[test]
+fn id_order_unsupported_requests_keep_existing_hook() {
+    for non_tools_first in [false, true] {
+        let source = id_order_source(ID_ORDER_LOOPS[0], non_tools_first);
+        let formatter = glm_formatter(&source);
+        for first_id in ["a<|user|>", "a\0", "a<|use"] {
+            let body = request(first_id, [2, 1, 0]);
+            let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+                serde_json::from_value(body.clone()).unwrap();
+            for req in [&typed as &dyn OAIChatLikeRequest, &RawRequest(body)] {
+                assert!(
+                    formatter.media_message_order(req).is_none(),
+                    "protected/NUL IDs retain existing behavior"
+                );
+                formatter.render_prompt(req).unwrap();
+            }
+        }
+        for bad_id in [serde_json::Value::Null, json!(17)] {
+            let mut body = request("a", [2, 1, 0]);
+            body["messages"][2]["tool_call_id"] = bad_id;
+            let raw = RawRequest(body);
+            assert!(
+                formatter.media_message_order(&raw).is_none(),
+                "non-string IDs retain existing behavior"
+            );
+            formatter.render_prompt(&raw).unwrap();
+        }
+        let mut body = request("a", [2, 1, 0]);
+        body["messages"][2]
+            .as_object_mut()
+            .unwrap()
+            .remove("tool_call_id");
+        let raw = RawRequest(body);
+        assert!(
+            formatter.media_message_order(&raw).is_none(),
+            "missing IDs retain existing behavior"
+        );
+        formatter.render_prompt(&raw).unwrap();
+        let body = text_only_tool_history(json!("text result"));
+        assert!(formatter.media_message_order(&RawRequest(body)).is_none());
+        for part in [
+            json!({"type": "video_url", "video_url": {"url": "https://example.com/video.mp4"}}),
+            json!({"type": "audio_url", "audio_url": {"url": "https://example.com/audio.wav"}}),
+            json!({"type": "custom", "data": "opaque"}),
+        ] {
+            let mut body = request("a", [2, 1, 0]);
+            body["messages"][2]["content"]
+                .as_array_mut()
+                .unwrap()
+                .push(part);
+            assert!(
+                formatter.media_message_order(&RawRequest(body)).is_none(),
+                "non-image media retains existing behavior"
+            );
+        }
+        let body = request("a", [2, 1, 0]);
+        let typed: dynamo_protocols::types::CreateChatCompletionRequest =
+            serde_json::from_value(body.clone()).unwrap();
+        let args = HashMap::new();
+        let mut override_req = WithTemplateArgs::new(&typed, &args);
+        override_req.messages_override = Some(body["messages"].clone());
+        assert!(formatter.media_message_order(&override_req).is_none());
+    }
+    let source = id_order_source(ID_ORDER_LOOPS[3], false);
+    for duplicate_text_only in [false, true] {
+        let mut body = request("a", [2, 1, 0]);
+        let duplicate = if duplicate_text_only {
+            tool("a", &[])
+        } else {
+            tool("a", &["IMG_DUP"])
+        };
+        body["messages"].as_array_mut().unwrap().push(duplicate);
+        assert!(
+            glm_formatter(&source)
+                .media_message_order(&RawRequest(body))
+                .is_none(),
+            "map/lookup exact duplicate IDs retain existing behavior"
+        );
+    }
+    let mut body = request("a", [2, 1, 0]);
+    body["messages"][0]["content"] = tool("unused", &["IMG_USER"])["content"].clone();
+    assert!(
+        glm_formatter(&id_order_source(ID_ORDER_LOOPS[0], false))
+            .media_message_order(&RawRequest(body))
+            .is_none(),
+        "tools-only templates with omitted user images remain unsupported"
+    );
+}
+
+#[test]
+fn id_order_typed_hook_borrows_media_and_unprotected_ids_sort() {
+    let source = id_order_source(ID_ORDER_LOOPS[0], false);
+    let formatter = glm_formatter(&source);
+    let request = ObservedTypedRequest::new(request("a", [2, 1, 0]), true);
+    assert_eq!(
+        formatter.media_message_order(&request),
+        Some(vec![0, 1, 4, 3, 2])
+    );
+    assert_eq!(
+        request.messages_reads.get(),
+        0,
+        "typed metadata must not serialize image payloads"
+    );
+    assert_eq!(
+        request.json_override_reads.get(),
+        1,
+        "only the override-presence check is needed"
+    );
+    id_order_assertion(
+        glm_formatter_with_options(json!(source), false, true).as_ref(),
+        &self::request("a<|user|>", [2, 1, 0]),
+        &[0, 1, 4, 3, 2],
+        "unprotected IDs reach the template unchanged",
+    );
+
+    struct ObservedRaw {
+        inner: RawRequest,
+        reads: Cell<usize>,
+    }
+    impl OAIChatLikeRequest for ObservedRaw {
+        fn model(&self) -> String {
+            self.inner.model()
+        }
+        fn messages(&self) -> Value {
+            self.reads.set(self.reads.get() + 1);
+            self.inner.messages()
+        }
+        fn should_add_generation_prompt(&self) -> bool {
+            true
+        }
+    }
+    let raw = ObservedRaw {
+        inner: RawRequest(self::request("a<|user|>", [2, 1, 0])),
+        reads: Cell::new(0),
+    };
+    assert!(formatter.media_message_order(&raw).is_none());
+    assert_eq!(raw.reads.get(), 1, "unsupported raw request reads once");
+}
+
+#[test]
+fn id_order_unknown_template_structure_keeps_existing_hook() {
+    let source = id_order_source(ID_ORDER_LOOPS[0], false);
+    let loop_source = ID_ORDER_LOOPS[0];
+    for varied in [
+        source.replace(
+            loop_source,
+            &format!("{{% if true %}}{loop_source}{{% endif %}}"),
+        ),
+        source.replace(
+            loop_source,
+            &format!("{{% for unused in [1] %}}{loop_source}{{% endfor %}}"),
+        ),
+        source.replace("results | sort", "results[:] | sort"),
+        source.replace("{{- render(m) -}}", "{{- render(m) ~ render(m) -}}"),
+        source.replace("{{- part.text -}}", "{{- part.text -}}{{- part.text -}}"),
+        source.replace(
+            "{{- '<|image|>' -}}",
+            "{{- '<|image|>' -}}{{- '<|image|>' -}}",
+        ),
+        source.replace(
+            "{{- render(m) -}}",
+            "{% set saved %}{{ render(m) }}{% endset %}{{ saved }}{{ saved }}",
+        ),
+        source.replace(
+            "{%- for m in results",
+            "{%- set alias = results -%}{%- for m in alias",
+        ),
+        source
+            .replace(
+                "{%- for m in results",
+                "{%- set key = 'tool_call_id' -%}{%- for m in results",
+            )
+            .replace("attribute='tool_call_id'", "attribute=key"),
+        source
+            .replace(
+                "{%- macro render(m) -%}",
+                "{%- macro extra(x) -%}{{ x.content }}{%- endmacro -%}{%- macro render(m) -%}",
+            )
+            .replace("{{- m.content -}}", "{{- extra(m) -}}"),
+    ] {
+        let formatter = glm_formatter(&varied);
+        let body = request("a", [2, 1, 0]);
+        let raw = RawRequest(body);
+        let expected = if varied.contains("attribute=key") {
+            // The existing ID-read gate handles this dynamic key by call order.
+            Some(vec![0, 1, 4, 3, 2])
+        } else {
+            None
+        };
+        assert_eq!(
+            formatter.media_message_order(&raw),
+            expected,
+            "unexpected partial recognition: {varied}"
+        );
+        formatter.render_prompt(&raw).unwrap();
+    }
+    let included = format!("{source}{{% include 'tail' %}}");
+    let templates = json!([
+        {"name": "default", "template": included},
+        {"name": "tool_use", "template": included},
+        {"name": "tail", "template": "literal tail"}
+    ]);
+    let formatter = glm_formatter_with_options(templates, true, true);
+    let req = RawRequest(request("a", [2, 1, 0]));
+    assert!(formatter.media_message_order(&req).is_none());
+    formatter.render_prompt(&req).unwrap();
+    let templates = json!([
+        {"name": "default", "template": source},
+        {"name": "tool_use", "template": id_order_source(ID_ORDER_LOOPS[1], false)}
+    ]);
+    let formatter = glm_formatter_with_options(templates, true, true);
+    assert!(
+        formatter
+            .media_message_order(&RawRequest(request("a", [2, 1, 0])))
+            .is_none(),
+        "differing variants stay on the old path"
+    );
 }
 
 #[test]
