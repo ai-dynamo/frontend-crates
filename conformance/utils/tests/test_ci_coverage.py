@@ -5,6 +5,7 @@ from dataclasses import replace
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1678,14 +1679,28 @@ def test_local_ci_wrapper_delegates_to_the_shared_runner(tmp_path, include_histo
     assert arguments == [str(root / "conformance/utils/src/ci_plan.py"), "--run", "core"]
 
 
-def test_publication_identity_surfaces_compiler_diagnostics(tmp_path: Path) -> None:
+@pytest.mark.parametrize("command", ["rustc", "rev-parse", "cat-file"])
+def test_publication_identity_surfaces_subprocess_diagnostics(tmp_path: Path, command: str) -> None:
     root = _context_repo(tmp_path)
     utils = root / "conformance/utils"
     utils.mkdir(parents=True)
     (utils / "src").symlink_to(Path(__file__).resolve().parents[1] / "src", target_is_directory=True)
-    rustc = tmp_path / "rustc"
-    rustc.write_text("#!/bin/sh\necho 'publication rustc failed' >&2\nexit 1\n")
-    rustc.chmod(0o700)
+    if command == "cat-file":
+        subprocess.run(["git", "-c", "tag.gpgsign=false", "tag", "dynamo-parsers-v2-v1.2.3"], cwd=root, check=True)
+    diagnostic = f"publication {command} failed"
+    script = f"  echo {shlex.quote(diagnostic)} >&2\n  exit 1\n"
+    executable = tmp_path / "rustc"
+    if command != "rustc":
+        git = shutil.which("git")
+        assert git is not None
+        executable = tmp_path / "git"
+        script = (
+            f'if [ "$1" = "-C" ] && [ "$3" = {shlex.quote(command)} ]; then\n'
+            f"{script}fi\n"
+            f'exec {shlex.quote(git)} "$@"\n'
+        )
+    executable.write_text("#!/bin/sh\n" + script)
+    executable.chmod(0o700)
     output = tmp_path / "output"
     environment = {
         **os.environ,
@@ -1699,7 +1714,7 @@ def test_publication_identity_surfaces_compiler_diagnostics(tmp_path: Path) -> N
     result = subprocess.run([sys.executable, "conformance/utils/src/ci_publication.py", "identify"],
                             cwd=root, env=environment, capture_output=True, text=True)
     assert result.returncode == 1
-    assert "publication rustc failed" in result.stderr
+    assert diagnostic in result.stderr
     assert not output.exists()
 
 
