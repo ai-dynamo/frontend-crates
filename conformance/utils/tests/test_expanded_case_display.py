@@ -40,6 +40,8 @@ def test_every_active_display_identity_matches_its_taxonomy_and_history() -> Non
         "schema_const_numeric_bare",
         "schema_enum_const_narrowing",
         "schema_declared_integer_boolean_number_order",
+        "arg_string_quoted_call_block",
+        "arg_string_quoted_own_close",
     }
     for family, document in store.families.items():
         for key, case in document.cases.items():

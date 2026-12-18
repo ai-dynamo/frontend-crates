@@ -898,7 +898,7 @@ unified_display:
     muse_spark: 'Single Family Test: Muse Spark message phases'
     gpt_oss: 'Single Family Test: GPT-OSS Harmony'
     beam: 'Single Family Test: Beam-specific'
-    dsml: 'DSML framing: DeepSeek V4 and V4.1 content-to-call separator'
+    dsml: 'DSML framing: DeepSeek V4 and V4.1 content-to-call separator and quoted dialect markup'
   group_overrides:
     # The opener-free reasoning case is shared by Ergo and Nemotron; its
     # published numeric ID stays fixed while display uses the shared section.

@@ -2824,6 +2824,9 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
     if scenario in G.OPEN_PARAMETER_BOUNDARY_SCENARIOS:
         _assert_open_parameter_boundary(family, scenario, case)
         return
+    if scenario in _QUOTED_ARGUMENT_SCENARIOS:
+        _assert_quoted_argument(request_family, scenario, case)
+        return
     raw = case["input"]
     tools = [event for event in case["golden"] if event["kind"] == "tool_call"]
     if tools:
@@ -3096,6 +3099,7 @@ def _assert_cross_family_contract(corpus):
                 assert not case["input"].startswith("<think>"), (family, scenario, "prefilled opener must be absent")
                 init["starting_state"] = "None"
             events = (_assert_open_parameter_boundary(family, scenario, case) if scenario in G.OPEN_PARAMETER_BOUNDARY_SCENARIOS
+                      else _assert_quoted_argument(family, scenario, case) if scenario in _QUOTED_ARGUMENT_SCENARIOS
                       else _assert_malformed_recovery(family, case) if scenario == "malformed_json_then_two_valid_calls"
                       else _assert_missing_inner_closers(family, case)
                       if scenario == "missing_inner_closers_then_valid_call"
@@ -3714,6 +3718,94 @@ def test_open_parameter_boundary_input_and_family_oracle(family, scenario):
         _assert_open_parameter_boundary(family, scenario, changed)
     assert "missing_inner_closers_then_valid_call" in case["description"]
     assert "Family oracle:" in case["description"]
+
+
+# The text that ends the string argument `content` in each grammar, authored here
+# independently of the generator.
+_QUOTED_ARGUMENT_CLOSERS = {
+    "beam": "</rfl:parameter>",
+    "deepseek_v3_2": "</｜DSML｜parameter>",
+    "deepseek_v4": "</｜DSML｜parameter>",
+    "deepseek_v41": "</｜DSML｜ parameter>",
+    "gemma4": '<|"|>',
+    "glm47": "</arg_value>",
+    "kimi_k3": "<|close|>argument<|sep|>",
+    "minimax_m2": "</parameter>",
+    "minimax_m3": "]<]minimax[>[</content>",
+    "muse_glimmer": "</atem:parameter>",
+    "muse_spark": "</atem:parameter>",
+    "nemotron_nano": "</parameter>",
+    "nemotron_v3": "</parameter>",
+    "qwen3": "</parameter>",
+    "qwen3_coder": "</parameter>",
+    "solar_open2": "<|tool_arg:end|>",
+}
+_QUOTED_ARGUMENT_INHERITED = {
+    "deepseek_v4": {"deepseek_v3_2"},
+    "qwen3": {"minimax_m2", "nemotron_nano", "qwen3_coder"},
+}
+_QUOTED_ARGUMENT_SCENARIOS = (*G.QUOTED_ARGUMENT_CLOSE_SCENARIOS, G.QUOTED_MIXED_DIALECT_SCENARIO)
+
+
+def _assert_quoted_argument(family, scenario, case):
+    """One `write` call whose `content` quotes native call syntax; returns its
+    events with the family-native value replaced, for the cross-family contract."""
+    close = _QUOTED_ARGUMENT_CLOSERS[family]
+    raw = case["input"]
+    assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
+    assert case["input_chunks"] == [raw], (family, scenario, "one push")
+    assert [event["kind"] for event in case["golden"]] == ["tool_call"], (family, scenario, "one call")
+    call = case["golden"][0]
+    assert call["name"] == "write" and list(call["arguments"]) == ["path", "content", "i"], (family, scenario)
+    content = call["arguments"]["content"]
+    assert call["arguments"] == {"path": "docs/format.md", "content": content, "i": "doc"}
+    assert raw.count(content) == 1, (family, scenario, "the value is carried verbatim once")
+    after = raw[raw.index(content) + len(content):]
+    assert after.lstrip("\n").startswith(close), (family, scenario, "the value ends at its own delimiter")
+    assert "doc" in after[after.index(close) + len(close):], (family, scenario, "a later argument follows")
+    if scenario == G.QUOTED_MIXED_DIALECT_SCENARIO:
+        assert family in {"deepseek_v3_2", "deepseek_v4", "deepseek_v41"}
+        gap, other = (" ", "") if family == "deepseek_v41" else ("", " ")
+        assert f'<｜DSML｜{other}invoke name="read">' in content, (family, "the example opens in the other dialect")
+        assert f'<｜DSML｜{gap}invoke' not in content, (family, "no invocation of the call's own dialect opens")
+        assert f'<｜DSML｜{gap}parameter name="path">app/main.py{close}' in content
+        assert content.count(close) == 1 and content.count(f"</｜DSML｜{gap}invoke>") == 1
+        assert "\n</invoke>\n" in content, (family, "a bare closing tag outside any block")
+    elif scenario == "arg_string_quoted_own_close":
+        assert content == f"the close tag is {close} here"
+    else:
+        assert content.startswith("# Format\n\n```\n") and content.endswith("\n```")
+        assert "app/main.py" in content, (family, "the quoted call")
+        # Beam names the tool in its message header, which the quoted body leaves out.
+        assert ("read" in content) == (family != "beam"), (family, "the quoted tool name")
+        # An M3 argument closes with a tag that names it: its quoted call is the control.
+        assert (close in content) == (family != "minimax_m3"), (family, "the quoted call holds the delimiter")
+    return [{"kind": "tool_call", "name": "write",
+             "arguments": {**call["arguments"], "content": "FAMILY_QUOTED_VALUE"}}]
+
+
+@pytest.mark.parametrize("scenario", _QUOTED_ARGUMENT_SCENARIOS)
+def test_quoted_argument_cases_cover_every_raw_delimited_grammar(scenario):
+    mixed = scenario == G.QUOTED_MIXED_DIALECT_SCENARIO
+    declared = G.QUOTED_MIXED_DIALECT_FAMILIES if mixed else G.QUOTED_ARGUMENT_CLOSE_FAMILIES
+    inherited = set().union(*(children for parent, children in _QUOTED_ARGUMENT_INHERITED.items() if parent in declared))
+    assert set(G.scenario_families(scenario)) == set(declared) | inherited
+    assert taxonomy.display_section(scenario)[0] == ("unified_gdsml" if mixed else "unified_g7_text")
+    assert numbered_id(scenario) == "UNIFIED." + (
+        "dsml-arg_string_quoted_mixed_dialect_block" if mixed else "7-tool-argument-text-preservation-" + scenario)
+    for family in sorted(G.scenario_families(scenario)):
+        case = build_cases(family)[f"UNIFIED.{scenario}.{family}"]
+        _assert_quoted_argument(family, scenario, case)
+        assert case["tools"] == G.QUOTED_ARGUMENT_CLOSE_TOOLS
+        truncated = deepcopy(case)
+        value = truncated["golden"][0]["arguments"]["content"]
+        truncated["golden"][0]["arguments"]["content"] = value[:value.index(_QUOTED_ARGUMENT_CLOSERS[family]) if _QUOTED_ARGUMENT_CLOSERS[family] in value else 1]
+        with pytest.raises(AssertionError):
+            _assert_quoted_argument(family, scenario, truncated)
+        dispatched = deepcopy(case)
+        dispatched["golden"].append({"kind": "tool_call", "name": "read", "arguments": {"path": "app/main.py"}})
+        with pytest.raises(AssertionError):
+            _assert_quoted_argument(family, scenario, dispatched)
 
 
 def test_display_ranks_follow_descriptions_without_changing_capture_ids():

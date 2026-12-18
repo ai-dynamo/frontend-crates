@@ -1263,6 +1263,23 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_8d726711ed738253:
+  - name: write
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
+        content:
+          type: string
+        i:
+          type: string
+  - name: read
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
   tools_3e9459ef2d935104:
   - name: schema_probe
     parameters:
@@ -2531,7 +2548,6 @@ requests:
     - 8
     finish_step: true
   145a9eeba38c00b3f11c24f8c66a927fbbae271eabf9eadeeee5b7ea1b4d6a38:
-    input: <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":"<|end|>"}
     init:
       starting_state: None
       tool_output_mode: Native
@@ -2551,6 +2567,7 @@ requests:
         - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":1}
         - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{}
         - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":"x","analysis":"leaked"}
+    input: <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":"<|end|>"}
     tools: tools_9db8284c68087826
   1555e38d937cd90f659d8491e9bfdd534918c9592c1eb8bc4942619f64e54242:
     init:
@@ -5628,6 +5645,32 @@ requests:
     - 16
     - 8
     finish_step: true
+  97bc1157fd482bbe4953da28b1d33e78be2aeb7e5c316050c04d557ef9b4473a:
+    input: '<|start|>assistant to=write<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="path">
+
+      docs/format.md
+
+      </rfl:parameter><rfl:parameter name="content">
+
+      # Format
+
+
+      ```
+
+      <rfl:parameter name="path">
+
+      app/main.py
+
+      </rfl:parameter>
+
+      ```
+
+      </rfl:parameter><rfl:parameter name="i">
+
+      doc
+
+      </rfl:parameter><|call|>'
+    tools: tools_8d726711ed738253
   987baebdf838f32082c86ef89fac7b6a838291a9bff82da64f24038386c7fcfa:
     init:
       starting_state: Reasoning
@@ -7075,6 +7118,21 @@ requests:
 
       </rfl:parameter><|call|>'
     tools: tools_81ef407beab6fe3e
+  d3ad3d4da90ea15d534ddc227796ca4311b424a1ae48a2617b1873f12592cfcf:
+    input: '<|start|>assistant to=write<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="path">
+
+      docs/format.md
+
+      </rfl:parameter><rfl:parameter name="content">
+
+      the close tag is </rfl:parameter> here
+
+      </rfl:parameter><rfl:parameter name="i">
+
+      doc
+
+      </rfl:parameter><|call|>'
+    tools: tools_8d726711ed738253
   d3c40e335c290953203a9e80b6257b6493cdc3b0016e5e3d7675853388494e84:
     input: '<|start|>assistant to=schema_probe<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="value">
 
@@ -12516,10 +12574,10 @@ cases:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
   structured_response_reasoning_closer_in_string_after_reasoning:
-    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
     request: 145a9eeba38c00b3f11c24f8c66a927fbbae271eabf9eadeeee5b7ea1b4d6a38
     golden:
@@ -12527,3 +12585,40 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|end|>"}'
+  arg_string_quoted_call_block:
+    description: 'Native mode, default initialization: the string argument `content` quotes the body of one native call without its message framing, whose markup holds the delimiter that ends an argument, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`; the quoted markup is not dispatched. Family oracle: `</rfl:parameter>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_own_close quotes a lone closing delimiter; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block
+    request: 97bc1157fd482bbe4953da28b1d33e78be2aeb7e5c316050c04d557ef9b4473a
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: '# Format
+
+
+          ```
+
+          <rfl:parameter name="path">
+
+          app/main.py
+
+          </rfl:parameter>
+
+          ```'
+        i: doc
+  arg_string_quoted_own_close:
+    description: 'Native mode, default initialization: the string argument `content` quotes a lone copy of the delimiter that ends it, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`. Family oracle: `</rfl:parameter>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_call_block quotes a complete call; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close
+    request: d3ad3d4da90ea15d534ddc227796ca4311b424a1ae48a2617b1873f12592cfcf
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: the close tag is </rfl:parameter> here
+        i: doc

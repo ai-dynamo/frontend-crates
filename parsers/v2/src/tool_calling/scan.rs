@@ -1567,6 +1567,11 @@ pub(crate) trait InvokeBoundary: Send {
         flush: bool,
         tool_index: usize,
     ) -> Option<usize>;
+    /// The caller offers this candidate again with `flush` when the stream
+    /// ends, so [`Self::end_append`] may hold back an end it has located until
+    /// then. Without this call an end is reported as soon as it is located.
+    /// [`Self::reset`] withdraws it.
+    fn expect_flush(&mut self) {}
     /// Whether the `invoke_start` occurrence at `at` opens a real invoke.
     fn opens(&self, text: &str, at: usize) -> bool;
     fn accepts_buffer_start(&self, _previous: Option<char>) -> bool {
@@ -4112,6 +4117,11 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     }
                     self.consume_buffer_prefix(start);
                     self.reset_invoke_boundary();
+                }
+                // A wrapped invoke is offered again with `flush` at EOF. A
+                // bare or narrated one is not, so only this path may wait.
+                if let Some(boundary) = self.invoke_boundary.as_mut() {
+                    boundary.expect_flush();
                 }
                 let Some(end) = self.invoke_end_at(flush) else {
                     if flush {

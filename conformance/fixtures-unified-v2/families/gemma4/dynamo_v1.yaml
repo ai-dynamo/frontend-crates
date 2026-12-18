@@ -1,4 +1,4 @@
-capture_selection: {"family":"gemma4","implementation":"dynamo_v1","lineage":[{"family":"gemma4","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"1d4e1735b7547b2f35e459ba6cbcdebf92f15b849a1c5f0d6e4e5f2ad57b3a07","source":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"gemma4","implementation":"dynamo_v1","lineage":[{"family":"gemma4","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"0d4d0a14ce336a14f04a14cd626ebd859937a2e8c13fecc9b6356fd9d0696f90","source":"conformance/fixtures-unified-v2/families/gemma4/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -36,6 +36,11 @@ origins:
     source_sha256: 98c5ce3fda5f4fd4bcc5d83068098c44a91a47a6b07c366be5ed09c183108ce1
     adapter_sha256: 79fc4d40273fef2b14b59052654583eb6c53cf85f72169a9f87d47d436ba4c8b
     job_sha256: cbdc7618da95b210be90481e2d7e37647f2f1a0e860eea4f481e1f9af99eacf7
+  origin_cff3b88255eb53a6:
+    crate_version: 11.0.13
+    source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+    adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+    job_sha256: 0ce43c2100bc29482bf5f8f309b2c275ce00f2c9f74cd8c20c84e286b9ef2059
 producers:
   producer_25199c068f899bac:
     captured_with:
@@ -61,6 +66,10 @@ producers:
     captured_with:
       dynamo_v1: 11.0.7
     capture_origin: origin_3119d547fd1d7bae
+  producer_55209306e4f5d10f:
+    captured_with:
+      dynamo_v1: 11.0.13
+    capture_origin: origin_cff3b88255eb53a6
 contexts:
   context_9e2781795657557b:
     mode: unified
@@ -49105,6 +49114,31 @@ contexts:
           - kind: tool_call
             name: schema_probe
             arguments: '{"value":"{''a'':1}"}'
+  context_5b0663ff5cfc9d93:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: write
+          arguments: '{}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+        adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+        job_sha256: 0ce43c2100bc29482bf5f8f309b2c275ce00f2c9f74cd8c20c84e286b9ef2059
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: 685dab676b8ef65b2f6279e4ae115996815fca9f03d489cf852e2cf5e725aa36
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 2c39fec67e64bfcfdb8b0267446e25cb56f89fd979d3581e15eb4f9b9ea8e073
+        binary_sha256: 4958dba7ff1f17ca7de8b59e91254314102887041c514f5cee7bd53b4f40641b
 record_defaults:
   member: conformance/fixtures-unified-v2/families/gemma4/dynamo_v1-11.0.13.yaml
   producer: producer_a50c03f69396db9b
@@ -52131,3 +52165,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments: '{"value":"{''a'':1}"}'
+  arg_string_quoted_call_block:
+    case_key: arg_string_quoted_call_block
+    producer: producer_55209306e4f5d10f
+    context: context_5b0663ff5cfc9d93
+    request: 043733e63ff26ec9ba7204eaa2ad0c1d1323921bf1ccb2edd287d6ee4281f56d
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{}'
+  arg_string_quoted_own_close:
+    case_key: arg_string_quoted_own_close
+    producer: producer_55209306e4f5d10f
+    context: context_5b0663ff5cfc9d93
+    request: 4c2352e8a3f77d449c144e2e8373e06b27cdb04f35d024a0b5a5df6494c7edc1
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{}'

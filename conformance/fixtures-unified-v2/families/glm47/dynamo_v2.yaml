@@ -9465,3 +9465,41 @@ records:
         - kind: text
           text: '{"note":"</think>"}'
       - expected: []
+  arg_string_quoted_call_block:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block
+    request: 1652d60f192e8a600c1e515044793768ba22e0d9decdc8bec05f09b73d6ef241
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<tool_call>read<arg_key>path</arg_key><arg_value>app/main.py"}'
+      - kind: text
+        text: '
+
+          ```</arg_value>idoc</arg_value>'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write
+          arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<tool_call>read<arg_key>path</arg_key><arg_value>app/main.py"}'
+          complete: true
+        - kind: text
+          text: '
+
+            ```</arg_value>idoc</arg_value>'
+      - expected: []
+  arg_string_quoted_own_close:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close
+    request: e40f9502c89b1561270d7e92f6db52ea06243e5ab7458c8488a662c621250ba5
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"the close tag is ","i":"doc"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write
+          arguments: '{"path":"docs/format.md","content":"the close tag is ","i":"doc"}'
+          complete: true
+      - expected: []

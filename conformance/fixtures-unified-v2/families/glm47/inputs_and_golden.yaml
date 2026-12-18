@@ -248,6 +248,23 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_8d726711ed738253:
+  - name: write
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
+        content:
+          type: string
+        i:
+          type: string
+  - name: read
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
   tools_d3a7035c9b3abb76:
   - name: schema_probe
     parameters:
@@ -2297,6 +2314,16 @@ requests:
     - 12
     - 12
     finish_step: true
+  1652d60f192e8a600c1e515044793768ba22e0d9decdc8bec05f09b73d6ef241:
+    input: '<tool_call>write<arg_key>path</arg_key><arg_value>docs/format.md</arg_value><arg_key>content</arg_key><arg_value># Format
+
+
+      ```
+
+      <tool_call>read<arg_key>path</arg_key><arg_value>app/main.py</arg_value></tool_call>
+
+      ```</arg_value><arg_key>i</arg_key><arg_value>doc</arg_value></tool_call>'
+    tools: tools_8d726711ed738253
   16b96b5e7e55d3c91d8a89585d6fe816904a3652c26191ee2c3a8e96143ce361:
     init:
       starting_state: Response
@@ -4483,7 +4510,6 @@ requests:
     - 12
     finish_step: true
   908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959:
-    input: '{"note":"</think>"}'
     init:
       starting_state: None
       tool_output_mode: Native
@@ -4503,6 +4529,7 @@ requests:
         - '{"note":1}'
         - '{}'
         - '{"note":"x","analysis":"leaked"}'
+    input: '{"note":"</think>"}'
     tools: tools_9db8284c68087826
   910211c49320022ba9c021c14a7bc476cfbc937ad39333030c0cbd993deb9c0d:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
@@ -5807,7 +5834,6 @@ requests:
     - 6
     finish_step: true
   d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432:
-    input: Plan.</think>{"note":"</think>"}
     init:
       starting_state: Reasoning
       tool_output_mode: Native
@@ -5827,6 +5853,7 @@ requests:
         - Plan.</think>{"note":1}
         - Plan.</think>{}
         - Plan.</think>{"note":"x","analysis":"leaked"}
+    input: Plan.</think>{"note":"</think>"}
     tools: tools_9db8284c68087826
   d204d73cc11e6c19653ffc0cdd376c24897f5b76c89792329fa406b9935bd095:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
@@ -6143,6 +6170,9 @@ requests:
     - 8
     - 4
     finish_step: true
+  e40f9502c89b1561270d7e92f6db52ea06243e5ab7458c8488a662c621250ba5:
+    input: <tool_call>write<arg_key>path</arg_key><arg_value>docs/format.md</arg_value><arg_key>content</arg_key><arg_value>the close tag is </arg_value> here</arg_value><arg_key>i</arg_key><arg_value>doc</arg_value></tool_call>
+    tools: tools_8d726711ed738253
   e57a5ad6f69ddede2b6d36b313515fe9b5bc7f7192dff120f0382be08b3e73ad:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>"hello"</arg_value></tool_call>
     tools: tools_2fcd8f3e1e42a651
@@ -11304,20 +11334,20 @@ cases:
       arguments:
         cmd: prefix</tool_call> first second
   structured_response_reasoning_closer_in_string:
-    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
     request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
     golden:
     - kind: text
       text: '{"note":"</think>"}'
   structured_response_reasoning_closer_in_string_after_reasoning:
-    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
     request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
     golden:
@@ -11325,3 +11355,36 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  arg_string_quoted_call_block:
+    description: 'Native mode, default initialization: the string argument `content` quotes one complete native call, whose markup holds the delimiter that ends an argument, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`; the quoted markup is not dispatched. Family oracle: `</arg_value>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_own_close quotes a lone closing delimiter; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block
+    request: 1652d60f192e8a600c1e515044793768ba22e0d9decdc8bec05f09b73d6ef241
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: '# Format
+
+
+          ```
+
+          <tool_call>read<arg_key>path</arg_key><arg_value>app/main.py</arg_value></tool_call>
+
+          ```'
+        i: doc
+  arg_string_quoted_own_close:
+    description: 'Native mode, default initialization: the string argument `content` quotes a lone copy of the delimiter that ends it, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`. Family oracle: `</arg_value>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_call_block quotes a complete call; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close
+    request: e40f9502c89b1561270d7e92f6db52ea06243e5ab7458c8488a662c621250ba5
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: the close tag is </arg_value> here
+        i: doc
