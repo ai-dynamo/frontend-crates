@@ -31,8 +31,9 @@
 //! [`MmError`] preserves a small failure taxonomy so each consumer can choose
 //! its own fallback or rejection policy without matching display strings.
 //!
-//! The crate reads no environment variables and owns no threads until a
-//! consumer arms the rayon pool; see [`execution`].
+//! The crate owns no threads until a consumer arms the rayon pool; see
+//! [`execution`]. It reads no environment variables, unless a consumer of the
+//! `fetch` module asks for the proxy variables (`FetchPolicy::env_proxy`).
 
 #[cfg(feature = "audio")]
 pub mod audio;

@@ -14,7 +14,7 @@ against the mirrored HF processor.
 | feature    | default | adds |
 | ---------- | ------- | ---- |
 | `parallel` | **on**  | links rayon; kernels still run inline until `execution::init_pool` arms the crate-owned pool |
-| `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
+| `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. It connects directly or through `FetchPolicy::proxy`, and reads the proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) only when `FetchPolicy::env_proxy` is set. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
 | `fetch-native-tls` | off | `fetch` on the system TLS library (OpenSSL on Linux) and its root store instead of rustls; adds no rustls or ring. By default, building on Linux needs the OpenSSL development files. On macOS and Windows the system certificate check can download missing intermediate certificates itself, outside the fetch policy. It wins when both fetch features are on. `fetch` alone follows reqwest's default: the system library when any crate in the build turns on its native-tls or default features, unless a crate also turns on its http3, which gives rustls precedence |
 | `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
 | `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
@@ -23,8 +23,12 @@ against the mirrored HF processor.
 **The boundary.** The crate carries what HF ships, plus what a router and an
 engine must compute *identically* or routing keys and token accounting
 diverge: spec resolution from HF config files, pixel-free token accounting,
-and content-hash identity. The optional `fetch` module is
-a convenience helper, not a request security boundary.
+and content-hash identity. The optional `fetch` module has two layers with
+different trust levels. `MediaFetcher` is the protected fetcher for untrusted
+request URLs: it enforces the SSRF policy, revalidates every redirect hop,
+filters DNS answers and caps the bytes read. The trusted-source `fetch_bytes*`
+helpers are still stubs; they are not a security boundary and are not for
+untrusted input.
 
 ## 1. Where the crate sits
 
@@ -215,6 +219,9 @@ the built processor tells whether it makes tensors or only counts tokens.
 | boot, per model | `registry::spec_from_model_dir` | config dir (hub download is the router's concern) → `ProcessorSpec`; `Err` = model unsupported |
 | boot, per model | `registry::build_processor` | `ProcessorSpec` → `Box<dyn MmFamilyProcessor>` |
 | per media part | `fetch::MediaFetcher::fetch` *(feature `fetch` or `fetch-native-tls`)*, or the consumer's own protected fetcher | untrusted media source → raw bytes, under the SSRF policy and a byte cap |
+| per remote media part, header only | `fetch::MediaFetcher::fetch_prefix` *(same features)* | `http(s)` URL + byte count → `FetchedPrefix`: at most that many leading bytes, from a `Range` request under the same policy, and whether the server honored the range. Enough for `image::decode::dimensions` |
+| per failed fetch | `fetch::FetchFailure::of` *(same features)* | the `MmError` of a `MediaFetcher` call → `PolicyRefused`, `HttpStatus(code)`, or `None` for any other failure; read from the error's source chain, so no message is parsed |
+| per media URL that is checked here and fetched elsewhere | `fetch::FetchPolicy::check_url` *(same features)* | URL → `Ok`, or the policy's refusal as `MediaFetcher::check_url` reports it; no DNS lookup, and no fetcher or HTTP client is built |
 | per trusted media part | `fetch::fetch_bytes` *(feature `fetch` or `fetch-native-tls`, stub)* | trusted media source → raw bytes once implemented; currently returns `MmError::Unsupported` |
 | per decoded image | `content_hash_canonical_image` | shape + dtype + RGB bytes → Dynamo-compatible identity |
 | per image part | `image::decode::dimensions` | bytes → `MediaMetadata::Image` dimensions — header probe, no pixel decode |
@@ -1981,9 +1988,10 @@ frames into tensors yet:
 
 What remains:
 
-1. **`fetch`** — the trusted-source compatibility helper is still a stub;
-   the feature currently exposes signatures only, and every call returns
-   `MmError::Unsupported`.
+1. **`fetch`** — the trusted-source compatibility helper (`fetch_bytes*`) is
+   still a stub: it has signatures only, and every call returns
+   `MmError::Unsupported`. The protected `MediaFetcher` in the same module is
+   implemented.
 2. **Video families** — temporal patchify, timestamp layouts and video
    M-RoPE on decoded frames (`models::qwen_vl` first).
 3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and
