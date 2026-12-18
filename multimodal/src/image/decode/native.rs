@@ -139,17 +139,11 @@ fn png_mode(data: &[u8]) -> Result<(bool, bool)> {
     })
 }
 
-/// A tEXt, zTXt or iTXt chunk before IDAT with the keyword `interlace`. Pillow
-/// reads a chunk with no NUL as all keyword, so this does not parse the text.
 /// `Unsupported` for a PNG or BMP form whose pixels the image crate decodes
 /// otherwise than Pillow.
 pub(super) fn refuse_header_gaps(data: &[u8], format: ImageFormat) -> Result<()> {
     match format {
-        // Pillow keeps a text chunk in `info` under its keyword, and reads
-        // `interlace` back from there to choose the deinterlacing.
-        ImageFormat::Png if png_interlace_text(data) => Err(MmError::unsupported(
-            "png: a text chunk named interlace is not mirrored",
-        )),
+        ImageFormat::Png => refuse_interlace_text(data),
         // Pillow reads palette BMP, RLE gaps and 16-bit fields in its own way.
         ImageFormat::Bmp if !bmp_truecolor(data) => Err(MmError::unsupported(
             "bmp: only uncompressed 24-bit and 32-bit files are mirrored",
@@ -158,16 +152,30 @@ pub(super) fn refuse_header_gaps(data: &[u8], format: ImageFormat) -> Result<()>
     }
 }
 
+/// `Unsupported` for a PNG with a tEXt, zTXt or iTXt chunk before IDAT whose
+/// keyword is `interlace`. Pillow keeps a text chunk in `info` under its
+/// keyword, and reads `interlace` back from there to choose the
+/// deinterlacing. With a text that is not empty, it reads the rows of a file
+/// that is not interlaced in Adam7 order: other pixels, or an error where the
+/// data does not fit. With an empty text, it reads an interlaced file as
+/// plain rows.
+pub(super) fn refuse_interlace_text(data: &[u8]) -> Result<()> {
+    if png_interlace_text(data) {
+        return Err(MmError::unsupported(
+            "png: a text chunk named interlace is not mirrored",
+        ));
+    }
+    Ok(())
+}
+
 /// Pillow paints a frame whose own table is an identity gray ramp with the
 /// global table.
 pub(super) fn refuse_gray_ramp(gif: &GifImage) -> Result<()> {
-    let ramp =
-        |table: &[u8]| (table.chunks_exact(3).zip(0..=u8::MAX)).all(|(rgb, i)| rgb == [i; 3]);
-    if gif.frame.palette.as_deref().is_some_and(ramp)
+    if gif.frame.palette.as_deref().is_some_and(gray_ramp)
         && gif
             .decoder
             .global_palette()
-            .is_some_and(|table| !ramp(table))
+            .is_some_and(|table| !gray_ramp(table))
     {
         return Err(MmError::unsupported(
             "gif: a gray-ramp local color table beside a global one is not mirrored",
@@ -176,6 +184,14 @@ pub(super) fn refuse_gray_ramp(gif: &GifImage) -> Result<()> {
     Ok(())
 }
 
+/// A GIF color table whose entry `i` is the gray `i`. Pillow drops such a
+/// table and opens the frame in mode `L`.
+pub(super) fn gray_ramp(table: &[u8]) -> bool {
+    (table.chunks_exact(3).zip(0..=u8::MAX)).all(|(rgb, i)| rgb == [i; 3])
+}
+
+/// A tEXt, zTXt or iTXt chunk before IDAT with the keyword `interlace`. Pillow
+/// reads a chunk with no NUL as all keyword, so this does not parse the text.
 fn png_interlace_text(data: &[u8]) -> bool {
     let mut rest = data.get(8..).unwrap_or_default();
     while let Some((head, body)) = rest.split_at_checked(8) {

@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+mod channels;
+mod exif;
 mod native;
 mod smart;
 mod transparency;
 mod webp;
 
+pub use channels::{DecodeOptions, DecodedImage, PixelFormat, SourceFormat, decode_channels};
+pub use exif::{ExifOptions, ExifSources, OrientedDimensions, dimensions_exif_transposed_with};
 pub(crate) use native::decode_native;
 pub use smart::decode_rgb_smart;
 pub use transparency::decode_rgb_on_white;
@@ -172,7 +176,8 @@ fn exif_orientation(data: &[u8]) -> Result<Orientation> {
     let exif = match format(data)? {
         // Read APP1 without linking a second JPEG pixel decoder.
         ImageFormat::Jpeg => {
-            return Ok(jpeg_exif(data)
+            let (segments, _) = jpeg_exif_segments(data);
+            return Ok((segments.first().copied())
                 .and_then(Orientation::from_exif_chunk)
                 .unwrap_or(Orientation::NoTransforms));
         }
@@ -275,53 +280,109 @@ fn png_raw_profile(info: &png::Info<'_>) -> Result<Option<Vec<u8>>> {
     Ok(high.is_none().then_some(exif))
 }
 
-fn jpeg_exif(data: &[u8]) -> Option<&[u8]> {
-    let mut remaining = data.strip_prefix(&[0xff, 0xd8])?;
-    loop {
-        // JPEG allows repeated 0xff fill bytes before a marker.
-        remaining = remaining.strip_prefix(&[0xff])?;
-        while remaining.first() == Some(&0xff) {
-            remaining = &remaining[1..];
+/// The EXIF of each APP1 segment before the scan, without its `Exif\0\0`
+/// prefix and in file order, and whether the scan or the end of the image
+/// follows them.
+fn jpeg_exif_segments(data: &[u8]) -> (Vec<&[u8]>, bool) {
+    jpeg_app1_segments(data, b"Exif\0\0")
+}
+
+/// The data of each APP1 segment before the scan that starts with `prefix`,
+/// without the prefix and in file order, and whether the scan or the end of
+/// the image follows them.
+fn jpeg_app1_segments<'a>(data: &'a [u8], prefix: &[u8]) -> (Vec<&'a [u8]>, bool) {
+    fn walk<'a>(data: &'a [u8], prefix: &[u8], segments: &mut Vec<&'a [u8]>) -> Option<()> {
+        let mut remaining = data.strip_prefix(&[0xff, 0xd8])?;
+        loop {
+            // JPEG allows repeated 0xff fill bytes before a marker.
+            remaining = remaining.strip_prefix(&[0xff])?;
+            while remaining.first() == Some(&0xff) {
+                remaining = &remaining[1..];
+            }
+            let (&marker, rest) = remaining.split_first()?;
+            remaining = rest;
+            match marker {
+                0xda | 0xd9 => return Some(()), // SOS/EOI: never inspect compressed pixels.
+                0x01 | 0xd0..=0xd8 => continue, // Standalone markers have no length.
+                _ => {}
+            }
+            let len = usize::from(u16::from_be_bytes(remaining.get(..2)?.try_into().ok()?));
+            let payload = remaining.get(2..len)?;
+            if marker == 0xe1
+                && let Some(segment) = payload.strip_prefix(prefix)
+            {
+                segments.push(segment);
+            }
+            remaining = remaining.get(len..)?;
         }
-        let (&marker, rest) = remaining.split_first()?;
-        remaining = rest;
-        match marker {
-            0xda | 0xd9 => return None, // SOS/EOI: never inspect compressed pixels.
-            0x01 | 0xd0..=0xd8 => continue, // Standalone markers have no length.
-            _ => {}
-        }
-        let len = usize::from(u16::from_be_bytes(remaining.get(..2)?.try_into().ok()?));
-        let payload = remaining.get(2..len)?;
-        if marker == 0xe1
-            && let Some(exif) = payload.strip_prefix(b"Exif\0\0")
-        {
-            return Some(exif);
-        }
-        remaining = remaining.get(len..)?;
     }
+    let mut segments = Vec::new();
+    let complete = walk(data, prefix, &mut segments).is_some();
+    (segments, complete)
 }
 
 fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
+    jpeg_pixels(data, false, None, None)
+}
+
+/// The pixels of a JPEG: RGB, or one gray byte per pixel for a grayscale file
+/// when `keep_gray`. `LimitExceeded` when the buffer that libjpeg-turbo
+/// decodes into is over `budget` bytes, or the file has more than
+/// `scan_limit` scans.
+fn jpeg_pixels(
+    data: &[u8],
+    keep_gray: bool,
+    budget: Option<u64>,
+    scan_limit: Option<std::num::NonZeroU32>,
+) -> Result<Vec<u8>> {
     use turbojpeg::{Colorspace, PixelFormat};
     let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
-    let cmyk = matches!(header.colorspace, Colorspace::CMYK | Colorspace::YCCK);
-    let pixels = turbojpeg::decompress(
-        data,
-        if cmyk {
-            PixelFormat::CMYK
-        } else {
-            PixelFormat::RGB
-        },
-    )
-    .map_err(invalid("jpeg decode failed"))?
-    .pixels;
-    if !cmyk {
+    let format = match header.colorspace {
+        Colorspace::Gray if keep_gray => PixelFormat::GRAY,
+        Colorspace::CMYK | Colorspace::YCCK => PixelFormat::CMYK,
+        _ => PixelFormat::RGB,
+    };
+    let overflow = || MmError::limit_exceeded("jpeg: the pixel buffer size overflows");
+    let pitch = (header.width.checked_mul(format.size())).ok_or_else(overflow)?;
+    let len = pitch.checked_mul(header.height).ok_or_else(overflow)?;
+    within_budget("jpeg", len as u64, budget)?;
+    let mut decompressor = turbojpeg::Decompressor::new().map_err(invalid("jpeg decode failed"))?;
+    if let Some(limit) = scan_limit {
+        decompressor
+            .set_scan_limit(limit.get())
+            .map_err(invalid("jpeg decode failed"))?;
+    }
+    let mut pixels = zeroed_pixels(len, JPEG_ALLOCATION)?;
+    let output = turbojpeg::Image {
+        pixels: pixels.as_mut_slice(),
+        width: header.width,
+        pitch,
+        height: header.height,
+        format,
+    };
+    decompressor
+        .decompress(data, output)
+        .map_err(|error| match (&error, scan_limit) {
+            // libjpeg-turbo names its scan limit only in the text of the error.
+            (turbojpeg::Error::TurboJpegError(text), Some(limit))
+                if text.contains("has more than") =>
+            {
+                MmError::LimitExceeded {
+                    message: format!("jpeg: more than {limit} scans"),
+                    source: Some(Box::new(error)),
+                }
+            }
+            _ => invalid("jpeg decode failed")(error),
+        })?;
+    if format != PixelFormat::CMYK {
         return Ok(pixels);
     }
 
     // Pillow reads JPEG CMYK as inverted ("CMYK;I"), then applies its rounded
     // CMYK-to-RGB conversion. With inverted samples this is round(C * K / 255).
-    let mut rgb = Vec::with_capacity(pixels.len() / 4 * 3);
+    let mut rgb = Vec::new();
+    rgb.try_reserve_exact(pixels.len() / 4 * 3)
+        .map_err(|error| MmError::internal_with_source(JPEG_ALLOCATION, error))?;
     for pixel in pixels.chunks_exact(4) {
         for &component in &pixel[..3] {
             rgb.push(((u32::from(component) * u32::from(pixel[3]) + 127) / 255) as u8);
@@ -330,9 +391,57 @@ fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
     Ok(rgb)
 }
 
+const JPEG_ALLOCATION: &str = "jpeg: cannot allocate the pixel buffer";
+
+/// `len` zero bytes, or `Internal` with `failed` when the allocator refuses
+/// them. The caller checked `len` against its limits, so the host is out of
+/// memory and the input is not at fault.
+fn zeroed_pixels(len: usize, failed: &'static str) -> Result<Vec<u8>> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    let layout = std::alloc::Layout::array::<u8>(len);
+    let layout = layout.map_err(|_| MmError::internal(failed))?;
+    // What `vec![0; len]` does, without its abort: zeroed memory from the
+    // allocator costs no second pass over a fresh mapping.
+    // SAFETY: `layout` has a size above zero.
+    let pointer = unsafe { std::alloc::alloc_zeroed(layout) };
+    if pointer.is_null() {
+        return Err(MmError::internal(failed));
+    }
+    // SAFETY: the global allocator gave `pointer` for `len` bytes of
+    // alignment 1, which are the layout of a `Vec<u8>` of this capacity, and
+    // it zeroed all of them.
+    Ok(unsafe { Vec::from_raw_parts(pointer, len, len) })
+}
+
+/// The default allocation budget of `image::ImageReader`, which `decode_8bit`
+/// applies to PNG and BMP, and the `decode_rgb` family to WebP.
+const DEFAULT_DECODE_BUDGET: u64 = 512 * 1024 * 1024;
+
+/// `LimitExceeded` when the `bytes` of pixel memory that a `what` decode
+/// needs are over `budget`.
+fn within_budget(what: &str, bytes: u64, budget: Option<u64>) -> Result<()> {
+    const MIB: u64 = 1024 * 1024;
+    match budget {
+        Some(budget) if bytes > budget => {
+            let budget = match budget % MIB {
+                0 if budget > 0 => format!("{} MiB", budget / MIB),
+                _ => format!("{budget} byte"),
+            };
+            Err(MmError::limit_exceeded(format!(
+                "{what} decode needs {bytes} bytes, over the {budget} budget"
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
 struct GifImage<'a> {
     decoder: gif::Decoder<&'a [u8]>,
     frame: gif::Frame<'static>,
+    /// Paint the frame with the global color table and not with its own.
+    global_table: bool,
 }
 
 impl<'a> GifImage<'a> {
@@ -350,7 +459,11 @@ impl<'a> GifImage<'a> {
         if frame.width == 0 || frame.height == 0 {
             return Err(MmError::invalid_input("gif has an empty image frame"));
         }
-        Ok(Self { decoder, frame })
+        Ok(Self {
+            decoder,
+            frame,
+            global_table: false,
+        })
     }
 
     fn dimensions(&self) -> (usize, usize) {
@@ -377,10 +490,14 @@ impl<'a> GifImage<'a> {
         self.decoder
             .read_into_buffer(&mut indices)
             .map_err(invalid("gif decode failed"))?;
-        let palette = self
-            .decoder
-            .palette()
-            .map_err(invalid("gif palette missing"))?;
+        let palette = match self.global_table {
+            true => (self.decoder.global_palette())
+                .ok_or_else(|| MmError::invalid_input("gif palette missing"))?,
+            false => self
+                .decoder
+                .palette()
+                .map_err(invalid("gif palette missing"))?,
+        };
         let color = |index: u8| {
             let start = usize::from(index) * 3;
             let rgb = palette
@@ -488,6 +605,33 @@ mod tests {
                 "budget {budget}"
             );
         }
+    }
+
+    #[test]
+    fn a_jpeg_buffer_that_cannot_be_allocated_is_an_error() {
+        let error = zeroed_pixels(usize::MAX, JPEG_ALLOCATION).unwrap_err();
+        assert!(matches!(error, MmError::Internal { .. }));
+        assert_eq!(error.to_string(), "jpeg: cannot allocate the pixel buffer");
+        assert_eq!(zeroed_pixels(3, JPEG_ALLOCATION).unwrap(), [0; 3]);
+    }
+
+    #[test]
+    fn the_budget_message_names_whole_mebibytes() {
+        assert!(within_budget("webp", 512 << 20, Some(512 << 20)).is_ok());
+        assert!(within_budget("webp", u64::MAX, None).is_ok());
+        let message = |budget| {
+            within_budget("webp", (512 << 20) + 1, Some(budget))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            message(512 << 20),
+            "webp decode needs 536870913 bytes, over the 512 MiB budget"
+        );
+        assert_eq!(
+            message(1000),
+            "webp decode needs 536870913 bytes, over the 1000 byte budget"
+        );
     }
 
     #[test]
@@ -718,7 +862,7 @@ mod tests {
         assert!(decode_rgb(JPEG, &exact).is_ok());
     }
 
-    fn exif(orientation: u16, big_endian: bool) -> Vec<u8> {
+    pub(super) fn exif(orientation: u16, big_endian: bool) -> Vec<u8> {
         let mut tiff = if big_endian {
             b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec()
         } else {
@@ -733,7 +877,7 @@ mod tests {
         tiff
     }
 
-    fn with_exif(fmt: ImageFormat, exif: Vec<u8>) -> Vec<u8> {
+    pub(super) fn with_exif(fmt: ImageFormat, exif: Vec<u8>) -> Vec<u8> {
         let pixels = (0..4)
             .flat_map(|y| (0..6).flat_map(move |x| [x * 40, y * 60, x + y * 10]))
             .collect::<Vec<u8>>();
@@ -876,7 +1020,7 @@ mod tests {
         );
     }
 
-    fn png_with_profile(
+    pub(super) fn png_with_profile(
         text: &str,
         compressed: bool,
         direct: bool,
