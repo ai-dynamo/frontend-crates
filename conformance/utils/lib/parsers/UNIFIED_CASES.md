@@ -78,7 +78,7 @@ The parser recovers everything it can and NEVER drops valid text, leaks markup, 
 
 `MATCH` (green) · `ORDER` / `MERGE` / `LOSS` (the unification gap) · `LEAK` (markup in text, `↯`) · `ARG_MISMATCH` / `WHITESPACE` (version drift) · `ERROR` (engine hard-errored where the spec expects graceful output).
 
-The native `UnifiedParser` families are `beam`, `deepseek_v4`, `deepseek_v41`, `qwen3`, `gemma4`, `glm47`, `kimi_k2`, `kimi_k3`, `muse_glimmer`, `nemotron_v3`, `muse_spark`, `minimax_m3`, `mistral_4`, `solar_open2`, `gpt_oss`, and `hermes`. GPT-OSS retains its historical Dynamo v1 reasoning + batch observations and now records ordered native v2 events.
+The native `UnifiedParser` families are `beam`, `deepseek_v4`, `deepseek_v41`, `qwen3`, `gemma4`, `glm47`, `kimi_k2`, `kimi_k3`, `muse_glimmer`, `nemotron_v3`, `muse_spark`, `minimax_m3`, `mistral_4`, `solar_open2`, `intellect4`, `gpt_oss`, and `hermes`. GPT-OSS retains its historical Dynamo v1 reasoning + batch observations and now records ordered native v2 events.
 
 The dotted-name cases cover minimal, mixed-punctuation, multi-segment, and shared-prefix tool names. They apply to every registered family except Pythonic, whose call grammar requires a simple identifier. Latest observations are measured separately through published v1 direct batch and jail-buffer modes and the applicable native v2 parsers. GPT-OSS captures before v2 0.7.28 use v1 reasoning followed by the v2 Harmony tool parser and are labeled split; v2 0.7.28 and later use native UnifiedParser. The split Harmony path remains covered by whole-input and every-boundary comparisons against the same GOLDEN.
 
@@ -595,6 +595,34 @@ Solar runs the shared Qwen-style schema, numeric (it keeps the integer/string un
 - **`solar-unknown_tool_untyped_values`**: a call to a tool the request does not offer keeps its name and string values; a literal `null` is the exception.
 - **`solar-unknown_tool_null_value`**: with no schema a literal `null` becomes JSON null.
 - **`solar-boolean_aliases`**: under a boolean schema `yes` and `1` are true and `0` is false.
+
+### INTELLECT-4-specific
+
+INTELLECT-4 output starts in untagged reasoning. A message is `<｜user｜>` followed by header fields; its `<｜content｜>...</｜content｜>` field is the visible text, and `</｜user｜>` returns to reasoning. A call is `<｜tool｜><｜name｜>NAME</｜name｜><｜content｜>` followed by one `<｜arg｜><｜name｜>KEY</｜name｜><｜content｜>VALUE</｜content｜></｜arg｜>` per argument, then `</｜content｜></｜tool｜>`, and reasoning resumes after it. The turn ends with `<｜return｜>`, which is never output. Every tag is one special token. The reference is the vLLM parser at [vllm-project/vllm@50e9608d](https://github.com/vllm-project/vllm/blob/50e9608daf9f947c2c43d482c926f3a52b4c0cf5/vllm/parser/intellect4.py); no vLLM release carries it, so peer cells are unsupported. Values are literal text typed by the offered schema with the reference converter: a string-only schema keeps the text, otherwise text that parses as JSON of an admitted type is that value; with no schema, text that parses as JSON is that value.
+
+INTELLECT-4 uses the family-native profile because its reasoning has no markers. Shared cases built from reasoning delimiters, the guided JSON cases (the parser refuses guided tool output), and these exclusions do not apply:
+
+- `orphan_close_after_prose` and `tool_markup_only_emits_nothing`: a tag outside the state that reads it is text, as in the reference parser; `intellect4-unread_tags_are_text` covers it.
+- `prefilled_reasoning_redundant_opener`: reasoning has no opener to repeat; `prefilled_reasoning_then_text` covers it.
+- `two_adjacent_reason_spans`: reasoning has no markers, so two adjacent thoughts are one span; `reason_unterminated` covers it.
+
+One rule differs from the reference parser on purpose: a call cut off before its argument field closes is dropped (P2), where vLLM completes and emits it. A call whose `</｜content｜>` arrived and only `</｜tool｜>` is missing is emitted.
+
+- **`intellect4-reasoning_message_call_return`**: reasoning, a message, one call, and `<｜return｜>`, as the renderer writes a turn (I2).
+- **`intellect4-tags_split_across_chunks`**: every tag of a message and a call split across deltas (I5).
+- **`intellect4-return_token_dropped`**: `<｜return｜>` in reasoning and inside a message is dropped and cuts nothing off.
+- **`intellect4-message_header_text_dropped`**: text around a message's header fields is not content; only the `<｜content｜>` field is visible.
+- **`intellect4-header_text_at_eof_is_content`**: output that ends inside a message header keeps the header text as content.
+- **`intellect4-unread_tags_are_text`**: `</｜tool｜>` and `<｜content｜>` in reasoning, and `<｜arg｜>` and `<｜tool｜>` in a content field, are text.
+- **`intellect4-value_owns_tags`**: a value runs to the `</｜content｜></｜arg｜>` that ends it, so every other tag inside it is argument data (I7).
+- **`intellect4-schema_typed_values`**: string `42`, integer `7`, number `2.5`, boolean, array, object, and nullable `null` typed by the schema; `"hi"` under a nullable string stays the literal text.
+- **`intellect4-unknown_tool_values_decoded`**: a call to a tool the request does not offer keeps its name; a value that parses as JSON is that value.
+- **`intellect4-additional_properties_typed`**: a key the schema does not list is typed by `additionalProperties`.
+- **`intellect4-duplicate_key_last_value`**: a key given twice keeps its first position and its last value.
+- **`intellect4-name_whitespace_trimmed`**: whitespace around the name inside `<｜name｜>` is not part of the name.
+- **`intellect4-nameless_call_dropped`**: a call with an empty name is dropped; the message after it is kept.
+- **`intellect4-return_after_closed_arguments`**: `<｜return｜>` after the argument field closed, before `</｜tool｜>`, still emits the call (P2).
+- **`intellect4-return_inside_arguments_drops_call`**: `<｜return｜>` inside a value ends output before the arguments close; the cut call is dropped and the reasoning kept (P2).
 
 ### Muse-specific
 

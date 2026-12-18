@@ -1146,7 +1146,7 @@ fn native_review_variants_share_split_and_finish_coverage() {
             }
         }
     }
-    assert_eq!(checked, 22);
+    assert_eq!(checked, 23);
 }
 
 #[test]
@@ -1258,6 +1258,7 @@ fn reference_argument_and_dotted_name_cases_preserve_results_at_every_split() {
         "glm47",
         "gpt_oss",
         "hermes",
+        "intellect4",
         "kimi_k2",
         "kimi_k3",
         "minimax_m3",

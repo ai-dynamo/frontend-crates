@@ -2311,3 +2311,609 @@ fn muse_raw_string_bounds_xgrammar() {
         assert_parser(case);
     }
 }
+
+// INTELLECT-4: ported from vLLM's `TestToolCallGrammar` and
+// `TestConstrainedOutput` (tests/parser/engine/test_intellect4.py).
+
+fn int4_user(content: &str) -> String {
+    format!("<｜user｜><｜content｜>{content}</｜content｜></｜user｜>")
+}
+
+fn int4_call(name: &str, arguments: &[(&str, &str)]) -> String {
+    let arguments: String = arguments
+        .iter()
+        .map(|(key, value)| {
+            format!(
+                "<｜arg｜><｜name｜>{key}</｜name｜><｜content｜>{value}</｜content｜></｜arg｜>"
+            )
+        })
+        .collect();
+    format!(
+        "<｜tool｜><｜name｜>{name}</｜name｜><｜content｜>{arguments}</｜content｜></｜tool｜>"
+    )
+}
+
+fn int4_tools(strict: Option<bool>) -> Vec<Tool> {
+    let weather = json!({"type": "object", "properties": {
+        "city": {"type": "string"},
+        "days": {"type": "integer"},
+        "unit": {"type": "string", "enum": ["c", "f"]},
+        "note": {"type": ["string", "null"]}
+    }, "required": ["city"]});
+    [("get_weather", weather), ("now", json!({"type": "object"}))]
+        .into_iter()
+        .map(|(name, parameters)| Tool {
+            name: name.into(),
+            description: None,
+            strict,
+            parameters,
+        })
+        .collect()
+}
+
+fn int4_grammar(
+    tools: &[Tool],
+    tool_choice: StructuralTagToolChoice<'_>,
+    parallel_tool_calls: Option<bool>,
+    structured_output_schema: Option<&Value>,
+    starts_in_reasoning: bool,
+) -> Value {
+    structural_tag_builder_for_family("intellect4")
+        .unwrap()
+        .build(&StructuralTagContext {
+            tools,
+            tool_choice,
+            parallel_tool_calls,
+            schema_mode: StructuralTagSchemaMode::Auto,
+            structured_output_schema,
+            starts_in_reasoning,
+        })
+        .unwrap()
+        .expect("a grammar")
+}
+
+fn int4_cases() -> Vec<Case> {
+    let strict = int4_tools(Some(true));
+    let free = int4_tools(None);
+    let paris = [("city", "Paris")];
+    let weather_call = int4_call("get_weather", &paris);
+    let weather_event = || UnifiedEvent::ToolCall {
+        name: "get_weather".into(),
+        arguments: json!({"city": "Paris"}),
+    };
+    let reasoning = |text: &str| UnifiedEvent::Reasoning { text: text.into() };
+    let content = |text: &str| UnifiedEvent::Text { text: text.into() };
+    let answer_schema = json!({
+        "type": "object",
+        "properties": {"city": {"type": "string"}},
+        "required": ["city"],
+        "additionalProperties": false
+    });
+    let answer = int4_user(r#"{"city": "Paris"}"#);
+    let mut cases = Vec::new();
+    let mut add = |id: &str,
+                   tools: &[Tool],
+                   grammar: &Value,
+                   input: String,
+                   expected: Option<Vec<UnifiedEvent>>,
+                   reasoning: bool| {
+        cases.push(Case {
+            id: format!("intellect4/{id}"),
+            family: "intellect4",
+            grammar: grammar.clone(),
+            input,
+            expected,
+            tools: tools.to_vec(),
+            reasoning,
+        });
+    };
+
+    let required = int4_grammar(
+        &strict,
+        StructuralTagToolChoice::Required,
+        None,
+        None,
+        false,
+    );
+    let positives: Vec<(&str, String, Vec<UnifiedEvent>)> = vec![
+        ("required/one", weather_call.clone(), vec![weather_event()]),
+        (
+            // Arguments come in any order, a string raw and the others as JSON.
+            "required/any-order",
+            int4_call(
+                "get_weather",
+                &[("days", "3"), ("unit", "f"), ("city", "Paris")],
+            ),
+            vec![UnifiedEvent::ToolCall {
+                name: "get_weather".into(),
+                arguments: json!({"days": 3, "unit": "f", "city": "Paris"}),
+            }],
+        ),
+        (
+            "required/raw-string",
+            int4_call("get_weather", &[("city", "New \"York\"\n<arg> 5")]),
+            vec![UnifiedEvent::ToolCall {
+                name: "get_weather".into(),
+                arguments: json!({"city": "New \"York\"\n<arg> 5"}),
+            }],
+        ),
+        (
+            // A union type keeps its value free.
+            "required/union",
+            int4_call("get_weather", &[("note", "null"), ("city", "Paris")]),
+            vec![UnifiedEvent::ToolCall {
+                name: "get_weather".into(),
+                arguments: json!({"note": null, "city": "Paris"}),
+            }],
+        ),
+        (
+            "required/two-calls",
+            format!("{weather_call}{}", int4_call("now", &[])),
+            vec![
+                weather_event(),
+                UnifiedEvent::ToolCall {
+                    name: "now".into(),
+                    arguments: json!({}),
+                },
+            ],
+        ),
+        (
+            "required/untyped-tool",
+            int4_call("now", &[("anything", "goes")]),
+            vec![UnifiedEvent::ToolCall {
+                name: "now".into(),
+                arguments: json!({"anything": "goes"}),
+            }],
+        ),
+        (
+            "required/return",
+            format!("{weather_call}<｜return｜>"),
+            vec![weather_event()],
+        ),
+    ];
+    for (id, input, expected) in positives {
+        add(id, &strict, &required, input, Some(expected), false);
+    }
+    let negatives = [
+        ("required/empty", String::new()),
+        ("required/text", "Plain response".to_string()),
+        ("required/message", int4_user("Hi")),
+        ("required/unknown-tool", int4_call("get_time", &[])),
+        ("required/missing-required", int4_call("get_weather", &[])),
+        (
+            "required/unknown-argument",
+            int4_call("get_weather", &[("town", "Paris")]),
+        ),
+        (
+            "required/not-integer",
+            int4_call("get_weather", &[("days", "soon"), ("city", "Paris")]),
+        ),
+        (
+            "required/not-in-enum",
+            int4_call("get_weather", &[("unit", "k"), ("city", "Paris")]),
+        ),
+        (
+            "required/text-between-calls",
+            format!("{weather_call} then {}", int4_call("now", &[])),
+        ),
+        // Free text never spells a tag, which the parser would read.
+        (
+            "required/arg-closer-in-value",
+            int4_call("get_weather", &[("city", "a</｜arg｜>b")]),
+        ),
+        (
+            "required/tool-closer-in-value",
+            int4_call("get_weather", &[("city", "a</｜tool｜>")]),
+        ),
+        (
+            "required/return-in-union",
+            int4_call(
+                "get_weather",
+                &[("note", "a<｜return｜>"), ("city", "Paris")],
+            ),
+        ),
+        (
+            "required/value-end-in-free-value",
+            int4_call("now", &[("anything", "</｜content｜></｜arg｜>")]),
+        ),
+        (
+            "required/name-end-in-free-key",
+            int4_call("now", &[("a</｜name｜>", "b")]),
+        ),
+    ];
+    for (id, input) in negatives {
+        add(id, &strict, &required, input, None, false);
+    }
+
+    // A tool that is not held to its schema takes any arguments.
+    let required_free = int4_grammar(&free, StructuralTagToolChoice::Required, None, None, false);
+    add(
+        "required-free/any-arguments",
+        &free,
+        &required_free,
+        int4_call("get_weather", &[("town", "Paris"), ("days", "soon")]),
+        Some(vec![UnifiedEvent::ToolCall {
+            name: "get_weather".into(),
+            arguments: json!({"town": "Paris", "days": "soon"}),
+        }]),
+        false,
+    );
+    add(
+        "required-free/unknown-tool",
+        &free,
+        &required_free,
+        int4_call("get_time", &[]),
+        None,
+        false,
+    );
+
+    // `auto` keeps the text around calls free.
+    let auto = int4_grammar(&strict, StructuralTagToolChoice::Auto, None, None, false);
+    add(
+        "auto/message",
+        &strict,
+        &auto,
+        format!("{}<｜return｜>", int4_user("On it.")),
+        Some(vec![content("On it.")]),
+        false,
+    );
+    add(
+        "auto/message-text-calls",
+        &strict,
+        &auto,
+        format!("{}more{weather_call}{weather_call}", int4_user("On it.")),
+        Some(vec![
+            content("On it."),
+            reasoning("more"),
+            weather_event(),
+            weather_event(),
+        ]),
+        false,
+    );
+    add(
+        "auto/unknown-tool",
+        &strict,
+        &auto,
+        format!("hm{}", int4_call("get_time", &[])),
+        None,
+        false,
+    );
+
+    // A named choice, or parallel calls off, stops after one call.
+    let named = int4_grammar(
+        &strict,
+        StructuralTagToolChoice::Named("get_weather"),
+        None,
+        None,
+        false,
+    );
+    add(
+        "named/one",
+        &strict,
+        &named,
+        weather_call.clone(),
+        Some(vec![weather_event()]),
+        false,
+    );
+    add(
+        "named/two",
+        &strict,
+        &named,
+        format!("{weather_call}{weather_call}"),
+        None,
+        false,
+    );
+    add(
+        "named/other",
+        &strict,
+        &named,
+        int4_call("now", &[]),
+        None,
+        false,
+    );
+    let single = int4_grammar(
+        &free,
+        StructuralTagToolChoice::Auto,
+        Some(false),
+        None,
+        false,
+    );
+    add(
+        "single/one",
+        &free,
+        &single,
+        format!("thinking{}{weather_call}", int4_user("On it.")),
+        Some(vec![
+            reasoning("thinking"),
+            content("On it."),
+            weather_event(),
+        ]),
+        false,
+    );
+    add(
+        "single/two",
+        &free,
+        &single,
+        format!("{weather_call}{weather_call}"),
+        None,
+        false,
+    );
+
+    // A structured answer is the content of a message.
+    let structured = int4_grammar(
+        &[],
+        StructuralTagToolChoice::None,
+        None,
+        Some(&answer_schema),
+        false,
+    );
+    for (id, input, expected) in [
+        ("answer/message", answer.clone(), true),
+        ("answer/return", format!("{answer}<｜return｜>"), true),
+        (
+            "answer/bare-json",
+            r#"{"city": "Paris"}"#.to_string(),
+            false,
+        ),
+        ("answer/wrong-key", int4_user(r#"{"town": "Paris"}"#), false),
+        ("answer/more", format!("{answer}more"), false),
+        ("answer/call", int4_call("get_weather", &paris), false),
+        (
+            "answer/tag-in-string",
+            int4_user(r#"{"city": "a</｜user｜>"}"#),
+            false,
+        ),
+        (
+            "answer/tool-in-string",
+            int4_user(r#"{"city": "<｜tool｜>"}"#),
+            false,
+        ),
+    ] {
+        add(
+            id,
+            &[],
+            &structured,
+            input,
+            expected.then(|| vec![content(r#"{"city": "Paris"}"#)]),
+            false,
+        );
+    }
+    let answer_or_call = int4_grammar(
+        &free,
+        StructuralTagToolChoice::Auto,
+        None,
+        Some(&answer_schema),
+        false,
+    );
+    add(
+        "answer-or-call/answer",
+        &free,
+        &answer_or_call,
+        answer.clone(),
+        Some(vec![content(r#"{"city": "Paris"}"#)]),
+        false,
+    );
+    add(
+        "answer-or-call/calls",
+        &free,
+        &answer_or_call,
+        format!("{weather_call}{weather_call}"),
+        Some(vec![weather_event(), weather_event()]),
+        false,
+    );
+    add(
+        "answer-or-call/free-text",
+        &free,
+        &answer_or_call,
+        int4_user("free text"),
+        None,
+        false,
+    );
+    add(
+        "answer-or-call/both",
+        &free,
+        &answer_or_call,
+        format!("{answer}{weather_call}"),
+        None,
+        false,
+    );
+    // A forced choice drops the structured answer.
+    let forced = int4_grammar(
+        &free,
+        StructuralTagToolChoice::Required,
+        None,
+        Some(&answer_schema),
+        false,
+    );
+    add(
+        "forced-answer/call",
+        &free,
+        &forced,
+        weather_call.clone(),
+        Some(vec![weather_event()]),
+        false,
+    );
+    add(
+        "forced-answer/answer",
+        &free,
+        &forced,
+        answer.clone(),
+        None,
+        false,
+    );
+
+    // A `$ref` argument is held to its definition.
+    let go = vec![Tool {
+        name: "go".into(),
+        description: None,
+        strict: Some(true),
+        parameters: json!({
+            "type": "object",
+            "$defs": {"Loc": {"type": "object", "properties": {"lat": {"type": "number"}}}},
+            "properties": {"to": {"$ref": "#/$defs/Loc"}}
+        }),
+    }];
+    let go_grammar = int4_grammar(&go, StructuralTagToolChoice::Required, None, None, false);
+    add(
+        "ref/object",
+        &go,
+        &go_grammar,
+        int4_call("go", &[("to", r#"{"lat": 1.5}"#)]),
+        Some(vec![UnifiedEvent::ToolCall {
+            name: "go".into(),
+            arguments: json!({"to": {"lat": 1.5}}),
+        }]),
+        false,
+    );
+    add(
+        "ref/text",
+        &go,
+        &go_grammar,
+        int4_call("go", &[("to", "somewhere")]),
+        None,
+        false,
+    );
+
+    // Beyond vLLM, whose engine holds the grammar back while the model reasons: the
+    // grammar can hold the reasoning too, free text up to the token that ends it.
+    let reasoning_required =
+        int4_grammar(&strict, StructuralTagToolChoice::Required, None, None, true);
+    add(
+        "reasoning/required-call",
+        &strict,
+        &reasoning_required,
+        format!("thinking{weather_call}"),
+        Some(vec![reasoning("thinking"), weather_event()]),
+        true,
+    );
+    add(
+        "reasoning/required-message",
+        &strict,
+        &reasoning_required,
+        format!("thinking{}", int4_user("no")),
+        None,
+        true,
+    );
+    let reasoning_answer = int4_grammar(
+        &[],
+        StructuralTagToolChoice::None,
+        None,
+        Some(&answer_schema),
+        true,
+    );
+    add(
+        "reasoning/answer",
+        &[],
+        &reasoning_answer,
+        format!("Let me think.{answer}<｜return｜>"),
+        Some(vec![
+            reasoning("Let me think."),
+            content(r#"{"city": "Paris"}"#),
+        ]),
+        true,
+    );
+    add(
+        "reasoning/answer-call",
+        &[],
+        &reasoning_answer,
+        format!("Let me think.{weather_call}"),
+        None,
+        true,
+    );
+    cases
+}
+
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn intellect4_xgrammar() {
+    let cases = int4_cases();
+    let mut requests: Vec<_> = cases
+        .iter()
+        .map(|c| json!({"id": c.id, "grammar": c.grammar, "input": c.input}))
+        .collect();
+    // Each tag is one token of the model's vocabulary: a call fed as those tokens.
+    let tags = [
+        "<｜tool｜>",
+        "<｜name｜>",
+        "</｜name｜>",
+        "<｜content｜>",
+        "<｜arg｜>",
+        "</｜content｜>",
+        "</｜arg｜>",
+        "</｜tool｜>",
+        "<｜return｜>",
+    ];
+    let required = int4_grammar(
+        &int4_tools(Some(true)),
+        StructuralTagToolChoice::Required,
+        None,
+        None,
+        false,
+    );
+    let token = |text: &str| 256 + tags.iter().position(|tag| *tag == text).unwrap();
+    let mut ids = vec![token("<｜tool｜>"), token("<｜name｜>")];
+    ids.extend(b"get_weather".iter().map(|byte| usize::from(*byte)));
+    ids.extend([
+        token("</｜name｜>"),
+        token("<｜content｜>"),
+        token("<｜arg｜>"),
+    ]);
+    ids.push(token("<｜name｜>"));
+    ids.extend(b"city".iter().map(|byte| usize::from(*byte)));
+    ids.extend([token("</｜name｜>"), token("<｜content｜>")]);
+    ids.extend(b"Paris".iter().map(|byte| usize::from(*byte)));
+    ids.extend([
+        token("</｜content｜>"),
+        token("</｜arg｜>"),
+        token("</｜content｜>"),
+        token("</｜tool｜>"),
+        token("<｜return｜>"),
+    ]);
+    requests.push(json!({
+        "id": "intellect4/tokens/call",
+        "grammar": required,
+        "tokens": tags,
+        "token_ids": ids,
+    }));
+    let results = run_xgrammar(requests);
+    let mut failures: Vec<_> = cases
+        .iter()
+        .zip(&results)
+        .filter(|(case, result)| result["complete"] != case.expected.is_some())
+        .map(|(case, result)| format!("grammar {}: {result}", case.id))
+        .collect();
+    if results.last().unwrap()["complete"] != true {
+        failures.push(format!("{}", results.last().unwrap()));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    for case in cases.iter().filter(|c| c.expected.is_some()) {
+        assert_parser(case);
+    }
+    eprintln!("{} INTELLECT-4 grammar cases passed", results.len());
+}
+
+#[test]
+fn intellect4_grammar_positives_parse() {
+    for case in int4_cases().iter().filter(|case| case.expected.is_some()) {
+        assert_parser(case);
+    }
+}
+
+#[test]
+fn intellect4_tool_choice_none_without_answer_has_no_grammar() {
+    let builder = structural_tag_builder_for_family("intellect4").unwrap();
+    let tools = int4_tools(None);
+    assert!(
+        builder
+            .build(&StructuralTagContext {
+                tools: &tools,
+                tool_choice: StructuralTagToolChoice::None,
+                parallel_tool_calls: None,
+                schema_mode: StructuralTagSchemaMode::Auto,
+                structured_output_schema: None,
+                starts_in_reasoning: true,
+            })
+            .unwrap()
+            .is_none()
+    );
+}
