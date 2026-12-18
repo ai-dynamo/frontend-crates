@@ -368,7 +368,12 @@ fn string_length_regex(schema: &Map<String, Value>) -> Option<String> {
     }
     match max_len {
         Some(max_len) => Some(format!("{STRING_ATOM}{{{min_len},{max_len}}}")),
-        None if schema.contains_key("minLength") => Some(format!("{STRING_ATOM}{{{min_len},}}")),
+        // `{min}` then `*` matches the same strings as `{min,}`, which XGrammar
+        // 0.2.9 fills in tens of milliseconds per token with the K3 tokenizer,
+        // against microseconds for this form.
+        None if schema.contains_key("minLength") => {
+            Some(format!("{STRING_ATOM}{{{min_len}}}{STRING_ATOM}*"))
+        }
         None => None,
     }
 }
@@ -1261,7 +1266,11 @@ mod tests {
         .unwrap();
 
         assert_eq!(value["type"], "regex");
-        assert_eq!(value["pattern"], format!("{STRING_ATOM}{{2,}}"));
+        // Not `{2,}`: XGrammar fills masks for an open-ended count very slowly.
+        assert_eq!(
+            value["pattern"],
+            format!("{STRING_ATOM}{{2}}{STRING_ATOM}*")
+        );
     }
 
     #[test]
