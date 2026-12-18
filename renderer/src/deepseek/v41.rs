@@ -6,16 +6,26 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-use super::common::{ThinkingMode, reasoning_text, resolve_thinking_mode};
+use super::common::{ThinkingMode, resolve_thinking_mode};
 use super::v4::{Encoding, IMAGE_PLACEHOLDER, encode_owned_messages as encode_v4_messages};
-use crate::RenderedPrompt;
+use crate::{PromptRenderError, RenderedPrompt};
 
-fn validate_text(text: &str) -> Result<&str> {
-    ensure!(
-        !text.contains(IMAGE_PLACEHOLDER),
-        "Images must be supplied as image content blocks, not literal image placeholders"
-    );
-    Ok(text)
+/// The prompt as one text. Its segments keep an image token spelled in request
+/// text ordinary, but a tokenizer that reads one text would find an image there.
+fn whole_text(prompt: &RenderedPrompt) -> Result<&str> {
+    let spelled = prompt
+        .segments()
+        .into_iter()
+        .flatten()
+        .any(|segment| !segment.allow_special && segment.text.contains(IMAGE_PLACEHOLDER));
+    if spelled {
+        return Err(PromptRenderError::invalid_request(
+            "Request text contains literal image placeholders, which stay text only when the \
+             prompt is encoded from its segments",
+        )
+        .into());
+    }
+    Ok(prompt.as_str())
 }
 
 enum OrderMessage<'a> {
@@ -131,55 +141,39 @@ fn normalize_content(messages: &mut [Value]) -> Result<()> {
             message.get("content_blocks").is_none(),
             "DeepSeek V4.1 expects OpenAI content blocks in content"
         );
-        ensure!(
-            !reasoning_text(message.get("reasoning_content")).contains(IMAGE_PLACEHOLDER),
-            "Images must be supplied as image content blocks, not literal image placeholders"
-        );
         if message.get("role").and_then(Value::as_str) == Some("developer") {
             message["role"] = Value::String("system".into());
         }
-        if let Some(content) = message.get("content") {
-            let text = match content {
-                Value::Null => String::new(),
-                Value::String(text) => {
-                    validate_text(text)?;
-                    continue;
-                }
-                Value::Array(blocks) => {
-                    let mut texts = Vec::with_capacity(blocks.len());
-                    for block in blocks {
-                        match block.get("type").and_then(Value::as_str) {
-                            Some("text") => texts.push(validate_text(
-                                block
-                                    .get("text")
-                                    .and_then(Value::as_str)
-                                    .context("Text block requires text")?,
-                            )?),
-                            Some("image_url") => {
-                                let source = &block["image_url"];
-                                let url = source.as_str().or_else(|| source["url"].as_str());
-                                ensure!(
-                                    url.is_some_and(|url| !url.is_empty())
-                                        || block["uuid"]
-                                            .as_str()
-                                            .is_some_and(|uuid| !uuid.is_empty()),
-                                    "Image block does not contain a valid source"
-                                );
-                                // The official encoder replaces each image in order.
-                                // Normalize only this rendering copy: Dynamo's media
-                                // collector still needs the original URLs/data URLs.
-                                texts.push(IMAGE_PLACEHOLDER);
-                            }
-                            _ => anyhow::bail!(
-                                "DeepSeek V4.1 native formatter supports text and image_url content only"
-                            ),
+        // Blocks stay in place: the encoder writes the image token for each image block.
+        match message.get("content") {
+            None | Some(Value::Null | Value::String(_)) => {}
+            Some(Value::Array(blocks)) => {
+                for block in blocks {
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            block
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .context("Text block requires text")?;
                         }
+                        Some("image_url") => {
+                            let source = &block["image_url"];
+                            let url = source.as_str().or_else(|| source["url"].as_str());
+                            ensure!(
+                                url.is_some_and(|url| !url.is_empty())
+                                    || block["uuid"].as_str().is_some_and(|uuid| !uuid.is_empty()),
+                                "Image block does not contain a valid source"
+                            );
+                        }
+                        _ => anyhow::bail!(
+                            "DeepSeek V4.1 native formatter supports text and image_url content only"
+                        ),
                     }
-                    texts.join("\n\n")
                 }
-                _ => anyhow::bail!("DeepSeek V4.1 message content must be text or content blocks"),
-            };
-            message["content"] = Value::String(text);
+            }
+            Some(_) => {
+                anyhow::bail!("DeepSeek V4.1 message content must be text or content blocks")
+            }
         }
     }
     Ok(())
@@ -196,14 +190,15 @@ pub fn encode_messages(
         (1..=100).contains(&reasoning_effort),
         "DeepSeek V4.1 reasoning effort must be within 1–100"
     );
-    encode_owned_messages(
+    let prompt = encode_owned_messages(
         messages.to_vec(),
         thinking_mode,
         drop_thinking,
         reasoning_effort,
         true,
-    )
-    .map(RenderedPrompt::into_text)
+    )?;
+    whole_text(&prompt)?;
+    Ok(prompt.into_text())
 }
 
 fn encode_owned_messages(
@@ -281,7 +276,13 @@ impl crate::OAIPromptFormatter for DeepSeekV41Formatter {
     }
 
     fn render(&self, req: &dyn crate::OAIChatLikeRequest) -> Result<String> {
-        Ok(self.render_prompt(req)?.into_text())
+        let prompt = self.render_prompt(req)?;
+        whole_text(&prompt)?;
+        Ok(prompt.into_text())
+    }
+
+    fn whole_text<'a>(&self, prompt: &'a RenderedPrompt) -> Result<&'a str> {
+        whole_text(prompt)
     }
 
     fn render_prompt(&self, req: &dyn crate::OAIChatLikeRequest) -> Result<RenderedPrompt> {
