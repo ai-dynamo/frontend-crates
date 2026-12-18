@@ -121,7 +121,28 @@ impl ToolCallGrammar for KimiK2 {
     }
 }
 
+fn k3_argument_options(
+    policy: &ResolvedToolCallingPolicy<'_>,
+    any_order: bool,
+) -> kimi_k3::ArgumentOptions {
+    let mut options = kimi_k3::ArgumentOptions::default();
+    options.any_order = any_order;
+    options.non_empty_required_strings = policy.non_empty_required_strings;
+    options
+}
+
 impl ToolCallGrammar for KimiK3 {
+    fn validate_options(
+        &self,
+        options: &crate::structural_tag::StructuralTagOptions,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !(options.non_empty_required_string_arguments && options.tool_arguments_any_order),
+            "non_empty_required_string_arguments cannot be combined with tool_arguments_any_order, which makes every argument optional"
+        );
+        Ok(())
+    }
+
     fn reasoning_begin(&self) -> Option<&'static str> {
         Some(kimi_k3::THINK_OPEN)
     }
@@ -159,12 +180,12 @@ impl ToolCallGrammar for KimiK3 {
             native::Format::AnyText(native::AnyTextFormat { excludes })
         };
         let tag = with_declared_tools(policy, |tools| {
-            kimi_k3::build(
+            kimi_k3::build_with_options(
                 tools,
                 policy.mode == ToolCallingMode::Required,
                 policy.stop_after_first(),
                 response,
-                any_order,
+                k3_argument_options(policy, any_order),
             )
         })?;
         Ok(wire::import_native(tag.format, any_order))
@@ -176,14 +197,14 @@ impl ToolCallGrammar for KimiK3 {
         any_order: bool,
     ) -> anyhow::Result<Format> {
         let tag = with_declared_tools(policy, |tools| {
-            kimi_k3::build(
+            kimi_k3::build_with_options(
                 tools,
                 true,
                 policy.stop_after_first(),
                 native::Format::ConstString(native::ConstStringFormat {
                     value: String::new(),
                 }),
-                any_order,
+                k3_argument_options(policy, any_order),
             )
         })?;
         Ok(wire::import_native(tag.format, any_order))

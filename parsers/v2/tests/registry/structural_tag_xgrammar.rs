@@ -2311,3 +2311,106 @@ fn muse_raw_string_bounds_xgrammar() {
         assert_parser(case);
     }
 }
+
+fn k3_string_argument(key: &str, value: &str) -> String {
+    format!("<|open|>argument key=\"{key}\" type=\"string\"<|sep|>{value}<|close|>argument<|sep|>")
+}
+
+/// `command` is required and its schema leaves the text unconstrained, `mode` is
+/// required with an explicit empty enum value, and `note` is optional.
+fn k3_command_tools() -> Vec<Tool> {
+    vec![Tool {
+        name: "run".into(),
+        description: None,
+        strict: Some(true),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "mode": {"type": "string", "enum": ["", "fast"]},
+                "note": {"type": "string"}
+            },
+            "required": ["command", "mode"],
+            "additionalProperties": false
+        }),
+    }]
+}
+
+fn k3_command_call(command: &str, note: Option<&str>) -> String {
+    format!(
+        "<|open|>tools<|sep|><|open|>call tool=\"run\" index=\"1\"<|sep|>{}{}{}<|close|>call<|sep|><|close|>tools<|sep|>",
+        k3_string_argument("command", command),
+        k3_string_argument("mode", ""),
+        note.map(|note| k3_string_argument("note", note))
+            .unwrap_or_default()
+    )
+}
+
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn k3_non_empty_required_string_xgrammar() {
+    // (label, `command` value, accepted when the option is on). Every value is
+    // accepted without the option. A raw string ends at the first `<|close|>`,
+    // so the samples sit on both sides of that marker's prefixes.
+    let samples = [
+        ("letter", "x", true),
+        ("space", " ", true),
+        ("newline", "\n", true),
+        ("unicode", "東京", true),
+        ("open-tag", "<html>", true),
+        ("heredoc", "<<EOF", true),
+        ("control-token", "<|im_start|>", true),
+        ("marker-restart", "<|c<x", true),
+        ("marker-without-end", "<|close|x", true),
+        ("trailing-lt", "a<", true),
+        ("trailing-marker-prefix", "a<|clo", true),
+        ("empty", "", false),
+        ("lone-lt", "<", false),
+        ("double-lt", "<<", false),
+        ("marker-prefix", "<|clo", false),
+    ];
+    let tools = k3_command_tools();
+    let builder = structural_tag_builder_for_family("kimi_k3").unwrap();
+    let mut requests = Vec::new();
+    let mut expected = Vec::new();
+    for (choice_label, choice) in [
+        ("auto", StructuralTagToolChoice::Auto),
+        ("required", StructuralTagToolChoice::Required),
+        ("named", StructuralTagToolChoice::Named("run")),
+    ] {
+        for (option_label, non_empty_required) in [("default", false), ("non-empty", true)] {
+            let grammar = builder
+                .build_with_options(
+                    &StructuralTagContext {
+                        tool_choice: choice,
+                        tools: &tools,
+                        parallel_tool_calls: Some(false),
+                        schema_mode: StructuralTagSchemaMode::Auto,
+                        structured_output_schema: None,
+                        starts_in_reasoning: false,
+                    },
+                    &StructuralTagOptions {
+                        non_empty_required_string_arguments: non_empty_required,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .expect("constrained request");
+            let mut push = |label: &str, input: String, complete: bool| {
+                let id = format!("kimi_k3/{choice_label}-{option_label}-{label}");
+                requests.push(json!({"id": id, "grammar": grammar, "input": input}));
+                expected.push((id, complete, complete));
+            };
+            for (label, value, non_empty) in samples {
+                push(
+                    label,
+                    k3_command_call(value, None),
+                    non_empty || !non_empty_required,
+                );
+            }
+            // The option leaves an optional argument free to stay empty.
+            push("empty-optional", k3_command_call("x", Some("")), true);
+        }
+    }
+    check_cases(&run_xgrammar(requests), &expected);
+}

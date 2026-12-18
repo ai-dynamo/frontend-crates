@@ -30,6 +30,9 @@ pub(crate) struct ResolvedToolCallingPolicy<'a> {
     pub mode: ToolCallingMode,
     pub cardinality: ToolCallCardinality,
     pub schema_mode: StructuralTagSchemaMode,
+    /// `StructuralTagOptions::non_empty_required_string_arguments`, set by the
+    /// builder once the family has accepted the option.
+    pub non_empty_required_strings: bool,
 }
 
 impl ResolvedToolCallingPolicy<'_> {
@@ -70,6 +73,7 @@ pub(crate) fn resolve_tool_calling<'a>(
                 mode: ToolCallingMode::Auto,
                 cardinality: optional_cardinality,
                 schema_mode: context.schema_mode,
+                non_empty_required_strings: false,
             }))
         }
         StructuralTagToolChoice::Required => {
@@ -82,6 +86,7 @@ pub(crate) fn resolve_tool_calling<'a>(
                 mode: ToolCallingMode::Required,
                 cardinality: required_cardinality,
                 schema_mode: context.schema_mode,
+                non_empty_required_strings: false,
             }))
         }
         StructuralTagToolChoice::Named(name) => {
@@ -97,6 +102,7 @@ pub(crate) fn resolve_tool_calling<'a>(
                 mode: ToolCallingMode::Named,
                 cardinality: ToolCallCardinality::ExactlyOne,
                 schema_mode: context.schema_mode,
+                non_empty_required_strings: false,
             }))
         }
     }

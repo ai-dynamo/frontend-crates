@@ -337,6 +337,7 @@ fn native_outputs_parse_and_export_grammar_cases() {
         cases.push(json!({"family":family,"tag":builder.build(&ctx).unwrap().unwrap(),"accepted":[valid,response("{\"answer\":2}")],"rejected":[response("{\"answer\":false}")]}));
     }
     cases.extend(k3_argument_order_cases());
+    cases.extend(k3_non_empty_required_string_cases());
     if let Some(path) = std::env::var_os("KIMI_GRAMMAR_CASES") {
         std::fs::write(path, serde_json::to_vec_pretty(&cases).unwrap()).unwrap();
     }
@@ -454,4 +455,156 @@ fn k3_argument_order_cases() -> Vec<Value> {
         }
     }
     cases
+}
+
+/// `command` is required and its schema leaves the text unconstrained, `mode` is
+/// required with an explicit empty enum value, and `note` is optional.
+fn k3_command_tools() -> [Tool; 1] {
+    [Tool {
+        name: "f".into(),
+        description: None,
+        strict: Some(true),
+        parameters: json!({"type":"object", "properties": {
+            "command":{"type":"string"},
+            "mode":{"type":"string", "enum":["", "fast"]},
+            "note":{"type":"string"}
+        }, "required":["command","mode"], "additionalProperties":false}),
+    }]
+}
+
+fn k3_command_call(command: &str, note: Option<&str>) -> String {
+    k3_call(&format!(
+        "{}{}{}",
+        k3_argument("command", "string", command),
+        k3_argument("mode", "string", ""),
+        note.map(|note| k3_argument("note", "string", note))
+            .unwrap_or_default()
+    ))
+}
+
+fn non_empty_required_strings() -> StructuralTagOptions {
+    StructuralTagOptions {
+        non_empty_required_string_arguments: true,
+        ..Default::default()
+    }
+}
+
+fn k3_non_empty_required_string_cases() -> Vec<Value> {
+    let tools = k3_command_tools();
+    let builder = structural_tag_builder_for_family("kimi_k3").unwrap();
+    let non_empty = ["x", "<html>", "<<EOF", "<|im_start|>", "a<"];
+    // The native parser returns each value the grammar still accepts unchanged.
+    for value in non_empty {
+        let parsed = create_tool_parser_for_family("kimi_k3", &tools)
+            .unwrap()
+            .parse_complete(&k3_command_call(value, None))
+            .unwrap()
+            .coalesce_calls();
+        assert_eq!(
+            serde_json::from_str::<Value>(&parsed.calls[0].arguments).unwrap(),
+            json!({"command": value, "mode": ""}),
+            "{value:?}"
+        );
+    }
+    let mut cases = Vec::new();
+    for choice in [
+        StructuralTagToolChoice::Auto,
+        StructuralTagToolChoice::Required,
+        StructuralTagToolChoice::Named("f"),
+    ] {
+        let mut ctx = context(&tools);
+        ctx.tool_choice = choice;
+        for options in [
+            StructuralTagOptions::default(),
+            non_empty_required_strings(),
+        ] {
+            let tag = builder.build_with_options(&ctx, &options).unwrap().unwrap();
+            let mut accepted: Vec<_> = non_empty
+                .iter()
+                .map(|value| k3_command_call(value, None))
+                .collect();
+            // An optional argument may stay empty either way.
+            accepted.push(k3_command_call("x", Some("")));
+            // Empty, or made only of `<` and a partial `<|close|>`.
+            let empty = ["", "<", "<|clo"].map(|value| k3_command_call(value, None));
+            let rejected = if options.non_empty_required_string_arguments {
+                empty.to_vec()
+            } else {
+                accepted.extend(empty);
+                Vec::new()
+            };
+            cases.push(
+                json!({"family":"kimi_k3","tag":tag,"accepted":accepted,"rejected":rejected}),
+            );
+        }
+    }
+    cases
+}
+
+#[test]
+fn k3_non_empty_required_strings_wrap_only_the_unconstrained_required_argument() {
+    let tools = k3_command_tools();
+    let builder = structural_tag_builder_for_family("kimi_k3").unwrap();
+    let ctx = context(&tools);
+    let default = builder.build(&ctx).unwrap().unwrap();
+    let required = builder
+        .build_with_options(&ctx, &non_empty_required_strings())
+        .unwrap()
+        .unwrap();
+    // The option adds one regex, the non-empty prefix of `command`: `mode` has an
+    // enum and `note` is optional, so neither changes.
+    let is_prefix = |regex: &&Value| regex["pattern"].as_str().unwrap().starts_with("[^<]|<");
+    assert_eq!(
+        nodes(&default, "regex")
+            .into_iter()
+            .filter(is_prefix)
+            .count(),
+        0
+    );
+    let regexes = nodes(&required, "regex");
+    assert_eq!(
+        regexes.len(),
+        nodes(&default, "regex").len() + 1,
+        "{required}"
+    );
+    assert_eq!(regexes.into_iter().filter(is_prefix).count(), 1);
+}
+
+#[test]
+fn non_empty_required_string_arguments_is_rejected_outside_k3() {
+    let tools = tools();
+    for family in ["kimi_k2", "qwen3_coder", "deepseek_v4", "glm47"] {
+        // Tool choice `none` must not hide an option the family cannot honor.
+        for choice in [StructuralTagToolChoice::Auto, StructuralTagToolChoice::None] {
+            let mut ctx = context(&tools);
+            ctx.tool_choice = choice;
+            let error = structural_tag_builder_for_family(family)
+                .unwrap()
+                .build_with_options(&ctx, &non_empty_required_strings())
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("only supported by the Kimi K3 grammar"),
+                "{family}: {error}"
+            );
+        }
+    }
+    // Any-order arguments are all optional, so K3 has nothing left to require.
+    let error = structural_tag_builder_for_family("kimi_k3")
+        .unwrap()
+        .build_with_options(
+            &context(&tools),
+            &StructuralTagOptions {
+                tool_arguments_any_order: true,
+                ..non_empty_required_strings()
+            },
+        )
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot be combined with tool_arguments_any_order"),
+        "{error}"
+    );
 }
