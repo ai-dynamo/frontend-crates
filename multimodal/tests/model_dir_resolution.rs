@@ -1562,6 +1562,41 @@ fn minimax_m3_refuses_a_file_it_cannot_honor() {
     added.push(json!({"id": 200061, "content": "]<]end of image[>[Describe"}));
     let refused = minimax_m3_spec(&checkpoint.files);
     assert!(matches!(refused, Err(MmError::Unsupported { .. })));
+    // Without an AutoConfig reference, the transformers vision config defaults patch_size to 14.
+    let mut native = minimax_m3();
+    native.files[0]
+        .1
+        .as_object_mut()
+        .unwrap()
+        .remove("auto_map");
+    let vision = native.files[0].1["vision_config"].as_object_mut().unwrap();
+    vision.remove("patch_size");
+    assert_eq!(
+        minimax_m3_spec(&native.files).unwrap(),
+        minimax_m3_spec(&minimax_m3().files).unwrap()
+    );
+    native.files[1].1["patch_size"] = json!(32);
+    let refused = minimax_m3_spec(&native.files);
+    assert!(
+        matches!(refused, Err(MmError::Unsupported { .. })),
+        "{refused:?}"
+    );
+    // The checkpoint's config class gives vision_config no patch default.
+    for model_type in [None, Some("siglip_vision_model")] {
+        let mut checkpoint = minimax_m3();
+        let vision = checkpoint.files[0].1["vision_config"]
+            .as_object_mut()
+            .unwrap();
+        vision.remove("patch_size");
+        if let Some(model_type) = model_type {
+            vision.insert("model_type".into(), json!(model_type));
+        }
+        let refused = minimax_m3_spec(&checkpoint.files);
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{model_type:?}: {refused:?}"
+        );
+    }
     // Without an AutoConfig reference, the transformers config takes the image id from the
     // alias `image_token_id`, whatever the order of the keys.
     let mut checkpoint = minimax_m3();

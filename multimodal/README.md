@@ -2023,7 +2023,9 @@ quarter for random noise.
   `configuration_files`, and a
   patch, merge or temporal size in `config.json` that does not fit the image
   processor. It reads a merge or temporal size that `config.json` leaves out
-  as 2, as vLLM and SGLang do. A
+  as 2, as vLLM and SGLang do. It reads a `vision_config.patch_size` that
+  `config.json` leaves out as 14 when `config.json` names no `AutoConfig`, and
+  refuses it otherwise: the checkpoint's config class gives it no default. A
   `config.json` `image_token_index` (200025 when absent) or `image_token_id` other than
   the tokenizer's image id, or
   text other than a marker at the marker's id, is `InvalidInput`.

@@ -5305,9 +5305,18 @@ fn resolve_minimax_m3(
             )));
         }
     }
-    // The vision tower embeds `vision_config.patch_size` patches (CLIP's default is 32)
-    // and merges the cells of `img_token_compression_config`.
-    let patch = (config["vision_config"].get("patch_size").cloned()).unwrap_or(json!(32));
+    // The vision tower embeds `vision_config.patch_size` patches and merges the cells of
+    // `img_token_compression_config`. Without an AutoConfig reference, the transformers vision
+    // config defaults the patch to 14. The checkpoint's config keeps `vision_config` as a plain
+    // config, which has no patch default.
+    let default_patch = config["auto_map"]["AutoConfig"]
+        .is_null()
+        .then(|| json!(14));
+    let Some(patch) = (config["vision_config"].get("patch_size").cloned()).or(default_patch) else {
+        return Err(MmError::unsupported(
+            "minimax_m3_vl: config.json vision_config sets no patch_size",
+        ));
+    };
     let merges = [
         &config["img_token_compression_config"],
         &config["vision_config"]["img_token_compression_config"],
