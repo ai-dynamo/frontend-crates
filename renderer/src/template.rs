@@ -372,11 +372,14 @@ struct HfTokenizerConfigJsonFormatter {
     /// The model's control-token spellings. They are shielded in request text
     /// so only template-owned markers encode as control tokens, unless
     /// [`ChatTemplate::with_request_control_tokens_as_text`] turns that off
-    /// for a template without Harmony framing.
+    /// for a template without Harmony framing. One table per template: the
+    /// spellings are the same, the ones the template reads are its own.
     control_markers: oai::ControlMarkers,
+    tool_use_control_markers: oai::ControlMarkers,
     /// Marker rules for explicit reasoning in a template that skips inline
     /// `<think>` parsing. All other template-readable markers stay visible.
     explicit_reasoning_control_markers: Option<oai::ControlMarkers>,
+    tool_use_explicit_reasoning_control_markers: Option<oai::ControlMarkers>,
     mixins: Arc<ContextMixins>,
     supports_add_generation_prompt: bool,
     /// How message content is shaped for the template. `Auto` uses

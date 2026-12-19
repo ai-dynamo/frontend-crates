@@ -50,7 +50,10 @@ pub async fn handler(
         Ok(r) => r,
         Err(err) => return engine_error_to_openai_response(&err),
     };
-    let input = state.prompt_input_from_rendered(&rendered);
+    let input = match state.prompt_input_from_rendered(&rendered) {
+        Ok(input) => input,
+        Err(err) => return engine_error_to_openai_response(&err),
+    };
 
     let mut stop_token_ids = state.info.eos_token_ids.clone();
     let mut stop_strings = Vec::new();
