@@ -183,6 +183,12 @@ impl Glm5NextProcessor {
                     "glm5_next: video fps and max_frames must be positive",
                 ));
             }
+            // The planner reads no pixel values, but a non-finite one serializes as null.
+            if !(video.image_mean.iter().chain(&video.image_std)).all(|value| value.is_finite()) {
+                return Err(MmError::invalid_input(
+                    "glm5_next: video image_mean and image_std must be finite",
+                ));
+            }
             // M-RoPE reads one merge size for images and video.
             if video.geometry.merge_size != spec.geometry.merge_size {
                 return Err(MmError::unsupported(
@@ -286,7 +292,7 @@ impl Glm5NextGeometrySpec {
                 "glm5_next geometry: max_image_tokens must be positive",
             ));
         }
-        Ok(())
+        self.alignment_factor().map(drop)
     }
 
     /// `patch_size * merge_size * patch_expand_factor`: the spatial multiple
@@ -584,11 +590,16 @@ mod tests {
             }
             reject(spec);
         }
-        reject(Glm5NextGeometrySpec {
+        let overflow = Glm5NextGeometrySpec {
             patch_size: u32::MAX,
             merge_size: 2,
             ..glm53_flash()
-        });
+        };
+        assert!(matches!(
+            overflow.validate(),
+            Err(MmError::InvalidInput { .. })
+        ));
+        reject(overflow);
     }
 
     /// Beyond `2**53` pixels Python's float division could diverge from

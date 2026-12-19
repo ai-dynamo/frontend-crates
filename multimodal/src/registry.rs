@@ -224,6 +224,14 @@ pub fn build_processor(
     }
 }
 
+impl ProcessorSpec {
+    /// `Ok` when [`build_processor`] builds the spec: each family refuses its
+    /// invalid values there.
+    pub fn validate(&self) -> Result<()> {
+        build_processor(self.clone()).map(drop)
+    }
+}
+
 /// Build a family processor from the consumer-side spec JSON
 /// (`{"family": ..., resolved processor params}`). `Err` on an unknown family
 /// or malformed spec — the caller treats that as "no native processor".
