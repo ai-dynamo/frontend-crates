@@ -444,6 +444,11 @@ impl MuseSparkProcessor {
                 "muse_spark spec: video max_tokens_per_frame is below min_image_tokens",
             ));
         }
+        if video.sampling_fps.is_some_and(|fps| !fps.is_finite()) {
+            return Err(MmError::invalid_input(
+                "muse_spark spec: video sampling_fps must be finite",
+            ));
+        }
         TimestampFormat::parse(&video.timestamp_format).ok_or_else(|| {
             MmError::invalid_input(format!(
                 "muse_spark spec: unsupported video timestamp_format {:?}",
