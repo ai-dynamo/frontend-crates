@@ -182,12 +182,20 @@ fn kimi_reasoning_exclusions_and_argument_order() {
         let mut ctx = context(&tools);
         ctx.tool_choice = StructuralTagToolChoice::None;
         let value = builder.build(&ctx).unwrap().unwrap();
-        assert!(
-            !value["format"]["content"]["excludes"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        if family == "kimi_k2" {
+            assert!(
+                !value["format"]["content"]["excludes"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        } else {
+            // K3 answers inside its response channel; see k3_tool_choice_none_allows_only_the_answer.
+            assert_eq!(
+                nodes(&value, "any_text")[0]["excludes"],
+                json!(["<|open|>", "<|close|>"])
+            );
+        }
     }
 }
 
@@ -337,6 +345,7 @@ fn native_outputs_parse_and_export_grammar_cases() {
         cases.push(json!({"family":family,"tag":builder.build(&ctx).unwrap().unwrap(),"accepted":[valid,response("{\"answer\":2}")],"rejected":[response("{\"answer\":false}")]}));
     }
     cases.extend(k3_argument_order_cases());
+    cases.extend(k3_tool_choice_none_cases());
     if let Some(path) = std::env::var_os("KIMI_GRAMMAR_CASES") {
         std::fs::write(path, serde_json::to_vec_pretty(&cases).unwrap()).unwrap();
     }
@@ -361,6 +370,81 @@ fn k3_optional_exclusions_do_not_disable_tool_dispatch() {
         text[0]["excludes"],
         json!(["<|open|>tools<|sep|>", "<|open|>call"])
     );
+}
+
+/// `tool_choice: "none"` with tools declared: the answer and the end of the message, nothing
+/// else. The rejected samples are what Kimi-K3.1-Pro wrote under the older grammar,
+/// which excluded only `<|open|>tools<|sep|>` and `<|open|>call` from free text.
+fn k3_tool_choice_none_cases() -> Vec<Value> {
+    let tools = tools();
+    let builder = structural_tag_builder_for_family("kimi_k3").unwrap();
+    let answer = "The directory holds main.py. I’ll read main.py next.";
+    let close = "<|close|>response<|sep|>";
+    let end = "<|close|>message<|sep|>";
+    let mut cases = Vec::new();
+    for starts_in_reasoning in [false, true] {
+        let mut ctx = context(&tools);
+        ctx.tool_choice = StructuralTagToolChoice::None;
+        ctx.starts_in_reasoning = starts_in_reasoning;
+        let think = if starts_in_reasoning {
+            "Tools are off.<|close|>think<|sep|>"
+        } else {
+            ""
+        };
+        let accepted: Vec<String> = [
+            format!("{answer}{close}"),
+            format!("{answer}{close}{end}"),
+            format!("<|open|>response<|sep|>{answer}{close}{end}"),
+            format!("<|open|>response<|sep|>{close}{end}"),
+            format!("a < b, x<|y{close}"),
+        ]
+        .into_iter()
+        .map(|sample| format!("{think}{sample}"))
+        .collect();
+        let rejected: Vec<String> = [
+            format!("{answer}{close}<|open|>tools<|open|> call tool=\"weather\" index=\"1\"<|sep|>"),
+            format!("{answer}{close}<|open|>tools tool=\"weather\" index=\"1\"<|sep|>"),
+            format!("{answer}{close}<|open|>tools<|sep|><|open|>call tool=\"weather\" index=\"1\"<|sep|>"),
+            format!("{answer}<|open|>tools<|sep|>"),
+            format!("{answer}<|open|> call tool=\"weather\""),
+            format!("{answer}{close}<|open|>argument key=\"days\" type=\"number\"<|sep|>2"),
+            format!("{answer}{close}{end}more text"),
+            call("kimi_k3", "weather", "2"),
+        ]
+        .into_iter()
+        .map(|sample| format!("{think}{sample}"))
+        .collect();
+        let tag = builder.build(&ctx).unwrap().unwrap();
+        // Every rejected sample opens a channel the answer may not: nothing reaches content.
+        for sample in &rejected {
+            assert!(sample.contains("<|open|>") || sample.contains("more text"));
+        }
+        cases.push(json!({"family":"kimi_k3","tag":tag,"accepted":accepted,"rejected":rejected}));
+    }
+    cases
+}
+
+#[test]
+fn k3_tool_choice_none_allows_only_the_answer() {
+    let tools = tools();
+    let mut ctx = context(&tools);
+    ctx.tool_choice = StructuralTagToolChoice::None;
+    let tag = structural_tag_builder_for_family("kimi_k3")
+        .unwrap()
+        .build(&ctx)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        tag["format"],
+        json!({"type":"sequence","elements":[
+            {"type":"optional","content":{"type":"const_string","value":"<|open|>response<|sep|>"}},
+            {"type":"any_text","excludes":["<|open|>","<|close|>"]},
+            {"type":"optional","content":{"type":"const_string","value":"<|close|>response<|sep|>"}},
+            {"type":"optional","content":{"type":"const_string","value":"<|close|>message<|sep|>"}},
+        ]})
+    );
+    assert!(nodes(&tag, "tags_with_separator").is_empty());
+    assert!(nodes(&tag, "triggered_tags").is_empty());
 }
 
 fn k3_argument(key: &str, kind: &str, value: &str) -> String {
