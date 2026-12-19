@@ -1,0 +1,7 @@
+--- a/build.rs
++++ b/build.rs
+@@ -9,3 +9,4 @@
+     let mut config = Config::new("source");
+     config.define("CMAKE_POLICY_VERSION_MINIMUM", "3.10");
++    config.define("SPM_ENABLE_SHARED", "OFF");
+     if builder.get_compiler().is_like_msvc() {

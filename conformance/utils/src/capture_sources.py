@@ -170,9 +170,12 @@ def retained_inventory(root: Path) -> dict:
     return {"schema": 2, "source_revision": "retained-paths", "files": sorted(rows, key=lambda row: row["path"])}
 
 
-def latest_unified_paths(root: Path):
+def latest_unified_paths(root: Path, family: str | None = None):
     """Discover latest files by name without opening any versioned capture."""
-    return sorted(path for path in (root / STORE / "families").glob("*/*.yaml")
+    if family is not None and (not family or any(not (char.islower() or char.isdigit() or char == "_") for char in family)):
+        raise ValueError(f"invalid family name: {family!r}")
+    pattern = f"{family}/*.yaml" if family is not None else "*/*.yaml"
+    return sorted(path for path in (root / STORE / "families").glob(pattern)
                   if path.stem != "inputs_and_golden" and "-" not in path.stem)
 
 
@@ -230,16 +233,21 @@ def selected_bytes(data: bytes, row: dict, lineage: list[dict], *, authored: dic
     return b"capture_selection: " + encoded(selection).rstrip(b"\n") + b"\n" + body
 
 
-def current(root: Path) -> dict:
+def current(root: Path, family: str | None = None) -> dict:
     if pending_updates(root):
         raise ValueError("capture publication is pending; run publish_current_capture.py --recover")
     captures, lineage = [], {}
-    latest = latest_unified_paths(root)
+    latest = latest_unified_paths(root, family)
     for path in latest:
         if list(path.parent.glob(".capture-update-*.json")):
             raise ValueError("capture publication is pending; run publish_current_capture.py --recover")
         name = path.relative_to(root).as_posix()
         data = read(root, name)
+        if path.name == normalized_yaml.NATIVE_LATEST:
+            captures.append({**identity(name, data), "source": name, "version": normalized_yaml.NATIVE_LATEST_LABEL,
+                             "surface": "unified", "mode": "unified", "family": path.parent.name,
+                             "implementation": path.stem})
+            continue
         if not data.startswith(b"capture_selection: "):
             raise ValueError(f"missing capture selection: {name}")
         header, body = data.split(b"\n", 1)
@@ -266,8 +274,10 @@ def current(root: Path) -> dict:
     return {"schema": 1, "captures": captures, "lineage": sorted(lineage.values(), key=lambda item: item["path"])}
 
 
-def authored_sources(root: Path):
-    for path in sorted((root / STORE / "families").glob("*/inputs_and_golden.yaml")):
+def authored_sources(root: Path, family: str | None = None):
+    latest_unified_paths(root, family)  # Reuse the same bounded family-name validation.
+    pattern = f"{family}/inputs_and_golden.yaml" if family is not None else "*/inputs_and_golden.yaml"
+    for path in sorted((root / STORE / "families").glob(pattern)):
         name = path.relative_to(root).as_posix()
         yield name, read(root, name)
 

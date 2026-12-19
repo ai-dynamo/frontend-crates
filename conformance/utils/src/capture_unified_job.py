@@ -12,13 +12,14 @@ schedule.
 """
 
 import argparse
+import copy
 import json
 from pathlib import Path
 
 import yaml
 import normalized_yaml
 
-from capture_stimulus import validate_family_scoped_cases
+from capture_stimulus import validate_family_scoped_cases, validate_token_input
 
 
 def _family_path(input_root: Path, family: str) -> Path:
@@ -39,6 +40,7 @@ def _case_job(family: str, case_id: str, case: dict, *, mode: str) -> dict:
     missing = [key for key in required if key not in request]
     if missing:
         raise ValueError(f"{family}/{scenario}: request is missing {missing}")
+    token_input = validate_token_input(request, family=family)
     chunks = request["chunks"]
     if not isinstance(chunks, list):
         raise ValueError(f"{family}/{scenario}: request chunks must be a list")
@@ -58,8 +60,8 @@ def _case_job(family: str, case_id: str, case: dict, *, mode: str) -> dict:
         "init": request["init"],
         "finish_reason": request["finish_reason"],
         "tools": request["tools"],
-        "chunks": texts,
-        **({"case_id": case_id, "request": request, "golden": case["golden"]} if mode in {"batch", "stream"} else {}),
+        "chunks": copy.deepcopy(chunks) if token_input else texts,
+        **({"case_id": case_id, "request": request, "golden": case["golden"]} if token_input or mode in {"batch", "stream"} else {}),
     }
 
 

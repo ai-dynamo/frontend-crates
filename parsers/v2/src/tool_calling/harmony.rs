@@ -90,7 +90,8 @@ impl HarmonyToolStreamParser {
                 // Legacy tool-only projection has no message-phase surface.
                 UnifiedParserEvent::Reasoning(_)
                 | UnifiedParserEvent::MessageStart(_)
-                | UnifiedParserEvent::MessageEnd => {}
+                | UnifiedParserEvent::MessageEnd
+                | UnifiedParserEvent::ToolCallAbandoned { .. } => {}
                 UnifiedParserEvent::ToolCall(call) => result.calls.push(call),
             }
         }

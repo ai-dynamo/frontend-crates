@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [12.0.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-protocols-v11.1.0...dynamo-protocols-v12.0.0) - 2026-12-07
+
+### Features
+
+- *(protocols)* [**breaking**] Add token_ids to chat and completion choices
+## [11.2.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-protocols-v11.1.0...dynamo-protocols-v11.2.0) - 2026-12-09
+
+### Features
+
+- Add Qwen4-35B tokenizer profile and native prompt formatter ([#738](https://github.com/ai-dynamo/frontend-crates/pull/738))
+
 ## [11.1.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-protocols-v11.0.0...dynamo-protocols-v11.1.0) - 2026-12-05
 
 ### Features

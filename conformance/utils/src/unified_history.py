@@ -226,7 +226,7 @@ def _validate_case_metadata(
         raise ValueError(f"{where}.policy must be a list of strings")
 
 
-def _validate_stimulus(stimulus: Any, case: dict, where: str) -> None:
+def _validate_stimulus(stimulus: Any, case: dict, where: str, *, family: str | None = None) -> None:
     stimulus = _mapping(stimulus, where)
     states = stimulus.keys() & STIMULUS_STATES
     allowed = states | {"semantic_sha256"}
@@ -236,12 +236,13 @@ def _validate_stimulus(stimulus: Any, case: dict, where: str) -> None:
     if state == "ref":
         if stimulus["ref"] != "current" or case["request"] is None:
             raise ValueError(f"{where} has an invalid current stimulus reference")
+        capture_stimulus.validate_capture_input(case["request"], f"{where}.ref", family=family)
         expected = _request_digest(case["request"])
         digest = stimulus.get("semantic_sha256")
         if digest is not None and digest != expected:
             raise ValueError(f"{where} stimulus digest differs from the canonical request")
     elif state == "inline":
-        capture_stimulus.validate_capture_input(stimulus["inline"], f"{where}.inline")
+        capture_stimulus.validate_capture_input(stimulus["inline"], f"{where}.inline", family=family)
         digest = stimulus.get("semantic_sha256")
         if digest is not None and digest != _request_digest(stimulus["inline"]):
             raise ValueError(f"{where} stimulus digest differs from its inline request")
@@ -527,6 +528,7 @@ class Store:
     families: dict[str, Family]
     histories: dict[tuple[str, str], History]
     resources: dict[str, dict] = field(default_factory=dict)
+    native_latest: dict[str, dict] = field(default_factory=dict)
 
     def history_for_capture(self, family_name: str, implementation: str) -> History:
         key = (family_name, implementation)
@@ -629,10 +631,10 @@ def _validate_family(path: Path, document: dict) -> Family:
                 owner = unified_taxonomy.scenario_for_label(alias, family=family, scenario=scenario)
                 if owner != scenario:
                     raise ValueError(f"case ID does not own scenario {scenario}: {alias}")
-            capture_stimulus.validate_capture_input(case["request"], f"{path}:{case_id}.request")
+            capture_stimulus.validate_capture_input(case["request"], f"{path}:{case_id}.request", family=family)
             _validate_golden(case["golden"], f"{path}:{case_id}.golden")
         elif case["request"] is not None:
-            capture_stimulus.validate_capture_input(case["request"], f"{path}:{case_id}.request")
+            capture_stimulus.validate_capture_input(case["request"], f"{path}:{case_id}.request", family=family)
     return Family(family, document, path)
 
 
@@ -796,6 +798,7 @@ def _validate_capture_file(
                 change["stimulus"],
                 families[family_name].cases[case_id],
                 f"{path}:{case_id}.stimulus",
+                family=family_name,
             )
         if "observation" in change:
             _validate_observation(change["observation"], f"{path}:{case_id}.observation")
@@ -1006,7 +1009,7 @@ def _validate_complete_snapshot(path: Path, snapshot: dict, family: Family,
         _require_keys(value, {"case_key", "stimulus", "observation", "document"},
                       {"case_key", "stimulus", "observation", "document"}, f"{where}:{case_id}.value")
         _safe_component(value["case_key"], f"{where}:{case_id}.case_key")
-        _validate_stimulus(value["stimulus"], case, f"{where}:{case_id}.stimulus")
+        _validate_stimulus(value["stimulus"], case, f"{where}:{case_id}.stimulus", family=family.name)
         _validate_observation(value["observation"], f"{where}:{case_id}.observation")
         record_document = _mapping(value["document"], f"{where}:{case_id}.document")
         captured_with = _mapping(record_document.get("captured_with"), f"{where}:{case_id}.captured_with")
@@ -1441,13 +1444,15 @@ def mutate_authored_store(root: Path, mutate: Callable[[Store], Any]) -> list[Pa
         return [destination for _candidate, destination in pairs]
 
 
-def load_store(root: Path) -> Store:
+def load_store(root: Path, family: str | None = None) -> Store:
     root = _canonical_store_root(root)
     checkout = root.parent.parent
     if capture_sources.is_current(checkout):
-        document = capture_sources.current(checkout)
+        document = capture_sources.current(checkout, family)
         implementations = sorted({row["implementation"] for row in document["captures"] if row["surface"] == "unified"})
-        store, _ = selected_materialization_store(root, [f"latest:{implementation}" for implementation in implementations])
+        store, _ = selected_materialization_store(
+            root, [f"latest:{implementation}" for implementation in implementations], family=family,
+        )
         return store
     if (checkout / capture_sources.DATASETS).is_file():
         return _routed_history_store(root)
@@ -1729,6 +1734,10 @@ def refresh_current_snapshots(checkout: Path, store: Store, *,
     for name, family in store.families.items():
         selected = []
         for implementation in implementations:
+            # A family declared unavailable in v1 has no v1 Latest file; readers
+            # synthesize its unsupported cells instead.
+            if name in impls.V1_UNAVAILABLE_FAMILIES and implementation in ("dynamo_v1", "dynamo_v1_jail"):
+                continue
             history = store.histories.get((name, implementation))
             if history is None:
                 continue
@@ -2440,6 +2449,8 @@ def source_identity(relative: str) -> dict:
     """Classify a logical source filename without decoding historical YAML."""
     path = Path(relative)
     parts = path.parts
+    if len(parts) == 3 and parts[0] == "families" and path.name == normalized_yaml.NATIVE_LATEST:
+        return {"family": parts[1], "implementation": "dynamo_v2", "version": normalized_yaml.NATIVE_LATEST_LABEL, "kind": "native-latest"}
     match = CAPTURE_DIRECTORY_RE.fullmatch(path.stem)
     return {
         "family": parts[1] if len(parts) >= 3 and parts[0] == "families" else None,
@@ -2449,7 +2460,7 @@ def source_identity(relative: str) -> dict:
     }
 
 
-def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Store, dict[str, str]]:
+def selected_materialization_store(root: Path, captures: list[str], *, family: str | None = None) -> tuple[Store, dict[str, str]]:
     """Inventory each archive once, retaining and decoding only selected members."""
     checkout = root.parent.parent
     if capture_sources.is_current(checkout):
@@ -2458,16 +2469,19 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
         requested = {capture.removeprefix("latest:") for capture in captures}
         if len(requested) != len(captures):
             raise ValueError("request one selected version per implementation")
-        current = capture_sources.current(checkout)
-        rows = [row for row in current["captures"] if row["surface"] == "unified" and row["implementation"] in requested]
+        current = capture_sources.current(checkout, family)
+        rows = [row for row in current["captures"]
+                if row["surface"] == "unified" and row["implementation"] in requested
+                and (family is None or row["family"] == family)]
         targets = {}
         for implementation in requested:
             versions = [row["version"] for row in rows if row["implementation"] == implementation]
             if not versions:
                 raise ValueError(f"no captures for {implementation}")
-            targets[implementation] = max(versions, key=_capture_release_sort_key)
+            if normalized_yaml.NATIVE_LATEST_LABEL not in versions:
+                targets[implementation] = max(versions, key=_capture_release_sort_key)
         resources, source_data = [], {}
-        for name, data in capture_sources.authored_sources(checkout):
+        for name, data in capture_sources.authored_sources(checkout, family):
             source_data[name.removeprefix(capture_sources.STORE + "/")] = data
             resources.append({**source_identity(name.removeprefix(capture_sources.STORE + "/")), "path": name})
         for row in rows:
@@ -2476,7 +2490,7 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
             resources.append({**source_identity(name.removeprefix(capture_sources.STORE + "/")), "path": name})
         store = selected_store(root, resources, targets, source_data=source_data,
                                preselected=True, lineage=current["lineage"])
-        if capture_sources.current(checkout) != current:
+        if capture_sources.current(checkout, family) != current:
             raise ValueError("current capture changed during direct fixture read")
         return store, targets
     requested = {}
@@ -2510,7 +2524,7 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
         implementation, version = identity["implementation"], identity["version"]
         if identity["kind"] == "inputs-and-golden" or name.startswith(("executions/", "receipts/")):
             retained[name] = data
-        elif implementation in requested:
+        elif identity["kind"] == "history" and implementation in requested:
             key = _capture_release_sort_key(version)
             if implementation not in latest or key > _capture_release_sort_key(latest[implementation]):
                 latest[implementation] = version
@@ -2552,11 +2566,11 @@ def selected_store(root: Path, resources: list[dict], targets: dict[str, str], *
         source_index.update({row["path"]: row for row in json.loads(lineage_path.read_bytes())})
     chosen = []
     if preselected:
-        chosen.extend(resource for resource in resources if resource["kind"] == "history")
+        chosen.extend(resource for resource in resources if resource["kind"] in {"history", "native-latest"})
     for implementation, version in (() if preselected else targets.items()):
         families = {}
         for resource in resources:
-            if resource.get("implementation") != implementation:
+            if resource["kind"] != "history" or resource.get("implementation") != implementation:
                 continue
             if _capture_release_sort_key(resource["version"]) > _capture_release_sort_key(version):
                 continue
@@ -2611,12 +2625,16 @@ def selected_store(root: Path, resources: list[dict], targets: dict[str, str], *
             raw = documents[resource["path"]]
             authored_sources[resource["family"]] = raw
             families[resource["family"]] = _validate_family(root / resource["path"], normalized_yaml.expand_family(raw))
-    histories = {}
+    histories, native_latest = {}, {}
     for resource in local:
-        if resource["kind"] != "history":
+        if resource["kind"] not in {"history", "native-latest"}:
             continue
         name, implementation, version = resource["family"], resource["implementation"], resource["version"]
         path = root / resource["path"]
+        if path.name == normalized_yaml.NATIVE_LATEST:
+            document = normalized_yaml.expand_snapshot(documents[resource["path"]], authored_sources[name])
+            native_latest[name] = {key: row["value"] for key, row in document["records"].items()}
+            continue
         document = normalized_yaml.expand_snapshot(documents[resource["path"]], authored_sources[name])
         _validate_complete_snapshot(path, document, families[name], implementation, version)
         for record in document["records"].values():
@@ -2631,7 +2649,7 @@ def selected_store(root: Path, resources: list[dict], targets: dict[str, str], *
         histories[name, implementation] = History(families[name], implementation, {capture_id: capture}, path.parent,
                                                   {capture_id: path}, {capture_id: records}, {capture_id: members},
                                                   {capture_id: {key for key, row in document["records"].items() if row.get("suppress_inherited_from")}})
-    return Store(root, families, histories)
+    return Store(root, families, histories, native_latest=native_latest)
 
 
 def materialize_store(
@@ -2712,13 +2730,13 @@ def materialize_store(
                 _case_document(golden_metadata, family_name, case_key, case["golden"]),
             )
 
-    def add_capture_state(directory: str, history: History, state: dict) -> None:
-        family_name = history.family.name
+    def add_capture_state(directory: str, family: Family, implementation: str, state: dict) -> None:
+        family_name = family.name
         for case_id, change in sorted(state.items()):
-            case = history.family.cases[case_id]
+            case = family.cases[case_id]
             if directory == current_capture_id and (
                 case["lifecycle"] != "active"
-                or history.implementation == "dynamo_v2" and case["scenario"] in capture_stimulus.V1_SPLIT_SCENARIOS
+                or implementation == "dynamo_v2" and case["scenario"] in capture_stimulus.V1_SPLIT_SCENARIOS
             ):
                 continue
             # Captures retain their original labels as evidence. Current views
@@ -2736,13 +2754,16 @@ def materialize_store(
             if relative not in written:
                 add_document(directory, family_name, case_key, document)
 
+    for family_name, records in sorted(store.native_latest.items()):
+        add_capture_state("dynamo_v2-current", store.families[family_name], "dynamo_v2", records)
+
     capture_ids_by_implementation: dict[str, set[str]] = {}
     for (family_name, _implementation), history in sorted(store.histories.items()):
         capture_ids_by_implementation.setdefault(history.implementation, set()).update(
             history.captures
         )
         for capture_id, state in history.iter_resolved_snapshots(selected_capture_ids):
-            add_capture_state(capture_id, history, state)
+            add_capture_state(capture_id, history.family, history.implementation, state)
 
     # The YAML store remains sparse: a release with no changed family output has
     # no checkpoint file. Consumers still need a complete directory for the
@@ -2798,7 +2819,7 @@ def materialize_store(
                 if target_id == current_capture_id:
                     state = {case_id: change for case_id, change in state.items()
                              if history.family.cases[case_id]["lifecycle"] == "active"}
-                add_capture_state(target_id, history, state)
+                add_capture_state(target_id, history.family, history.implementation, state)
 
     _write_materialized_documents(documents)
 
@@ -3064,6 +3085,18 @@ def _set_capture_snapshot(history: History, capture_id: str, target: dict, previ
                 inheritance_changes[key] = key in suppressed
         if inheritance_changes:
             capture["inheritance_changes"] = inheritance_changes
+    else:
+        # An explicit null inherited_from must not sit behind an earlier explicit
+        # False flag: the native publisher lets that flag win and labels the
+        # record as inherited. Restate suppression so both readers agree.
+        state = copy.deepcopy(cursor.state)
+        history._apply_capture(state, capture_id)
+        stale = {key: True for key, override in document_overrides.items()
+                 if "inherited_from" in override.get("capture_provenance", {})
+                 and override["capture_provenance"]["inherited_from"] is None
+                 and state[key].get("_suppress_inherited_from") is False}
+        if stale:
+            capture["inheritance_changes"] = {**capture.get("inheritance_changes", {}), **stale}
     cursor.advance(capture_id)
 
 
@@ -3162,9 +3195,10 @@ def _add_bound_legacy_cases(
     records: dict,
     additions: list[str],
 ) -> bool:
-    """Add only new, request-bound rows to a legacy checkpoint without rewriting old rows."""
+    """Add new request-bound rows without rewriting a checkpoint's prior evidence."""
     capture = history.captures[capture_id]
-    if capture["provenance"]["status"] != "legacy":
+    provenance_status = capture["provenance"]["status"]
+    if provenance_status not in {"legacy", "captured"}:
         return False
     if any(history.family.cases[case_id]["lifecycle"] != "active" for case_id in additions):
         return False
@@ -3176,6 +3210,7 @@ def _add_bound_legacy_cases(
             len(stimulus.keys() & {"ref", "inline"}) != 1
             or not isinstance(stimulus.get("semantic_sha256"), str)
             or not stimulus["semantic_sha256"]
+            or (provenance_status == "captured" and origin is None)
             or (origin is not None and origin.get("crate_version") != provenance_release_version(capture["runtime_version"]))
         ):
             return False

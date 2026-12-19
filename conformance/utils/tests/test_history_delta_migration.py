@@ -18,7 +18,7 @@ from test_unified_history import _write_family, _write_capture, _change, _reques
 
 
 @pytest.mark.parametrize('later', [False, True])
-@pytest.mark.parametrize('implementation', ['dynamo_v1', 'dynamo_v2'])
+@pytest.mark.parametrize('implementation', ['dynamo_v1', 'vllm_rust'])
 def test_preserve_current_without_versioned_checkpoint(tmp_path, later, implementation):
     root = tmp_path / capture_sources.STORE
     _write_family(root)
@@ -59,12 +59,12 @@ def test_refresh_archives_displaced_current_evidence_without_changing_history(tm
     root = tmp_path / capture_sources.STORE
     _write_family(root)
     for version in ('11.0.0', '11.0.1'):
-        _write_capture(root, version, {'text_only': _change()}, provenance={
+        _write_capture(root, version, {'text_only': _change()}, implementation='vllm_rust', provenance={
             'status': 'captured', 'origin': {'crate_version': version, 'source_sha256': '1' * 64}})
     store = history.load_store(root)
-    measured = store.histories['gemma4', 'dynamo_v2']
+    measured = store.histories['gemma4', 'vllm_rust']
     before = dict(measured.iter_resolved_snapshots())
-    snapshot = measured.complete_snapshot('dynamo_v2-11.0.0')
+    snapshot = measured.complete_snapshot('vllm_rust-11.0.0')
     value = snapshot['records']['text_only']['value']
     if difference == 'observation':
         value['observation'] = _change('old current result')['observation']
@@ -79,10 +79,10 @@ def test_refresh_archives_displaced_current_evidence_without_changing_history(tm
         value['document']['record_metadata'] = {}
     elif difference == 'null_parser_path':
         value['document']['parser_path'] = None
-    logical = f'{capture_sources.STORE}/families/gemma4/dynamo_v2-11.0.0.yaml'
+    logical = f'{capture_sources.STORE}/families/gemma4/vllm_rust-11.0.0.yaml'
     row = {'surface': 'unified', 'mode': 'unified', 'family': 'gemma4',
-           'implementation': 'dynamo_v2', 'version': '11.0.0', 'source': logical}
-    current = root / 'families/gemma4/dynamo_v2.yaml'
+           'implementation': 'vllm_rust', 'version': '11.0.0', 'source': logical}
+    current = root / 'families/gemma4/vllm_rust.yaml'
     current.write_bytes(capture_sources.selected_bytes(history.dump_yaml(snapshot).encode(), row, [],
         authored=store.families['gemma4'].document))
     original_bytes = current.read_bytes()
@@ -90,28 +90,28 @@ def test_refresh_archives_displaced_current_evidence_without_changing_history(tm
     if normalized:
         family = store.families['gemma4']
         family.path.write_text(history.dump_yaml(normalized_yaml.encode_family(family.document)))
-    history.refresh_current_snapshots(tmp_path, store, implementations=('dynamo_v2',))
+    history.refresh_current_snapshots(tmp_path, store, implementations=('vllm_rust',))
     assert history.load_yaml(current)['records']
     if normalized:
         assert yaml.safe_load(store.families['gemma4'].path.read_text())['schema_version'] == 3
     assert dict(measured.iter_resolved_snapshots()) == before
-    reloaded = history._load_selected_original_store(root, {('gemma4', 'dynamo_v2'): {'11.0.0'}},
+    reloaded = history._load_selected_original_store(root, {('gemma4', 'vllm_rust'): {'11.0.0'}},
         source_data={path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob('*.yaml')})
-    retained = reloaded.histories['gemma4', 'dynamo_v2']
-    archived = [item for item in retained.captures['dynamo_v2-11.0.0'].get('historical_evidence', [])
+    retained = reloaded.histories['gemma4', 'vllm_rust']
+    archived = [item for item in retained.captures['vllm_rust-11.0.0'].get('historical_evidence', [])
                 if 'source_snapshot' in item]
     assert len(archived) == (0 if difference == 'same' else 1)
     if archived:
         assert archived[0]['source_snapshot']['sha256'] == hashlib.sha256(original_bytes).hexdigest()
-        restored = history.resolve_historical_evidence(retained, 'dynamo_v2-11.0.0', archived[0])
+        restored = history.resolve_historical_evidence(retained, 'vllm_rust-11.0.0', archived[0])
         assert restored['records'] == original['records']
         assert bool(archived[0]['changes'].get('text_only', {}).get('observation')) == (difference == 'observation')
         malformed = copy.deepcopy(archived[0])
         malformed['checkpoint']['ignored_unrecognized_field'] = True
         with pytest.raises(ValueError, match='checkpoint'):
             history._validate_historical_evidence({'historical_evidence': [malformed]}, retained.family,
-                'dynamo_v2', '11.0.0', 'mutation', records=retained.resolve('dynamo_v2-11.0.0'))
-    assert history.refresh_current_snapshots(tmp_path, store, implementations=('dynamo_v2',)) == []
+                'vllm_rust', '11.0.0', 'mutation', records=retained.resolve('vllm_rust-11.0.0'))
+    assert history.refresh_current_snapshots(tmp_path, store, implementations=('vllm_rust',)) == []
 
 
 @pytest.mark.parametrize('difference', ['none', 'observation', 'request', 'removed', 'error', 'unsupported', 'member'])
@@ -179,25 +179,25 @@ def test_member_delta_rejects_foreign_future_and_missing_sources(tmp_path, membe
 def test_refresh_current_preserves_history_and_needs_no_historical_reads(tmp_path, monkeypatch):
     root = tmp_path / capture_sources.STORE
     _write_family(root)
-    _write_capture(root, '11.0.0', {'text_only': _change()}, provenance={
+    _write_capture(root, '11.0.0', {'text_only': _change()}, implementation='vllm_rust', provenance={
         'status': 'captured', 'origin': {'crate_version': '11.0.0', 'source_sha256': '1' * 64}})
     store = history.load_store(root)
     before = {path: path.read_bytes() for path in root.rglob('*.yaml')}
-    changed = history.refresh_current_snapshots(tmp_path, store, implementations=('dynamo_v2',))
-    assert changed == [root / 'families/gemma4/dynamo_v2.yaml']
+    changed = history.refresh_current_snapshots(tmp_path, store, implementations=('vllm_rust',))
+    assert changed == [root / 'families/gemma4/vllm_rust.yaml']
     assert all(path.read_bytes() == data for path, data in before.items())
-    assert history.refresh_current_snapshots(tmp_path, store, implementations=('dynamo_v2',)) == []
+    assert history.refresh_current_snapshots(tmp_path, store, implementations=('vllm_rust',)) == []
     original_read = Path.read_bytes
 
     def deny_historical(path):
-        if path.name.startswith('dynamo_v2-'):
+        if path.name.startswith('vllm_rust-'):
             raise AssertionError('latest reader opened historical data')
         return original_read(path)
 
     monkeypatch.setattr(Path, 'read_bytes', deny_historical)
     selected = history.load_store(root)
     assert len(selected.histories) == 1
-    assert selected.histories['gemma4', 'dynamo_v2'].resolve('dynamo_v2-11.0.0')['text_only']['observation'] == _change()['observation']
+    assert selected.histories['gemma4', 'vllm_rust'].resolve('vllm_rust-11.0.0')['text_only']['observation'] == _change()['observation']
 
 
 @pytest.mark.parametrize('suppressed', [False, True])

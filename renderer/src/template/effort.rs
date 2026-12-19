@@ -92,7 +92,11 @@ impl EffortTemplate {
         };
         let explicit = has_explicit_effort
             .then_some(native_effort)
-            .or_else(|| req.reasoning_effort())
+            .or_else(|| {
+                req.reasoning_effort().filter(|effort| {
+                    !(matches!(self, Self::Beam) && effort.as_str() == Some("none"))
+                })
+            })
             // The context holds the arguments as the template receives them,
             // with control-token spellings in their values shielded.
             .or_else(|| ctx.get_attr("reasoning_effort").ok());

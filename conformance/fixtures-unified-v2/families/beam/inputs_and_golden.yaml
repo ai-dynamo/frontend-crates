@@ -2530,6 +2530,28 @@ requests:
     - 23
     - 8
     finish_step: true
+  145a9eeba38c00b3f11c24f8c66a927fbbae271eabf9eadeeee5b7ea1b4d6a38:
+    input: <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":"<|end|>"}
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>[]
+        - '<|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":'
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":1}
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{}
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
   1555e38d937cd90f659d8491e9bfdd534918c9592c1eb8bc4942619f64e54242:
     init:
       starting_state: Reasoning
@@ -11830,7 +11852,7 @@ cases:
     policy:
     - P8
     - I5
-    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: A tool-only turn frames its call with a newline on each side, as Nemotron emits it. The tag-aligned schedule delivers each newline in its own chunk. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_tool_only
     request: 1baadf2baaaf46839686b394c021f4f7fd05d6c4bb35a75c18eb120a98e8663b
     golden:
@@ -11850,7 +11872,7 @@ cases:
     policy:
     - P8
     - I6
-    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 emits no text; every other family keeps the newlines.
+    description: Two calls framed by newlines before, between, and after them, delivered in one push. Nemotron V3 and Solar Open2 emit no text; every other family keeps the newlines.
     display_id: UNIFIED.8-blank_framing_between_calls_single_chunk
     request: bd73c35e01a076b637b40126b7d8bc020e5fb0a24462a77dad877f4d0b8b28be
     golden:
@@ -11900,7 +11922,7 @@ cases:
     policy:
     - P8
     - I2
-    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 emits no framing text; every other family keeps it.'
+    description: 'Reasoning, then a newline-framed call and nothing visible: reasoning and the call survive. Nemotron V3 and Solar Open2 emit no framing text; every other family keeps it.'
     display_id: UNIFIED.11-blank_framing_after_reasoning
     request: c81a2428132a777e876058012adc99aa6e5137a6c3a05b3ee0b6d74237ace7a2
     golden:
@@ -11923,7 +11945,7 @@ cases:
     policy:
     - P8
     - I1
-    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; every other family keeps it before the call.'
+    description: 'Framing newline, a call, then visible prose: the turn has visible text, so every whitespace byte is kept. Nemotron V3 holds the leading newline and releases it in front of the prose, so its text follows the call; Solar Open2 drops that framing newline at the call and keeps only the newline before the prose; every other family keeps it before the call.'
     display_id: UNIFIED.8-blank_framing_prose_after_call
     request: 04ca9dfe9186067b9a06aa4626d98c4e1f1611249ed4661b69faa8c4595053ae
     golden:
@@ -12493,3 +12515,15 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 145a9eeba38c00b3f11c24f8c66a927fbbae271eabf9eadeeee5b7ea1b4d6a38
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"<|end|>"}'

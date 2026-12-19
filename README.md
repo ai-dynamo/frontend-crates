@@ -50,12 +50,13 @@ The root [`Cargo.lock`](./Cargo.lock) is committed for reproducible CI and demo-
 Each crate can still be built or tested directly:
 
 ```bash
-cargo build -p dynamo-protocols
-cargo build -p dynamo-tokenizers
-cargo build -p dynamo-parsers
-cargo build -p dynamo-renderer
-cargo build -p dynamo-multimodal
-cargo build -p dynamo-demo-server --release
+cargo build --locked -p dynamo-protocols
+cargo build --locked -p dynamo-tokenizers
+cargo build --locked -p dynamo-parsers
+cargo build --locked -p dynamo-parsers-v2
+cargo build --locked -p dynamo-renderer
+cargo build --locked -p dynamo-multimodal
+cargo build --locked -p dynamo-demo-server --release
 ```
 
 Repository hygiene checks:
@@ -65,3 +66,15 @@ cargo fmt --all -- --check
 cargo machete
 cargo deny --all-features check bans licenses
 ```
+
+## Bazel
+
+CI builds and tests the Rust crates through Bazel in the required `bazel-rust` job. Bazel keys each compile and test step by its inputs, so a push only rebuilds and reruns what it changed. Cargo stays the dependency authority: [`MODULE.bazel`](./MODULE.bazel) reads `Cargo.toml` and `Cargo.lock`, and the targets live in [`BUILD.bazel`](./BUILD.bazel) and [`tools/bazel/rust.bzl`](./tools/bazel/rust.bzl). Python-backed tests use a pinned CPython 3.12 and hash-pinned wheels from [`tools/bazel/requirements.txt`](./tools/bazel/requirements.txt). The `rust` job ([`tools/rust.sh`](./tools/rust.sh)) runs only what Bazel doesn't: `cargo deny`, the dev-dependency version check, the `dynamo-tokenizers` checks with default features off, the `dynamo-multimodal` all-features build and native-TLS dependency check, the `conformance` report tests (`unified_render`, `capture_cross_version`, and the golden-oracle receipt), all-features clippy for `parsers/v2`, `parsers/v2-py`, and the `dynamo-tokenizers` benches, and `cargo publish --dry-run`.
+
+```bash
+bazelisk test //... --disk_cache=$HOME/.cache/frontend-crates-bazel/actions
+```
+
+Add `--config=ci` to run clippy on Bazel Rust targets. On Linux with user namespaces enabled, add `--config=hermetic-linux` to use CI's sandbox, which blocks undeclared reads from the checkout. The `//:cargo_fmt` Bazel test checks formatting across the Cargo workspace, including Cargo-only crates. Doctests, the `test-utils` feature tests, and `cargo machete` can reuse cached results when their inputs stay unchanged. `tools/rust.sh` runs `cargo deny`, which needs the Cargo registry to resolve the workspace.
+
+New `tests/*.rs` and `src/bin/*.rs` files are picked up without BUILD edits. After changing `Cargo.toml` or `Cargo.lock`, run `bazelisk mod deps --lockfile_mode=update` and commit the updated `MODULE.bazel.lock`.

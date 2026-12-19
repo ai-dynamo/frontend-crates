@@ -453,6 +453,28 @@ def test_finalization_workflow_keeps_contributor_code_read_only():
     assert failed_pipeline.returncode == 23
 
 
+def test_nightly_failure_issue_job_uses_only_issue_write_without_checkout():
+    root = Path(__file__).resolve().parents[3]
+    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
+    job = workflow["jobs"]["report-nightly-failure"]
+    assert set(job["needs"]) == {
+        "prepare", "structural-tag-compat", "bazel-rust", "rust", "pages-build",
+        "conformance-fixtures", "conformance-check", "conformance-table", "deploy-pages",
+        "finalize-publication",
+    }
+    assert "github.event_name == 'schedule'" in job["if"]
+    assert "contains(needs.*.result, 'failure')" in job["if"]
+    assert job["permissions"] == {"issues": "write"}
+    assert not any("checkout" in step.get("uses", "") for step in job["steps"])
+    run = job["steps"][0]["run"]
+    assert job["steps"][0]["env"]["RUN_URL"] == (
+        "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+    )
+    assert "Nightly CI failed on main" in run
+    assert "@keivenchang" in run
+    assert "issues/${issue_number}/comments" in run
+
+
 def test_cleanup_workflow_uses_default_branch_code_and_serializes_only_same_run():
     root = Path(__file__).resolve().parents[3]
     workflow = yaml.load((root / ".github/workflows/conformance-cleanup.yml").read_text(), Loader=yaml.BaseLoader)

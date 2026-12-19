@@ -1573,7 +1573,7 @@ window.mountConformanceCaptureSlots = function (page, panel, onChange = () => {}
   const captureChoices = engine => {
     const choices = (byEngine.get(engine) || []).filter(item => !availableIdentities || availableIdentities.has(item.identity));
     if (engine !== 'dynamo') return choices;
-    const versioned = choices.filter(item => /^dynamo_v1(?:_|@)/.test(item.key) || isDynamoV2Choice(item));
+    const versioned = choices.filter(item => item.version && (/^dynamo_v1(?:_|@)/.test(item.key) || isDynamoV2Choice(item)));
     const latestByLine = new Map();
     const recentByProducer = new Map();
     for (const item of [...versioned].sort(compareVersions)) {

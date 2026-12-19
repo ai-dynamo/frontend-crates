@@ -709,19 +709,7 @@ pub fn sample_indices(total: u64, n: u64) -> Result<Vec<u64>> {
             "cannot sample {n} frames from a video with {total}"
         )));
     }
-    if n == 1 {
-        return Ok(vec![0]);
-    }
-    let last = (total - 1) as f64;
-    let step = last / (n - 1) as f64;
-    // numpy multiplies by the step and pins the last point; `last * i / (n - 1)`
-    // differs on exact halves (26 frames, 23 samples, i = 11).
-    Ok((0..n)
-        .map(|i| if i == n - 1 { last } else { i as f64 * step })
-        .map(|x| x.round_ties_even() as u64)
-        // `last` is rounded to an f64 (from 2^53 up), which may round up.
-        .map(|index| index.min(total - 1))
-        .collect())
+    Ok(crate::video::sample::rounded_linspace(total, n).collect())
 }
 
 /// Collects the sampled frames as displayed frames arrive, each with its

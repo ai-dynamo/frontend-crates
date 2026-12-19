@@ -1,3 +1,6 @@
+# Preserve the synthetic SentencePiece fixture byte-for-byte.
+tokenizers/tests/data/sample-models/mock-ergo/tokenizer.model binary -eol
+
 # Captured evidence stays byte-exact; review authored YAML and code as text.
 conformance/fixtures-unified-v2/families/*/*.yaml -diff -text linguist-generated=true
 conformance/fixtures-unified-v2/families/*/inputs_and_golden.yaml diff text linguist-generated=false

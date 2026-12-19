@@ -22,15 +22,21 @@ from test_unified_history import _store, _write_capture
 
 
 ROOT = Path(__file__).resolve().parents[3]
+FAMILY_ROOT = ROOT / capture_sources.STORE / "families"
 
 
-def test_latest_unified_records_download_their_selected_complete_snapshot():
-    for row in capture_sources.current(ROOT)["captures"]:
+@pytest.mark.parametrize("family", sorted(path.name for path in FAMILY_ROOT.iterdir() if path.is_dir()))
+def test_latest_unified_records_download_their_selected_complete_snapshot(family):
+    for row in capture_sources.current(ROOT, family)["captures"]:
         if row["surface"] != "unified":
             continue
         snapshot = unified_history._parse_yaml(ROOT / row["path"], capture_sources.read(ROOT, row["path"]))
-        for case, record in snapshot["records"].items():
-            assert record["member"] == row["source"], (row["path"], case)
+        if Path(row["path"]).name == normalized_yaml.NATIVE_LATEST:
+            assert row["source"] == row["path"]
+            assert all("member" not in record for record in snapshot["records"].values())
+        else:
+            for case, record in snapshot["records"].items():
+                assert record["member"] == row["source"], (row["path"], case)
 
 
 def test_retained_possessive_captures_keep_their_published_request():
@@ -177,62 +183,78 @@ def test_preserved_history_matches_committed_baseline(history_source):
     print(f"preservation passed: {len(inventory['files'])} committed files ({lfs_objects} LFS identities), {members} archive members")
 
 
-def test_current_unified_preserves_resolved_latest_records(history_source):
-    current = [row for row in capture_sources.current(ROOT)["captures"] if row["surface"] == "unified"]
+@pytest.mark.parametrize("family", sorted(path.name for path in FAMILY_ROOT.iterdir() if path.is_dir()))
+def test_current_unified_preserves_resolved_latest_records(family, tmp_path):
+    current = [row for row in capture_sources.current(ROOT, family)["captures"]
+               if row["surface"] == "unified" and row["version"] != normalized_yaml.NATIVE_LATEST_LABEL]
+    store_root = tmp_path / capture_sources.STORE
+    family_path = store_root / "families" / family
+    family_path.parent.mkdir(parents=True)
+    shutil.copytree(
+        FAMILY_ROOT / family,
+        family_path,
+        ignore=lambda _directory, names: [
+            name for name in names
+            if Path(name).suffix == ".yaml" and "-" not in Path(name).stem
+            and name != "inputs_and_golden.yaml"
+        ],
+    )
+    store = unified_history._load_store_unlocked(store_root, allow_empty_history=True)
+    for row in current:
+        snapshot = unified_history._parse_yaml(ROOT / row["path"], capture_sources.read(ROOT, row["path"]))
+        header, payload = capture_sources.read(ROOT, row["path"]).split(b"\n", 1)
+        assert json.loads(header.removeprefix(b"capture_selection: "))["payload_sha256"] == hashlib.sha256(payload).hexdigest()
+        snapshot.pop(capture_sources.SELECTION)
+        family_store = store.families[row["family"]]
+        assert set(snapshot["records"]) <= set(family_store.cases)
+        if row["implementation"].startswith("dynamo"):
+            for case, wrapped in snapshot["records"].items():
+                value = wrapped["value"]
+                metadata = value["document"].get("record_metadata", {})
+                if "verified_recapture" in metadata:
+                    record, _document = unified_history.materialized_record(family_store.cases[case], value)
+                    record.update(metadata)
+                    effective = capture_stimulus.select_peer_observation(
+                        record, family_store.cases[case]["request"],
+                        implementation=row["implementation"], version=row["version"],
+                    )
+                    assert typed_equal(effective["capture_input"], family_store.cases[case]["request"])
+                    continue
+                stimulus = value["stimulus"]
+                assert "ref" not in stimulus
+                if "inline" in stimulus:
+                    assert typed_equal(stimulus["inline"], family_store.cases[case]["request"])
+            retained = store.histories.get((row["family"], row["implementation"]))
+            if (retained is None
+                    or f"{row['implementation']}-{row['version']}" not in retained.captures):
+                continue
+        history = store.histories[row["family"], row["implementation"]]
+        original = history.complete_snapshot(f"{row['implementation']}-{row['version']}", source_member=row["source"])
+        expected = capture_sources.independent_snapshot(original, family_store.document)
+        retired = {key for key, case in family_store.document["cases"].items()
+                   if case.get("lifecycle", "active") == "retired"}
+        for key in retired & snapshot["records"].keys():
+            assert typed_equal(snapshot["records"][key], expected["records"][key]), (row["path"], key)
+        for document in (expected, snapshot):
+            document["records"] = {key: record for key, record in document["records"].items() if key not in retired}
+        assert typed_equal(expected, snapshot), row["path"]
+
+
+def test_dataset_backed_history_resolves_current_snapshots(history_source):
     with capture_sources.history_view(ROOT, history_source) as view:
-        if (view / capture_sources.DATASETS).is_file():
-            store = unified_history.load_store(view / capture_sources.STORE)
-            for row in current:
-                history = store.histories[row["family"], row["implementation"]]
-                selected = f"{row['implementation']}-{row['version']}"
-                snapshot = unified_history._parse_yaml(ROOT / row["path"], capture_sources.read(ROOT, row["path"]))
-                assert typed_equal({case: record["value"] for case, record in snapshot["records"].items()}, history.resolve(selected))
-                header, payload = capture_sources.read(ROOT, row["path"]).split(b"\n", 1)
-                assert json.loads(header.removeprefix(b"capture_selection: "))["payload_sha256"] == hashlib.sha256(payload).hexdigest()
-            print(f"current Unified preservation passed: {len(current)} independently bound snapshots")
-            return
+        if not (view / capture_sources.DATASETS).is_file():
+            pytest.skip("history source does not use datasets")
         store = unified_history.load_store(view / capture_sources.STORE)
+        current = [row for row in capture_sources.current(ROOT)["captures"]
+                   if row["surface"] == "unified" and row["version"] != normalized_yaml.NATIVE_LATEST_LABEL]
         for row in current:
+            history = store.histories[row["family"], row["implementation"]]
+            selected = f"{row['implementation']}-{row['version']}"
             snapshot = unified_history._parse_yaml(ROOT / row["path"], capture_sources.read(ROOT, row["path"]))
+            expected = {case: record["value"] for case, record in snapshot["records"].items()}
+            assert typed_equal(expected, history.resolve(selected)), row["path"]
             header, payload = capture_sources.read(ROOT, row["path"]).split(b"\n", 1)
             assert json.loads(header.removeprefix(b"capture_selection: "))["payload_sha256"] == hashlib.sha256(payload).hexdigest()
-            snapshot.pop(capture_sources.SELECTION)
-            family = store.families[row["family"]]
-            assert set(snapshot["records"]) <= set(family.cases)
-            if row["implementation"].startswith("dynamo"):
-                for case, wrapped in snapshot["records"].items():
-                    value = wrapped["value"]
-                    metadata = value["document"].get("record_metadata", {})
-                    if "verified_recapture" in metadata:
-                        record, _document = unified_history.materialized_record(family.cases[case], value)
-                        record.update(metadata)
-                        effective = capture_stimulus.select_peer_observation(
-                            record, family.cases[case]["request"],
-                            implementation=row["implementation"], version=row["version"],
-                        )
-                        assert typed_equal(effective["capture_input"], family.cases[case]["request"])
-                        continue
-                    stimulus = value["stimulus"]
-                    assert "ref" not in stimulus
-                    if "inline" in stimulus:
-                        assert typed_equal(stimulus["inline"], family.cases[case]["request"])
-                # Refreshed releases can lack an older checkpoint; retained V1
-                # checkpoints additionally preserve their complete primary records.
-                retained = store.histories.get((row["family"], row["implementation"]))
-                if (row["implementation"] == "dynamo_v2" or retained is None
-                        or f"{row['implementation']}-{row['version']}" not in retained.captures):
-                    continue
-            history = store.histories[row["family"], row["implementation"]]
-            original = history.complete_snapshot(f"{row['implementation']}-{row['version']}", source_member=row["source"])
-            authored = unified_history.load_yaml(view / capture_sources.STORE / "families" / row["family"] / "inputs_and_golden.yaml")
-            expected = capture_sources.independent_snapshot(original, authored)
-            # Fresh execution receipts omit retired requests; legacy latest snapshots can retain them.
-            retired = {key for key, case in authored["cases"].items() if case.get("lifecycle", "active") == "retired"}
-            for key in retired & snapshot["records"].keys():
-                assert typed_equal(snapshot["records"][key], expected["records"][key]), (row["path"], key)
-            for document in (expected, snapshot):
-                document["records"] = {key: record for key, record in document["records"].items() if key not in retired}
-            assert typed_equal(expected, snapshot), row["path"]
 
 
 @pytest.mark.parametrize("suppressed", [False, True])

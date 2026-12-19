@@ -234,6 +234,11 @@ fn merge_choice(base: &mut ChatChoiceStream, extra: ChatChoiceStream) {
         delta,
         finish_reason,
         logprobs,
+        // Nothing in v1 populates token ids, so there is never a value to
+        // merge and `base` simply keeps its own. Carrying them through a
+        // jailed region would be a v1 feature change, which is out of scope
+        // here: this field exists for the v2 route.
+        token_ids: _,
     } = extra;
     #[allow(deprecated)]
     let ChatCompletionStreamResponseDelta {
@@ -844,6 +849,7 @@ fn create_choice_stream(
         },
         finish_reason,
         logprobs,
+        token_ids: None,
     }
 }
 
@@ -875,6 +881,7 @@ fn stream_choice_chunk_from_template(
         },
         finish_reason,
         logprobs: None,
+        token_ids: None,
     };
     response.choices = vec![choice];
     Annotated {
@@ -1034,6 +1041,7 @@ impl ChoiceJailState {
             },
             finish_reason: None,
             logprobs: None,
+            token_ids: None,
         };
         Some(ChoiceEmission::PassThrough(choice))
     }
@@ -1214,6 +1222,7 @@ impl ChoiceJailState {
                 },
                 finish_reason: Some(finish_reason),
                 logprobs: None,
+                token_ids: None,
             };
             emissions.push(ChoiceEmission::PassThrough(terminal_choice));
             return;
@@ -2485,6 +2494,7 @@ impl JailedStream {
                                     // Finalization owns the terminal reason until buffered text drains.
                                     finish_reason: choice.finish_reason.filter(|_| !has_pending_buffered_output),
                                     logprobs,
+                                    token_ids: None,
                                 };
                                 if separates_k3_reasoning {
                                     if let Some(reasoning_emission) = choice_state.take_pending_reasoning_emission() {
@@ -4119,6 +4129,7 @@ mod tests {
             },
             finish_reason: None,
             logprobs: None,
+            token_ids: None,
         };
 
         Annotated {
@@ -5340,6 +5351,7 @@ mod tests {
             },
             finish_reason: None,
             logprobs: Some(logprobs),
+            token_ids: None,
         };
 
         Annotated {
@@ -6742,8 +6754,7 @@ mod tests {
         "<|constrain|>json"
     );
 
-    #[tokio::test]
-    async fn harmony_reasoning_payloads_survive_public_batch_and_every_stream_split() {
+    async fn check_harmony_reasoning_payload(arguments: serde_json::Value, channel: &str) {
         use crate::tool_calling::parsers::detect_and_parse_tool_call_with_recovery;
         use crate::{GptOssReasoningParser, ReasoningParser};
 
@@ -6751,75 +6762,88 @@ mod tests {
             .await
             .as_ref()
             .unwrap();
-        let literal = "雪🌍 \\\" <|call|> <|return|> <|start|> <|end|> <|constrain|>json <|channel|>analysis<|message|>literal<|end|> <|channel|>commentary to=functions.fake<|message|>{}";
-        for arguments in [
-            serde_json::json!({"path": "a", "content": literal}),
-            serde_json::json!([literal]),
-            serde_json::json!(literal),
-        ] {
-            let arguments = arguments.to_string();
-            for channel in ["analysis", "commentary"] {
-                for ending in ["<|call|>", "<|return|>"] {
-                    for framing in ["", "<|start|>assistant"] {
-                        let input = format!(
-                            "{framing}<|channel|>{channel} to=functions.lookup<|message|>{arguments}{ending}<|start|>assistant<|channel|>commentary to=functions.second<|message|>{{}}{ending}<|start|>assistant<|channel|>final<|message|>Done.<|return|>"
-                        );
-                        let expected = vec![
-                            ("lookup".to_string(), arguments.clone()),
-                            ("second".to_string(), "{}".to_string()),
-                            (String::new(), "Done.".to_string()),
+        let arguments = arguments.to_string();
+        for ending in ["<|call|>", "<|return|>"] {
+            for framing in ["", "<|start|>assistant"] {
+                let input = format!(
+                    "{framing}<|channel|>{channel} to=functions.lookup<|message|>{arguments}{ending}<|start|>assistant<|channel|>commentary to=functions.second<|message|>{{}}{ending}<|start|>assistant<|channel|>final<|message|>Done.<|return|>"
+                );
+                let expected = vec![
+                    ("lookup".to_string(), arguments.clone()),
+                    ("second".to_string(), "{}".to_string()),
+                    (String::new(), "Done.".to_string()),
+                ];
+                let tokens = encoding.tokenizer().encode_with_special_tokens(&input);
+                for token_input in [false, true] {
+                    let mut reasoning = GptOssReasoningParser::new().unwrap();
+                    let parsed = if token_input {
+                        reasoning.detect_and_parse_reasoning("", &tokens)
+                    } else {
+                        reasoning.detect_and_parse_reasoning(&input, &[])
+                    };
+                    assert!(parsed.reasoning_text.is_empty());
+                    let (calls, normal) = detect_and_parse_tool_call_with_recovery(
+                        &parsed.normal_text,
+                        Some("harmony"),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(calls.len(), 2, "{input}");
+                    assert_eq!(calls[0].function.name, "lookup");
+                    assert_eq!(calls[0].function.arguments, arguments);
+                    assert_eq!(calls[1].function.name, "second");
+                    assert_eq!(calls[1].function.arguments, "{}");
+                    assert_eq!(normal.as_deref(), Some("Done."));
+                }
+                for finish_reason in [FinishReason::Stop, FinishReason::ToolCalls] {
+                    for split in (0..=input.len()).filter(|&i| input.is_char_boundary(i)) {
+                        let chunks = vec![
+                            (input[..split].to_string(), vec![]),
+                            (input[split..].to_string(), vec![]),
                         ];
-                        let tokens = encoding.tokenizer().encode_with_special_tokens(&input);
-                        for token_input in [false, true] {
-                            let mut reasoning = GptOssReasoningParser::new().unwrap();
-                            let parsed = if token_input {
-                                reasoning.detect_and_parse_reasoning("", &tokens)
-                            } else {
-                                reasoning.detect_and_parse_reasoning(&input, &[])
-                            };
-                            assert!(parsed.reasoning_text.is_empty());
-                            let (calls, normal) = detect_and_parse_tool_call_with_recovery(
-                                &parsed.normal_text,
-                                Some("harmony"),
-                                None,
-                            )
-                            .await
-                            .unwrap();
-                            assert_eq!(calls.len(), 2, "{input}");
-                            assert_eq!(calls[0].function.name, "lookup");
-                            assert_eq!(calls[0].function.arguments, arguments);
-                            assert_eq!(calls[1].function.name, "second");
-                            assert_eq!(calls[1].function.arguments, "{}");
-                            assert_eq!(normal.as_deref(), Some("Done."));
-                        }
-                        for finish_reason in [FinishReason::Stop, FinishReason::ToolCalls] {
-                            for split in (0..=input.len()).filter(|&i| input.is_char_boundary(i)) {
-                                let chunks = vec![
-                                    (input[..split].to_string(), vec![]),
-                                    (input[split..].to_string(), vec![]),
-                                ];
-                                assert_eq!(
-                                    harmony_reasoning_jail_events(chunks, finish_reason).await,
-                                    expected,
-                                    "text split {split}, {input}"
-                                );
-                            }
-                            for split in 0..=tokens.len() {
-                                let chunks = vec![
-                                    (String::new(), tokens[..split].to_vec()),
-                                    (String::new(), tokens[split..].to_vec()),
-                                ];
-                                assert_eq!(
-                                    harmony_reasoning_jail_events(chunks, finish_reason).await,
-                                    expected,
-                                    "token split {split}, {input}"
-                                );
-                            }
-                        }
+                        assert_eq!(
+                            harmony_reasoning_jail_events(chunks, finish_reason).await,
+                            expected,
+                            "text split {split}, {input}"
+                        );
+                    }
+                    for split in 0..=tokens.len() {
+                        let chunks = vec![
+                            (String::new(), tokens[..split].to_vec()),
+                            (String::new(), tokens[split..].to_vec()),
+                        ];
+                        assert_eq!(
+                            harmony_reasoning_jail_events(chunks, finish_reason).await,
+                            expected,
+                            "token split {split}, {input}"
+                        );
                     }
                 }
             }
         }
+    }
+
+    const HARMONY_PAYLOAD_LITERAL: &str = "雪🌍 \\\" <|call|> <|return|> <|start|> <|end|> <|constrain|>json <|channel|>analysis<|message|>literal<|end|> <|channel|>commentary to=functions.fake<|message|>{}";
+
+    macro_rules! harmony_reasoning_payload_cases {
+        ($($name:ident: $channel:literal, $args:expr;)+) => {
+            $(
+                #[tokio::test]
+                async fn $name() {
+                    check_harmony_reasoning_payload($args, $channel).await;
+                }
+            )+
+        };
+    }
+
+    harmony_reasoning_payload_cases! {
+        harmony_reasoning_object_in_analysis: "analysis", serde_json::json!({"path": "a", "content": HARMONY_PAYLOAD_LITERAL});
+        harmony_reasoning_array_in_analysis: "analysis", serde_json::json!([HARMONY_PAYLOAD_LITERAL]);
+        harmony_reasoning_string_in_analysis: "analysis", serde_json::json!(HARMONY_PAYLOAD_LITERAL);
+        harmony_reasoning_object_in_commentary: "commentary", serde_json::json!({"path": "a", "content": HARMONY_PAYLOAD_LITERAL});
+        harmony_reasoning_array_in_commentary: "commentary", serde_json::json!([HARMONY_PAYLOAD_LITERAL]);
+        harmony_reasoning_string_in_commentary: "commentary", serde_json::json!(HARMONY_PAYLOAD_LITERAL);
     }
 
     #[tokio::test]
@@ -7109,6 +7133,7 @@ mod tests {
             },
             logprobs: lp(tokens),
             finish_reason: None,
+            token_ids: None,
         };
 
         let mut emissions = Vec::new();
@@ -7491,6 +7516,7 @@ mod tests {
                     },
                     finish_reason: None,
                     logprobs: None,
+                    token_ids: None,
                 })
                 .collect();
         }

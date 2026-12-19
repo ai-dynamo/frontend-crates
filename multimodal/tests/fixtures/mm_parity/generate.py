@@ -173,10 +173,11 @@ def record(args, family, committed):
         "versions": {
             key: environment[key] for key in ("torch", "torchvision", "transformers", "numpy")
         },
-        # Spec fields every case has, such as a token table.
+        # Spec fields every case has.
         **(
             {"spec_shared": family.spec_shared(model_dir)} if hasattr(family, "spec_shared") else {}
         ),
+        **({"text_table": family.text_table(model_dir)} if hasattr(family, "text_table") else {}),
         "baseline": {
             "processor": baseline["processor"],
             "backend": baseline["backend"],

@@ -37,7 +37,7 @@
 #[cfg(feature = "audio")]
 pub mod audio;
 pub mod execution;
-#[cfg(feature = "fetch")]
+#[cfg(any(feature = "fetch", feature = "fetch-native-tls"))]
 pub mod fetch;
 pub mod frames;
 pub mod image;

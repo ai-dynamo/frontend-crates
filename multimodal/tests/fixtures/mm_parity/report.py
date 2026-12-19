@@ -34,6 +34,9 @@ SHORT = {
     "mrope_sha256": "mrope",
     "mrope_delta": "mrope",
     "image_position_ids_sha256": "positions",
+    "patch_pixel_values_sha256": "features",
+    "num_patches": "grid",
+    "patch_newline_mask": "grid",
     "error": "accepts",
 }
 MARKS = "¹²³⁴⁵⁶⁷⁸⁹"

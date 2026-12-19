@@ -4,165 +4,9 @@
 //! Add the template-native empty Qwen call without changing parameter framing.
 
 use serde_json::{Value, json};
-use std::collections::HashSet;
 
 use crate::format::{ConstStringFormat, Format, OrFormat, SequenceFormat, TagFormat};
-
-struct NoExternalSchemas;
-
-const MAX_SCHEMA_DEPTH: usize = 64;
-const MAX_SCHEMA_VISITS: usize = 4096;
-const MAX_LOCAL_REFERENCE_LEN: usize = 4096;
-
-/// JSON Schema validators can recurse without consuming instance data when a
-/// local reference loops through applicators such as `allOf` or `not`. Reject
-/// those graphs before invoking the validator. This is a bounded structural
-/// guard, not a second schema evaluator: unknown reference scopes and graphs
-/// beyond the budget simply keep the legacy grammar.
-struct SchemaGuard<'a> {
-    root: &'a Value,
-    remaining: usize,
-    active: HashSet<usize>,
-}
-
-impl<'a> SchemaGuard<'a> {
-    fn spend(&mut self) -> bool {
-        let Some(remaining) = self.remaining.checked_sub(1) else {
-            return false;
-        };
-        self.remaining = remaining;
-        true
-    }
-
-    fn visit(&mut self, schema: &'a Value, depth: usize) -> bool {
-        if depth > MAX_SCHEMA_DEPTH || !self.spend() {
-            return false;
-        }
-        let id = schema as *const Value as usize;
-        if !self.active.insert(id) {
-            return false;
-        }
-        let safe = self.visit_contents(schema, depth);
-        self.active.remove(&id);
-        safe
-    }
-
-    fn visit_contents(&mut self, schema: &'a Value, depth: usize) -> bool {
-        let object = match schema {
-            Value::Bool(_) => return true,
-            Value::Object(object) => object,
-            _ => return false,
-        };
-        // These keywords change how a reference resolves. Only document-local
-        // JSON Pointers with an unchanged scope are proved safe here.
-        if [
-            "$id",
-            "id",
-            "$anchor",
-            "$dynamicAnchor",
-            "$dynamicRef",
-            "$recursiveAnchor",
-            "$recursiveRef",
-        ]
-        .iter()
-        .any(|keyword| object.contains_key(*keyword))
-        {
-            return false;
-        }
-        for (keyword, value) in object {
-            if !self.spend() {
-                return false;
-            }
-            let safe = match keyword.as_str() {
-                "$ref" => {
-                    let Some(reference) = value.as_str() else {
-                        return false;
-                    };
-                    let Some(pointer) = reference.strip_prefix('#') else {
-                        return false;
-                    };
-                    if reference.len() > MAX_LOCAL_REFERENCE_LEN
-                        || (!pointer.is_empty() && !pointer.starts_with('/'))
-                        || pointer.contains('%')
-                    {
-                        return false;
-                    }
-                    let mut chars = pointer.chars();
-                    while let Some(character) = chars.next() {
-                        if character == '~' && !matches!(chars.next(), Some('0' | '1')) {
-                            return false;
-                        }
-                    }
-                    let Some(target) = self.root.pointer(pointer) else {
-                        return false;
-                    };
-                    self.visit(target, depth + 1)
-                }
-                "$defs" | "definitions" | "properties" | "patternProperties"
-                | "dependentSchemas" => {
-                    let Some(children) = value.as_object() else {
-                        return false;
-                    };
-                    children.values().all(|child| self.visit(child, depth + 1))
-                }
-                "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
-                    let Some(children) = value.as_array() else {
-                        return false;
-                    };
-                    children.iter().all(|child| self.visit(child, depth + 1))
-                }
-                "items" if value.is_array() => value
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|child| self.visit(child, depth + 1)),
-                "additionalProperties"
-                | "unevaluatedProperties"
-                | "propertyNames"
-                | "items"
-                | "additionalItems"
-                | "contains"
-                | "not"
-                | "if"
-                | "then"
-                | "else"
-                | "unevaluatedItems"
-                | "contentSchema" => self.visit(value, depth + 1),
-                "dependencies" => {
-                    let Some(children) = value.as_object() else {
-                        return false;
-                    };
-                    children.values().all(|child| {
-                        self.spend() && (child.is_array() || self.visit(child, depth + 1))
-                    })
-                }
-                _ => true,
-            };
-            if !safe {
-                return false;
-            }
-        }
-        true
-    }
-}
-
-fn safe_to_validate(schema: &Value) -> bool {
-    SchemaGuard {
-        root: schema,
-        remaining: MAX_SCHEMA_VISITS,
-        active: HashSet::new(),
-    }
-    .visit(schema, 0)
-}
-
-impl jsonschema::Retrieve for NoExternalSchemas {
-    fn retrieve(
-        &self,
-        _uri: &jsonschema::Uri<String>,
-    ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
-        Err("external schemas are not retrieved during grammar construction".into())
-    }
-}
+use crate::schema::local_validator;
 
 /// Whether the effective argument schema accepts `{}`. Invalid, cyclic,
 /// externally referenced, scope-changing, or over-budget schemas retain the old
@@ -171,11 +15,7 @@ impl jsonschema::Retrieve for NoExternalSchemas {
 fn allows_empty_arguments(schema: &Value) -> bool {
     match schema {
         Value::Bool(allow) => *allow,
-        _ if safe_to_validate(schema) => jsonschema::options()
-            .with_retriever(NoExternalSchemas)
-            .build(schema)
-            .is_ok_and(|validator| validator.is_valid(&json!({}))),
-        _ => false,
+        _ => local_validator(schema).is_some_and(|validator| validator.is_valid(&json!({}))),
     }
 }
 
@@ -216,6 +56,7 @@ pub fn with_native_empty_call(mut tag: TagFormat, schema: &Value) -> TagFormat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schema::{MAX_SCHEMA_DEPTH, safe_to_validate};
 
     #[test]
     fn empty_branch_obeys_the_complete_schema() {

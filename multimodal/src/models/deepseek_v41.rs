@@ -6,9 +6,10 @@
 //! DSV4.1 image geometry and pixel preprocessing, shared by routers and encoders.
 //!
 //! Counting and prompt layout need only the image size. `process_item` turns
-//! decoded RGB into the bfloat16 ViT patches of SGLang's CPU path; it does not
-//! produce vision embeddings. Configuration is supplied explicitly so both
-//! consumers use the same model revision's rules.
+//! decoded RGB into the bfloat16 ViT patches of the checkpoint's
+//! `inference/image_processor.py`; it does not produce vision embeddings.
+//! Configuration is supplied explicitly so both consumers use the same model
+//! revision's rules.
 
 use crate::execution;
 use crate::image::resize::{self, Filter, Resample};
@@ -20,7 +21,7 @@ use crate::processor::{
 use crate::{MmError, Result};
 
 /// Resolved vision configuration, with the same field names as SGLang/HF.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct DeepseekV41GeometrySpec {
     #[serde(alias = "patch_size")]
     pub vision_patch_size: u32,
@@ -35,14 +36,15 @@ pub struct DeepseekV41GeometrySpec {
 }
 
 /// Planning parameters resolved from the checkpoint, without serving defaults.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct DeepseekV41Spec {
     pub image_token_id: i32,
     #[serde(flatten)]
     pub geometry: DeepseekV41GeometrySpec,
 }
 
-/// DSV4.1 images: metadata-only planning, and SGLang's CPU pixel path.
+/// DSV4.1 images: metadata-only planning, and the pixel path of the checkpoint's
+/// `inference/image_processor.py`.
 ///
 /// ```
 /// use dynamo_multimodal::{Result, registry, token_layout};
