@@ -10,8 +10,9 @@
 
 use super::image::pad_to_canvas;
 use super::{Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoSpec, plan_video_grid};
+use crate::buffers;
 use crate::image::resize::{Resample, resize_rgb};
-use crate::models::qwen_vl::patchify;
+use crate::models::qwen_vl::Normalize;
 use crate::processor::{
     ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder,
 };
@@ -20,7 +21,7 @@ use crate::{MmError, Result};
 /// What the video path reads from the pixel processor.
 pub(super) struct VideoStage<'a> {
     pub(super) video: &'a Glm5NextVideoSpec,
-    pub(super) lut: &'a [[f32; 256]; 3],
+    pub(super) lut: &'a Normalize,
     pub(super) image_token_id: i32,
 }
 
@@ -112,12 +113,19 @@ pub(super) fn process(
         .collect();
     let last = timestamps[timestamps.len() - 1];
     timestamps.resize(plan.grid_t as usize, last);
+    let feature = lut.patchify(&padded, (th, tw), (ps, m, tps))?;
+    drop(padded);
+    for frame in frames {
+        if let std::borrow::Cow::Owned(frame) = frame {
+            buffers::give_back(frame);
+        }
+    }
     Ok(ProcessedItem {
         modality: Modality::Video,
         feature_token_count: plan.grid_t as usize * plan.tokens_per_group as usize,
         feature: Tensor {
             shape: vec![num_patches, 3 * tps * ps * ps],
-            data: TensorData::F32(patchify(&padded, (th, tw), (ps, m, tps), lut)),
+            data: TensorData::F32(feature),
         },
         aux: vec![(
             "video_grid_thw".into(),

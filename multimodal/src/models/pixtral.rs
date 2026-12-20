@@ -22,7 +22,7 @@ use crate::processor::{
     TensorData, TokenLayout,
 };
 use crate::token_layout::layout_by_placeholder_with;
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, buffers, execution};
 
 /// Resolved processor params: ids from `params.json` `vision_encoder`, knobs
 /// from the HF `PixtralProcessor` config.
@@ -230,11 +230,8 @@ impl MmFamilyProcessor for PixtralProcessor {
             .checked_mul(tw)
             .filter(|plane| plane.checked_mul(3).is_some())
             .ok_or_else(|| MmError::limit_exceeded("pixtral: feature size overflows usize"))?;
-        let mut pixel_values = Vec::new();
-        pixel_values
-            .try_reserve_exact(3 * plane)
+        let mut pixel_values = buffers::try_dirty(3 * plane)
             .map_err(|_| MmError::limit_exceeded("pixtral: feature allocation failed"))?;
-        pixel_values.resize(3 * plane, 0.0f32);
         let resized;
         let data = if (th, tw) != (h, w) {
             resized = try_resize_rgb(rgb, h, w, th, tw, self.spec.resample.into())?;

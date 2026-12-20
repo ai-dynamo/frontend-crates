@@ -16,7 +16,9 @@
 //! [`QwenVlVideoSpec`], the processor also takes Qwen3-VL video.
 
 use std::borrow::Cow;
+use std::mem::MaybeUninit;
 
+use crate::buffers;
 use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
@@ -137,11 +139,11 @@ impl From<Resampler> for resize::Resample {
 
 pub struct QwenVlProcessor {
     spec: QwenVlSpec,
-    /// Per-channel u8 → normalized-f32 lookup; see [`normalize_lut`].
-    lut: [[f32; 256]; 3],
+    /// Per-channel u8 → normalized-f32 lookup; see [`Normalize`].
+    lut: Normalize,
     /// The video processor's lookup, when the spec takes video. HF video
     /// processors are torchvision-backed, so it is always the fused one.
-    video_lut: Option<[[f32; 256]; 3]>,
+    video_lut: Option<Normalize>,
 }
 
 /// `1 / rescale_factor`; the consumer's spec resolution must reject any
@@ -159,6 +161,47 @@ pub(crate) fn normalize_lut(resample: Resampler, mean: f32, std: f32) -> [f32; 2
             core::array::from_fn(|v| (v as f32 - mean) / std)
         }
     }
+}
+
+/// The three channels' [`normalize_lut`] tables, and the per-channel
+/// `(offset, divisor)` of `(v - offset) / divisor` in f32 when the CPU has AVX2
+/// and that formula gives every table value bit for bit.
+pub(crate) struct Normalize {
+    tables: [[f32; 256]; 3],
+    affine: Option<[(f32, f32); 3]>,
+}
+
+impl Normalize {
+    pub(crate) fn new(resample: Resampler, mean: &[f32; 3], std: &[f32; 3]) -> Self {
+        let tables = core::array::from_fn(|c| normalize_lut(resample, mean[c], std[c]));
+        let affine: [(f32, f32); 3] =
+            core::array::from_fn(|c| (mean[c] * INV_RESCALE, std[c] * INV_RESCALE));
+        let exact = (tables.iter().zip(&affine)).all(|(table, &(offset, divisor))| {
+            (table.iter().enumerate())
+                .all(|(v, x)| ((v as f32 - offset) / divisor).to_bits() == x.to_bits())
+        });
+        Self {
+            tables,
+            affine: (has_avx2() && exact).then_some(affine),
+        }
+    }
+
+    pub(crate) fn patchify(
+        &self,
+        frames: &[&[u8]],
+        hw: (usize, usize),
+        dims: (usize, usize, usize),
+    ) -> Result<Vec<f32>> {
+        patchify_with(frames, hw, dims, &self.tables, self.affine.as_ref())
+    }
+}
+
+/// Whether the CPU has the AVX2 that the `avx2` patch writers need.
+pub(crate) fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return std::arch::is_x86_feature_detected!("avx2");
+    #[cfg(not(target_arch = "x86_64"))]
+    false
 }
 
 /// `torch.Tensor.to(torch.bfloat16)` on a non-NaN f32: round to nearest even.
@@ -195,9 +238,7 @@ impl QwenVlProcessor {
             ));
         }
         check_mean_std(&spec.image_mean, &spec.image_std)?;
-        let lut = core::array::from_fn(|c| {
-            normalize_lut(spec.resample, spec.image_mean[c], spec.image_std[c])
-        });
+        let lut = Normalize::new(spec.resample, &spec.image_mean, &spec.image_std);
         let video_lut = match &spec.video {
             Some(video) => {
                 // `get_rope_index` merges image and video grids with one size.
@@ -207,9 +248,11 @@ impl QwenVlProcessor {
                     ));
                 }
                 check_mean_std(&video.image_mean, &video.image_std)?;
-                Some(core::array::from_fn(|c| {
-                    normalize_lut(Resampler::AtenU8, video.image_mean[c], video.image_std[c])
-                }))
+                Some(Normalize::new(
+                    Resampler::AtenU8,
+                    &video.image_mean,
+                    &video.image_std,
+                ))
             }
             None => None,
         };
@@ -362,30 +405,37 @@ impl QwenVlProcessor {
         )?;
         let grid = self.grid(th, tw)?;
         let feature_token_count = self.tokens_per_image(&grid)?;
-        let resized;
-        let data = if (th, tw) != (h, w) {
-            resized = resize::try_resize_rgb(rgb, h, w, th, tw, self.spec.resample.into())?;
-            &resized
+        let resized = if (th, tw) != (h, w) {
+            Some(resize::try_resize_rgb(
+                rgb,
+                h,
+                w,
+                th,
+                tw,
+                self.spec.resample.into(),
+            )?)
         } else {
-            rgb
+            None
         };
+        let data = resized.as_deref().unwrap_or(rgb);
         let num_patches = grid[1] as usize * grid[2] as usize;
         let (ps, m, tps) = (
             self.spec.patch_size,
             self.spec.merge_size,
             self.spec.temporal_patch_size,
         );
+        let feature = self
+            .lut
+            .patchify(&vec![data; tps], (th, tw), (ps, m, tps))?;
+        if let Some(resized) = resized {
+            buffers::give_back(resized);
+        }
         Ok(ProcessedItem {
             modality: Modality::Image,
             feature_token_count,
             feature: Tensor {
                 shape: vec![num_patches, self.patch_dim()],
-                data: TensorData::F32(patchify(
-                    &vec![data; tps],
-                    (th, tw),
-                    (ps, m, tps),
-                    &self.lut,
-                )),
+                data: TensorData::F32(feature),
             },
             aux: vec![grid_tensor("image_grid_thw", grid)],
             geometry: Some(Geometry::Grid(grid)),
@@ -433,48 +483,221 @@ fn grid_tensor(name: &str, grid: [u32; 3]) -> (String, Tensor) {
 /// (a still's temporal copies) is normalized once and copied.
 pub(crate) fn patchify(
     frames: &[&[u8]],
+    hw: (usize, usize),
+    dims: (usize, usize, usize),
+    lut: &[[f32; 256]; 3],
+) -> Result<Vec<f32>> {
+    patchify_with(frames, hw, dims, lut, None)
+}
+
+/// [`patchify`] that computes each value as `(v - offset) / divisor` with AVX2
+/// when `affine` is set; see [`Normalize`].
+fn patchify_with(
+    frames: &[&[u8]],
     (h, w): (usize, usize),
     (ps, m, tps): (usize, usize, usize),
     lut: &[[f32; 256]; 3],
-) -> Vec<f32> {
+    affine: Option<&[(f32, f32); 3]>,
+) -> Result<Vec<f32>> {
     let (gh, gw) = (h / ps, w / ps);
     let dim = 3 * tps * ps * ps;
     let block_row = gw * m * dim; // one merged-block row of patches
     let block_rows = gh / m; // per temporal patch
-    let mut out = vec![0.0f32; frames.len() / tps * gh * gw * dim];
+    assert!(
+        gh % m == 0 && gw % m == 0,
+        "patchify: grid not a multiple of merge size"
+    );
+    let len = frames.len() / tps * gh * gw * dim;
+    let mut out = buffers::try_empty(len)
+        .map_err(|_| MmError::limit_exceeded("patchify: feature allocation failed"))?;
 
-    execution::for_chunks_mut(&mut out, block_row, |i, chunk| {
-        let (t, i) = (i / block_rows, i % block_rows);
-        let group = &frames[t * tps..(t + 1) * tps];
-        let mut p = 0;
-        for j in 0..gw / m {
-            for mh in 0..m {
-                for mw in 0..m {
-                    let y0 = (i * m + mh) * ps;
-                    let x0 = (j * m + mw) * ps;
-                    let patch = &mut chunk[p * dim..(p + 1) * dim];
-                    for (c, ch) in patch.chunks_exact_mut(tps * ps * ps).enumerate() {
+    // Every value is written below, so the output skips calloc's serial zero fill.
+    execution::for_chunks_mut(
+        &mut out.spare_capacity_mut()[..len],
+        block_row,
+        |i, chunk| {
+            let (t, i) = (i / block_rows, i % block_rows);
+            let group = &frames[t * tps..(t + 1) * tps];
+            let mut p = 0;
+            for j in 0..gw / m {
+                for mh in 0..m {
+                    for mw in 0..m {
+                        let y0 = (i * m + mh) * ps;
+                        let x0 = (j * m + mw) * ps;
+                        let patch = &mut chunk[p * dim..(p + 1) * dim];
+                        let n = ps * ps;
+                        let (r, gb) = patch.split_at_mut(tps * n);
+                        let (g, b) = gb.split_at_mut(tps * n);
                         for (k, frame) in group.iter().enumerate() {
-                            let (done, slot) = ch.split_at_mut(k * ps * ps);
-                            let slot = &mut slot[..ps * ps];
                             if k > 0 && std::ptr::eq(frame.as_ptr(), group[0].as_ptr()) {
-                                slot.copy_from_slice(&done[..ps * ps]);
+                                for ch in [&mut *r, &mut *g, &mut *b] {
+                                    ch.copy_within(..n, k * n);
+                                }
                                 continue;
                             }
-                            for py in 0..ps {
-                                let src = ((y0 + py) * w + x0) * 3 + c;
-                                for px in 0..ps {
-                                    slot[py * ps + px] = lut[c][frame[src + px * 3] as usize];
-                                }
-                            }
+                            let span = k * n..(k + 1) * n;
+                            let planes = [&mut r[span.clone()], &mut g[span.clone()], &mut b[span]];
+                            let src = &frame[(y0 * w + x0) * 3..];
+                            normalize_patch(src, w * 3, ps, planes, lut, affine);
                         }
+                        p += 1;
                     }
-                    p += 1;
+                }
+            }
+        },
+    );
+    // SAFETY: the block rows tile all `len` values and each patch writes all `dim` of its own.
+    unsafe { out.set_len(len) };
+    Ok(out)
+}
+
+/// Writes the `ps` x `ps` pixels of `src`, whose rows lie `stride` bytes
+/// apart, into the `[ps, ps]` planes of the three channels.
+fn normalize_patch(
+    src: &[u8],
+    stride: usize,
+    ps: usize,
+    planes: [&mut [MaybeUninit<f32>]; 3],
+    lut: &[[f32; 256]; 3],
+    affine: Option<&[(f32, f32); 3]>,
+) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(affine) = affine
+        && ps >= 8
+    {
+        // SAFETY: `Normalize::new` sets `affine` only on a CPU with AVX2.
+        return unsafe { avx2::normalize_patch(src, stride, ps, planes, affine) };
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = affine;
+    let [r, g, b] = planes;
+    let rows = (r.chunks_exact_mut(ps))
+        .zip(g.chunks_exact_mut(ps))
+        .zip(b.chunks_exact_mut(ps));
+    for (py, ((r, g), b)) in rows.enumerate() {
+        let src = &src[py * stride..][..ps * 3];
+        for (((px, r), g), b) in src.chunks_exact(3).zip(r).zip(g).zip(b) {
+            r.write(lut[0][px[0] as usize]);
+            g.write(lut[1][px[1] as usize]);
+            b.write(lut[2][px[2] as usize]);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod avx2 {
+    use std::arch::x86_64::*;
+    use std::mem::MaybeUninit;
+
+    /// `GATHER[c]` holds the `_mm_shuffle_epi8` masks that move channel `c` of
+    /// eight interleaved RGB pixels from bytes `0..16` and from bytes `16..24`
+    /// to bytes `0..8`.
+    const GATHER: [[[u8; 16]; 2]; 3] = {
+        let mut masks = [[[0x80; 16]; 2]; 3];
+        let mut c = 0;
+        while c < 3 {
+            let mut p = 0;
+            while p < 8 {
+                let byte = 3 * p + c;
+                masks[c][byte / 16][p] = (byte % 16) as u8;
+                p += 1;
+            }
+            c += 1;
+        }
+        masks
+    };
+
+    /// [`super::normalize_patch`] for `ps >= 8`, eight pixels per step. A row
+    /// width that is not a multiple of 8 ends with a step that overlaps the step
+    /// before it and writes the same values again.
+    #[target_feature(enable = "avx2")]
+    pub(super) fn normalize_patch(
+        src: &[u8],
+        stride: usize,
+        ps: usize,
+        mut planes: [&mut [MaybeUninit<f32>]; 3],
+        affine: &[(f32, f32); 3],
+    ) {
+        for py in 0..ps {
+            let row = &src[py * stride..][..ps * 3];
+            for x in (0..ps).step_by(8).map(|x| x.min(ps - 8)) {
+                let (lo, hi) = load8(&row[x * 3..]);
+                for (c, plane) in planes.iter_mut().enumerate() {
+                    let values = normalized(lo, hi, c, affine[c]);
+                    let dst = &mut plane[py * ps + x..][..8];
+                    // SAFETY: `dst` holds eight values.
+                    unsafe { _mm256_storeu_ps(dst.as_mut_ptr().cast(), values) };
                 }
             }
         }
-    });
-    out
+    }
+
+    /// [`normalize_patch`] into one `[3, ps, ps]` bfloat16 patch with one
+    /// `affine` for the three channels, each value rounded as
+    /// [`super::bf16_bits`] rounds it.
+    #[target_feature(enable = "avx2")]
+    pub(crate) fn bf16_patch(
+        src: &[u8],
+        stride: usize,
+        ps: usize,
+        patch: &mut [u16],
+        affine: (f32, f32),
+    ) {
+        for py in 0..ps {
+            let row = &src[py * stride..][..ps * 3];
+            for x in (0..ps).step_by(8).map(|x| x.min(ps - 8)) {
+                let (lo, hi) = load8(&row[x * 3..]);
+                for (c, plane) in patch.chunks_exact_mut(ps * ps).enumerate() {
+                    let bits = _mm256_castps_si256(normalized(lo, hi, c, affine));
+                    let odd = _mm256_and_si256(_mm256_srli_epi32::<16>(bits), _mm256_set1_epi32(1));
+                    let rounded =
+                        _mm256_add_epi32(_mm256_add_epi32(bits, _mm256_set1_epi32(0x7FFF)), odd);
+                    let wide = _mm256_srli_epi32::<16>(rounded);
+                    let narrow = _mm_packus_epi32(
+                        _mm256_castsi256_si128(wide),
+                        _mm256_extracti128_si256::<1>(wide),
+                    );
+                    let dst = &mut plane[py * ps + x..][..8];
+                    // SAFETY: `dst` holds eight values.
+                    unsafe { _mm_storeu_si128(dst.as_mut_ptr().cast(), narrow) };
+                }
+            }
+        }
+    }
+
+    /// Bytes `0..16` and `16..24` of `px`: eight interleaved RGB pixels.
+    #[target_feature(enable = "avx2")]
+    fn load8(px: &[u8]) -> (__m128i, __m128i) {
+        let px = &px[..24];
+        // SAFETY: `px` holds 24 bytes.
+        unsafe {
+            (
+                _mm_loadu_si128(px.as_ptr().cast()),
+                _mm_loadl_epi64(px[16..].as_ptr().cast()),
+            )
+        }
+    }
+
+    /// Channel `c` of the pixels [`load8`] loaded, as `(v - offset) / divisor`.
+    #[target_feature(enable = "avx2")]
+    fn normalized(lo: __m128i, hi: __m128i, c: usize, (offset, divisor): (f32, f32)) -> __m256 {
+        let [lo_mask, hi_mask] = &GATHER[c];
+        // SAFETY: each mask holds 16 bytes.
+        let (lo_mask, hi_mask) = unsafe {
+            (
+                _mm_loadu_si128(lo_mask.as_ptr().cast()),
+                _mm_loadu_si128(hi_mask.as_ptr().cast()),
+            )
+        };
+        let bytes = _mm_or_si128(_mm_shuffle_epi8(lo, lo_mask), _mm_shuffle_epi8(hi, hi_mask));
+        _mm256_div_ps(
+            _mm256_sub_ps(
+                _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(bytes)),
+                _mm256_set1_ps(offset),
+            ),
+            _mm256_set1_ps(divisor),
+        )
+    }
 }
 
 impl MmFamilyProcessor for QwenVlProcessor {
@@ -518,6 +741,22 @@ impl MmFamilyProcessor for QwenVlProcessor {
             (Modality::Image, expansion)
         });
         self.layout_items(input_ids, items, &NoTextEncoder)
+    }
+
+    fn process_items(
+        &self,
+        _input_ids: &[i32],
+        media: &[DecodedMedia],
+    ) -> Result<Vec<ProcessedItem>> {
+        // One item stays on the caller, so its stages keep the pool's fan-out.
+        if media.len() < 2 {
+            return media.iter().map(|item| self.process_item(item)).collect();
+        }
+        // Every item runs, so the error returned is the first in prompt order.
+        let Ok(items) = execution::try_map(media, |item| {
+            Ok::<_, std::convert::Infallible>(self.process_item(item))
+        });
+        items.into_iter().collect()
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
@@ -1106,7 +1345,7 @@ mod tests {
             }
         }
         let proc = QwenVlProcessor::new(tiny_spec()).unwrap();
-        let pv = patchify(&[&rgb, &rgb], (h, w), (2, 2, 2), &proc.lut);
+        let pv = patchify(&[&rgb, &rgb], (h, w), (2, 2, 2), &proc.lut.tables).unwrap();
         let dim = 24; // 3 * tps * ps * ps
         assert_eq!(pv.len(), 2 * 4 * dim);
 
@@ -1125,6 +1364,28 @@ mod tests {
         assert_eq!(pv[dim + ps2], pv[dim]);
         // Channel 1 block of patch 0 → same pixel, c=1.
         assert_eq!(pv[2 * ps2], lut(0, 0, 1)); // c stride = tps*ps*ps = 8
+    }
+
+    /// The AVX2 formula writes the values the table writes, for a patch width
+    /// that is a multiple of 8 and one that is not.
+    #[test]
+    fn patchify_formula_matches_table() {
+        let norm = Normalize::new(Resampler::AtenU8, &[0.5; 3], &[0.5; 3]);
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(
+            norm.affine.is_some(),
+            std::arch::is_x86_feature_detected!("avx2")
+        );
+        let pil = Normalize::new(Resampler::Pil, &[0.5; 3], &[0.5; 3]);
+        assert!(pil.affine.is_none());
+        let bits = |v: Vec<f32>| v.into_iter().map(f32::to_bits).collect::<Vec<_>>();
+        for ps in [14, 16] {
+            let (h, w) = (2 * ps, 4 * ps);
+            let rgb: Vec<u8> = (0..h * w * 3).map(|i| (i * 7) as u8).collect();
+            let formula = norm.patchify(&[&rgb], (h, w), (ps, 2, 1)).unwrap();
+            let table = patchify(&[&rgb], (h, w), (ps, 2, 1), &norm.tables).unwrap();
+            assert_eq!(bits(formula), bits(table));
+        }
     }
 
     #[test]

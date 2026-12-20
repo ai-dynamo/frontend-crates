@@ -23,7 +23,7 @@ use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
 };
 use crate::token_layout::layout_by_placeholder;
-use crate::{MmError, Result};
+use crate::{MmError, Result, buffers, execution};
 
 /// Resolved processor params: the ids, the vision tower and the pinpoints from
 /// `config.json`, the knobs from `preprocessor_config.json`.
@@ -261,44 +261,40 @@ impl MmFamilyProcessor for LlavaNextProcessor {
             Ok(if (out_h, out_w) == (height, width) {
                 Cow::Borrowed(&rgb[..])
             } else {
-                Cow::Owned(try_resize_rgb(
-                    rgb,
-                    height,
-                    width,
-                    out_h,
-                    out_w,
-                    self.spec.resample.into(),
-                )?)
+                Cow::Owned(execution::on_caller_below(height * width, || {
+                    try_resize_rgb(rgb, height, width, out_h, out_w, self.spec.resample.into())
+                })?)
             })
         };
         let [best_h, best_w] = self.best_resolution(height, width);
         let (fit_h, fit_w) = fit_into(height, width, [best_h, best_w]);
         let fitted = resize(fit_h, fit_w)?;
-        let mut canvas = vec![0u8; best_h * best_w * 3];
         let (top, left) = ((best_h - fit_h) / 2, (best_w - fit_w) / 2);
-        for (y, row) in fitted.chunks_exact(fit_w * 3).enumerate() {
-            let start = ((top + y) * best_w + left) * 3;
-            canvas[start..start + fit_w * 3].copy_from_slice(row);
-        }
         let cols = best_w / tile;
         let tiles = 1 + (best_h / tile) * cols;
         let plane = 3 * tile * tile;
-        let mut pixel_values = Vec::new();
-        pixel_values
-            .try_reserve_exact(tiles * plane)
+        let mut pixel_values = buffers::try_dirty(tiles * plane)
             .map_err(|_| MmError::limit_exceeded("llava_next: feature allocation failed"))?;
-        pixel_values.resize(tiles * plane, 0.0f32);
         let (base, grid) = pixel_values.split_at_mut(plane);
         self.clip
             .pixel_values_into(&resize(tile, tile)?, tile, tile, base)?;
-        let mut cut = vec![0u8; tile * tile * 3];
-        for (index, out) in grid.chunks_exact_mut(plane).enumerate() {
-            let (y0, x0) = (index / cols * tile, index % cols * tile);
-            for (y, row) in cut.chunks_exact_mut(tile * 3).enumerate() {
-                let start = ((y0 + y) * best_w + x0) * 3;
-                row.copy_from_slice(&canvas[start..start + tile * 3]);
+        // Each tile of the canvas, `fitted` centered in zeros, read from `fitted`.
+        let overlap = |at: usize, offset: usize, size: usize| {
+            let (start, end) = (at.max(offset), (at + tile).min(offset + size));
+            match start < end {
+                true => (start - offset, start - at, end - start),
+                false => (0, 0, 0),
             }
-            self.clip.pixel_values_into(&cut, tile, tile, out)?;
+        };
+        for (index, out) in grid.chunks_exact_mut(plane).enumerate() {
+            let (src_y, dst_y, rows) = overlap(index / cols * tile, top, fit_h);
+            let (src_x, dst_x, width) = overlap(index % cols * tile, left, fit_w);
+            let (src, dst) = ((src_y, src_x), (dst_y, dst_x));
+            self.clip
+                .normalize_window(&fitted, fit_w, src, dst, (rows, width), out);
+        }
+        if let Cow::Owned(fitted) = fitted {
+            buffers::give_back(fitted);
         }
         Ok(ProcessedItem {
             modality: media.modality(),

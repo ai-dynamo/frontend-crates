@@ -11,14 +11,16 @@
 //! Configuration is supplied explicitly so both consumers use the same model
 //! revision's rules.
 
-use crate::execution;
 use crate::image::resize::{self, Filter, Resample};
-use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
+use crate::image::transforms;
+#[cfg(target_arch = "x86_64")]
+use crate::models::qwen_vl::avx2;
+use crate::models::qwen_vl::{Resampler, bf16_bits, has_avx2, normalize_lut};
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, ProcessedItem, Tensor, TensorData,
     TokenLayout,
 };
-use crate::{MmError, Result};
+use crate::{MmError, Result, buffers};
 
 /// Resolved vision configuration, with the same field names as SGLang/HF.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -70,6 +72,9 @@ pub struct DeepseekV41Spec {
 pub struct DeepseekV41Processor {
     spec: DeepseekV41Spec,
     lut: [u16; 256],
+    /// `(offset, divisor)` when the CPU has AVX2 and `bf16((v - offset) / divisor)`
+    /// gives every `lut` value.
+    affine: Option<(f32, f32)>,
 }
 
 impl DeepseekV41Processor {
@@ -80,9 +85,14 @@ impl DeepseekV41Processor {
                 "deepseek_v41: image_token_id must be nonnegative",
             ));
         }
+        let lut = normalize_lut(Resampler::Pil, 0.5, 0.5).map(bf16_bits);
+        let affine = (127.5, 127.5);
+        let exact = (lut.iter().enumerate())
+            .all(|(v, &x)| bf16_bits((v as f32 - affine.0) / affine.1) == x);
         Ok(Self {
             spec,
-            lut: normalize_lut(Resampler::Pil, 0.5, 0.5).map(bf16_bits),
+            lut,
+            affine: (has_avx2() && exact).then_some(affine),
         })
     }
 
@@ -148,26 +158,29 @@ impl MmFamilyProcessor for DeepseekV41Processor {
             .iter()
             .try_fold(patches, |len, &n| len.checked_mul(n))
             .ok_or_else(|| MmError::limit_exceeded("deepseek_v41: feature size overflows usize"))?;
-        let mut feature = Vec::new();
-        feature
-            .try_reserve_exact(len)
+        let mut feature = buffers::try_dirty(len)
             .map_err(|_| MmError::limit_exceeded("deepseek_v41: feature allocation failed"))?;
-        feature.resize(len, 0);
-        let resized;
-        let pixels = if (at.height, at.width) != (height, width) {
-            resized = resize::try_resize_rgb(
-                rgb,
-                height,
-                width,
-                at.height,
-                at.width,
-                Resample::Pil(Filter::Bicubic),
-            )?;
-            &resized
-        } else {
-            rgb.as_slice()
-        };
-        self.patchify(pixels, &at, plan.vit_width, &mut feature);
+        let resized = ((at.height, at.width) != (height, width))
+            .then(|| {
+                resize::try_resize_rgb(
+                    rgb,
+                    height,
+                    width,
+                    at.height,
+                    at.width,
+                    Resample::Pil(Filter::Bicubic),
+                )
+            })
+            .transpose()?;
+        self.patchify(
+            resized.as_deref().unwrap_or(rgb),
+            &at,
+            plan.vit_width,
+            &mut feature,
+        );
+        if let Some(resized) = resized {
+            buffers::give_back(resized);
+        }
         let scalar = |value: u32| Tensor {
             shape: vec![],
             data: TensorData::I64(vec![i64::from(value)]),
@@ -195,26 +208,32 @@ impl MmFamilyProcessor for DeepseekV41Processor {
 
 impl DeepseekV41Processor {
     fn patchify(&self, resized: &[u8], at: &Placement, grid_w: u32, out: &mut [u16]) {
-        let p = self.spec.geometry.vision_patch_size as usize;
-        let (grid_w, patch_len) = (grid_w as usize, 3 * p * p);
-        let (rows, cols) = (at.top..at.top + at.height, at.left..at.left + at.width);
-        execution::for_chunks_mut(out, patch_len, |index, patch| {
-            let (py, px) = (index / grid_w * p, index % grid_w * p);
-            for (c, plane) in patch.chunks_exact_mut(p * p).enumerate() {
-                for (y, row) in plane.chunks_exact_mut(p).enumerate() {
-                    let iy = py + y;
-                    for (x, value) in row.iter_mut().enumerate() {
-                        let ix = px + x;
-                        let pixel = if rows.contains(&iy) && cols.contains(&ix) {
-                            resized[((iy - at.top) * at.width + ix - at.left) * 3 + c]
-                        } else {
-                            127
-                        };
-                        *value = self.lut[usize::from(pixel)];
-                    }
-                }
-            }
-        });
+        let lut = &self.lut;
+        let ps = self.spec.geometry.vision_patch_size as usize;
+        let affine = self.affine.filter(|_| ps >= 8);
+        transforms::lut_patches_with(
+            resized,
+            (at.height, at.width),
+            (at.top, at.left),
+            ps,
+            grid_w as usize,
+            [lut, lut, lut],
+            127,
+            out,
+            |patch, src, width| {
+                let Some(affine) = affine else {
+                    return false;
+                };
+                #[cfg(target_arch = "x86_64")]
+                // SAFETY: `affine` is set only on a CPU with AVX2.
+                unsafe {
+                    avx2::bf16_patch(src.as_flattened(), width * 3, ps, patch, affine)
+                };
+                #[cfg(not(target_arch = "x86_64"))]
+                let _ = (patch, src, width, affine);
+                true
+            },
+        );
     }
 }
 
@@ -398,4 +417,40 @@ pub fn plan_image_grid(
         llm_width: dimension(lw)?,
         num_image_tokens: dimension(count)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The AVX2 writer gives the table's bits on the patches inside the image,
+    /// and the table writes the patches that hold canvas pixels.
+    #[test]
+    fn patchify_formula_matches_table() {
+        let spec: DeepseekV41Spec = serde_json::from_value(serde_json::json!({
+            "image_token_id": 100, "vision_patch_size": 14, "vision_downsample_ratio": 3,
+            "vision_min_pixels": 0, "vision_max_n_token": 1024
+        }))
+        .unwrap();
+        let formula = DeepseekV41Processor::new(spec.clone()).unwrap();
+        assert_eq!(formula.affine.is_some(), has_avx2());
+        let table = DeepseekV41Processor {
+            affine: None,
+            ..DeepseekV41Processor::new(spec).unwrap()
+        };
+        let at = Placement {
+            height: 40,
+            width: 50,
+            top: 9,
+            left: 3,
+        };
+        let rgb: Vec<u8> = (0..at.height * at.width * 3)
+            .map(|i| (i * 7) as u8)
+            .collect();
+        let len = 4 * 4 * 3 * 14 * 14;
+        let (mut fast, mut slow) = (vec![0; len], vec![0; len]);
+        formula.patchify(&rgb, &at, 4, &mut fast);
+        table.patchify(&rgb, &at, 4, &mut slow);
+        assert_eq!(fast, slow);
+    }
 }
