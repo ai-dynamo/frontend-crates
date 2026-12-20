@@ -93,6 +93,7 @@ def multimodal_tests():
             "@multimodal_feature_deps//:matroska-demuxer",
             "@multimodal_feature_deps//:realfft",
             "@multimodal_feature_deps//:rubato",
+            "@multimodal_feature_deps//:rustfft",
             "@multimodal_feature_deps//:symphonia",
         ],
         rustc_flags = _OPTIMIZED_TEST_FLAGS,

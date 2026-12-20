@@ -34,7 +34,12 @@ pub fn validate_pcm(samples: &[f32], sample_rate: u32, channels: u16) -> Result<
             "audio: PCM must contain complete, nonempty frames",
         ));
     }
-    if samples.iter().any(|sample| !sample.is_finite()) {
+    // A branch-free scan per chunk vectorizes.
+    if samples.chunks(256).any(|chunk| {
+        chunk
+            .iter()
+            .fold(false, |bad, sample| bad | !sample.is_finite())
+    }) {
         return Err(MmError::invalid_input(
             "audio: PCM contains non-finite samples",
         ));
