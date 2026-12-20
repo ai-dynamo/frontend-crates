@@ -176,9 +176,13 @@ fn resample(mono: &[f32], source_rate: u32, target_rate: u32, expected: usize) -
     let capacity = needed
         .checked_add(resampler.output_frames_next())
         .ok_or_else(|| MmError::limit_exceeded("audio: resampler capacity overflow"))?;
-    collected
-        .try_reserve(capacity)
-        .map_err(|e| MmError::internal_with_source("audio: cannot allocate resampler output", e))?;
+    if collected.try_reserve(capacity).is_err() {
+        // Idle pool buffers must not fail an allocation that succeeds without them.
+        crate::buffers::release();
+        collected.try_reserve(capacity).map_err(|e| {
+            MmError::internal_with_source("audio: cannot allocate resampler output", e)
+        })?;
+    }
     let mut input = vec![0.0; chunk];
     let mut consumed = 0;
     while collected.len() < needed {

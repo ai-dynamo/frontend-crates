@@ -1390,6 +1390,7 @@ dependencies = [
  "realfft",
  "reqwest 0.12.28",
  "rubato",
+ "rustfft",
  "rustls",
  "serde",
  "serde_json",
