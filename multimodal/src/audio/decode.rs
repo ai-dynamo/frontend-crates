@@ -196,6 +196,7 @@ fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<Deco
     // takes one stream, so "0:a" fails on a second audio track.
     let max = limits.max_frames.saturating_mul(8).saturating_add(4096);
     let wav = crate::host_codec::run(
+        false,
         demuxer,
         data,
         max,
