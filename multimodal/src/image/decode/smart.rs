@@ -5,9 +5,8 @@
 //! EXIF-aware alpha compositing used by SGLang's `smart_to_rgb`.
 
 use super::{DecodeLimits, GifImage, decode_rgb_exif_transposed};
-use crate::MmError;
-use image::{ImageFormat, ImageReader};
-use std::io::Cursor;
+use crate::{MmError, buffers};
+use image::ImageFormat;
 
 /// `utils/common.py::smart_to_rgb`: EXIF transpose, then any alpha composited
 /// onto a background that contrasts with the opaque edge pixels.
@@ -41,7 +40,7 @@ fn decode_composited(
             let (h, w) = gif.dimensions();
             limits.check(h, w)?;
             let rgb = if gif.frame.transparent.is_some() {
-                over(&gif.decode_rgba()?, h, w)
+                over(&gif.decode_rgba()?, h, w)?
             } else {
                 gif.decode_rgb()?
             };
@@ -59,13 +58,16 @@ fn decode_composited(
     let mut image = if format == ImageFormat::WebP {
         super::webp::decode(data, stored_h, stored_w, true)?
     } else {
-        super::decode_8bit(data, ImageReader::with_format(Cursor::new(data), format))?
+        super::decode_8bit(data, format, image::Limits::default())?
     };
     image.apply_orientation(orientation);
     let rgb = if image.color().has_alpha() {
-        over(image.into_rgba8().as_raw(), h, w)
+        let rgba = image.into_rgba8().into_raw();
+        let rgb = over(&rgba, h, w);
+        buffers::give_back(rgba);
+        rgb?
     } else {
-        image.into_rgb8().into_raw()
+        super::rgb8(image)?
     };
     Ok((rgb, h, w))
 }
@@ -96,22 +98,24 @@ fn contrast_background(rgba: &[u8], h: usize, w: usize) -> u32 {
 }
 
 /// `background.paste(image, mask=alpha)`, with PIL's `BLEND` / `DIV255` rounding.
-fn composite(rgba: &[u8], background: u32) -> Vec<u8> {
-    (rgba.chunks_exact(4))
-        .flat_map(|pixel| {
-            let a = pixel[3] as u32;
-            pixel[..3].iter().map(move |&c| {
-                let t = background * (255 - a) + c as u32 * a + 128;
-                (((t >> 8) + t) >> 8) as u8
-            })
-        })
-        .collect()
+fn composite(rgba: &[u8], background: u32) -> Result<Vec<u8>, MmError> {
+    let mut rgb = buffers::try_dirty(rgba.len() / 4 * 3)
+        .map_err(|_| MmError::limit_exceeded("image decode: RGB allocation failed"))?;
+    for (out, pixel) in rgb.chunks_exact_mut(3).zip(rgba.chunks_exact(4)) {
+        let a = u32::from(pixel[3]);
+        for (out, &c) in out.iter_mut().zip(&pixel[..3]) {
+            let t = background * (255 - a) + u32::from(c) * a + 128;
+            *out = (((t >> 8) + t) >> 8) as u8;
+        }
+    }
+    Ok(rgb)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use image::DynamicImage;
+    use std::io::Cursor;
 
     #[test]
     fn grayscale_and_rgba_alpha_use_the_same_pillow_compositing() {

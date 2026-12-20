@@ -10,7 +10,7 @@ pub(crate) use native::decode_native;
 pub use smart::decode_rgb_smart;
 pub use transparency::decode_rgb_on_white;
 
-use crate::{MmError, Result};
+use crate::{MmError, Result, buffers, execution};
 use image::metadata::Orientation;
 use image::{ImageDecoder, ImageFormat};
 
@@ -53,55 +53,164 @@ pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize,
         ImageFormat::Jpeg => decode_jpeg(data)?,
         ImageFormat::Gif => GifImage::new(data)?.decode_rgb()?,
         ImageFormat::WebP => webp::decode(data, h, w, false)?.into_rgb8().into_raw(),
-        fmt => decode_8bit(
-            data,
-            image::ImageReader::with_format(std::io::Cursor::new(data), fmt),
-        )?
-        .into_rgb8()
-        .into_raw(),
+        fmt => rgb8(decode_8bit(data, fmt, image::Limits::default())?)?,
     };
     Ok((rgb, h, w))
 }
 
-/// `reader` reads `data`, which a 16-bit PNG reads again for its header.
+/// `DynamicImage::into_rgb8` of an 8-bit image: gray repeats in each channel and
+/// alpha drops, without the crate's per-sample float round trip.
+fn rgb8(image: image::DynamicImage) -> Result<Vec<u8>> {
+    use image::DynamicImage;
+    let expand = |samples: Vec<u8>, step: usize, rgb: fn(&[u8]) -> [u8; 3]| -> Result<Vec<u8>> {
+        let mut out = buffers::try_empty(samples.len() / step * 3)
+            .map_err(|_| MmError::limit_exceeded("image decode: RGB allocation failed"))?;
+        out.extend(samples.chunks_exact(step).flat_map(rgb));
+        buffers::give_back(samples);
+        Ok(out)
+    };
+    match image {
+        DynamicImage::ImageRgb8(image) => Ok(image.into_raw()),
+        DynamicImage::ImageLuma8(image) => expand(image.into_raw(), 1, |p| [p[0]; 3]),
+        DynamicImage::ImageLumaA8(image) => expand(image.into_raw(), 2, |p| [p[0]; 3]),
+        DynamicImage::ImageRgba8(image) => expand(image.into_raw(), 4, |p| [p[0], p[1], p[2]]),
+        image => Ok(image.into_rgb8().into_raw()),
+    }
+}
+
+/// `ImageReader::decode` of `data` under `limits`, with the 8-bit pixels in a
+/// pooled buffer. A 16-bit PNG reads its header again.
 fn decode_8bit(
     data: &[u8],
-    reader: image::ImageReader<std::io::Cursor<&[u8]>>,
+    format: ImageFormat,
+    limits: image::Limits,
 ) -> Result<image::DynamicImage> {
-    use image::ColorType;
-    let format = reader.format();
-    // `decode` reserves the output buffer against the reader's allocation
-    // budget; calling `DynamicImage::from_decoder` directly skips that guard.
-    let image = reader.decode().map_err(invalid("image decode failed"))?;
-    match image.color() {
-        ColorType::L8 | ColorType::La8 | ColorType::Rgb8 | ColorType::Rgba8 => Ok(image),
+    use image::{ColorType, DynamicImage, ImageBuffer, ImageDecoder};
+    let failed = invalid("image decode failed");
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().map_err(&failed)?;
+    // `ImageReader::decode` reserves the output buffer against the allocation
+    // budget before it decodes; `into_decoder` does not.
+    let mut budget = limits;
+    budget.reserve(decoder.total_bytes()).map_err(&failed)?;
+    decoder.set_limits(budget).map_err(&failed)?;
+    let (w, h) = decoder.dimensions();
+    let color = decoder.color_type();
+    let wide = matches!(
+        color,
         ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16
-            if format == Some(ImageFormat::Png) =>
-        {
-            png16_to_8(data, &image)
-        }
-        color => Err(MmError::invalid_input(format!(
-            "image decode: unsupported color {color:?}"
-        ))),
+    );
+    let narrow = matches!(
+        color,
+        ColorType::L8 | ColorType::La8 | ColorType::Rgb8 | ColorType::Rgba8
+    );
+    if !(narrow || (wide && format == ImageFormat::Png)) {
+        let image = DynamicImage::from_decoder(decoder).map_err(&failed)?;
+        return Err(MmError::invalid_input(format!(
+            "image decode: unsupported color {:?}",
+            image.color()
+        )));
     }
+    let plain = format == ImageFormat::Bmp && color == ColorType::Rgb8;
+    let pixels = match plain.then(|| plain_bmp(data, (w, h))).flatten() {
+        Some(rgb) => rgb,
+        None => {
+            let pixels = usize::try_from(decoder.total_bytes()).ok().and_then(|len| {
+                // A PNG writes every byte; other decoders may skip some, which the
+                // crate's own buffer leaves zero.
+                let mut buf = buffers::try_dirty(len).ok()?;
+                if format != ImageFormat::Png {
+                    buf.fill(0);
+                }
+                Some(buf)
+            });
+            let mut pixels = pixels.ok_or_else(|| {
+                MmError::limit_exceeded("image decode: pixel buffer allocation failed")
+            })?;
+            if let Err(error) = decoder.read_image(&mut pixels) {
+                buffers::give_back(pixels);
+                return Err(failed(error));
+            }
+            pixels
+        }
+    };
+    if wide {
+        let image = png16_to_8(data, color, (w, h), &pixels);
+        buffers::give_back(pixels);
+        return image;
+    }
+    let image = match color {
+        ColorType::L8 => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageLuma8),
+        ColorType::La8 => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageLumaA8),
+        ColorType::Rgb8 => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageRgb8),
+        _ => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageRgba8),
+    };
+    image.ok_or_else(|| MmError::internal("image decode: pixels disagree with the image size"))
+}
+
+/// The RGB pixels of a BMP the crate reads as plain rows, as its decoder
+/// writes them: a 40- to 124-byte info header, one plane, 24 bits, no
+/// compression and every row inside the file. `None` for any other BMP.
+fn plain_bmp(data: &[u8], (w, h): (u32, u32)) -> Option<Vec<u8>> {
+    let header = data.get(..54)?;
+    let word = |at: usize| -> Option<[u8; 4]> { header.get(at..at + 4)?.try_into().ok() };
+    let stored_h = i32::from_le_bytes(word(22)?);
+    let plain = header.starts_with(b"BM")
+        && matches!(u32::from_le_bytes(word(14)?), 40 | 52 | 56 | 108 | 124)
+        && word(26)? == [1, 0, 24, 0]
+        && word(30)? == [0; 4]
+        && u32::try_from(i32::from_le_bytes(word(18)?)) == Ok(w)
+        && stored_h.unsigned_abs() == h
+        && w > 0
+        && h > 0;
+    if !plain {
+        return None;
+    }
+    let row = usize::try_from(w).ok()?.checked_mul(3)?;
+    let rows = usize::try_from(h).ok()?;
+    // Rows are stored blue first, padded to four bytes, bottom row first
+    // unless the height is negative.
+    let stride = row.checked_add(3)? & !3;
+    let offset = usize::try_from(u32::from_le_bytes(word(10)?)).ok()?;
+    let stored = data.get(offset..)?.get(..stride.checked_mul(rows)?)?;
+    let mut rgb = buffers::try_dirty(row.checked_mul(rows)?).ok()?;
+    for (y, out) in rgb.chunks_exact_mut(row).enumerate() {
+        let from = if stored_h < 0 { y } else { rows - 1 - y };
+        let (bgr, _) = stored[from * stride..][..row].as_chunks::<3>();
+        for (pixel, &[b, g, r]) in out.as_chunks_mut::<3>().0.iter_mut().zip(bgr) {
+            *pixel = [r, g, b];
+        }
+    }
+    Some(rgb)
 }
 
 /// Pillow opens 16-bit gray as mode `I;16` and the other 16-bit PNG color
 /// types as 8-bit RGB or RGBA.
-fn png16_to_8(data: &[u8], image: &image::DynamicImage) -> Result<image::DynamicImage> {
+fn png16_to_8(
+    data: &[u8],
+    color: image::ColorType,
+    (w, h): (u32, u32),
+    wide: &[u8],
+) -> Result<image::DynamicImage> {
     use image::{ColorType, DynamicImage, ImageBuffer};
     let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_ignore_iccp_chunk(true);
     let reader = decoder.read_info().map_err(invalid("png probe failed"))?;
     let info = reader.info();
-    let narrow: fn(u16) -> u8 = match info.color_type {
-        png::ColorType::Grayscale => |v| v.min(255) as u8,
-        _ => |v| (v >> 8) as u8,
-    };
-    let samples = image
-        .as_flat_samples_u16()
-        .map_or(&[][..], |flat| flat.samples);
-    let mut pixels: Vec<u8> = samples.iter().map(|&v| narrow(v)).collect();
+    // `wide` holds native-endian samples, as `ImageDecoder::read_image` writes them.
+    let (samples, _) = wide.as_chunks::<2>();
+    let mut pixels = buffers::try_empty(samples.len())
+        .map_err(|_| MmError::limit_exceeded("png: 8-bit allocation failed"))?;
+    if info.color_type == png::ColorType::Grayscale {
+        pixels.extend(
+            samples
+                .iter()
+                .map(|&v| u16::from_ne_bytes(v).min(255) as u8),
+        );
+    } else {
+        pixels.extend(samples.iter().map(|&v| (u16::from_ne_bytes(v) >> 8) as u8));
+    }
     // `image` turns tRNS into alpha by the 16-bit sample; Pillow compares the
     // low byte of each tRNS sample with the 8-bit pixel.
     if let Some(trns) = info.trns.as_deref() {
@@ -111,8 +220,7 @@ fn png16_to_8(data: &[u8], image: &image::DynamicImage) -> Result<image::Dynamic
             pixel[colors] = if pixel[..colors] == key[..] { 0 } else { 255 };
         }
     }
-    let (w, h) = (image.width(), image.height());
-    let narrowed = match image.color() {
+    let narrowed = match color {
         ColorType::L16 => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageLuma8),
         ColorType::La16 => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageLumaA8),
         ColorType::Rgb16 => ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageRgb8),
@@ -139,11 +247,65 @@ pub fn decode_rgb_exif_transposed(
     if orientation == Orientation::NoTransforms {
         return Ok((rgb, h, w));
     }
-    let rgb = image::RgbImage::from_raw(w as u32, h as u32, rgb)
-        .ok_or_else(|| MmError::invalid_input("image dimensions disagree with RGB buffer"))?;
-    let mut img = image::DynamicImage::ImageRgb8(rgb);
-    img.apply_orientation(orientation);
-    Ok((img.into_rgb8().into_raw(), out_h, out_w))
+    if rgb.len() != h * w * 3 {
+        return Err(MmError::invalid_input(
+            "image dimensions disagree with RGB buffer",
+        ));
+    }
+    let oriented = orient(&rgb, (h, w), orientation)?;
+    buffers::give_back(rgb);
+    Ok((oriented, out_h, out_w))
+}
+
+/// Pixels under which [`orient`] runs on its caller: below it the pool's
+/// hand-off costs more than the split saves.
+const ORIENT_ON_CALLER_PIXELS: usize = 1 << 18;
+
+/// `image`'s `apply_orientation` of an HWC RGB buffer: each output pixel
+/// `(ox, oy)` reads source pixel `start + ox * across + oy * down`, in tiles
+/// so the reads stay in cache. Bands of tile rows run on the pool.
+pub(crate) fn orient(
+    rgb: &[u8],
+    (h, w): (usize, usize),
+    orientation: Orientation,
+) -> Result<Vec<u8>> {
+    const TILE: usize = 32;
+    let (hi, wi) = (h as isize, w as isize);
+    let (start, across, down) = match orientation {
+        Orientation::NoTransforms => (0, 1, wi),
+        Orientation::FlipHorizontal => (wi - 1, -1, wi),
+        Orientation::FlipVertical => ((hi - 1) * wi, 1, -wi),
+        Orientation::Rotate180 => (hi * wi - 1, -1, -wi),
+        Orientation::Rotate90 => ((hi - 1) * wi, -wi, 1),
+        Orientation::Rotate270 => (wi - 1, wi, -1),
+        Orientation::Rotate90FlipH => (0, wi, 1),
+        Orientation::Rotate270FlipH => (hi * wi - 1, -wi, -1),
+    };
+    let (out_h, out_w) = oriented_dimensions(h, w, orientation);
+    let mut out = buffers::try_dirty(rgb.len())
+        .map_err(|_| MmError::limit_exceeded("image orientation: buffer allocation failed"))?;
+    if out_w == 0 {
+        return Ok(out);
+    }
+    let (src, _) = rgb.as_chunks::<3>();
+    let (pixels, _) = out.as_chunks_mut::<3>();
+    let band = |i: usize, rows: &mut [[u8; 3]]| {
+        for x0 in (0..out_w).step_by(TILE) {
+            for (oy, row) in (i * TILE..).zip(rows.chunks_exact_mut(out_w)) {
+                let row = &mut row[x0..(x0 + TILE).min(out_w)];
+                let first = start + oy as isize * down + x0 as isize * across;
+                for (px, ox) in row.iter_mut().zip(0..) {
+                    *px = src[(first + ox * across) as usize];
+                }
+            }
+        }
+    };
+    if out_h * out_w < ORIENT_ON_CALLER_PIXELS {
+        execution::on_caller(|| execution::for_chunks_mut(pixels, TILE * out_w, band));
+    } else {
+        execution::for_chunks_mut(pixels, TILE * out_w, band);
+    }
+    Ok(out)
 }
 
 /// Metadata-only dimensions after EXIF orientation, without decoding pixels.
@@ -302,31 +464,58 @@ fn jpeg_exif(data: &[u8]) -> Option<&[u8]> {
 }
 
 fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
-    use turbojpeg::{Colorspace, PixelFormat};
-    let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
+    use turbojpeg::{Colorspace, Decompressor, Image, PixelFormat};
+    let mut decompressor = Decompressor::new().map_err(invalid("jpeg probe failed"))?;
+    let header = decompressor
+        .read_header(data)
+        .map_err(invalid("jpeg probe failed"))?;
     let cmyk = matches!(header.colorspace, Colorspace::CMYK | Colorspace::YCCK);
-    let pixels = turbojpeg::decompress(
-        data,
-        if cmyk {
-            PixelFormat::CMYK
-        } else {
-            PixelFormat::RGB
-        },
-    )
-    .map_err(invalid("jpeg decode failed"))?
-    .pixels;
+    let format = if cmyk {
+        PixelFormat::CMYK
+    } else {
+        PixelFormat::RGB
+    };
+    let pitch = header.width * format.size();
+    let len = (header.height.checked_mul(pitch))
+        .ok_or_else(|| MmError::limit_exceeded("jpeg: pixel buffer allocation failed"))?;
+    let mut pixels = buffers::try_dirty(len + 16)
+        .map_err(|_| MmError::limit_exceeded("jpeg: pixel buffer allocation failed"))?;
+    // libjpeg-turbo writes a 32-byte aligned row with streaming stores, which
+    // bypass the cache that the resize reads next. Up to 4 MiB, a copy that
+    // stays in cache costs less.
+    let skip = if (pixels.as_ptr() as usize).is_multiple_of(32) && len <= 4 << 20 {
+        16
+    } else {
+        0
+    };
+    let image = Image {
+        pixels: &mut pixels[skip..skip + len],
+        width: header.width,
+        pitch,
+        height: header.height,
+        format,
+    };
+    decompressor
+        .decompress(data, image)
+        .map_err(invalid("jpeg decode failed"))?;
+    if skip > 0 {
+        pixels.copy_within(skip..skip + len, 0);
+    }
+    pixels.truncate(len);
     if !cmyk {
         return Ok(pixels);
     }
 
     // Pillow reads JPEG CMYK as inverted ("CMYK;I"), then applies its rounded
     // CMYK-to-RGB conversion. With inverted samples this is round(C * K / 255).
-    let mut rgb = Vec::with_capacity(pixels.len() / 4 * 3);
+    let mut rgb = buffers::try_empty(pixels.len() / 4 * 3)
+        .map_err(|_| MmError::limit_exceeded("jpeg: RGB allocation failed"))?;
     for pixel in pixels.chunks_exact(4) {
         for &component in &pixel[..3] {
             rgb.push(((u32::from(component) * u32::from(pixel[3]) + 127) / 255) as u8);
         }
     }
+    buffers::give_back(pixels);
     Ok(rgb)
 }
 
@@ -400,7 +589,19 @@ impl<'a> GifImage<'a> {
         // Pillow fills the first canvas with the transparent index or zero,
         // ignoring the declared background. RGB conversion preserves its color.
         let background = color(self.frame.transparent.unwrap_or(0))?;
-        let mut pixels = background[..CHANNELS].repeat(h * w);
+        let mut pixels = buffers::try_dirty(h * w * CHANNELS)
+            .map_err(|_| MmError::limit_exceeded("gif: pixel buffer allocation failed"))?;
+        let covers = (self.frame.left, self.frame.top) == (0, 0)
+            && (
+                usize::from(self.frame.height),
+                usize::from(self.frame.width),
+            ) == (h, w);
+        // A frame that covers the canvas writes every pixel below.
+        if !covers {
+            for pixel in pixels.chunks_exact_mut(CHANNELS) {
+                pixel.copy_from_slice(&background[..CHANNELS]);
+            }
+        }
         for (y, row) in indices
             .chunks_exact(usize::from(self.frame.width))
             .enumerate()
@@ -471,19 +672,40 @@ mod tests {
     }
 
     #[test]
+    fn orient_matches_apply_orientation() {
+        let (h, w) = (37, 70);
+        let rgb: Vec<u8> = (0..h * w * 3).map(|i| (i * 7919 % 251) as u8).collect();
+        for orientation in [
+            Orientation::NoTransforms,
+            Orientation::Rotate90,
+            Orientation::Rotate180,
+            Orientation::Rotate270,
+            Orientation::FlipHorizontal,
+            Orientation::FlipVertical,
+            Orientation::Rotate90FlipH,
+            Orientation::Rotate270FlipH,
+        ] {
+            let image = image::RgbImage::from_raw(w as u32, h as u32, rgb.clone()).unwrap();
+            let mut image = image::DynamicImage::ImageRgb8(image);
+            image.apply_orientation(orientation);
+            let expected = image.into_rgb8().into_raw();
+            assert_eq!(
+                orient(&rgb, (h, w), orientation).unwrap(),
+                expected,
+                "{orientation:?}"
+            );
+        }
+    }
+
+    #[test]
     fn pixel_decode_preserves_the_reader_allocation_budget() {
         let bytes = encode(&image::DynamicImage::new_rgb8(2, 2), ImageFormat::Bmp);
         // A 12-byte image must fit exactly, but not fit in an 11-byte budget.
         for budget in [11, 12] {
-            let mut reader = image::ImageReader::with_format(
-                std::io::Cursor::new(bytes.as_slice()),
-                ImageFormat::Bmp,
-            );
             let mut limits = image::Limits::default();
             limits.max_alloc = Some(budget);
-            reader.limits(limits);
             assert_eq!(
-                decode_8bit(&bytes, reader).is_ok(),
+                decode_8bit(&bytes, ImageFormat::Bmp, limits).is_ok(),
                 budget == 12,
                 "budget {budget}"
             );
@@ -597,6 +819,31 @@ mod tests {
             assert_eq!((h, w), (4, 6), "{fmt:?}");
             assert_eq!(rgb.len(), 4 * 6 * 3, "{fmt:?}");
             assert_eq!(dimensions(&encode(&img, fmt)).unwrap(), (4, 6), "{fmt:?}");
+        }
+    }
+
+    #[test]
+    fn plain_bmp_rows_match_the_crate_decoder() {
+        let img = image::RgbImage::from_fn(5, 3, |x, y| {
+            image::Rgb([x as u8 * 40, y as u8 * 60, (x + y) as u8])
+        });
+        let bottom_up = encode(
+            &image::DynamicImage::ImageRgb8(img.clone()),
+            ImageFormat::Bmp,
+        );
+        let offset = u32::from_le_bytes(bottom_up[10..14].try_into().unwrap()) as usize;
+        let stride = 16;
+        let mut top_down = bottom_up.clone();
+        top_down[22..26].copy_from_slice(&(-3i32).to_le_bytes());
+        for y in 0..3 {
+            top_down[offset + y * stride..][..stride]
+                .copy_from_slice(&bottom_up[offset + (2 - y) * stride..][..stride]);
+        }
+        for bmp in [bottom_up, top_down] {
+            let decoded = image::load_from_memory_with_format(&bmp, ImageFormat::Bmp).unwrap();
+            assert_eq!(decoded.into_rgb8().as_raw(), img.as_raw());
+            assert_eq!(plain_bmp(&bmp, (5, 3)).unwrap(), *img.as_raw());
+            assert_eq!(rgb(&bmp), *img.as_raw());
         }
     }
 
