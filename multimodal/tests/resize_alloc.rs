@@ -8,7 +8,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::processor::DecodedMedia;
-use dynamo_multimodal::{MmError, registry};
+use dynamo_multimodal::{MmError, buffers, registry};
 
 /// The largest allocation that succeeds.
 static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -65,7 +65,8 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
                     [336, 1008]],
                 "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
                 "resample": "aten_u8"}"#,
-            rgb(20_000, 100),
+            // Past the 2.5M pixels that llava_next resizes on its caller.
+            rgb(20_000, 126),
             8 << 20,
         ),
         // 2,408,448 feature bytes, and 3,376,128 between the passes.
@@ -93,9 +94,15 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
             16 << 20,
         ),
     ];
+    // A one-thread resize takes the banded kernels where the CPU has them,
+    // and they hold no whole image between the passes.
+    #[cfg(feature = "parallel")]
+    dynamo_multimodal::execution::init_pool(2).unwrap();
     for (spec, media, cap) in cases {
         let family = registry::processor_from_spec(spec).unwrap();
         assert!(family.process_item(&media).is_ok(), "{spec}");
+        // The pool would serve the resize buffers of the call above.
+        buffers::release();
         LIMIT.store(cap, Ordering::Relaxed);
         let result = family.process_item(&media);
         LIMIT.store(usize::MAX, Ordering::Relaxed);
