@@ -228,3 +228,56 @@ fn a_resize_after_a_recycled_tensor_reclaims_the_idle_buffer() {
     CAP.store(usize::MAX, Ordering::Relaxed);
     assert!(result.is_ok(), "{:?}", result.err());
 }
+
+/// A WAV file of `samples` mono PCM16 samples at `rate`.
+#[cfg(feature = "audio-decode")]
+fn wav(samples: usize, rate: u32) -> Vec<u8> {
+    let data = (samples * 2) as u32;
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + data).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * 2).to_le_bytes());
+    out.extend(2u16.to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend(data.to_le_bytes());
+    out.extend((0..samples).flat_map(|i| ((i % 64) as i16 * 400).to_le_bytes()));
+    out
+}
+
+/// The resampler output is the first fallible allocation, and it sits outside the pool.
+#[cfg(feature = "audio-decode")]
+#[test]
+fn a_resample_after_recycled_pcm_reclaims_the_idle_buffer() {
+    use dynamo_multimodal::audio::{decode, waveform};
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mono = vec![0.25f32; 1 << 20];
+    let config = waveform::WaveformConfig {
+        sample_rate: 16000,
+        resample: waveform::ResamplePolicy::RubatoFft,
+        max_samples: None,
+        pad_to_samples: None,
+    };
+    buffers::set_idle_limit(0);
+    buffers::set_idle_limit(640 << 20);
+    let pcm = decode::decode(&wav(4 << 20, 16000), &decode::DecodeLimits::default()).unwrap();
+    buffers::recycle_decoded_media([pcm]);
+    // The 4 MiB copy of `mono` and the resampler fit; its 8 MiB output fits only
+    // once the idle 16 MiB PCM is freed.
+    CAP.store(LIVE.load(Ordering::Relaxed) + (6 << 20), Ordering::Relaxed);
+    let result = waveform::prepare(
+        &mono,
+        8000,
+        1,
+        &config,
+        &waveform::WaveformLimits::default(),
+    );
+    CAP.store(usize::MAX, Ordering::Relaxed);
+    assert!(result.is_ok(), "{:?}", result.err());
+}
