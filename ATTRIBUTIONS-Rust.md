@@ -70,6 +70,22 @@ dimensions, typed geometry results, and Python-derived parity fixtures.
 
 ---
 
+## `dynamo-multimodal` — split-four RGB resize adapted from llm-multimodal
+
+The split-four width pass in `multimodal/src/image/resize/split_four.rs` is
+adapted from `avx2::h_split_fours` in llm-multimodal 2.0.2
+(`crates/multimodal/src/vision/transforms.rs` at commit
+`d0fcf33def93327e270066723add8d1ba8faa71c`).
+
+- **Project**: [smg](https://github.com/smg-project/smg)
+- **Source**: [Pinned transforms](https://github.com/smg-project/smg/blob/d0fcf33def93327e270066723add8d1ba8faa71c/crates/multimodal/src/vision/transforms.rs)
+- **License**: Apache License, Version 2.0, reproduced in this repository's `LICENSE`.
+
+The Rust adaptation keeps this crate's resize bounds, 22-bit coefficients and
+the u8 rounding between the two passes.
+
+---
+
 ## `dynamo-multimodal` — Nemotron size math adapted from SGLang, vLLM and the model's processor
 
 The tile size math in `multimodal/src/models/nemotron_vl.rs` is adapted from
