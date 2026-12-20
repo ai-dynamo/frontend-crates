@@ -28,7 +28,7 @@ included, and one for each known gap of the crate.
 | [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](parity/nemotron-3.5-super-vl.md) | 33 | 1 | features, shapes, ids, offsets, rejects | features, shapes, ids, offsets, accepts, rejects | features, shapes, ids, offsets, accepts, rejects | cannot run |
 | [Phi-3.5-vision-instruct](parity/phi-3.5-vision.md) | 34 | 0 | same | - | - | - |
 | [Qwen2-VL-2B-Instruct](parity/qwen2-vl.md) | 5 | 0 | same | same | same | omits mrope, features |
-| [Qwen3-Omni-30B-A3B-Instruct](parity/qwen3-omni.md) | 15 | 2 | known gaps | - | - | cannot run |
+| [Qwen3-Omni-30B-A3B-Instruct](parity/qwen3-omni.md) | 15 | 1 | known gaps | - | - | cannot run |
 | [Step-3.7-Flash](parity/step-3.7-flash.md) | 20 | 0 | features, ids, offsets, grid | - | features, ids, offsets, grid | - |
 | [step3](parity/step3.md) | 37 | 0 | same | - | features, ids, offsets, grid | - |
 

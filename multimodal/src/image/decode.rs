@@ -37,30 +37,40 @@ impl DecodeLimits {
     }
 }
 
-/// Decode encoded image bytes (jpeg/png/webp/gif/bmp — the formats the Python
-/// PIL path commonly accepts) to `(HWC u8 RGB, height, width)`, refusing
+/// Decode encoded image bytes (JPEG, PNG, WebP, GIF, BMP, TIFF, ICO,
+/// PNM and, with the serving image codec tools, AVIF) to `(HWC u8 RGB, height, width)`, refusing
 /// anything the header says is over `limits`.
 ///
 /// JPEG goes through libjpeg-turbo, Pillow's own backend, with its default
 /// accurate IDCT and fancy upsampling, and WebP through libwebp, Pillow's
 /// own decoder. A 16-bit PNG gives the pixels of Pillow's `convert("RGB")`:
 /// gray clips at 255 and the other color types keep the high byte. Other
-/// samples deeper than 8 bits are refused.
+/// samples deeper than 8 bits are refused except for TIFF and AVIF.
 pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize, usize)> {
     let (h, w) = dimensions(data)?;
     limits.check(h, w)?;
-    let rgb = match format(data)? {
+    let rgb = decode_rgb_pixels(data, h, w)?;
+    Ok((rgb, h, w))
+}
+
+fn decode_rgb_pixels(data: &[u8], h: usize, w: usize) -> Result<Vec<u8>> {
+    let inner = if format(data)? == ImageFormat::Ico {
+        ico_png(data)?.unwrap_or(data)
+    } else {
+        data
+    };
+    Ok(match format(inner)? {
         ImageFormat::Jpeg => decode_jpeg(data)?,
+        ImageFormat::Avif => decode_avif(data, h, w)?,
         ImageFormat::Gif => GifImage::new(data)?.decode_rgb()?,
         ImageFormat::WebP => webp::decode(data, h, w, false)?.into_rgb8().into_raw(),
         fmt => decode_8bit(
-            data,
-            image::ImageReader::with_format(std::io::Cursor::new(data), fmt),
+            inner,
+            image::ImageReader::with_format(std::io::Cursor::new(inner), fmt),
         )?
         .into_rgb8()
         .into_raw(),
-    };
-    Ok((rgb, h, w))
+    })
 }
 
 /// `reader` reads `data`, which a 16-bit PNG reads again for its header.
@@ -79,6 +89,16 @@ fn decode_8bit(
             if format == Some(ImageFormat::Png) =>
         {
             png16_to_8(data, &image)
+        }
+        ColorType::L16 if format == Some(ImageFormat::Tiff) => {
+            let gray = image.into_luma16();
+            let narrowed = image::ImageBuffer::from_fn(gray.width(), gray.height(), |x, y| {
+                image::Luma([gray.get_pixel(x, y).0[0].min(255) as u8])
+            });
+            Ok(image::DynamicImage::ImageLuma8(narrowed))
+        }
+        ColorType::Rgb16 | ColorType::Rgba16 if format == Some(ImageFormat::Tiff) => {
+            Ok(image::DynamicImage::ImageRgba8(image.into_rgba8()))
         }
         color => Err(MmError::invalid_input(format!(
             "image decode: unsupported color {color:?}"
@@ -135,7 +155,7 @@ pub fn decode_rgb_exif_transposed(
     let orientation = exif_orientation(data)?;
     let (out_h, out_w) = oriented_dimensions(h, w, orientation);
     limits.check(out_h, out_w)?;
-    let (rgb, _, _) = decode_rgb(data, &DecodeLimits::default())?;
+    let rgb = decode_rgb_pixels(data, h, w)?;
     if orientation == Orientation::NoTransforms {
         return Ok((rgb, h, w));
     }
@@ -185,6 +205,15 @@ fn exif_orientation(data: &[u8]) -> Result<Orientation> {
                 .map_err(invalid("image metadata probe failed"))?
                 .exif_metadata()
                 .map_err(invalid("image EXIF probe failed"))?
+        }
+        ImageFormat::Tiff => {
+            let reader =
+                image::ImageReader::with_format(std::io::Cursor::new(data), ImageFormat::Tiff);
+            return reader
+                .into_decoder()
+                .map_err(invalid("TIFF metadata probe failed"))?
+                .orientation()
+                .map_err(invalid("TIFF orientation probe failed"));
         }
         // GIF uses its first-frame canvas dimensions and has no EXIF.
         _ => None,
@@ -418,12 +447,103 @@ impl<'a> GifImage<'a> {
     }
 }
 
+/// Pillow accepts RGB as well as RGBA PNG icon entries. Inspect the selected
+/// directory entry and reuse the PNG decoder instead of requiring RGBA.
+fn ico_png(data: &[u8]) -> Result<Option<&[u8]>> {
+    let invalid = || MmError::invalid_input("ICO: truncated icon directory or payload");
+    let entries = usize::from(u16::from_le_bytes(
+        data.get(4..6).ok_or_else(invalid)?.try_into().unwrap(),
+    ));
+    let entries = data.get(6..6 + 16 * entries).ok_or_else(invalid)?;
+    let size = |n: u8| if n == 0 { 256 } else { usize::from(n) };
+    let entry = entries
+        .chunks_exact(16)
+        .max_by_key(|e| {
+            let depth = u16::from_le_bytes(e[6..8].try_into().unwrap());
+            (size(e[0]) * size(e[1]), std::cmp::Reverse(depth))
+        })
+        .ok_or_else(invalid)?;
+    let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+    let start = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+    let payload = data
+        .get(start..start.checked_add(len).ok_or_else(invalid)?)
+        .ok_or_else(invalid)?;
+    Ok(payload.starts_with(b"\x89PNG\r\n\x1a\n").then_some(payload))
+}
+
+// Keep untrusted AVIF requests bounded even when the caller has no stricter
+// image caps. The host decoder is also constrained before it allocates pixels.
+const AVIF_MAX_PIXELS: usize = 64 * 1024 * 1024;
+const AVIF_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+fn avif_dimensions(data: &[u8]) -> Result<(usize, usize)> {
+    if data.len() > AVIF_MAX_BYTES {
+        return Err(MmError::limit_exceeded("AVIF: encoded byte limit exceeded"));
+    }
+    let output = crate::host_codec::run(
+        true,
+        "mov",
+        data,
+        128,
+        &[
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+        ],
+    )?;
+    let pair = std::str::from_utf8(&output)
+        .ok()
+        .and_then(|s| s.trim().split_once(','))
+        .and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?)));
+    let (w, h) = pair
+        .filter(|(w, h)| *w > 0 && *h > 0)
+        .ok_or_else(|| MmError::invalid_input("AVIF: invalid image dimensions"))?;
+    if w.saturating_mul(h) > AVIF_MAX_PIXELS {
+        return Err(MmError::limit_exceeded("AVIF: pixel limit exceeded"));
+    }
+    Ok((w, h))
+}
+
+fn decode_avif(data: &[u8], h: usize, w: usize) -> Result<Vec<u8>> {
+    let len = h * w * 3;
+    let rgb = crate::host_codec::run(
+        false,
+        "mov",
+        data,
+        len,
+        &[
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-threads",
+            "1",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ],
+    )?;
+    if rgb.len() != len {
+        return Err(MmError::invalid_input(
+            "AVIF: pixels disagree with image dimensions",
+        ));
+    }
+    Ok(rgb)
+}
+
 /// `(height, width)` from the encoded header alone — no pixel decode (PIL's
 /// lazy `Image.open(...).size`). Supplies
 /// [`MediaMetadata::Image`](crate::processor::MediaMetadata::Image)
 /// for pixel-free token accounting.
 pub fn dimensions(data: &[u8]) -> Result<(usize, usize)> {
     let (w, h) = match format(data)? {
+        ImageFormat::Ico if let Some(inner) = ico_png(data)? => return dimensions(inner),
+        ImageFormat::Avif => avif_dimensions(data)?,
         ImageFormat::Jpeg => {
             let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
             (header.width, header.height)

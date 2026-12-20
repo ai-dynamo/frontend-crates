@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Bounded, in-memory WAV/FLAC/MP3/Ogg-Vorbis decoding through Symphonia.
-//! Preserves the source sample rate and mono/stereo interleaving. Unsupported
-//! formats/rates are never passed to a Python fallback implicitly.
+//! Bounded encoded audio decoding. Native mono/stereo streams preserve their
+//! sample rate and interleaving. The serving image's FFmpeg covers codecs
+//! unavailable through Symphonia and MP4 presentation edits.
 
 use crate::{MmError, Result, processor::DecodedMedia};
+use std::io::Cursor;
 use symphonia::core::{
     codecs::audio::{AudioCodecParameters, AudioDecoderOptions, well_known as codecs},
     errors::Error,
     formats::{FormatOptions, TrackType, probe::Hint, well_known::FORMAT_ID_WAVE},
-    io::{MediaSourceStream, ReadOnlySource},
+    io::{MediaSource, MediaSourceStream, ReadOnlySource},
     meta::MetadataOptions,
 };
 
@@ -65,8 +66,138 @@ fn wav_pcm_frame_bytes(params: &AudioCodecParameters) -> Result<usize> {
     Ok(sample_bytes * channels)
 }
 
+/// Decode general audio, recovering complete PCM frames at the tail of a
+/// truncated RIFF WAV. Use [`decode_wav_pcm16`] for strict PCM16 ingestion.
 pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
-    decode_inner(data, limits, false)
+    if data.len() > limits.max_bytes {
+        return Err(MmError::limit_exceeded(
+            "audio: encoded byte limit exceeded",
+        ));
+    }
+    let host = host_demuxer(data);
+    if host == Some("mov") {
+        // Symphonia does not apply MP4 edit lists. Do not silently return the
+        // wrong timeline when the host codec is unavailable for edited clips.
+        match decode_host(data, limits, "mov") {
+            Err(MmError::Unsupported { .. }) if !data.windows(4).any(|w| w == b"elst") => {}
+            result => return result,
+        }
+    }
+    let recovered = recover_wav_tail(data);
+    let input = recovered.as_deref().unwrap_or(data);
+    match decode_inner(input, limits, false) {
+        Err(MmError::Unsupported { .. }) if host.is_some() => {
+            decode_host(input, limits, host.expect("matched host demuxer"))
+        }
+        // Some valid ADTS and WebM streams trigger a native EOF instead of
+        // Unsupported. The host still rejects malformed packets (-xerror).
+        Err(MmError::InvalidInput { .. }) if matches!(host, Some("aac" | "matroska")) => {
+            decode_host(input, limits, host.expect("matched host demuxer"))
+        }
+        result => result,
+    }
+}
+
+fn host_demuxer(data: &[u8]) -> Option<&'static str> {
+    if data.get(4..8) == Some(b"ftyp") {
+        Some("mov")
+    } else if data.starts_with(b"OggS") {
+        Some("ogg")
+    } else if data.starts_with(b"\x1a\x45\xdf\xa3") {
+        Some("matroska")
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") {
+        Some("wav")
+    } else if data.starts_with(b"\x30\x26\xb2\x75\x8e\x66\xcf\x11") {
+        Some("asf")
+    } else if data.starts_with(b"\x0b\x77") {
+        Some("ac3")
+    } else if data.starts_with(b"FORM") && matches!(data.get(8..12), Some(b"AIFF" | b"AIFC")) {
+        Some("aiff")
+    } else if matches!(data, [0xff, flags, ..] if flags & 0xf6 == 0xf0) {
+        Some("aac")
+    } else {
+        None
+    }
+}
+
+fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<DecodedMedia> {
+    // FFmpeg writes a streamed WAV, so its own header records the native rate.
+    // Use its explicit speaker-aware mono mix (including for surround).
+    let max = limits.max_frames.saturating_mul(4).saturating_add(4096);
+    let wav = crate::host_codec::run(
+        false,
+        demuxer,
+        data,
+        max,
+        &[
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_f32le",
+            "-f",
+            "wav",
+            "pipe:1",
+        ],
+    )?;
+    decode_inner(
+        &wav,
+        &DecodeLimits {
+            max_bytes: max,
+            ..*limits
+        },
+        false,
+    )
+}
+
+/// Adjust a known-length PCM data chunk down to the complete frames present.
+/// This is intentionally not used by the strict transport entry point.
+fn recover_wav_tail(data: &[u8]) -> Option<Vec<u8>> {
+    if !data.starts_with(b"RIFF") || data.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    let mut at = 12usize;
+    let mut alignment = 0;
+    while let Some(header) = data.get(at..at.checked_add(8)?) {
+        let size = u32::from_le_bytes(header[4..8].try_into().ok()?);
+        let payload = at + 8;
+        match &header[..4] {
+            b"fmt " if size >= 16 => {
+                let format = u16::from_le_bytes(data.get(payload..payload + 2)?.try_into().ok()?);
+                if !matches!(format, 1 | 3 | 0xfffe) {
+                    return None;
+                }
+                alignment = usize::from(u16::from_le_bytes(
+                    data.get(payload + 12..payload + 14)?.try_into().ok()?,
+                ));
+            }
+            b"data"
+                if alignment != 0 && size != u32::MAX && (size as usize) > data.len() - payload =>
+            {
+                let present = (data.len() - payload) / alignment * alignment;
+                if present == 0 {
+                    return None;
+                }
+                let mut wav = data[..payload + present].to_vec();
+                if !present.is_multiple_of(2) {
+                    wav.push(0);
+                }
+                let riff = u32::try_from(wav.len() - 8).ok()?;
+                wav[4..8].copy_from_slice(&riff.to_le_bytes());
+                wav[at + 4..payload].copy_from_slice(&(present as u32).to_le_bytes());
+                return Some(wav);
+            }
+            _ => {}
+        }
+        at = payload
+            .checked_add(size as usize)?
+            .checked_add(size as usize % 2)?;
+    }
+    None
 }
 
 /// Limit the same decoder to WAV carrying signed 16-bit PCM.
@@ -86,7 +217,12 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
     // Decode sequentially. For a seekable MP3 without Xing/VBRI, Symphonia
     // estimates the frame count from the bitrate and uses it to trim output.
     // A read-only source skips that estimate but still honors gapless tags.
-    let stream = MediaSourceStream::new(Box::new(ReadOnlySource::new(data)), Default::default());
+    let source: Box<dyn MediaSource> = if host_demuxer(data) == Some("mov") {
+        Box::new(Cursor::new(data))
+    } else {
+        Box::new(ReadOnlySource::new(data))
+    };
+    let stream = MediaSourceStream::new(source, Default::default());
     let mut format = symphonia::default::get_probe()
         .probe(
             &Hint::new(),
@@ -341,7 +477,14 @@ mod tests {
             ),
             Err(MmError::LimitExceeded { .. })
         ));
-        assert!(decode(&data[..data.len() - 2], &DecodeLimits::default()).is_err());
+        let partial = &data[..data.len() - 1];
+        let DecodedMedia::Audio { samples, .. } =
+            decode(partial, &DecodeLimits::default()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(samples.len(), 99);
+        assert!(decode_wav_pcm16(partial, &DecodeLimits::default()).is_err());
         // Keep both header sizes consistent so the decoder reads packets before
         // it encounters the truncated payload.
         let mut overstated = wav(&[0; 16_384], 1, 1, 16);

@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+use dynamo_multimodal::MmError;
+use dynamo_multimodal::image::decode::{DecodeLimits, decode_rgb};
+use dynamo_multimodal::processor::{DecodedMedia, Geometry};
+use dynamo_multimodal::{registry::processor_from_spec, token_layout::apply_layout};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+fn hf() -> Value {
+    serde_json::from_str(include_str!("fixtures/file_types/hf.json")).unwrap()
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/file_types")
+            .join(name),
+    )
+    .unwrap()
+}
+
+fn host_available() -> bool {
+    let present = ["/usr/bin/ffmpeg", "/usr/bin/ffprobe"]
+        .iter()
+        .all(|p| Path::new(p).is_file());
+    assert!(
+        present || std::env::var_os("DMM_REQUIRE_HOST_CODECS").is_none(),
+        "this test run requires the upstream container's FFmpeg codec tools"
+    );
+    present
+}
+
+#[test]
+fn qwen_vl_corpus_matches_hf_geometry_and_tokens() {
+    let table = hf();
+    let spec = &table["image_spec"];
+    let family = processor_from_spec(&spec.to_string()).unwrap();
+    let placeholder = spec["image_token_id"].as_i64().unwrap() as i32;
+    let host = host_available();
+    for case in table["images"].as_array().unwrap() {
+        let files = case["files"].as_array().unwrap();
+        if !host && files.iter().any(|v| v.as_str().unwrap().ends_with(".avif")) {
+            continue;
+        }
+        let mut items = Vec::new();
+        for (i, name) in files.iter().enumerate() {
+            let name = name.as_str().unwrap();
+            let decoded = family
+                .decode_image(&fixture(name), &DecodeLimits::default())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let DecodedMedia::Image { width, height, .. } = decoded else {
+                panic!()
+            };
+            assert_eq!(
+                serde_json::json!([width, height]),
+                case["sizes"][i],
+                "{name}"
+            );
+            let item = family.process_item(&decoded).unwrap();
+            let Some(Geometry::Grid(grid)) = item.geometry else {
+                panic!()
+            };
+            assert_eq!(serde_json::json!(grid), case["grids"][i], "{name}");
+            items.push(item);
+        }
+        let ids = vec![placeholder; files.len()];
+        let counts = items
+            .iter()
+            .map(|item| item.feature_token_count)
+            .collect::<Vec<_>>();
+        let layout = family.layout(&ids, &items).unwrap();
+        let expanded = apply_layout(&ids, &layout, &counts, usize::MAX).unwrap();
+        assert_eq!(
+            expanded.input_ids.len(),
+            case["num_input_ids"].as_u64().unwrap() as usize
+        );
+        let mut hasher = Sha256::new();
+        for id in expanded.input_ids {
+            hasher.update(id.to_le_bytes());
+        }
+        assert_eq!(
+            format!("{:x}", hasher.finalize()),
+            case["input_ids_sha256"].as_str().unwrap()
+        );
+    }
+}
+
+#[test]
+fn tiff_decode_is_bounded_and_avif_refuses_bad_inputs() {
+    let tight = DecodeLimits {
+        max_width: Some(16),
+        ..DecodeLimits::default()
+    };
+    let tiff = fixture("tiff_lzw_32x32.tif");
+    assert!(matches!(
+        decode_rgb(&tiff, &tight),
+        Err(MmError::LimitExceeded { .. })
+    ));
+    if host_available() {
+        let avif = fixture("avif_32x32.avif");
+        assert!(matches!(
+            decode_rgb(&avif, &tight),
+            Err(MmError::LimitExceeded { .. })
+        ));
+        assert!(decode_rgb(&avif[..24], &DecodeLimits::default()).is_err());
+    }
+}
+
+#[test]
+#[cfg(feature = "audio-decode")]
+fn upstream_audio_codecs_match_hf_tokens_and_bounds() {
+    use dynamo_multimodal::audio::decode::{DecodeLimits, decode};
+
+    if !host_available() {
+        return;
+    }
+    let family = processor_from_spec(
+        r#"{"family":"qwen3_asr","audio_token_id":2,"audio_start_id":1,"audio_end_id":3}"#,
+    )
+    .unwrap();
+    for case in hf()["audio"].as_array().unwrap() {
+        let name = case["file"].as_str().unwrap();
+        let bytes = fixture(name);
+        if name.ends_with(".m4a") {
+            let pos = |tag| bytes.windows(4).position(|w| w == tag).unwrap();
+            assert!(pos(b"mdat") < pos(b"moov"));
+        }
+        let limits = DecodeLimits::default();
+        let pcm = decode(&bytes, &limits).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let DecodedMedia::Audio {
+            ref samples,
+            channels,
+            sample_rate,
+        } = pcm
+        else {
+            panic!()
+        };
+        let frames = samples.len() / usize::from(channels);
+        if name.ends_with(".m4a") {
+            assert_eq!(sample_rate, 16000, "{name}");
+            assert_eq!(
+                frames,
+                case["frames_16khz"].as_u64().unwrap() as usize,
+                "{name}"
+            );
+        }
+        let item = family.process_item(&pcm).unwrap();
+        assert_eq!(
+            item.feature_token_count,
+            case["tokens"].as_u64().unwrap() as usize,
+            "{name}"
+        );
+        let tight = DecodeLimits {
+            max_frames: frames / 2,
+            ..limits
+        };
+        assert!(
+            matches!(decode(&bytes, &tight), Err(MmError::LimitExceeded { .. })),
+            "{name}"
+        );
+    }
+}
