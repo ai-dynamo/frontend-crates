@@ -544,8 +544,12 @@ fn a_fragment_that_cannot_be_placed_or_read_is_refused() {
         &bytes[moov_at..moof_at],
     ]);
     assert_invalid(&reordered, "moof before moov");
-    // Media data that stops short.
-    assert_invalid(&bytes[..bytes.len() - 1], "short mdat");
+    // A cut file keeps the frames that are present, as a cut WAV keeps its
+    // samples.
+    let (_, first) = fragmented();
+    let whole = samples_of(&parse(&bytes).unwrap(), first);
+    let cut = samples_of(&parse(&bytes[..bytes.len() - 1]).unwrap(), first);
+    assert_eq!(cut, whole[..whole.len() - 1]);
 }
 
 /// Every MP4 here parses, and no prefix or one-byte change of it panics or

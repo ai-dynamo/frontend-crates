@@ -127,6 +127,7 @@ fn track(probe: Probe, source: &dyn ByteSource) -> Result<Track<'_>> {
         vp9_colour: Default::default(),
         turns: 0,
         track_id: None,
+        cut_at: None,
         probed: None,
         source,
     })
@@ -241,6 +242,11 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
             &loaded
         }
     };
+    // ffmpeg reads a cut file up to its last complete sample, so `-xerror`
+    // never meets the partial one.
+    let input = &input[..track
+        .cut_at
+        .map_or(input.len(), |end| (end as usize).min(input.len()))];
     // The frames ffmpeg returns, in display order; shown frame i is
     // `frames[shown[i]]`.
     let mut frames: Vec<&Packet> = track.packets.iter().filter(|p| p.displays).collect();

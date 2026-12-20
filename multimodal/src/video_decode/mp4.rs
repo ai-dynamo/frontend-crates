@@ -234,6 +234,7 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
     let mut media = Vec::new();
     let mut pos = 0u64;
     let mut boxes = 0u64;
+    let mut cut = false;
     let header_read = |at: u64, buf: &mut [u8]| {
         source
             .read_at(at, buf)
@@ -269,10 +270,17 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
             1 => return Err(malformed("box size")),
             n => (8, u64::from(n)),
         };
+        let kind = [head[4], head[5], head[6], head[7]];
+        if &kind == b"mdat" && size > remaining && size >= header {
+            // A cut file keeps the frames that are present, as a cut WAV keeps
+            // its samples, and as FFmpeg and torchcodec read it.
+            media.push((pos + header, len));
+            cut = true;
+            break;
+        }
         if size < header || size > remaining {
             return Err(malformed("box size"));
         }
-        let kind = [head[4], head[5], head[6], head[7]];
         if &kind == b"mdat" {
             media.push((pos + header, pos + size));
         }
@@ -298,19 +306,36 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
         }
         pos += size;
     }
-    let movie = movie.ok_or_else(|| malformed("no moov box"))?;
+    let mut movie = movie.ok_or_else(|| malformed("no moov box"))?;
     // Each sample lies within one media data box: not in the movie's boxes,
-    // and not in another file.
-    for sample in &movie.samples {
+    // and not in another file. In a cut file, the first sample that the cut
+    // reaches and every sample after it are gone.
+    let mut kept = None;
+    for (i, sample) in movie.samples.iter().enumerate() {
+        let sample_end = sample.offset.checked_add(u64::from(sample.size));
         let after = media.partition_point(|&(start, _)| start <= sample.offset);
         let inside = after
             .checked_sub(1)
             .and_then(|i| media.get(i))
-            .zip(sample.offset.checked_add(u64::from(sample.size)))
+            .zip(sample_end)
             .is_some_and(|(&(_, end), sample_end)| sample_end <= end);
-        if !inside {
-            return Err(malformed("sample lies outside the media data"));
+        if inside {
+            continue;
         }
+        if cut && sample_end.is_some_and(|end| end > len) {
+            kept = Some(i);
+            break;
+        }
+        return Err(malformed("sample lies outside the media data"));
+    }
+    if let Some(kept) = kept {
+        movie.samples.truncate(kept);
+        let end = movie
+            .samples
+            .iter()
+            .map(|s| s.offset + u64::from(s.size))
+            .max();
+        movie.cut_at = Some(end.ok_or_else(|| malformed("the cut leaves no sample"))?);
     }
     Ok(movie)
 }
@@ -478,6 +503,10 @@ pub(super) struct Movie {
     /// continues.
     next_dts: i64,
     file_len: u64,
+    /// Where the last complete sample ends in a file cut inside its last
+    /// media data box; the samples from the first one the cut reaches are
+    /// dropped.
+    pub cut_at: Option<u64>,
 }
 
 impl Movie {
@@ -548,6 +577,7 @@ impl Movie {
             last_displayed: None,
             next_dts: 0,
             file_len,
+            cut_at: None,
         };
         let mut trex = None;
         for body in trexs {

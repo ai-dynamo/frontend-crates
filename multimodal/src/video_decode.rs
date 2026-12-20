@@ -53,6 +53,10 @@
 //! Container-level colour tags (MP4 `colr`, Matroska `Colour`) are not read.
 //! Interlaced content is not deinterlaced.
 //!
+//! A cut MP4 file, whose last media data box runs past the end of the file,
+//! decodes the frames whose samples are complete, as a cut WAV keeps its
+//! samples. A cut WebM or Matroska file is refused.
+//!
 //! Times are player times: the first shown frame is at
 //! [`VideoInfo::start_time`], which an MP4 edit list's delay or a WebM /
 //! Matroska clip's first timestamp sets. An MP4 edit list also hides the
@@ -296,6 +300,8 @@ struct Track<'a> {
     turns: u8,
     /// The MP4 track ID, when the crate's MP4 reader picked the track.
     track_id: Option<u32>,
+    /// Where the last complete sample of a cut MP4 file ends.
+    cut_at: Option<u64>,
     /// The file ffprobe read, when the crate's demuxers do not read the
     /// container: then the packets carry only their times, and only the host
     /// FFmpeg decodes the track.
@@ -1183,6 +1189,7 @@ fn packet_displays(codec: VideoCodec, packet: &[u8], vp9_colour: &mut Vp9Colour)
 fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
     let mut movie = mp4::read(source)?;
     let codec = movie.codec;
+    let cut_at = movie.cut_at;
     // Only VP8 and VP9 need a look inside the packets, for hidden frames and
     // colour, before the edit list is applied; the other codecs' packets are
     // not read until they are decoded.
@@ -1231,6 +1238,7 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
         average_fps: None,
         turns: video.turns,
         track_id: Some(video.track_id),
+        cut_at,
         probed: None,
         source,
     })
@@ -1394,6 +1402,7 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         average_fps,
         turns: 0,
         track_id: None,
+        cut_at: None,
         probed: None,
         source,
     })
@@ -2151,9 +2160,63 @@ mod tests {
         }
     }
 
+    /// `bytes` (ftyp, free, mdat, moov) with its moov box first and the chunk
+    /// offsets moved to match, as `-movflags +faststart` writes a file.
+    fn faststart(bytes: &[u8]) -> Vec<u8> {
+        let mut boxes = std::collections::HashMap::new();
+        let mut pos = 0;
+        while pos < bytes.len() {
+            let size = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+            boxes.insert(&bytes[pos + 4..pos + 8], (pos, &bytes[pos..pos + size]));
+            pos += size;
+        }
+        let (ftyp, (mdat_at, mdat), mut moov) = (
+            boxes[&b"ftyp"[..]].1,
+            boxes[&b"mdat"[..]],
+            boxes[&b"moov"[..]].1.to_vec(),
+        );
+        let shift = (ftyp.len() + moov.len()) as i64 - mdat_at as i64;
+        let at = moov.windows(4).position(|w| w == b"stco").unwrap();
+        let count = u32::from_be_bytes(moov[at + 8..at + 12].try_into().unwrap()) as usize;
+        for entry in (at + 12..).step_by(4).take(count) {
+            let offset = u32::from_be_bytes(moov[entry..entry + 4].try_into().unwrap());
+            moov[entry..entry + 4].copy_from_slice(&((offset as i64 + shift) as u32).to_be_bytes());
+        }
+        [ftyp, &moov, mdat].concat()
+    }
+
     #[test]
-    fn a_truncated_file_is_an_error_not_a_short_result() {
-        // Losing media data fails in the container, before any decoder runs.
+    fn a_cut_mp4_decodes_the_frames_that_are_present() {
+        // Policy: a cut file decodes the frames that are present, as a cut WAV
+        // keeps its samples and as FFmpeg and torchcodec read it.
+        let whole = faststart(&fixture("gop_vp9.mp4"));
+        let limits = VideoDecodeLimits::default();
+        let all = probe(&whole).unwrap().frame_count;
+        let full = decode_sampled_with(&whole.as_slice(), all, &limits, vpx::decode).unwrap();
+        let cut = &whole[..whole.len() * 3 / 5];
+        let info = probe(cut).unwrap();
+        assert!(0 < info.frame_count && info.frame_count < all, "{info:?}");
+        let n = info.frame_count;
+        let frames = decode_sampled_with(&cut, n, &limits, vpx::decode).unwrap();
+        assert_frames_present_in(&frames, &full, n);
+        // A cut before the first sample ends leaves nothing to decode.
+        let mdat = whole.windows(4).position(|w| w == b"mdat").unwrap() - 4;
+        let r = probe(&whole[..mdat + 9]);
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+    }
+
+    /// `frames` holds `n` frames, each equal to the frame of `full` at its time.
+    fn assert_frames_present_in(frames: &VideoFrames, full: &VideoFrames, n: u64) {
+        assert_eq!(frames.frame_count() as u64, n);
+        for (i, t) in frames.timestamps().iter().enumerate() {
+            let j = full.timestamps().iter().position(|u| u == t).unwrap();
+            assert_eq!(frames.frame(i), full.frame(j), "frame at {t}");
+        }
+    }
+
+    #[test]
+    fn a_cut_mp4_without_its_index_is_an_error() {
+        // The moov box comes last here, so the cut takes the sample tables.
         let full = fixture("h264.mp4");
         let r = decode_sampled(
             &full[..full.len() * 3 / 4],
@@ -4189,6 +4252,25 @@ mod tests {
             assert_eq!(frames.timestamps(), [1.5, 5.4]);
             assert_frame_color(&frames, 0, edit_grey(0));
             assert_frame_color(&frames, 1, edit_grey(39));
+        }
+
+        #[test]
+        fn a_cut_mp4_decodes_the_frames_that_are_present() {
+            if !ffmpeg_here("a_cut_mp4_decodes_the_frames_that_are_present") {
+                return;
+            }
+            // The same policy as on the other tiers; ffmpeg must also stop at
+            // the last complete sample, as `-xerror` fails on a partial one.
+            let whole = faststart(&fixture("gop_h264.mp4"));
+            let limits = VideoDecodeLimits::default();
+            let all = probe(&whole).unwrap().frame_count;
+            let full =
+                decode_sampled_with(&whole.as_slice(), all, &limits, ffmpeg::decode).unwrap();
+            let cut = &whole[..whole.len() * 3 / 5];
+            let n = probe(cut).unwrap().frame_count;
+            assert!(0 < n && n < all, "{n} of {all}");
+            let frames = decode_sampled_with(&cut, n, &limits, ffmpeg::decode).unwrap();
+            assert_frames_present_in(&frames, &full, n);
         }
 
         #[test]
