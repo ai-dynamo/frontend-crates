@@ -484,7 +484,12 @@ pub(super) fn decode_parts(
 ) -> Result<()> {
     let (matrix, full_range) = colour;
     let (codec, width, height) = (track.codec, sampler.width, sampler.height);
-    let (targets, resize, conversion) = (sampler.targets, sampler.resize, sampler.conversion);
+    let (targets, resize, conversion, turns) = (
+        sampler.targets,
+        sampler.resize,
+        sampler.conversion,
+        sampler.turns,
+    );
     let sampled =
         |index: usize| order.shown[index].filter(|shown| targets.binary_search(shown).is_ok());
     let Some(last) = parts
@@ -567,7 +572,7 @@ pub(super) fn decode_parts(
                 };
                 let picture = to_nv12(image, matrix, full_range, &mut uv)?;
                 let mut rgb = Vec::new();
-                convert_frame(&picture, resize, conversion, &mut full, &mut rgb);
+                convert_frame(&picture, resize, conversion, turns, &mut full, &mut rgb);
                 kept.push((rgb, packet.pts, shown));
             }
             Ok(kept)

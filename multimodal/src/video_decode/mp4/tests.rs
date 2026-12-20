@@ -1301,3 +1301,37 @@ fn fragment_keyframes_come_from_sample_flags_as_ffmpeg_reads_them() {
         [true, false, false, true, false]
     );
 }
+
+#[test]
+fn the_display_matrix_gives_quarter_turns_and_flips_are_refused() {
+    let (one, minus): (i32, i32) = (0x1_0000, -0x1_0000);
+    // FFmpeg's `-display_rotation 90` (counter-clockwise) writes [0, -1, 1, 0].
+    for (matrix, turns) in [
+        ([0, 0, 0, 0], Some(0)),
+        ([one, 0, 0, one], Some(0)),
+        ([2 * one, 0, 0, one], Some(0)),
+        ([0, one, minus, 0], Some(1)),
+        ([minus, 0, 0, minus], Some(2)),
+        ([0, minus, one, 0], Some(3)),
+        ([minus, 0, 0, one], None),
+        ([one, 0, 0, minus], None),
+        ([0, one, one, 0], None),
+        ([46341, 46341, -46341, 46341], None),
+    ] {
+        let mut bytes = plain();
+        let at = position(&bytes, b"tkhd") + 44;
+        for (offset, value) in [0, 4, 12, 16].into_iter().zip(matrix) {
+            bytes[at + offset..at + offset + 4].copy_from_slice(&value.to_be_bytes());
+        }
+        match turns {
+            Some(turns) => assert_eq!(parse(&bytes).unwrap().turns, turns, "{matrix:?}"),
+            None => {
+                let e = parse(&bytes).err();
+                assert!(
+                    matches!(e, Some(MmError::Unsupported { .. })),
+                    "{matrix:?}: {e:?}"
+                );
+            }
+        }
+    }
+}

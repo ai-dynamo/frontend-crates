@@ -57,8 +57,10 @@ type CuVideoParser = *mut c_void;
 type TcuUlong = u64;
 
 const CUDA_SUCCESS: CuResult = 0;
-/// CUDA errors that say the host has no usable GPU or driver, not that the
-/// stream is bad: not initialised, a stub libcuda, no device, driver mismatch.
+/// Errors that say this host has no usable GPU or driver, not that the stream
+/// is bad: not initialised (3, 4), a stub libcuda (34), no device or an
+/// unusable one (46, 100, 101, 102), not supported here (801), and a driver
+/// that is not ready or does not match (802, 803, 804).
 const NO_USABLE_GPU: [CuResult; 11] = [3, 4, 34, 46, 100, 101, 102, 801, 802, 803, 804];
 
 // cudaVideoCodec
@@ -396,8 +398,9 @@ fn check(code: CuResult, what: &str) -> Result<()> {
     }
 }
 
-/// [`check`] for the first calls of a decode: where the host has no usable
-/// GPU, [`MmError::Unsupported`], so the stream moves to the next decoder tier.
+/// [`check`] for the first calls of a decode, which find out whether the
+/// host has a usable GPU: where it has none, [`MmError::Unsupported`], so the
+/// stream moves to the next decoder tier.
 fn check_usable(code: CuResult, what: &str) -> Result<()> {
     if NO_USABLE_GPU.contains(&code) {
         return Err(MmError::unsupported(format!(
@@ -1306,6 +1309,10 @@ mod tests {
         ));
         assert_eq!(codec_type(VideoCodec::H264).unwrap(), CODEC_H264);
         assert_eq!(codec_type(VideoCodec::Av1).unwrap(), CODEC_AV1);
+        assert!(matches!(
+            codec_type(VideoCodec::Other),
+            Err(MmError::Unsupported { .. })
+        ));
     }
 
     #[test]
@@ -1322,6 +1329,7 @@ mod tests {
             let e = check_usable(code, "cuvidGetDecoderCaps").unwrap_err();
             assert!(matches!(e, MmError::Internal { .. }), "{code}: {e:?}");
         }
+        // Once the GPU is in use, a failure is an error, not a move to the CPU.
         let e = check(801, "cuvidDecodePicture").unwrap_err();
         assert_eq!(e.to_string(), "cuvidDecodePicture failed (CUDA error 801)");
         assert!(check_usable(CUDA_SUCCESS, "cuCtxPushCurrent").is_ok());

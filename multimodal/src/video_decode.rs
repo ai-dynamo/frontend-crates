@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Video decoding to sampled RGB frames on NVIDIA GPUs through NVDEC, with
-//! VP8 and VP9 also on the CPU through libvpx.
+//! VP8 and VP9 also on the CPU through libvpx, and every other stream through
+//! the host's FFmpeg programs.
 //!
-//! [`probe`] reads a clip's container and reports its codec, coded size,
+//! [`probe`] reads a clip's container and reports its codec, frame size,
 //! duration and frame count. [`decode_frames`] decodes it and keeps the frames
 //! the caller names, each resized to one size if asked, as [`VideoFrames`];
 //! [`decode_sampled`] is the common case of `num_frames` frames spread evenly
@@ -22,16 +23,23 @@
 //!
 //! Containers: MP4 (ISO BMFF) through this crate's own demuxer (see `mp4`),
 //! WebM and Matroska through `matroska-demuxer`. Codecs: H.264, HEVC, VP8, VP9
-//! and AV1, 8-bit 4:2:0.
+//! and AV1, 8-bit 4:2:0. An MP4 display matrix that turns the video by a
+//! quarter turn turns each frame, and [`VideoInfo`] reports the turned size.
+//! The host FFmpeg reads every other container, and every MP4 or Matroska
+//! file these demuxers refuse (see `ffmpeg`).
 //!
-//! Decoding runs in NVIDIA's driver when it can: `libcuda.so.1` and
-//! `libnvcuvid.so.1` are loaded at runtime (see `nvdec`) and GPU 0 is used.
-//! When NVDEC cannot decode a VP8 or VP9 stream (no usable GPU, a GPU without the
-//! codec, or VP8, which NVDEC is not used for), it is decoded by libvpx, also
-//! loaded at runtime (see `vpx`): on the calling thread, or with the crate's
-//! pool armed (`execution::init_pool`), one key-frame segment per pool thread.
-//! Nothing is linked at build time and no decoder ships in this crate. Without
-//! a decoder for the stream, decoding returns [`MmError::Unsupported`].
+//! Decoders come in tiers, and a stream moves to the next tier only when a
+//! tier cannot decode it here ([`MmError::Unsupported`]). NVDEC first:
+//! `libcuda.so.1` and `libnvcuvid.so.1` are loaded at runtime (see `nvdec`)
+//! and GPU 0 is used. Then, for VP8 and VP9, libvpx, also loaded at runtime
+//! (see `vpx`): on the calling thread, or with the crate's pool armed
+//! (`execution::init_pool`), one key-frame segment per pool thread. Last, the
+//! image's `/usr/bin/ffmpeg` and `/usr/bin/ffprobe` (FFmpeg 6.0 or later)
+//! run as child processes (see `ffmpeg`): H.264, HEVC and AV1 without NVDEC,
+//! 10-bit, 4:2:2 and 4:4:4 video, and the containers and codecs only FFmpeg
+//! reads. Nothing is linked at build time and no decoder ships in this crate.
+//! Without a decoder for the stream, decoding returns
+//! [`MmError::Unsupported`], whose message gives each tier's reason.
 //!
 //! 64-bit Linux only: the driver and libvpx structures are transcribed for
 //! the 64-bit (LP64) layout, and their layout checks fail the build on 32-bit
@@ -40,7 +48,8 @@
 //!
 //! YUV to RGB follows the bitstream's colour tags: BT.709, or BT.601 when the
 //! bitstream says BT.601 or nothing (FFmpeg's default for untagged video), in
-//! limited or full range. Other matrices are refused rather than guessed.
+//! limited or full range. Other matrices are refused rather than guessed. The
+//! host FFmpeg tier converts with FFmpeg's own scaler instead.
 //! Container-level colour tags (MP4 `colr`, Matroska `Colour`) are not read.
 //! Interlaced content is not deinterlaced.
 //!
@@ -64,7 +73,8 @@
 //! and Matroska packets are read into memory while the file is demuxed, so
 //! those hold the whole video next to the source. A VP8 or VP9 clip is also
 //! read once in full before decoding, to find which packets display a frame
-//! and what colour VP9 declares.
+//! and what colour VP9 declares. The host FFmpeg tier copies the whole file
+//! into memory for its child process.
 
 // Decoding is Linux-only; elsewhere the decode path is compiled out.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -75,6 +85,8 @@ use crate::image::resize::{Resample, resize_rgb};
 use crate::{MmError, Result};
 use std::sync::mpsc;
 
+#[cfg(target_os = "linux")]
+mod ffmpeg;
 mod matroska;
 mod mp4;
 #[cfg(target_os = "linux")]
@@ -97,6 +109,8 @@ pub enum VideoCodec {
     Av1,
     H264,
     Hevc,
+    /// A codec only the host FFmpeg decodes.
+    Other,
 }
 
 impl VideoCodec {
@@ -107,6 +121,7 @@ impl VideoCodec {
             Self::Av1 => "AV1",
             Self::H264 => "H.264",
             Self::Hevc => "HEVC",
+            Self::Other => "this codec",
         }
     }
 }
@@ -116,8 +131,11 @@ impl VideoCodec {
 #[non_exhaustive]
 pub struct VideoInfo {
     pub codec: VideoCodec,
-    /// Coded frame size, from the codec's sample entry or track header (not
-    /// the display size, which differs for non-square pixels).
+    /// Frame size: the coded size, from the codec's sample entry or track
+    /// header (not the display size, which differs for non-square pixels),
+    /// turned as the frames are when the MP4 display matrix turns them by a
+    /// quarter turn (FFmpeg's autorotate). For a video ffprobe reads, its
+    /// size after that rotation.
     pub width: u32,
     pub height: u32,
     /// Player time of the first shown frame, in seconds: the delay an MP4 edit
@@ -136,7 +154,7 @@ pub struct VideoInfo {
     /// For Matroska, FFmpeg's duration for a block with none (when the track
     /// has no DefaultDuration), lacing, `FrameRate` and `TrackTimestampScale`
     /// are not reproduced, and packets that span no time give [`Self::fps`],
-    /// not the header rate.
+    /// not the header rate. A video ffprobe reads follows torchcodec's rule.
     pub average_fps: f64,
     /// Frames in the first video track the container marks for display.
     pub frame_count: u64,
@@ -158,12 +176,14 @@ pub struct VideoDecodeLimits {
     /// packets take about its size; the packet list (at most 2^23 entries)
     /// and the demuxer's index tables (read from at most 1 MiB of the file)
     /// come on top.
-    /// MP4 is not bound by it (it keeps its sample tables and reads packets
-    /// as they are decoded); `probe` applies the default. Its peak memory
-    /// grows with the sample count, not the file size: measured at about 70
-    /// bytes per sample while probing and 85 during a CPU decode (NVDEC not
-    /// measured), so a file of one-byte samples takes about 70 times its
-    /// size; at the cap of 2^23 samples, about 590 MB to probe and 710 MB to
+    /// The host FFmpeg tier is bound by it for every container: it copies
+    /// the whole file into memory for its child process.
+    /// MP4 on NVDEC or libvpx is not bound by it (it keeps its sample tables
+    /// and reads packets as they are decoded); `probe` applies the default.
+    /// Its peak memory grows with the sample count, not the file size:
+    /// measured at about 70 bytes per sample while probing and 85 during a
+    /// CPU decode (NVDEC not measured), so a file of one-byte samples takes
+    /// about 70 times its size; at the cap of 2^23 samples, about 590 MB to probe and 710 MB to
     /// decode on the CPU. This is outside `max_output_bytes`.
     pub max_input_bytes: usize,
 }
@@ -272,6 +292,14 @@ struct Track<'a> {
     vp9_colour: Vp9Colour,
     /// [`VideoInfo::average_fps`], when the container's packet times give it.
     average_fps: Option<f64>,
+    /// Clockwise quarter turns each decoded frame takes before it is kept.
+    turns: u8,
+    /// The MP4 track ID, when the crate's MP4 reader picked the track.
+    track_id: Option<u32>,
+    /// The file ffprobe read, when the crate's demuxers do not read the
+    /// container: then the packets carry only their times, and only the host
+    /// FFmpeg decodes the track.
+    probed: Option<Vec<u8>>,
     source: &'a dyn ByteSource,
 }
 
@@ -293,10 +321,11 @@ impl Track<'_> {
     fn info(&self) -> VideoInfo {
         let frame_count = self.packets.iter().filter(|p| p.shown).count() as u64;
         let fps = frame_count as f64 / self.duration;
+        let (width, height) = turned(self.width, self.height, self.turns);
         VideoInfo {
             codec: self.codec,
-            width: self.width,
-            height: self.height,
+            width,
+            height,
             start_time: self.start_time,
             duration: self.duration,
             fps,
@@ -389,8 +418,8 @@ pub enum RgbConversion {
     /// FFmpeg 6.1 swscale's x86 SIMD converter (`yuv420_rgb24_ssse3`), as
     /// torchcodec 0.17's CPU decoder returns frames on x86-64 for widths that
     /// are multiples of 32: 16-bit fixed point, chroma by nearest neighbour.
-    /// Swscale converts frames of odd height with its generic scaler instead,
-    /// which is not reproduced: those are refused.
+    /// Swscale converts frames of odd coded height with its generic scaler
+    /// instead, which is not reproduced: those are refused.
     Swscale,
 }
 
@@ -399,11 +428,13 @@ pub enum RgbConversion {
 /// each resized to the size `fit` gives, if any. An index may repeat; the
 /// list must not decrease, since frames are kept as they are decoded.
 ///
-/// Errors: [`MmError::Unsupported`] for a stream neither NVDEC (no usable GPU, or
-/// a GPU without the codec) nor, for VP8 and VP9, libvpx (not installed) can
-/// decode here, and for anything other than 8-bit 4:2:0 in a supported colour
-/// matrix; [`MmError::LimitExceeded`] when a source or resized frame, or the
-/// output, exceeds `limits`; [`MmError::InvalidInput`] for an unreadable
+/// Errors: [`MmError::Unsupported`] for a stream that no decoder tier here
+/// decodes: NVDEC (no usable GPU, a GPU without the codec, or not 8-bit
+/// 4:2:0 in a supported colour matrix), libvpx for VP8 and VP9 (not
+/// installed), and the host FFmpeg (no `/usr/bin/ffmpeg` or
+/// `/usr/bin/ffprobe`); [`MmError::LimitExceeded`] when a source or
+/// resized frame, the output, or for the host FFmpeg the input, exceeds
+/// `limits`; [`MmError::InvalidInput`] for an unreadable
 /// container or bitstream, no indices, an index past the last frame or out of
 /// order, an empty resize, or a resolution change mid-stream; and whatever
 /// `fit` returns.
@@ -456,36 +487,41 @@ pub fn decode_sampled_from(
 /// A decoder: decodes a track and feeds its displayed frames to the sampler.
 type Backend = fn(&Track<'_>, &mut Sampler<'_>) -> Result<()>;
 
-/// NVDEC, or for VP8 and VP9 libvpx when NVDEC cannot decode the stream. A
-/// broken or oversized stream is not decoded twice: only
-/// [`MmError::Unsupported`] moves to the CPU.
+/// NVDEC, then libvpx for VP8 and VP9, then the host FFmpeg.
 #[cfg(target_os = "linux")]
 fn decode_track(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()> {
-    gpu_then_cpu(track, sampler, nvdec::decode, vpx::decode)
+    tiers(track, sampler, nvdec::decode, vpx::decode, ffmpeg::decode)
 }
 
-/// `gpu`, and `cpu` for VP8 and VP9 only when `gpu` returns `Unsupported`.
+/// `gpu`, then `cpu` for VP8 and VP9, then `host`; a track ffprobe read goes
+/// to `host` alone. A broken or oversized stream is not decoded twice: only
+/// [`MmError::Unsupported`] moves to the next tier, and when no tier decodes
+/// the stream, the error gives each tier's reason.
 #[cfg(target_os = "linux")]
-fn gpu_then_cpu(
+fn tiers(
     track: &Track<'_>,
     sampler: &mut Sampler<'_>,
     gpu: Backend,
     cpu: Backend,
+    host: Backend,
 ) -> Result<()> {
-    match gpu(track, sampler) {
-        Err(MmError::Unsupported { message, .. })
-            if matches!(track.codec, VideoCodec::Vp8 | VideoCodec::Vp9) =>
-        {
-            sampler.restart();
-            cpu(track, sampler).map_err(|e| match e {
-                MmError::Unsupported { message: cpu, .. } => {
-                    MmError::unsupported(format!("{message}; {cpu}"))
-                }
-                e => e,
-            })
+    let native = track.probed.is_none();
+    let vpx = native && matches!(track.codec, VideoCodec::Vp8 | VideoCodec::Vp9);
+    let mut reasons = Vec::new();
+    for (tier, used) in [(gpu, native), (cpu, vpx), (host, true)] {
+        if !used {
+            continue;
         }
-        result => result,
+        match tier(track, sampler) {
+            Err(MmError::Unsupported { message, .. }) => reasons.push(message),
+            result => return result,
+        }
+        sampler.restart();
     }
+    Err(MmError::unsupported(format!(
+        "no decoder here for this video: {}",
+        reasons.join("; ")
+    )))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -595,14 +631,13 @@ fn decode_demuxed(
     conversion: RgbConversion,
     backend: Backend,
 ) -> Result<VideoFrames> {
-    // Refused once here rather than by each decoder in turn.
-    track.vp9_colour.get()?;
     let info = track.info();
     check_size(info.width, info.height, limits)?;
-    if conversion == RgbConversion::Swscale && info.height % 2 == 1 {
+    // Frames are converted before they are turned.
+    if conversion == RgbConversion::Swscale && track.height % 2 == 1 {
         return Err(MmError::unsupported(format!(
             "swscale converts {}x{} frames (odd height) with its generic scaler, which is not reproduced",
-            info.width, info.height
+            track.width, track.height
         )));
     }
     // The size of every returned frame, asked of `fit` once the source size
@@ -646,10 +681,11 @@ fn decode_demuxed(
     let mut sampler = Sampler {
         targets,
         next: 0,
-        width: info.width,
-        height: info.height,
+        width: track.width,
+        height: track.height,
         limits: *limits,
         resize,
+        turns: track.turns,
         conversion,
         // Grow frame by frame: nothing large is reserved before decoding.
         rgb: Vec::new(),
@@ -724,6 +760,8 @@ struct Sampler<'t> {
     limits: VideoDecodeLimits,
     /// The size every kept frame is resized to, if any.
     resize: Option<FrameResize>,
+    /// Clockwise quarter turns each kept frame takes before it is resized.
+    turns: u8,
     conversion: RgbConversion,
     rgb: Vec<u8>,
     /// One frame at the source size, when frames are resized.
@@ -786,6 +824,7 @@ impl Sampler<'_> {
                 picture,
                 self.resize,
                 self.conversion,
+                self.turns,
                 &mut self.full,
                 &mut self.rgb,
             );
@@ -796,8 +835,12 @@ impl Sampler<'_> {
         } else {
             let slot = self.sent.len();
             self.sent.push((copies, None));
-            let (picture, resize, conversion) =
-                (QueuedPicture::new(picture), self.resize, self.conversion);
+            let (picture, resize, conversion, turns) = (
+                QueuedPicture::new(picture),
+                self.resize,
+                self.conversion,
+                self.turns,
+            );
             let done = self.results.0.clone();
             execution::spawn(move || {
                 let rgb = std::panic::catch_unwind(move || {
@@ -806,6 +849,7 @@ impl Sampler<'_> {
                         &picture.view(),
                         resize,
                         conversion,
+                        turns,
                         &mut Vec::new(),
                         &mut rgb,
                     );
@@ -827,6 +871,23 @@ impl Sampler<'_> {
         for _ in 0..self.take(pts, index) {
             self.rgb.extend_from_slice(rgb);
         }
+    }
+
+    /// [`Self::push_rgb`] for a frame turned already but not resized.
+    fn push_turned_rgb(&mut self, rgb: &[u8], pts: f64, index: u64) {
+        let Some(r) = self.resize.filter(|_| self.wants(index)) else {
+            return self.push_rgb(rgb, pts, index);
+        };
+        let (width, height) = turned(self.width, self.height, self.turns);
+        let resized = resize_rgb(
+            rgb,
+            height as usize,
+            width as usize,
+            r.height as usize,
+            r.width as usize,
+            r.filter,
+        );
+        self.push_rgb(&resized, pts, index);
     }
 
     /// The times shown frame `index` is sampled from here on, with their
@@ -864,28 +925,67 @@ impl Sampler<'_> {
     }
 }
 
-/// Append `picture` as RGB, resized if asked; `full` holds the source-size
-/// frame meanwhile.
+/// Append `picture` as RGB, turned `turns` clockwise quarter turns and then
+/// resized if asked; `full` holds the source-size frame meanwhile.
 fn convert_frame(
     picture: &Nv12<'_>,
     resize: Option<FrameResize>,
     conversion: RgbConversion,
+    turns: u8,
     full: &mut Vec<u8>,
     out: &mut Vec<u8>,
 ) {
-    match resize {
-        None => picture.to_rgb(out, conversion),
-        Some(r) => {
-            full.clear();
-            picture.to_rgb(full, conversion);
-            out.extend_from_slice(&resize_rgb(
-                full,
-                picture.height as usize,
-                picture.width as usize,
-                r.height as usize,
-                r.width as usize,
-                r.filter,
-            ));
+    if turns == 0 && resize.is_none() {
+        return picture.to_rgb(out, conversion);
+    }
+    full.clear();
+    picture.to_rgb(full, conversion);
+    let (width, height) = turned(picture.width, picture.height, turns);
+    let Some(r) = resize else {
+        return turn_rgb(full, picture.width, picture.height, turns, out);
+    };
+    let mut rotated = Vec::new();
+    let source = if turns == 0 {
+        &*full
+    } else {
+        turn_rgb(full, picture.width, picture.height, turns, &mut rotated);
+        &rotated
+    };
+    out.extend_from_slice(&resize_rgb(
+        source,
+        height as usize,
+        width as usize,
+        r.height as usize,
+        r.width as usize,
+        r.filter,
+    ));
+}
+
+/// The size of a `width` x `height` frame after `turns` quarter turns.
+fn turned(width: u32, height: u32, turns: u8) -> (u32, u32) {
+    if turns % 2 == 1 {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
+/// Append `rgb`, a `width` x `height` frame, turned `turns` clockwise
+/// quarter turns, as FFmpeg's `transpose=clock` (1), `hflip,vflip` (2) and
+/// `transpose=cclock` (3) turn it.
+fn turn_rgb(rgb: &[u8], width: u32, height: u32, turns: u8, out: &mut Vec<u8>) {
+    let (w, h) = (width as usize, height as usize);
+    let (out_w, out_h) = if turns % 2 == 1 { (h, w) } else { (w, h) };
+    out.reserve(rgb.len());
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let (sx, sy) = match turns % 4 {
+                0 => (x, y),
+                1 => (y, h - 1 - x),
+                2 => (w - 1 - x, h - 1 - y),
+                _ => (w - 1 - y, x),
+            };
+            out.extend_from_slice(&rgb[(sy * w + sx) * 3..][..3]);
         }
     }
 }
@@ -992,9 +1092,13 @@ fn demux_with(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'
         .read_at(0, magic)
         .map_err(|e| read_error(e, "the container header"))?;
     let track = if magic.get(4..8) == Some(b"ftyp") {
-        demux_mp4(source)?
+        or_ffprobe(demux_mp4(source), source, max_input_bytes)?
     } else if magic.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
-        demux_matroska(source, max_input_bytes)?
+        let matroska = demux_matroska(source, max_input_bytes);
+        or_ffprobe(matroska, source, max_input_bytes)?
+    } else if container(source).is_some() {
+        let other = MmError::unsupported("the container is not MP4, WebM or Matroska");
+        or_ffprobe(Err(other), source, max_input_bytes)?
     } else {
         return Err(MmError::invalid_input(
             "unrecognised video container: expected MP4, WebM or Matroska",
@@ -1007,6 +1111,60 @@ fn demux_with(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'
         return Err(MmError::invalid_input("video duration is unknown or zero"));
     }
     Ok(track)
+}
+
+/// `native`, or ffprobe's reading of the file when the crate's demuxer
+/// refuses it as [`MmError::Unsupported`].
+fn or_ffprobe<'a>(
+    native: Result<Track<'a>>,
+    source: &'a dyn ByteSource,
+    max_input_bytes: usize,
+) -> Result<Track<'a>> {
+    let Err(MmError::Unsupported { message, .. }) = native else {
+        return native;
+    };
+    #[cfg(target_os = "linux")]
+    let probed = ffmpeg::demux(source, max_input_bytes);
+    #[cfg(not(target_os = "linux"))]
+    let probed = Err(MmError::unsupported("host FFmpeg: runs on Linux only"));
+    probed.map_err(|e| match e {
+        MmError::Unsupported { message: host, .. } => {
+            MmError::unsupported(format!("{message}; {host}"))
+        }
+        e => e,
+    })
+}
+
+/// FFmpeg's name for the demuxer of `source`'s container, from its
+/// signature: MP4 or QuickTime, Matroska or WebM, AVI, FLV, Ogg, GIF, ASF,
+/// MPEG-PS, or MPEG-TS (its sync byte at the start of three packets).
+fn container(source: &dyn ByteSource) -> Option<&'static str> {
+    let mut magic = [0u8; 8];
+    let magic = &mut magic[..source.len().min(8) as usize];
+    source.read_at(0, magic).ok()?;
+    let signatures: [(&[u8], &str); 7] = [
+        (&[0x1A, 0x45, 0xDF, 0xA3], "matroska"),
+        (b"RIFF", "avi"),
+        (b"FLV", "flv"),
+        (b"OggS", "ogg"),
+        (b"GIF8", "gif"),
+        (&[0x30, 0x26, 0xB2, 0x75], "asf"),
+        (&[0, 0, 1, 0xBA], "mpeg"),
+    ];
+    let sync = |at: u64| {
+        let mut byte = [0u8];
+        source.read_at(at, &mut byte).is_ok() && byte[0] == 0x47
+    };
+    if let Some(&(_, name)) = signatures.iter().find(|(s, _)| magic.starts_with(s)) {
+        Some(name)
+    } else if matches!(
+        magic.get(4..8),
+        Some(b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free")
+    ) {
+        Some("mov")
+    } else {
+        (source.len() > 376 && [0, 188, 376].into_iter().all(sync)).then_some("mpegts")
+    }
 }
 
 /// Whether a VP8 or VP9 packet outputs a frame (`true` for other codecs), and
@@ -1071,6 +1229,9 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
         packets,
         vp9_colour,
         average_fps: None,
+        turns: video.turns,
+        track_id: Some(video.track_id),
+        probed: None,
         source,
     })
 }
@@ -1231,6 +1392,9 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         packets,
         vp9_colour,
         average_fps,
+        turns: 0,
+        track_id: None,
+        probed: None,
         source,
     })
 }
@@ -1878,6 +2042,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn containers_are_named_for_ffmpeg_by_their_signature() {
+        let mut ts = vec![0u8; 400];
+        for at in [0, 188, 376] {
+            ts[at] = 0x47;
+        }
+        assert_eq!(container(&ts.as_slice()), Some("mpegts"));
+        ts[188] = 0;
+        assert_eq!(container(&ts.as_slice()), None);
+        let text = b"Garbage that starts with the sync byte";
+        assert_eq!(container(&text.as_slice()), None);
+        for (name, format) in [
+            ("mpeg4.avi", "avi"),
+            ("h264.mp4", "mov"),
+            ("vp9.webm", "matroska"),
+            ("hevc_10bit.mkv", "matroska"),
+        ] {
+            assert_eq!(container(&fixture(name).as_slice()), Some(format), "{name}");
+        }
+    }
+
     /// Patch the 32-bit big-endian field `offset` bytes after the first `fourcc`.
     fn patch_mp4(bytes: &mut [u8], fourcc: &[u8; 4], offset: usize, value: u32) {
         let at = bytes.windows(4).position(|w| w == fourcc).unwrap() + offset;
@@ -2219,6 +2404,7 @@ mod tests {
             height: 2,
             limits: VideoDecodeLimits::default(),
             resize: None,
+            turns: 0,
             conversion: RgbConversion::Float,
             rgb: Vec::new(),
             full: Vec::new(),
@@ -2243,6 +2429,47 @@ mod tests {
         let mut one = grey_sampler(&targets, 1);
         one.push(&grey(&[10; 4]), 0.0, 0).unwrap();
         assert!(one.sent.is_empty());
+    }
+
+    #[test]
+    fn frames_turn_as_ffmpeg_autorotate_turns_them() {
+        // 0 1 2   clockwise: 3 0   half: 5 4 3   counter-clockwise: 2 5
+        // 3 4 5              4 1         2 1 0                      1 4
+        //                    5 2                                    0 3
+        let rgb: Vec<u8> = (0..6).flat_map(|v| [v; 3]).collect();
+        for (turns, want) in [
+            (0, [0, 1, 2, 3, 4, 5]),
+            (1, [3, 0, 4, 1, 5, 2]),
+            (2, [5, 4, 3, 2, 1, 0]),
+            (3, [2, 5, 1, 4, 0, 3]),
+        ] {
+            let mut out = Vec::new();
+            turn_rgb(&rgb, 3, 2, turns, &mut out);
+            let got: Vec<u8> = out.chunks(3).map(|pixel| pixel[0]).collect();
+            assert_eq!(got, want, "{turns}");
+        }
+        assert_eq!(turned(3, 2, 1), (2, 3));
+        assert_eq!(turned(3, 2, 2), (3, 2));
+    }
+
+    #[test]
+    fn a_sampler_turns_each_frame_on_the_caller_and_on_the_pool() {
+        // 10 20 / 30 40, turned as above.
+        for (turns, want) in [
+            (0, [10, 20, 30, 40]),
+            (1, [30, 10, 40, 20]),
+            (2, [40, 30, 20, 10]),
+            (3, [20, 40, 10, 30]),
+        ] {
+            for batch in [1, 2] {
+                let mut sampler = grey_sampler(&[0], batch);
+                sampler.turns = turns;
+                sampler.push(&grey(&[10, 20, 30, 40]), 0.0, 0).unwrap();
+                sampler.flush();
+                let got: Vec<u8> = sampler.rgb.chunks(3).map(|pixel| pixel[0]).collect();
+                assert_eq!(got, want, "{turns} {batch}");
+            }
+        }
     }
 
     #[test]
@@ -2617,8 +2844,8 @@ mod tests {
         // Here it replaces the SeekHead's header and runs to the Void.
         let mut bytes = vp9_webm_seek_head();
         bytes[48..50].copy_from_slice(&[0xBF, 0x80 | 61]);
-        let r = probe(&bytes);
-        assert!(matches!(r, Err(MmError::Unsupported { .. })), "{r:?}");
+        let r = demux_matroska(&bytes.as_slice(), usize::MAX).err();
+        assert!(matches!(r, Some(MmError::Unsupported { .. })), "{r:?}");
     }
 
     #[test]
@@ -2914,91 +3141,136 @@ mod tests {
         use std::cell::Cell;
 
         thread_local! {
-            /// Runs of the stub GPU and CPU backends on this test's thread.
-            static RUNS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+            /// Runs of the stub GPU, CPU and host backends on this test's thread.
+            static RUNS: Cell<(u32, u32, u32)> = const { Cell::new((0, 0, 0)) };
         }
 
-        fn gpu_ran() {
-            RUNS.with(|r| r.set((r.get().0 + 1, r.get().1)));
+        fn ran(tier: usize) {
+            RUNS.with(|r| {
+                let mut runs = <[u32; 3]>::from(r.get());
+                runs[tier] += 1;
+                r.set(runs.into());
+            });
         }
         fn decoded(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
-            gpu_ran();
+            ran(0);
             Ok(())
         }
         fn no_gpu(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
-            gpu_ran();
+            ran(0);
             Err(MmError::unsupported("no NVDEC"))
         }
         fn broken(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
-            gpu_ran();
+            ran(0);
             Err(MmError::invalid_input("broken bitstream"))
         }
         fn failed(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
-            gpu_ran();
+            ran(0);
             Err(MmError::internal("cuvidCreateDecoder failed"))
         }
         fn too_big(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
-            gpu_ran();
+            ran(0);
             Err(MmError::limit_exceeded("frame too large"))
         }
         fn cpu(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
-            RUNS.with(|r| r.set((r.get().0, r.get().1 + 1)));
+            ran(1);
             Err(MmError::internal("the CPU ran"))
         }
+        fn not_8_bit(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
+            ran(1);
+            Err(MmError::unsupported("only 8-bit 4:2:0 video is supported"))
+        }
+        fn host(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
+            ran(2);
+            Err(MmError::internal("the host ran"))
+        }
+        fn no_host(_: &Track<'_>, _: &mut Sampler<'_>) -> Result<()> {
+            ran(2);
+            Err(MmError::unsupported("no ffmpeg"))
+        }
         fn on_decoded(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
-            gpu_then_cpu(t, s, decoded, cpu)
+            tiers(t, s, decoded, cpu, host)
         }
         fn on_no_gpu(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
-            gpu_then_cpu(t, s, no_gpu, cpu)
+            tiers(t, s, no_gpu, cpu, host)
         }
         fn on_broken(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
-            gpu_then_cpu(t, s, broken, cpu)
+            tiers(t, s, broken, cpu, host)
         }
         fn on_failed(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
-            gpu_then_cpu(t, s, failed, cpu)
+            tiers(t, s, failed, cpu, host)
         }
         fn on_too_big(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
-            gpu_then_cpu(t, s, too_big, cpu)
+            tiers(t, s, too_big, cpu, host)
+        }
+        fn on_nothing_here(t: &Track<'_>, s: &mut Sampler<'_>) -> Result<()> {
+            tiers(t, s, no_gpu, not_8_bit, no_host)
         }
 
-        /// Decode frame 0 of `name` through `backend`: the GPU and CPU runs,
-        /// and the error's text.
-        fn decode(backend: Backend, name: &str) -> (u32, u32, String) {
-            RUNS.with(|r| r.set((0, 0)));
+        /// Decode frame 0 of `name` through `backend`: the GPU, CPU and host
+        /// runs, and the error's text.
+        fn decode(backend: Backend, name: &str) -> ((u32, u32, u32), String) {
+            RUNS.with(|r| r.set((0, 0, 0)));
             let bytes = fixture(name);
             let limits = VideoDecodeLimits::default();
             let r = decode_frames_with(&bytes.as_slice(), &[0], None, &limits, backend);
-            let (gpu, cpu) = RUNS.with(Cell::get);
-            (gpu, cpu, r.err().map(|e| e.to_string()).unwrap_or_default())
+            let err = r.err().map(|e| e.to_string()).unwrap_or_default();
+            (RUNS.with(Cell::get), err)
         }
 
         #[test]
-        fn only_unsupported_vp8_and_vp9_move_to_the_cpu() {
+        fn only_unsupported_moves_to_the_next_tier() {
             for name in ["vp8.webm", "vp9.webm", "vp9.mp4"] {
-                let (gpu, cpu, err) = decode(on_no_gpu, name);
-                assert_eq!((gpu, cpu), (1, 1), "{name}");
-                assert!(err.contains("the CPU ran"), "{name}: {err}");
+                assert_eq!(decode(on_no_gpu, name), ((1, 1, 0), "the CPU ran".into()));
                 for (backend, text) in [
                     (on_broken as Backend, "broken bitstream"),
                     (on_failed, "cuvidCreateDecoder failed"),
                     (on_too_big, "frame too large"),
                 ] {
-                    let (gpu, cpu, err) = decode(backend, name);
-                    assert_eq!((gpu, cpu), (1, 0), "{name}");
-                    assert!(err.contains(text), "{name}: {err}");
+                    assert_eq!(decode(backend, name), ((1, 0, 0), text.into()), "{name}");
                 }
             }
             for name in ["vp9.webm", "h264.mp4"] {
                 // The stub keeps no frame, so the decode still fails, but
-                // never on the CPU.
-                let (gpu, cpu, err) = decode(on_decoded, name);
-                assert_eq!((gpu, cpu), (1, 0), "{name}: {err}");
+                // on no other tier.
+                assert_eq!(decode(on_decoded, name).0, (1, 0, 0), "{name}");
             }
             for name in ["h264.mp4", "hevc.mp4", "av1.mp4"] {
-                let (gpu, cpu, err) = decode(on_no_gpu, name);
-                assert_eq!((gpu, cpu), (1, 0), "{name}");
-                assert!(err.contains("no NVDEC"), "{name}: {err}");
+                assert_eq!(decode(on_no_gpu, name), ((1, 0, 1), "the host ran".into()));
             }
+        }
+
+        #[test]
+        fn when_no_tier_decodes_the_error_gives_each_reason() {
+            assert_eq!(
+                decode(on_nothing_here, "vp9.webm"),
+                (
+                    (1, 1, 1),
+                    "no decoder here for this video: no NVDEC; only 8-bit 4:2:0 video is \
+                     supported; no ffmpeg"
+                        .into()
+                )
+            );
+            assert_eq!(
+                decode(on_nothing_here, "hevc.mp4"),
+                (
+                    (1, 0, 1),
+                    "no decoder here for this video: no NVDEC; no ffmpeg".into()
+                )
+            );
+        }
+
+        #[test]
+        fn a_track_only_ffprobe_reads_goes_to_the_host_alone() {
+            let bytes = fixture("h264.mp4");
+            let source = bytes.as_slice();
+            let mut track = demux(&source).unwrap();
+            track.probed = Some(Vec::new());
+            let limits = VideoDecodeLimits::default();
+            RUNS.with(|r| r.set((0, 0, 0)));
+            let r = decode_indices(&track, &[0], None, &limits, RgbConversion::Float, on_no_gpu);
+            assert_eq!(r.unwrap_err().to_string(), "the host ran");
+            assert_eq!(RUNS.with(Cell::get), (0, 0, 1));
         }
     }
 
@@ -3127,6 +3399,32 @@ mod tests {
             let named = frames_at("vp9.webm", &sample_indices(10, 4).unwrap(), None).unwrap();
             assert!(sampled.rgb() == named.rgb());
             assert_eq!(sampled.timestamps(), named.timestamps());
+        }
+
+        #[test]
+        fn a_display_matrix_turns_the_frames_and_their_size() {
+            // vp9_odd_rot90.mp4 is vp9_odd.webm, 130x129, which its display
+            // matrix turns a quarter turn counter-clockwise.
+            let limits = VideoDecodeLimits::default();
+            let bytes = fixture("vp9_odd_rot90.mp4");
+            let info = probe(&bytes).unwrap();
+            assert_eq!((info.width, info.height), (129, 130));
+            let frames = decode_frames_with(&bytes.as_slice(), &[0], None, &limits, vpx::decode);
+            let frames = frames.unwrap();
+            assert_eq!((frames.width(), frames.height()), (129, 130));
+            let mut expected = Vec::new();
+            turn_rgb(&fixture("vp9_odd.rgb"), 130, 129, 3, &mut expected);
+            let got = frames.frame(0).unwrap();
+            let worst = got.iter().zip(&expected).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(worst <= Some(1), "max channel difference {worst:?}");
+            let resize = FrameResize {
+                width: 50,
+                height: 70,
+                filter: Resample::AtenU8,
+            };
+            let fit = Some(&resize as &dyn Fit);
+            let resized = decode_frames_with(&bytes.as_slice(), &[0], fit, &limits, vpx::decode);
+            assert!(resized.unwrap().rgb() == resized_by_hand(&frames, 50, 70, Resample::AtenU8));
         }
 
         #[test]
@@ -3294,10 +3592,11 @@ mod tests {
             assert_eq!(exact(webm.len()).unwrap(), 10);
             let r = exact(webm.len() - 1);
             assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
-            // The same limit does not touch an MP4, whose packets stay in the
-            // source (it may still fail for want of a GPU, differently).
-            let r = decode_frames(&fixture("h264.mp4"), &[0], None, &tight);
-            assert!(!matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
+            // The same limit does not touch an MP4 on libvpx, whose packets
+            // stay in the source.
+            let mp4 = fixture("vp9.mp4");
+            let r = decode_frames_with(&mp4.as_slice(), &[0], None, &tight, vpx::decode);
+            assert!(r.is_ok(), "{r:?}");
             // `probe` applies the default, which this file is far under.
             assert_eq!(probe(&webm).unwrap().frame_count, 10);
         }
@@ -3414,6 +3713,7 @@ mod tests {
                         height: info.height,
                         limits: VideoDecodeLimits::default(),
                         resize: None,
+                        turns: 0,
                         conversion: RgbConversion::Float,
                         rgb: Vec::new(),
                         full: Vec::new(),
@@ -3484,7 +3784,9 @@ mod tests {
     #[ignore = "needs an NVIDIA GPU and driver (NVDEC)"]
     fn odd_sized_av1_is_refused() {
         // NVDEC would scale it to an even size rather than crop it.
-        let r = decode_sampled(&fixture("av1_odd.mp4"), 1, &VideoDecodeLimits::default());
+        let limits = VideoDecodeLimits::default();
+        let bytes = fixture("av1_odd.mp4");
+        let r = decode_sampled_with(&bytes.as_slice(), 1, &limits, nvdec::decode);
         assert!(matches!(r, Err(MmError::Unsupported { .. })), "{r:?}");
     }
 
@@ -3756,6 +4058,294 @@ mod tests {
                 "vp9_invisible.webm",
             ] {
                 assert_seeking_changes_nothing(vpx::decode, name);
+            }
+        }
+    }
+
+    // -- the host FFmpeg: needs /usr/bin/ffmpeg and /usr/bin/ffprobe ---------
+
+    #[cfg(target_os = "linux")]
+    mod host_ffmpeg {
+        use super::*;
+
+        /// Whether the host FFmpeg tier runs here. Where it does not: a
+        /// failure where `DMM_REQUIRE_HOST_CODECS` is set (as in the vLLM
+        /// and SGLang containers), else a note on stderr.
+        fn ffmpeg_here(test: &str) -> bool {
+            let present = ["/usr/bin/ffmpeg", "/usr/bin/ffprobe"]
+                .iter()
+                .all(|p| std::path::Path::new(p).is_file());
+            assert!(
+                present || std::env::var_os("DMM_REQUIRE_HOST_CODECS").is_none(),
+                "this test run requires the upstream container's FFmpeg codec tools: {test}"
+            );
+            if !present {
+                eprintln!("{test} runs without the host FFmpeg");
+            }
+            present
+        }
+
+        /// Whether the host FFmpeg is release `version`, which `test` pins.
+        /// Where it is not: as [`ffmpeg_here`].
+        fn ffmpeg_is(version: &str, test: &str) -> bool {
+            if !ffmpeg_here(test) {
+                return false;
+            }
+            let out = std::process::Command::new("/usr/bin/ffmpeg")
+                .arg("-version")
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&out.stdout);
+            let line = out.lines().next().unwrap_or_default();
+            let pinned = line
+                .strip_prefix(&format!("ffmpeg version {version}"))
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()));
+            assert!(
+                pinned || std::env::var_os("DMM_REQUIRE_HOST_CODECS").is_none(),
+                "{test} pins FFmpeg {version}, not {line}"
+            );
+            if !pinned {
+                eprintln!("{test} pins FFmpeg {version}: skipped with {line}");
+            }
+            pinned
+        }
+
+        /// Through the host FFmpeg alone, as on a host without NVDEC.
+        fn host(name: &str, num_frames: u64) -> Result<VideoFrames> {
+            let limits = VideoDecodeLimits::default();
+            decode_sampled_with(
+                &fixture(name).as_slice(),
+                num_frames,
+                &limits,
+                ffmpeg::decode,
+            )
+        }
+
+        #[test]
+        fn every_codec_and_container_decodes_in_display_order() {
+            if !ffmpeg_here("every_codec_and_container_decodes_in_display_order") {
+                return;
+            }
+            let names = [
+                "h264.mp4",
+                "hevc.mp4",
+                "av1.mp4",
+                "vp8.webm",
+                "vp9.webm",
+                "vp9.mp4",
+                "vp9_sar.mp4",
+                "h264_10bit.mp4",
+                "h264_444.mp4",
+                "hevc_10bit.mkv",
+                "av1.webm",
+                "mpeg4.avi",
+            ];
+            assert_display_order(host, &names);
+            assert_even_samples(host, &["h264.mp4", "mpeg4.avi"]);
+            assert_bt709(host, &["vp9_709.webm", "h264_709.mp4"]);
+            assert_player_times(host);
+            assert_alt_refs_in_step(host);
+        }
+
+        /// Every frame as torchcodec 0.17.0 decodes it on the CPU (FFmpeg
+        /// 6.1.1 of Ubuntu 24.04, x86-64), as `content_hash_bytes`: the
+        /// requested conversion does not apply on this tier.
+        #[cfg(target_arch = "x86_64")]
+        #[test]
+        fn frames_equal_torchcodec_on_the_cpu() {
+            if !ffmpeg_is("6.1.1", "frames_equal_torchcodec_on_the_cpu") {
+                return;
+            }
+            let limits = VideoDecodeLimits::default();
+            for (name, hash) in [
+                ("vp9.webm", 7_761_341_221_841_292_035),
+                ("vp9_709.webm", 14_041_672_472_163_398_729),
+            ] {
+                let bytes = fixture(name);
+                let source = bytes.as_slice();
+                let track = demux(&source).unwrap();
+                let all: Vec<u64> = (0..track.info().frame_count).collect();
+                let conversion = RgbConversion::Float;
+                let frames =
+                    decode_demuxed(&track, &all, None, &limits, conversion, ffmpeg::decode);
+                assert_eq!(
+                    crate::content_hash_bytes(frames.unwrap().rgb()),
+                    hash,
+                    "{name}"
+                );
+            }
+        }
+
+        #[test]
+        fn edit_lists_hide_and_delay_frames_as_on_the_other_tiers() {
+            if !ffmpeg_here("edit_lists_hide_and_delay_frames_as_on_the_other_tiers") {
+                return;
+            }
+            let frames = host("cut.mp4", 105).unwrap();
+            assert_eq!(frames.frame_count(), 105);
+            assert_frame_color(&frames, 0, edit_grey(15));
+            assert_frame_color(&frames, 104, edit_grey(119));
+            let frames = host("delay.mp4", 2).unwrap();
+            assert_eq!(frames.timestamps(), [1.5, 5.4]);
+            assert_frame_color(&frames, 0, edit_grey(0));
+            assert_frame_color(&frames, 1, edit_grey(39));
+        }
+
+        #[test]
+        fn a_cut_inside_a_frame_gives_one_frame_list_on_both_sides() {
+            if !ffmpeg_here("a_cut_inside_a_frame_gives_one_frame_list_on_both_sides") {
+                return;
+            }
+            // The crate's MP4 reader shows frame 4, where the cut starts, as
+            // on the other tiers; ffprobe marks it discarded (MPEG-4 Part 2).
+            for (name, first, times) in [
+                (
+                    "h264_444_cut.mp4",
+                    4,
+                    vec![0.0, 0.05, 0.15, 0.25, 0.35, 0.45],
+                ),
+                ("mpeg4_cut.mp4", 5, vec![0.0, 0.1, 0.2, 0.3, 0.4]),
+            ] {
+                let count = 10 - first;
+                assert_eq!(probe(&fixture(name)).unwrap().frame_count, count, "{name}");
+                let frames = host(name, count).unwrap();
+                assert_eq!(frames.timestamps(), times, "{name}");
+                for i in 0..count {
+                    assert_frame_color(&frames, i as usize, color(first + i));
+                }
+            }
+        }
+
+        #[test]
+        fn a_change_of_pixel_format_keeps_the_frame_count() {
+            if !ffmpeg_here("a_change_of_pixel_format_keeps_the_frame_count") {
+                return;
+            }
+            // 4:2:0 until frame 3, then 4:4:4.
+            let bytes = fixture("h264_format_change.mkv");
+            let indices = [0, 1, 3, 4, 5, 6, 8, 9];
+            let limits = VideoDecodeLimits::default();
+            let frames =
+                decode_frames_with(&bytes.as_slice(), &indices, None, &limits, ffmpeg::decode)
+                    .unwrap();
+            for (at, &i) in indices.iter().enumerate() {
+                assert_frame_color(&frames, at, color(i));
+            }
+        }
+
+        #[test]
+        fn what_only_ffmpeg_decodes_needs_it_and_decodes_with_it() {
+            let limits = VideoDecodeLimits::default();
+            let avi = fixture("mpeg4.avi");
+            let e = probe(b"not a video at all").unwrap_err();
+            assert!(matches!(e, MmError::InvalidInput { .. }), "{e:?}");
+            if !ffmpeg_here("what_only_ffmpeg_decodes_needs_it_and_decodes_with_it") {
+                let missing = "media: container codec tool is not installed";
+                let e = probe(&avi).unwrap_err();
+                assert!(matches!(e, MmError::Unsupported { .. }), "{e:?}");
+                assert_eq!(
+                    e.to_string(),
+                    format!("the container is not MP4, WebM or Matroska; {missing}")
+                );
+                let e = decode_sampled(&fixture("h264_10bit.mp4"), 1, &limits).unwrap_err();
+                assert!(matches!(e, MmError::Unsupported { .. }), "{e:?}");
+                assert!(e.to_string().ends_with(&format!("; {missing}")), "{e}");
+                return;
+            }
+            let info = probe(&avi).unwrap();
+            assert_eq!(info.codec, VideoCodec::Other);
+            assert_eq!((info.width, info.height, info.frame_count), (64, 48, 10));
+            assert_eq!((info.start_time, info.duration), (0.0, 1.0));
+            assert_eq!((info.fps, info.average_fps), (10.0, 10.0));
+            for name in [
+                "h264_10bit.mp4",
+                "h264_444.mp4",
+                "hevc_10bit.mkv",
+                "mpeg4.avi",
+            ] {
+                let frames = decode_sampled(&fixture(name), 10, &limits).unwrap();
+                for i in 0..10 {
+                    assert_frame_color(&frames, i, color(i as u64));
+                }
+            }
+        }
+
+        #[test]
+        fn frames_are_resized_as_resize_rgb_would_and_the_input_is_bounded() {
+            if !ffmpeg_here("frames_are_resized_as_resize_rgb_would_and_the_input_is_bounded") {
+                return;
+            }
+            let bytes = fixture("mpeg4.avi");
+            let limits = VideoDecodeLimits::default();
+            let indices: Vec<u64> = (0..10).collect();
+            let full = decode_frames(&bytes, &indices, None, &limits).unwrap();
+            let resize = FrameResize {
+                width: 30,
+                height: 20,
+                filter: Resample::AtenU8,
+            };
+            let got = decode_frames(&bytes, &indices, Some(&resize), &limits).unwrap();
+            let by_hand: Vec<u8> = (0..10)
+                .flat_map(|i| resize_rgb(full.frame(i).unwrap(), 48, 64, 20, 30, Resample::AtenU8))
+                .collect();
+            assert!(got.rgb() == by_hand);
+            let small = VideoDecodeLimits {
+                max_input_bytes: 1000,
+                ..limits
+            };
+            let len = fixture("h264.mp4").len();
+            let e = decode_frames_with(
+                &fixture("h264.mp4").as_slice(),
+                &[0],
+                None,
+                &small,
+                ffmpeg::decode,
+            )
+            .unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                format!("{len} byte video exceeds the 1000 byte input limit")
+            );
+        }
+
+        #[test]
+        fn a_display_matrix_turns_the_frames_as_on_the_other_tiers() {
+            if !ffmpeg_here("a_display_matrix_turns_the_frames_as_on_the_other_tiers") {
+                return;
+            }
+            // h264_quad.mp4 turned a quarter turn counter-clockwise, as
+            // `-display_rotation 90` writes it: [0, -1, 1, 0].
+            let mut bytes = fixture("h264_quad.mp4");
+            for (offset, value) in [(44, 0), (48, -0x1_0000), (56, 0x1_0000), (60, 0)] {
+                patch_mp4(&mut bytes, b"tkhd", offset, value as u32);
+            }
+            let limits = VideoDecodeLimits::default();
+            let source = bytes.as_slice();
+            let frames = decode_frames_with(&source, &[0], None, &limits, ffmpeg::decode).unwrap();
+            assert_eq!((frames.width(), frames.height()), (64, 96));
+            let mut expected = Vec::new();
+            turn_rgb(&fixture("h264_quad.rgb"), 96, 64, 3, &mut expected);
+            let got = frames.frame(0).unwrap();
+            let worst = got.iter().zip(&expected).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(worst <= Some(3), "max channel difference {worst:?}");
+            // The same turn on libvpx, by the crate, and in FFmpeg.
+            let bytes = fixture("vp9_odd_rot90.mp4");
+            let source = bytes.as_slice();
+            let ours = decode_frames_with(&source, &[0], None, &limits, vpx::decode);
+            let theirs = decode_frames_with(&source, &[0], None, &limits, ffmpeg::decode).unwrap();
+            assert_eq!((theirs.width(), theirs.height()), (129, 130));
+            if let Ok(ours) = ours {
+                let diff: u64 = ours
+                    .rgb()
+                    .iter()
+                    .zip(theirs.rgb())
+                    .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                    .sum();
+                // The scalers differ by about 1 a byte; a wrong turn by far more.
+                assert!(
+                    diff <= 2 * ours.rgb().len() as u64,
+                    "total difference {diff}"
+                );
             }
         }
     }

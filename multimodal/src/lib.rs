@@ -40,7 +40,7 @@ pub mod execution;
 #[cfg(any(feature = "fetch", feature = "fetch-native-tls"))]
 pub mod fetch;
 pub mod frames;
-#[cfg(feature = "audio-decode")]
+#[cfg(any(feature = "audio-decode", feature = "video-decode"))]
 mod host_codec;
 pub mod image;
 pub mod models;

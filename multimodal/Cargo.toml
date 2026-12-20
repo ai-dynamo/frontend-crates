@@ -39,8 +39,10 @@ audio = ["dep:realfft", "dep:rubato"]
 audio-decode = ["audio", "dep:symphonia"]
 # `video_decode`: MP4 / WebM / Matroska demuxing, probing, frame sampling, and
 # hardware decoding through NVDEC, with VP8 / VP9 on the CPU through libvpx
-# when NVDEC cannot. NVIDIA's driver libraries and libvpx are loaded at runtime
-# when present; nothing is linked at build time. Decodes on 64-bit Linux only
+# when NVDEC cannot, and every other stream and container through the image's
+# `/usr/bin/ffmpeg` and `/usr/bin/ffprobe` (FFmpeg 6.0 or later), run as child
+# processes. NVIDIA's driver libraries and libvpx are loaded at runtime when
+# present; nothing is linked at build time. Decodes on 64-bit Linux only
 # (32-bit Linux does not build with this feature).
 video-decode = ["dep:matroska-demuxer"]
 

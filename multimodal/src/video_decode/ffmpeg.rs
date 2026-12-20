@@ -1,0 +1,464 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The host FFmpeg tier: the image's `/usr/bin/ffmpeg` and `/usr/bin/ffprobe`
+//! (FFmpeg 6.0 or later), run as child processes through [`host_codec`],
+//! never linked or loaded into this process. They decode what NVDEC and
+//! libvpx do not decode here, and read the containers and codecs that the
+//! crate's own demuxers refuse. [`host_codec`] bounds each run and forces
+//! the demuxer that the file's signature names.
+//!
+//! [`demux`] reads a container with ffprobe and describes its first video
+//! stream as torchcodec does: one frame per packet, except the packets the
+//! demuxer marks discarded (flag `D`: before an MP4 edit list starts); the
+//! stream begins at the earliest packet time (pts, else dts) and ends at the
+//! latest packet end (that time plus the packet's duration); `average_fps` is
+//! the frame count over that span. Width and height are after the stream's
+//! rotation.
+//!
+//! [`decode`] has ffmpeg decode the frames the sampler wants, turn them as the
+//! display matrix says (FFmpeg's autorotate) and convert them to RGB with its
+//! default scaler, which on the tested clips equals torchcodec's CPU output:
+//! the requested [`RgbConversion`] does not apply. Frames come back one at a
+//! time as PPM images, each checked against the expected size. A frame that
+//! does not decode fails the run, as on the other tiers.
+//!
+//! A track that the crate's MP4 reader opened keeps that reader's frames:
+//! ffmpeg decodes the same track (by its ID) without the edit list, so it
+//! returns every frame that displays, and the crate keeps the ones its edit
+//! list shows. Frames are picked by their place in display order. The filter
+//! graph is not rebuilt when the pixel format changes mid-stream, as a rebuild
+//! counts the frames again from 0; the scaler converts each frame from its own
+//! format. The turn that autorotate puts before the pick is not rebuilt either,
+//! so a turned stream that changes its pixel format gets wrong colours.
+//!
+//! Each decode holds one copy of the video in memory and may run for up to
+//! [`TIMEOUT`], so the caller must bound how many decodes run at once.
+//!
+//! [`RgbConversion`]: super::RgbConversion
+
+use std::io::BufRead;
+use std::time::Duration;
+
+use super::{ByteSource, MAX_PACKETS, Packet, Payload, Sampler, Track, VideoCodec, read_error};
+use crate::host_codec::{self, Options};
+use crate::{MmError, Result};
+
+/// Wall-clock limit of one ffmpeg run, which decodes every frame up to the
+/// last one sampled.
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Cap on ffprobe's output: a packet line takes about 45 bytes.
+const MAX_PROBE_BYTES: usize = MAX_PACKETS * 64;
+
+/// Above this many sampled frames, ffmpeg returns every frame up to the last
+/// one wanted and the sampler keeps its own, rather than a selection list.
+const MAX_SELECT: usize = 1024;
+
+/// What ffprobe reports about the first video stream.
+#[derive(Debug, PartialEq)]
+struct Probe {
+    codec: String,
+    width: u32,
+    height: u32,
+    /// Seconds per time unit, as `(numerator, denominator)`.
+    time_base: (u64, u64),
+    /// Each packet's time (pts, else dts), in time units, in file order.
+    times: Vec<i64>,
+    /// The latest packet end, in time units.
+    end: i64,
+}
+
+/// Read the first video stream of `source` with ffprobe.
+pub(super) fn demux(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'_>> {
+    let format = format(source)?;
+    let input = load(source, max_input_bytes)?;
+    let args = [
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=codec_name,width,height,time_base:stream_side_data=rotation:packet=pts,dts,duration,flags",
+        "-of",
+        "compact",
+        // As host_codec gives ffmpeg: find_stream_info decodes frames.
+        "-max_pixels",
+        "67108864",
+    ];
+    let out = host_codec::run(true, format, &input, MAX_PROBE_BYTES, &args)?;
+    let mut track = track(parse_probe(out.as_slice())?, source)?;
+    track.probed = Some(input);
+    Ok(track)
+}
+
+/// The track a probe describes. Its packets carry only their times: only
+/// [`decode`] decodes it.
+fn track(probe: Probe, source: &dyn ByteSource) -> Result<Track<'_>> {
+    let (num, den) = probe.time_base;
+    let seconds = |t: i64| t as f64 * num as f64 / den as f64;
+    let mut times = probe.times;
+    times.sort_unstable();
+    let begin = times
+        .first()
+        .copied()
+        .ok_or_else(|| MmError::invalid_input("video track has no frames"))?;
+    let duration = seconds(probe.end) - seconds(begin);
+    let packets: Vec<Packet> = times
+        .iter()
+        .map(|&t| Packet::new(Payload::Owned(Vec::new()), seconds(t), true, false, false))
+        .collect();
+    let codec = match probe.codec.as_str() {
+        "h264" => VideoCodec::H264,
+        "hevc" => VideoCodec::Hevc,
+        "vp8" => VideoCodec::Vp8,
+        "vp9" => VideoCodec::Vp9,
+        "av1" => VideoCodec::Av1,
+        _ => VideoCodec::Other,
+    };
+    Ok(Track {
+        codec,
+        width: probe.width,
+        height: probe.height,
+        start_time: seconds(begin),
+        duration,
+        config: None,
+        inband_parameter_sets: false,
+        average_fps: (duration > 0.0).then(|| packets.len() as f64 / duration),
+        packets,
+        vp9_colour: Default::default(),
+        turns: 0,
+        track_id: None,
+        probed: None,
+        source,
+    })
+}
+
+/// Parse `ffprobe -of compact` output:
+/// `packet|pts=..|dts=..|duration=..|flags=..` lines and one `stream|...` line.
+fn parse_probe(out: impl BufRead) -> Result<Probe> {
+    let bad = |what: &str| MmError::invalid_input(format!("ffprobe reports {what}"));
+    let mut probe = Probe {
+        codec: String::new(),
+        width: 0,
+        height: 0,
+        time_base: (0, 0),
+        times: Vec::new(),
+        end: i64::MIN,
+    };
+    let mut rotation = 0i64;
+    for line in out.lines() {
+        let line =
+            line.map_err(|e| MmError::internal_with_source("cannot read ffprobe's output", e))?;
+        let field = |key: &str| {
+            line.split('|')
+                .skip(1)
+                .find_map(|f| f.split_once('=').filter(|(k, _)| k.ends_with(key)))
+                .map(|(_, v)| v)
+                .filter(|v| *v != "N/A")
+        };
+        let int = |key: &str| {
+            field(key).map(|v| {
+                v.parse::<i64>()
+                    .map_err(|_| bad(&format!("a {key} of {v}")))
+            })
+        };
+        match line.split('|').next().unwrap_or_default() {
+            "packet" => {
+                if field("flags").is_some_and(|flags| flags.contains('D')) {
+                    continue;
+                }
+                if probe.times.len() >= MAX_PACKETS {
+                    return Err(MmError::invalid_input(format!(
+                        "video has more than {MAX_PACKETS} packets"
+                    )));
+                }
+                let time = match int("pts").or_else(|| int("dts")) {
+                    Some(time) => time?,
+                    None => return Err(bad("a packet without a time")),
+                };
+                let duration = int("duration").transpose()?.unwrap_or(0);
+                probe.times.push(time);
+                probe.end = probe.end.max(time.saturating_add(duration));
+            }
+            "stream" => {
+                probe.codec = field("codec_name").unwrap_or("unknown").to_string();
+                let size = |key| {
+                    int(key)
+                        .transpose()?
+                        .and_then(|v| u32::try_from(v).ok())
+                        .filter(|&v| v > 0)
+                        .ok_or_else(|| bad("a video stream without a size"))
+                };
+                (probe.width, probe.height) = (size("width")?, size("height")?);
+                probe.time_base = field("time_base")
+                    .and_then(|v| v.split_once('/'))
+                    .and_then(|(n, d)| Some((n.parse().ok()?, d.parse().ok()?)))
+                    .filter(|&(n, d): &(u64, u64)| n > 0 && d > 0)
+                    .ok_or_else(|| bad("a video stream without a time base"))?;
+                rotation = int("rotation").transpose()?.unwrap_or(0);
+            }
+            _ => {}
+        }
+    }
+    match probe.codec.as_str() {
+        "" => return Err(MmError::invalid_input("the file has no video stream")),
+        "unknown" => return Err(MmError::unsupported("FFmpeg does not know this codec")),
+        _ => {}
+    }
+    if rotation.rem_euclid(180) == 90 {
+        (probe.width, probe.height) = (probe.height, probe.width);
+    }
+    Ok(probe)
+}
+
+/// FFmpeg's demuxer for `source`.
+fn format(source: &dyn ByteSource) -> Result<&'static str> {
+    super::container(source).ok_or_else(|| MmError::invalid_input("unrecognised video container"))
+}
+
+/// The whole of `source`, for a child to read.
+fn load(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Vec<u8>> {
+    let len = source.len();
+    if len > max_input_bytes as u64 {
+        return Err(MmError::limit_exceeded(format!(
+            "{len} byte video exceeds the {max_input_bytes} byte input limit"
+        )));
+    }
+    let mut bytes = vec![0u8; len as usize];
+    source
+        .read_at(0, &mut bytes)
+        .map_err(|e| read_error(e, "the video"))?;
+    Ok(bytes)
+}
+
+/// Decode the frames `sampler` wants with ffmpeg.
+pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()> {
+    let format = format(track.source)?;
+    let loaded;
+    let input = match &track.probed {
+        Some(input) => input,
+        None => {
+            loaded = load(track.source, sampler.limits.max_input_bytes)?;
+            &loaded
+        }
+    };
+    // The frames ffmpeg returns, in display order; shown frame i is
+    // `frames[shown[i]]`.
+    let mut frames: Vec<&Packet> = track.packets.iter().filter(|p| p.displays).collect();
+    frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
+    let shown: Vec<u64> = (0..frames.len() as u64)
+        .filter(|&j| frames[j as usize].shown)
+        .collect();
+    let mut wanted: Vec<u64> = sampler
+        .targets
+        .iter()
+        .filter_map(|&i| shown.get(i as usize).copied())
+        .collect();
+    wanted.dedup();
+    let selected = wanted.len() <= MAX_SELECT;
+    let returned: Vec<u64> = match wanted.last() {
+        Some(&last) if !selected => (0..=last).collect(),
+        _ => wanted.clone(),
+    };
+    let stream = match track.track_id {
+        Some(id) => format!("0:i:{id}"),
+        None => "0:v:0".into(),
+    };
+    let args = frame_args(&stream, selected.then_some(&wanted[..]), returned.len());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let info = track.info();
+    let header = format!("P6\n{} {}\n255\n", info.width, info.height);
+    let len = header.len() + info.width as usize * info.height as usize * 3;
+    let mut input_options = vec!["-reinit_filter", "0"];
+    if track.track_id.is_some() {
+        input_options.extend(["-ignore_editlist", "1"]);
+    }
+    let options = Options {
+        timeout: TIMEOUT,
+        piece: Some(len),
+        input: &input_options,
+    };
+    let max_output = returned.len() * len;
+    let mut returned = returned.into_iter();
+    host_codec::run_with(false, format, input, max_output, &args, &options, |frame| {
+        let rgb = pixels(&frame, &header, len)?;
+        let at = returned
+            .next()
+            .ok_or_else(|| MmError::internal("ffmpeg returned more frames than asked"))?;
+        if let Ok(index) = shown.binary_search(&at) {
+            sampler.push_turned_rgb(rgb, frames[at as usize].pts, index as u64);
+        }
+        Ok(())
+    })
+}
+
+/// `ffmpeg` arguments that return `count` frames of `stream` as PPM: those
+/// at `select` (display order, from 0), or the first `count`.
+fn frame_args(stream: &str, select: Option<&[u64]>, count: usize) -> Vec<String> {
+    let mut args = vec!["-map".to_string(), stream.into()];
+    if let Some(select) = select {
+        let terms: Vec<String> = select.iter().map(|i| format!("eq(n\\,{i})")).collect();
+        args.extend(["-vf".into(), format!("select={}", terms.join("+"))]);
+    }
+    args.extend(["-fps_mode".into(), "passthrough".into()]);
+    args.extend(["-frames:v".into(), count.to_string()]);
+    let output = ["-pix_fmt", "rgb24", "-c:v", "ppm", "-f", "image2pipe", "-"];
+    args.extend(output.map(String::from));
+    args
+}
+
+/// The pixels of a PPM `frame` of `len` bytes that starts with `header`.
+fn pixels<'a>(frame: &'a [u8], header: &str, len: usize) -> Result<&'a [u8]> {
+    let Some(rgb) = frame.strip_prefix(header.as_bytes()) else {
+        return Err(MmError::invalid_input(format!(
+            "ffmpeg returned a frame that is not {}",
+            header.trim().replace('\n', " ")
+        )));
+    };
+    if frame.len() < len {
+        return Err(MmError::invalid_input("ffmpeg returned a short frame"));
+    }
+    Ok(rgb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ffprobe 7.0.2's output for h264.mp4, whose B-frames put pts out of
+    /// order.
+    const H264: &str = "packet|pts=0|dts=-2048|duration=1024
+packet|pts=2048|dts=-1024|duration=1024
+packet|pts=1024|dts=0|duration=1024
+packet|pts=3072|dts=1024|duration=1024
+packet|pts=5120|dts=2048|duration=1024
+packet|pts=4096|dts=3072|duration=1024
+packet|pts=6144|dts=4096|duration=1024
+packet|pts=8192|dts=5120|duration=1024
+packet|pts=7168|dts=6144|duration=1024
+packet|pts=9216|dts=7168|duration=1024
+stream|codec_name=h264|width=256|height=256|time_base=1/10240
+";
+
+    #[test]
+    fn packets_give_the_frame_count_span_and_rate() {
+        let probe = parse_probe(H264.as_bytes()).unwrap();
+        assert_eq!(
+            probe,
+            Probe {
+                codec: "h264".into(),
+                width: 256,
+                height: 256,
+                time_base: (1, 10240),
+                times: vec![0, 2048, 1024, 3072, 5120, 4096, 6144, 8192, 7168, 9216],
+                end: 10240,
+            }
+        );
+        let source: &[u8] = &[];
+        let track = track(probe, &source).unwrap();
+        let info = track.info();
+        assert_eq!(info.codec, VideoCodec::H264);
+        assert_eq!((info.width, info.height, info.frame_count), (256, 256, 10));
+        assert_eq!((info.start_time, info.duration), (0.0, 1.0));
+        assert_eq!((info.fps, info.average_fps), (10.0, 10.0));
+        let pts: Vec<f64> = track.packets.iter().map(|p| p.pts).collect();
+        let sorted: Vec<f64> = (0..10).map(|i| f64::from(i * 1024) / 10240.0).collect();
+        assert_eq!(pts, sorted);
+    }
+
+    #[test]
+    fn packets_marked_discarded_are_not_frames() {
+        // ffprobe 6.1.1's output for mpeg4_cut.mp4, whose edit list starts
+        // inside the first packet's frame.
+        let text = "packet|pts=-1024|dts=-1024|duration=1024|flags=KD_
+packet|pts=0|dts=0|duration=1024|flags=K__
+packet|pts=1024|dts=1024|duration=1024|flags=K__
+packet|pts=2048|dts=2048|duration=1024|flags=K__
+packet|pts=3072|dts=3072|duration=1024|flags=K__
+packet|pts=4096|dts=4096|duration=1536|flags=K__
+stream|codec_name=mpeg4|width=64|height=48|time_base=1/10240
+";
+        let probe = parse_probe(text.as_bytes()).unwrap();
+        assert_eq!(probe.times, [0, 1024, 2048, 3072, 4096]);
+        assert_eq!(probe.end, 5632);
+    }
+
+    #[test]
+    fn a_quarter_turn_swaps_the_size() {
+        // ffprobe 7.0.2's output for vp9_odd_rot90.mp4.
+        let text = "packet|pts=0|dts=0|duration=1600
+stream|codec_name=vp9|width=130|height=129|time_base=1/16000|side_datum/display_matrix:rotation=90
+";
+        let probe = parse_probe(text.as_bytes()).unwrap();
+        assert_eq!((probe.width, probe.height), (129, 130));
+        for (rotation, size) in [(-90, (129, 130)), (180, (130, 129)), (0, (130, 129))] {
+            let text = text.replace("rotation=90", &format!("rotation={rotation}"));
+            let probe = parse_probe(text.as_bytes()).unwrap();
+            assert_eq!((probe.width, probe.height), size, "{rotation}");
+        }
+    }
+
+    #[test]
+    fn a_span_that_is_not_positive_gives_no_packet_rate() {
+        let source: &[u8] = &[];
+        for packet in ["packet|pts=7|duration=N/A", "packet|pts=7|duration=-3"] {
+            let text = format!("{packet}\nstream|codec_name=h264|width=2|height=2|time_base=1/1\n");
+            let probe = parse_probe(text.as_bytes()).unwrap();
+            assert_eq!(track(probe, &source).unwrap().average_fps, None, "{packet}");
+        }
+    }
+
+    #[test]
+    fn packets_without_a_pts_use_their_dts_and_bad_reports_are_refused() {
+        let text = "packet|pts=N/A|dts=59|duration=1
+packet|pts=N/A|dts=60|duration=N/A
+stream|codec_name=mpeg4|width=64|height=48|time_base=1/10
+";
+        let probe = parse_probe(text.as_bytes()).unwrap();
+        assert_eq!((probe.times, probe.end), (vec![59, 60], 60));
+        let source: &[u8] = &[];
+        let text = text.replace("pts=N/A|", "");
+        let info = track(parse_probe(text.as_bytes()).unwrap(), &source)
+            .unwrap()
+            .info();
+        assert_eq!((info.codec, info.start_time), (VideoCodec::Other, 5.9));
+        for text in [
+            "packet|pts=1|duration=1\n",
+            "packet|pts=N/A|dts=N/A\nstream|codec_name=h264|width=2|height=2|time_base=1/1\n",
+            "stream|codec_name=h264|width=0|height=2|time_base=1/1\n",
+            "stream|codec_name=h264|width=2|height=2|time_base=1/0\n",
+        ] {
+            let e = parse_probe(text.as_bytes()).unwrap_err();
+            assert!(matches!(e, MmError::InvalidInput { .. }), "{text}: {e}");
+        }
+        let text = "stream|codec_name=unknown|width=2|height=2|time_base=1/1\n";
+        let e = parse_probe(text.as_bytes()).unwrap_err();
+        assert!(matches!(e, MmError::Unsupported { .. }), "{e}");
+        assert_eq!(e.to_string(), "FFmpeg does not know this codec");
+    }
+
+    #[test]
+    fn frames_are_selected_by_display_index() {
+        assert_eq!(
+            frame_args("0:i:2", Some(&[0, 30, 59]), 3).join(" "),
+            "-map 0:i:2 -vf select=eq(n\\,0)+eq(n\\,30)+eq(n\\,59) -fps_mode passthrough \
+             -frames:v 3 -pix_fmt rgb24 -c:v ppm -f image2pipe -"
+        );
+        assert!(!frame_args("0:v:0", None, 2).iter().any(|a| a == "-vf"));
+    }
+
+    #[test]
+    fn frames_must_have_the_expected_size() {
+        let header = "P6\n2 1\n255\n";
+        let frame = b"P6\n2 1\n255\nabcdef";
+        assert_eq!(pixels(frame, header, 17).unwrap(), b"abcdef");
+        for other in [&b"P6\n1 2\n255\nabcdef"[..], b"P6\n2"] {
+            let e = pixels(other, header, 17).unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                "ffmpeg returned a frame that is not P6 2 1 255"
+            );
+        }
+        let e = pixels(b"P6\n2 1\n255\nabc", header, 17).unwrap_err();
+        assert_eq!(e.to_string(), "ffmpeg returned a short frame");
+    }
+}

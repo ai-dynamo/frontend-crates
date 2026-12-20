@@ -350,7 +350,7 @@ impl<'t, 'p> NalReader<'t, 'p> {
                 .and_then(|frames| frames.first().copied())
                 .is_some_and(|frame| vp9_keyframe_colour(frame).is_some()),
             VideoCodec::Av1 => av1_key_frame(data, av1_reduced),
-            VideoCodec::H264 | VideoCodec::Hevc => false,
+            VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Other => false,
         })
     }
 

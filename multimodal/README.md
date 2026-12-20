@@ -16,7 +16,7 @@ against the mirrored HF processor.
 | `parallel` | **on**  | links rayon; kernels still run inline until `execution::init_pool` arms the crate-owned pool |
 | `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
 | `fetch-native-tls` | off | `fetch` on the system TLS library (OpenSSL on Linux) and its root store instead of rustls; adds no rustls or ring. By default, building on Linux needs the OpenSSL development files. On macOS and Windows the system certificate check can download missing intermediate certificates itself, outside the fetch policy. It wins when both fetch features are on. `fetch` alone follows reqwest's default: the system library when any crate in the build turns on its native-tls or default features, unless a crate also turns on its http3, which gives rustls precedence |
-| `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
+| `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime, then `/usr/bin/ffmpeg` and `/usr/bin/ffprobe` (6.0 or later) as child processes for every other stream and container; links `matroska-demuxer`. 64-bit Linux only |
 | `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
 | `audio-decode` | off | includes `audio`; bounded encoded audio (native Symphonia plus a serving-image FFmpeg fallback) |
 
@@ -78,7 +78,7 @@ prompt length (token costs)         │
 | `models/` | one module per family — `models::qwen_vl` first |
 | `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
-| `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
+| `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska (and what the host FFmpeg reads) to the RGB frames a caller names, through NVDEC, libvpx or the host FFmpeg, each frame resized by a `Fit` as it is decoded (§2.4) |
 | `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget`; `video::sample`: a model's `FrameRule` → `plan_frames` |
 | `frames` | `VideoFrames`, what a decoder hands over (RGB + timestamps), and `encode_jpeg_frames` for a backend that takes images but not video |
 | `audio/` *(feature)* | transport-independent PCM, bounded waveform/feature planning, configurable CPU kernels |
@@ -343,8 +343,13 @@ leaves, in CUDA's order (fastest first unless `CUDA_DEVICE_ORDER=PCI_BUS_ID`,
 so not always `nvidia-smi`'s GPU 0). `cuvidGetDecoderCaps` on that GPU decides
 which codecs and frame sizes NVDEC takes. VP8 always decodes on the CPU
 through libvpx, and VP9 does when NVDEC reports it unsupported (no driver
-library, no GPU, or a codec or size the GPU lacks); other NVDEC errors fail
-the decode. NVDEC needs the driver's `libnvcuvid.so.1`: in a container,
+library, no usable GPU, or a codec or size the GPU lacks). Every stream that
+neither decodes goes to `/usr/bin/ffmpeg` (6.0 or later, run as a child
+process): H.264, HEVC and AV1 without NVDEC, 10-bit, 4:2:2 and 4:4:4
+video, and the containers and codecs only FFmpeg reads (AVI, MPEG-TS, MPEG-4
+Part 2 and others). Other errors fail the decode. An MP4 display matrix that
+turns the video by a quarter turn turns the frames and the reported size on
+every tier, as FFmpeg's autorotate does. NVDEC needs the driver's `libnvcuvid.so.1`: in a container,
 `NVIDIA_DRIVER_CAPABILITIES` must include `video` (the NVIDIA Container
 Toolkit's default, for an image that does not set it, is `compute,utility`),
 e.g. `-e NVIDIA_DRIVER_CAPABILITIES=compute,utility,video`.
@@ -1965,7 +1970,8 @@ frames into tensors yet:
 
 - `video_decode` (feature `video-decode`, §2.4): MP4 / WebM / Matroska
   demuxing; H.264, HEVC, VP9 and AV1 through NVDEC, VP8 and VP9 on the CPU
-  through libvpx when NVDEC cannot (both loaded at runtime; 64-bit Linux).
+  through libvpx when NVDEC cannot (both loaded at runtime; 64-bit Linux),
+  and every other stream or container through the host's `ffmpeg`.
   `decode_frames` keeps the frames the caller names and resizes each to the
   size a `video_decode::Fit` gives. The decoder itself knows no model.
 - `video`: per-request options. `VideoOptions` (the request keys `fps`,
