@@ -54,11 +54,7 @@ pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize,
 }
 
 fn decode_rgb_pixels(data: &[u8], h: usize, w: usize) -> Result<Vec<u8>> {
-    let inner = if format(data)? == ImageFormat::Ico {
-        ico_png(data)?.unwrap_or(data)
-    } else {
-        data
-    };
+    let inner = &*ico_entry(data)?;
     Ok(match format(inner)? {
         ImageFormat::Jpeg => decode_jpeg(data)?,
         ImageFormat::Avif => decode_avif(data, h, w)?,
@@ -447,9 +443,12 @@ impl<'a> GifImage<'a> {
     }
 }
 
-/// Pillow accepts RGB as well as RGBA PNG icon entries. Inspect the selected
-/// directory entry and reuse the PNG decoder instead of requiring RGBA.
-fn ico_png(data: &[u8]) -> Result<Option<&[u8]>> {
+/// Pillow opens the largest ICO entry, then the one with the lowest color
+/// depth. Give the decoder that entry alone: its PNG, or a one-entry ICO.
+fn ico_entry(data: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
+    if format(data)? != ImageFormat::Ico {
+        return Ok(std::borrow::Cow::Borrowed(data));
+    }
     let invalid = || MmError::invalid_input("ICO: truncated icon directory or payload");
     let entries = usize::from(u16::from_le_bytes(
         data.get(4..6).ok_or_else(invalid)?.try_into().unwrap(),
@@ -458,9 +457,11 @@ fn ico_png(data: &[u8]) -> Result<Option<&[u8]>> {
     let size = |n: u8| if n == 0 { 256 } else { usize::from(n) };
     let entry = entries
         .chunks_exact(16)
-        .max_by_key(|e| {
-            let depth = u16::from_le_bytes(e[6..8].try_into().unwrap());
-            (size(e[0]) * size(e[1]), std::cmp::Reverse(depth))
+        .min_by_key(|e| {
+            let bpp = u32::from(u16::from_le_bytes(e[6..8].try_into().unwrap()));
+            let colors = u32::from(e[2]).next_power_of_two().trailing_zeros();
+            let depth = [bpp, colors].into_iter().find(|&d| d != 0).unwrap_or(256);
+            (std::cmp::Reverse(size(e[0]) * size(e[1])), depth)
         })
         .ok_or_else(invalid)?;
     let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
@@ -468,7 +469,19 @@ fn ico_png(data: &[u8]) -> Result<Option<&[u8]>> {
     let payload = data
         .get(start..start.checked_add(len).ok_or_else(invalid)?)
         .ok_or_else(invalid)?;
-    Ok(payload.starts_with(b"\x89PNG\r\n\x1a\n").then_some(payload))
+    if payload.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Ok(std::borrow::Cow::Borrowed(payload));
+    }
+    Ok(std::borrow::Cow::Owned(
+        [
+            &data[..4],
+            &[1, 0],
+            &entry[..12],
+            &22u32.to_le_bytes(),
+            payload,
+        ]
+        .concat(),
+    ))
 }
 
 // Keep untrusted AVIF requests bounded even when the caller has no stricter
@@ -541,8 +554,9 @@ fn decode_avif(data: &[u8], h: usize, w: usize) -> Result<Vec<u8>> {
 /// [`MediaMetadata::Image`](crate::processor::MediaMetadata::Image)
 /// for pixel-free token accounting.
 pub fn dimensions(data: &[u8]) -> Result<(usize, usize)> {
+    let entry = ico_entry(data)?;
+    let data = &*entry;
     let (w, h) = match format(data)? {
-        ImageFormat::Ico if let Some(inner) = ico_png(data)? => return dimensions(inner),
         ImageFormat::Avif => avif_dimensions(data)?,
         ImageFormat::Jpeg => {
             let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
@@ -1141,6 +1155,58 @@ mod tests {
                 decode_rgb_exif_transposed(&bytes, &limits),
                 Err(MmError::LimitExceeded { .. })
             ));
+        }
+    }
+    #[test]
+    fn ico_opens_the_entry_pillow_opens() {
+        fn ico(entries: &[(u8, u16, Vec<u8>)]) -> Vec<u8> {
+            let mut out = vec![0, 0, 1, 0, entries.len() as u8, 0];
+            let mut offset = 6 + 16 * entries.len();
+            for (size, bpp, payload) in entries {
+                out.extend_from_slice(&[*size, *size, 0, 0, 1, 0]);
+                out.extend_from_slice(&bpp.to_le_bytes());
+                out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                out.extend_from_slice(&(offset as u32).to_le_bytes());
+                offset += payload.len();
+            }
+            entries.iter().for_each(|e| out.extend_from_slice(&e.2));
+            out
+        }
+        // A BMP entry is a DIB of twice the height, the AND mask after the pixels.
+        fn bmp(img: image::DynamicImage) -> Vec<u8> {
+            let mut dib = encode(&img, ImageFormat::Bmp).split_off(14);
+            dib[8..12].copy_from_slice(&(2 * img.height()).to_le_bytes());
+            dib.resize(
+                dib.len() + (img.width().div_ceil(32) * 4 * img.height()) as usize,
+                0,
+            );
+            dib
+        }
+        let gray =
+            |s, v| image::DynamicImage::from(image::GrayImage::from_pixel(s, s, image::Luma([v])));
+        let rgb =
+            |s, v| image::DynamicImage::from(image::RgbImage::from_pixel(s, s, image::Rgb([v; 3])));
+        for (entries, size, value) in [
+            (
+                vec![(32, 8, bmp(gray(32, 200))), (16, 24, bmp(rgb(16, 10)))],
+                32,
+                200,
+            ),
+            (
+                vec![
+                    (64, 8, bmp(gray(64, 90))),
+                    (32, 32, encode(&rgb(32, 1), ImageFormat::Png)),
+                ],
+                64,
+                90,
+            ),
+        ] {
+            let data = ico(&entries);
+            assert_eq!(dimensions(&data).unwrap(), (size, size));
+            assert_eq!(
+                decode_rgb(&data, &DecodeLimits::default()).unwrap(),
+                (vec![value; size * size * 3], size, size)
+            );
         }
     }
 }
