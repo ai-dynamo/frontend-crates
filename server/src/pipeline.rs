@@ -10,9 +10,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
+use dynamo_parsers_v2::unified::{gemma4, kimi_k3, resolve_unified_parser};
 use dynamo_parsers_v2::{
-    Tool, ToolCallDelta, UnifiedParser, UnifiedParserEvent, UnifiedParserInit, UnifiedParserOutput,
-    create_unified_parser_for_family,
+    DecodedPiece, Tool, ToolCallDelta, UnifiedParser, UnifiedParserEvent, UnifiedParserInit,
+    UnifiedParserOutput,
 };
 use dynamo_protocols::types::{
     ChatCompletionRequestMessage, ChatCompletionRequestUserMessageContent,
@@ -20,7 +21,7 @@ use dynamo_protocols::types::{
     Prompt,
 };
 use dynamo_renderer::{ChatTemplate, ContextMixins, PromptFormatter, RenderedPrompt};
-use dynamo_tokenizers::Tokenizer;
+use dynamo_tokenizers::{AdmittedPiece, EncodeSegment, StopGate, Tokenizer};
 use futures::{Stream, StreamExt};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -432,40 +433,17 @@ impl FrontendState {
         enable_parser: bool,
     ) -> Result<ParsedStream, EngineError> {
         let prompt_ids_for_decode = request.input.token_ids().unwrap_or(&[]).to_vec();
-        let stop_strings = request.stopping.stop_strings.clone();
+        let mut stop_strings = request.stopping.stop_strings.clone();
+        stop_strings.retain(|s| !s.is_empty());
+        let max_stop = stop_strings.iter().map(String::len).max().unwrap_or(0);
+        let hold = max_stop.saturating_sub(1);
         let include_stop_in_output = request.stopping.include_stop_in_output;
 
-        let mut parser: Option<Box<dyn UnifiedParser>> = if enable_parser {
-            self.parser_family.as_deref().and_then(|family| {
-                match create_unified_parser_for_family(family, tools) {
-                    Ok(mut p) => {
-                        let init = UnifiedParserInit {
-                            prompt_token_ids: prompt_ids_for_decode.clone(),
-                            ..Default::default()
-                        };
-                        if let Err(err) = p.initialize_request(init) {
-                            tracing::warn!(family, error = %err, "failed to initialize unified parser");
-                            None
-                        } else {
-                            Some(p)
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(family, error = %err, "unknown unified parser family");
-                        None
-                    }
-                }
-            })
-        } else {
-            None
-        };
-
-        let skip_special = parser.as_ref().is_none_or(|p| !p.preserve_special_tokens());
-        let mut decode_stream = self
-            .tokenizer
-            .as_ref()
-            .map(|tk| tk.decode_stream(&prompt_ids_for_decode, skip_special));
-
+        let tokenizer = self.tokenizer.clone();
+        let mut setup = Some((
+            self.parser_family.clone().filter(|_| enable_parser),
+            tools.to_vec(),
+        ));
         let RawGeneration {
             stream: raw_stream,
             cancel,
@@ -474,13 +452,14 @@ impl FrontendState {
 
         let stream = async_stream::stream! {
             let mut completion_tokens: u32 = 0;
-            let mut accumulated_text = String::new();
-            let mut emitted_len = 0usize;
-            let mut finished = false;
+            let mut parser = None;
+            let mut decode_stream = None;
+            let mut piece_input = None;
+            let mut pending = String::new();
             let mut final_usage: Option<GenerationUsage> = None;
             let mut final_reason = FinishReason::Stop;
             let mut final_stop_match: Option<StopMatch> = None;
-            let mut had_tool_calls = false;
+            let mut calls = ToolCalls::default();
 
             tokio::pin!(raw_stream);
 
@@ -490,16 +469,39 @@ impl FrontendState {
                         let delta_tokens = chunk.token_ids.len() as u32;
                         completion_tokens = completion_tokens.saturating_add(delta_tokens);
 
+                        if delta_tokens == 0 && chunk.text.as_deref().is_none_or(str::is_empty) && chunk.finish_reason.is_none() {
+                            continue;
+                        }
+                        if let Some((family, tools)) = setup.take() {
+                            if let Some(family) = family.as_deref() {
+                                let tk = tokenizer.as_deref().filter(|_| chunk.text.is_none() && delta_tokens > 0);
+                                match serving_parser(family, &tools, &prompt_ids_for_decode, tk, &stop_strings) {
+                                    Ok((p, input)) => {
+                                        parser = Some(p);
+                                        calls.pending = input.as_ref().map(|_| HashMap::new());
+                                        piece_input = input;
+                                    }
+                                    Err(err) => tracing::warn!(family, error = %err, "failed to initialize unified parser"),
+                                }
+                            }
+                            let skip_special = parser.as_ref().is_none_or(|p| !p.preserve_special_tokens());
+                            decode_stream = tokenizer.as_ref().map(|tk| tk.decode_stream(&prompt_ids_for_decode, skip_special));
+                        }
+
                         let mut delta_text = String::new();
+                        let mut contributions = Vec::new();
                         if let Some(text) = chunk.text {
                             if delta_tokens == 0 && !text.is_empty() {
                                 completion_tokens = completion_tokens.saturating_add(1);
                             }
-                            delta_text.push_str(&text);
+                            delta_text = text;
                         } else if let Some(ds) = decode_stream.as_mut() {
                             for tid in &chunk.token_ids {
                                 match ds.step(*tid) {
-                                    Ok(Some(piece)) => delta_text.push_str(&piece),
+                                    Ok(Some(piece)) => match &piece_input {
+                                        Some(input) => input.contribute(*tid, piece, &mut contributions),
+                                        None => delta_text.push_str(&piece),
+                                    },
                                     Ok(None) => {}
                                     Err(err) => {
                                         tracing::warn!(error = %err, "detokenizer step error");
@@ -508,45 +510,52 @@ impl FrontendState {
                             }
                         }
 
-                        if !delta_text.is_empty() {
-                            accumulated_text.push_str(&delta_text);
+                        if chunk.finish_reason.is_some()
+                            && let Some(ds) = decode_stream.as_mut()
+                            && let Ok(Some(tail)) = ds.finish()
+                        {
+                            delta_text.push_str(&tail);
+                        }
 
-                            if !stop_strings.is_empty() {
-                                if let Some((match_pos, matched)) = find_stop_string(&accumulated_text[emitted_len..], &stop_strings) {
-                                    let cut = emitted_len + match_pos + if include_stop_in_output { matched.len() } else { 0 };
-                                    let emit_slice = &accumulated_text[emitted_len..cut];
-                                    if !emit_slice.is_empty() {
-                                        for ev in feed_parser(&mut parser, emit_slice, &mut had_tool_calls) {
-                                            yield ev;
-                                        }
-                                    }
-                                    cancel.cancel();
-                                    finished = true;
-                                    final_reason = FinishReason::Stop;
-                                    final_stop_match = Some(StopMatch::Text(matched.to_string()));
-                                    final_usage = chunk.usage;
-                                    break;
-                                }
-                                let hold = stop_strings.iter().map(|s| s.len()).max().unwrap_or(0).saturating_sub(1);
-                                let safe_end = floor_char_boundary(&accumulated_text, accumulated_text.len().saturating_sub(hold));
-                                if safe_end > emitted_len {
-                                    let emit_slice = &accumulated_text[emitted_len..safe_end];
-                                    emitted_len = safe_end;
-                                    for ev in feed_parser(&mut parser, emit_slice, &mut had_tool_calls) {
-                                        yield ev;
-                                    }
-                                }
-                            } else {
-                                let emit_slice = &accumulated_text[emitted_len..];
-                                emitted_len = accumulated_text.len();
-                                for ev in feed_parser(&mut parser, emit_slice, &mut had_tool_calls) {
+                        if let (Some(input), Some(p)) = (&mut piece_input, &mut parser) {
+                            if !delta_text.is_empty() {
+                                contributions.push((None, delta_text));
+                            }
+                            let (step, hit) = input.gate.push_batch(contributions, include_stop_in_output);
+                            for ev in feed_pieces(p.as_mut(), &step.pieces, &mut calls) {
+                                yield ev;
+                            }
+                            if let Some(index) = hit {
+                                cancel.cancel();
+                                final_stop_match = Some(StopMatch::Text(stop_strings[index].clone()));
+                                final_usage = chunk.usage;
+                                break;
+                            }
+                        } else if !delta_text.is_empty() {
+                            pending.push_str(&delta_text);
+                            let matched = stop_strings.iter()
+                                .filter_map(|s| pending.find(s).map(|pos| (pos, s)))
+                                .min_by_key(|(pos, _)| *pos);
+                            let end = match matched {
+                                Some((pos, stop)) => pos + if include_stop_in_output { stop.len() } else { 0 },
+                                None => pending.floor_char_boundary(pending.len().saturating_sub(hold)),
+                            };
+                            if end > 0 {
+                                for ev in feed_parser(&mut parser, &pending[..end], &mut calls) {
                                     yield ev;
                                 }
+                                pending.drain(..end);
+                            }
+                            if let Some((_, stop)) = matched {
+                                pending.clear();
+                                cancel.cancel();
+                                final_stop_match = Some(StopMatch::Text(stop.to_owned()));
+                                final_usage = chunk.usage;
+                                break;
                             }
                         }
 
                         if let Some(reason) = chunk.finish_reason {
-                            finished = true;
                             final_reason = reason;
                             final_stop_match = chunk.stop_match;
                             final_usage = chunk.usage;
@@ -560,27 +569,26 @@ impl FrontendState {
                 }
             }
 
-            if let Some(ds) = decode_stream.as_mut()
-                && let Ok(Some(tail)) = ds.finish()
-            {
-                accumulated_text.push_str(&tail);
-            }
-            if (!finished || final_stop_match.is_none()) && emitted_len < accumulated_text.len() {
-                let tail = &accumulated_text[emitted_len..];
-                for ev in feed_parser(&mut parser, tail, &mut had_tool_calls) {
+            let stopped_on_string = piece_input.is_some() && matches!(final_stop_match, Some(StopMatch::Text(_)));
+            if let (Some(input), Some(p)) = (piece_input, &mut parser) {
+                for ev in feed_pieces(p.as_mut(), &input.gate.finish().pieces, &mut calls) {
+                    yield ev;
+                }
+            } else if !pending.is_empty() {
+                for ev in feed_parser(&mut parser, &pending, &mut calls) {
                     yield ev;
                 }
             }
 
             if let Some(mut p) = parser {
-                let finalize_res = if final_reason == FinishReason::Stop {
+                let finalize_res = if final_reason == FinishReason::Stop && !stopped_on_string {
                     p.finish_at_eos()
                 } else {
                     p.finish()
                 };
                 match finalize_res {
                     Ok(tail_out) => {
-                        for ev in project_parser_events(tail_out, &mut had_tool_calls) {
+                        for ev in project_parser_events(tail_out, &mut calls) {
                             yield ev;
                         }
                     }
@@ -598,7 +606,7 @@ impl FrontendState {
 
             yield ParsedEvent::Finished {
                 finish_reason: final_reason,
-                had_tool_calls,
+                had_tool_calls: calls.emitted != 0,
                 stop_match: final_stop_match,
                 usage,
             };
@@ -632,10 +640,119 @@ pub enum ParsedEvent {
 
 pub type ParsedStream = Pin<Box<dyn Stream<Item = ParsedEvent> + Send>>;
 
+struct PieceInput {
+    controls: HashMap<u32, (u32, &'static str)>,
+    gate: StopGate,
+}
+
+impl PieceInput {
+    fn bind(tk: &Tokenizer, markers: &[(u32, &'static str)], stops: &[String]) -> Option<Self> {
+        let special = tk.special_token_ids().unwrap_or_default();
+        let mut controls = HashMap::new();
+        for &(key, marker) in markers {
+            let id = match tk.token_to_id(marker) {
+                Ok(None) => return None,
+                Ok(Some(id)) if special.contains(&id) => id,
+                _ => {
+                    // Kimi's added markers can be special:false and TikToken lacks token_to_id.
+                    let trusted = tk.encode_segments(&[EncodeSegment::control(marker)]).ok()?;
+                    let &[id] = trusted.token_ids() else {
+                        return None;
+                    };
+                    let ordinary = tk
+                        .encode_segments(&[EncodeSegment::ordinary(marker)])
+                        .ok()?;
+                    if ordinary.token_ids().contains(&id) {
+                        return None;
+                    }
+                    id
+                }
+            };
+            if controls.insert(id, (key, marker)).is_some() {
+                return None;
+            }
+        }
+        Some(Self {
+            controls,
+            gate: StopGate::new(stops).ok()?,
+        })
+    }
+
+    fn contribute(&self, id: u32, mut text: String, out: &mut Vec<(Option<u32>, String)>) {
+        let key = self.controls.get(&id).and_then(|&(key, marker)| {
+            // A control can also make a pending byte fallback visible.
+            let prefix = text.strip_suffix(marker)?;
+            if !prefix.is_empty() {
+                out.push((None, prefix.to_owned()));
+                text.drain(..prefix.len());
+            }
+            Some(key)
+        });
+        out.push((key, text));
+    }
+}
+
+fn serving_parser(
+    family: &str,
+    tools: &[Tool],
+    prompt: &[u32],
+    tokenizer: Option<&Tokenizer>,
+    stops: &[String],
+) -> anyhow::Result<(Box<dyn UnifiedParser>, Option<PieceInput>)> {
+    let entry = resolve_unified_parser(family)
+        .ok_or_else(|| anyhow::anyhow!("unknown unified parser family {family}"))?;
+    let input = tokenizer.filter(|_| !entry.is_vendor()).and_then(|tk| {
+        match entry.descriptor.family.as_str() {
+            "gemma4" => PieceInput::bind(tk, gemma4::CONTROLS, stops)
+                .map(|input| (gemma4::with_decoded_pieces(tools), input)),
+            "kimi_k3" => PieceInput::bind(tk, kimi_k3::CONTROLS, stops)
+                .map(|input| (kimi_k3::with_decoded_pieces(), input)),
+            _ => None,
+        }
+    });
+    let (mut parser, input) = match input {
+        Some((p, input)) => (p, Some(input)),
+        None => (entry.create(tools)?, None),
+    };
+    parser.initialize_request(UnifiedParserInit {
+        prompt_token_ids: prompt.to_vec(),
+        ..Default::default()
+    })?;
+    Ok((parser, input))
+}
+
+#[derive(Default)]
+struct ToolCalls {
+    pending: Option<HashMap<usize, ToolCallDelta>>,
+    emitted: usize,
+}
+
+fn feed_pieces(
+    parser: &mut dyn UnifiedParser,
+    pieces: &[AdmittedPiece],
+    calls: &mut ToolCalls,
+) -> Vec<ParsedEvent> {
+    if pieces.is_empty() {
+        return Vec::new();
+    }
+    let decoded: Vec<_> = pieces
+        .iter()
+        .map(|piece| match piece {
+            AdmittedPiece::Control(id) => DecodedPiece::Control(*id),
+            AdmittedPiece::Text(text) => DecodedPiece::Text(text),
+        })
+        .collect();
+    let mut out = UnifiedParserOutput::default();
+    if let Err(err) = parser.parse_decoded_pieces_into(&decoded, &mut out) {
+        tracing::warn!(error = %err, "unified parser step error");
+    }
+    project_parser_events(out, calls)
+}
+
 fn feed_parser(
     parser: &mut Option<Box<dyn UnifiedParser>>,
     delta: &str,
-    had_tool_calls: &mut bool,
+    calls: &mut ToolCalls,
 ) -> Vec<ParsedEvent> {
     let Some(p) = parser.as_mut() else {
         return vec![ParsedEvent::Text(delta.to_string())];
@@ -645,10 +762,10 @@ fn feed_parser(
         tracing::warn!(error = %err, "unified parser step error; emitting raw delta");
         return vec![ParsedEvent::Text(delta.to_string())];
     }
-    project_parser_events(out, had_tool_calls)
+    project_parser_events(out, calls)
 }
 
-fn project_parser_events(out: UnifiedParserOutput, had_tool_calls: &mut bool) -> Vec<ParsedEvent> {
+fn project_parser_events(out: UnifiedParserOutput, calls: &mut ToolCalls) -> Vec<ParsedEvent> {
     let mut events = Vec::with_capacity(out.events.len());
     for ev in out.events {
         match ev {
@@ -658,39 +775,31 @@ fn project_parser_events(out: UnifiedParserOutput, had_tool_calls: &mut bool) ->
             UnifiedParserEvent::Text(t) if !t.is_empty() => {
                 events.push(ParsedEvent::Text(t));
             }
-            UnifiedParserEvent::ToolCall(delta) => {
-                *had_tool_calls = true;
+            UnifiedParserEvent::ToolCallAbandoned { tool_index } => {
+                if let Some(pending) = &mut calls.pending {
+                    pending.remove(&tool_index);
+                }
+            }
+            UnifiedParserEvent::ToolCall(mut delta) => {
+                if let Some(pending) = &mut calls.pending {
+                    if let Some(mut prefix) = pending.remove(&delta.tool_index) {
+                        prefix.arguments.push_str(&delta.arguments);
+                        delta.name = prefix.name.or(delta.name);
+                        delta.arguments = prefix.arguments;
+                    }
+                    if !delta.complete {
+                        pending.insert(delta.tool_index, delta);
+                        continue;
+                    }
+                    delta.tool_index = calls.emitted;
+                }
+                calls.emitted += 1;
                 events.push(ParsedEvent::ToolCall(delta));
             }
             _ => {}
         }
     }
     events
-}
-
-fn find_stop_string<'a>(haystack: &str, stops: &'a [String]) -> Option<(usize, &'a str)> {
-    let mut best: Option<(usize, &'a str)> = None;
-    for s in stops {
-        if s.is_empty() {
-            continue;
-        }
-        if let Some(pos) = haystack.find(s.as_str()) {
-            match best {
-                None => best = Some((pos, s.as_str())),
-                Some((best_pos, _)) if pos < best_pos => best = Some((pos, s.as_str())),
-                _ => {}
-            }
-        }
-    }
-    best
-}
-
-fn floor_char_boundary(s: &str, mut index: usize) -> usize {
-    index = index.min(s.len());
-    while index > 0 && !s.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 /// Convert OpenAI chat tools to `dynamo-parsers-v2` [`Tool`] descriptors.
