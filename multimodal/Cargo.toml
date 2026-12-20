@@ -50,7 +50,7 @@ video-decode = ["dep:matroska-demuxer"]
 base64 = { workspace = true, optional = true }
 blake3.workspace = true
 gif.workspace = true
-image = { workspace = true, features = ["tiff", "ico", "pnm"] }
+image = { workspace = true, features = ["tiff", "ico", "pnm", "tga"] }
 ipnet = { workspace = true, optional = true }
 # `std` defines WEBP_USE_THREAD, which locks libwebp's one-time DSP setup when
 # threads decode at once.
