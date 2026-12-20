@@ -70,6 +70,18 @@ thread_local! {
     static ON_CALLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Pixels under which an image's resize runs on its caller: below it the
+/// pool's hand-off costs more than the split saves.
+pub(crate) const ON_CALLER_PIXELS: usize = 2_500_000;
+
+/// [`on_caller`] for an image of `pixels` under [`ON_CALLER_PIXELS`], else `f`.
+pub(crate) fn on_caller_below<R>(pixels: usize, f: impl FnOnce() -> R) -> R {
+    match pixels < ON_CALLER_PIXELS {
+        true => on_caller(f),
+        false => f(),
+    }
+}
+
 /// Run `f` on the calling thread with every fan-out inside it inline.
 pub(crate) fn on_caller<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(feature = "parallel")]

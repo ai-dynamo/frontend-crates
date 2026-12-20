@@ -19,8 +19,9 @@
 
 use std::borrow::Cow;
 
+use crate::buffers;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
-use crate::image::resize::{Filter, Resample, resize_rgb_f32_bilinear, try_resize_rgb};
+use crate::image::resize::{Filter, Resample, resize_rgb_planes_f32_bilinear, try_resize_rgb};
 use crate::image::try_filled;
 use crate::models::clip::MAX_RESIZED_PIXELS;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
@@ -41,6 +42,10 @@ const MAX_SIDE: usize = 3024;
 const MEAN: [f32; 3] = [0.481_454_66, 0.457_827_5, 0.408_210_73];
 const STD: [f32; 3] = [0.268_629_54, 0.261_302_6, 0.275_777_1];
 const FAILED: &str = "step3_vl: cannot allocate the pixels";
+
+fn failed() -> MmError {
+    MmError::limit_exceeded(FAILED)
+}
 
 /// The token ids of the expansion, from the checkpoint's tokenizer.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -305,20 +310,43 @@ impl Step3VlProcessor {
         })
     }
 
+    /// Normalized planar `[3, PATCH, PATCH]` values of the `PATCH`-pixel window
+    /// at `(x, y)` of an HWC RGB image `w` pixels wide.
+    fn window_planes(&self, rgb: &[u8], w: usize, (x, y): (usize, usize), out: &mut [f32]) {
+        let (r, rest) = out.split_at_mut(PATCH * PATCH);
+        let (g, b) = rest.split_at_mut(PATCH * PATCH);
+        let lines = (r.chunks_exact_mut(PATCH))
+            .zip(g.chunks_exact_mut(PATCH))
+            .zip(b.chunks_exact_mut(PATCH));
+        for (((r, g), b), row) in lines.zip(y..) {
+            self.pixels(&rgb[(row * w + x) * 3..][..PATCH * 3], [r, g, b]);
+        }
+    }
+
+    /// The HWC pixels of `rgb` through the table into the planar `out`.
+    fn planes(&self, rgb: &[u8], out: &mut [f32]) {
+        let (r, rest) = out.split_at_mut(out.len() / 3);
+        let (g, b) = rest.split_at_mut(r.len());
+        self.pixels(rgb, [r, g, b]);
+    }
+
+    fn pixels(&self, rgb: &[u8], [r, g, b]: [&mut [f32]; 3]) {
+        let [lr, lg, lb] = &self.lut;
+        for (((r, g), b), pixel) in r.iter_mut().zip(g).zip(b).zip(rgb.chunks_exact(3)) {
+            *r = lr[usize::from(pixel[0])];
+            *g = lg[usize::from(pixel[1])];
+            *b = lb[usize::from(pixel[2])];
+        }
+    }
+
     /// Normalized planar `[3, side, side]` values of an HWC RGB image, resized
     /// on its floats.
     fn view(&self, rgb: &[u8], (w, h): (usize, usize), side: usize, out: &mut [f32]) -> Result<()> {
-        let mut normalized = try_filled(Some(rgb.len()), 0f32, FAILED)?;
-        for (i, (value, &v)) in normalized.iter_mut().zip(rgb).enumerate() {
-            *value = self.lut[i % 3][v as usize];
+        if (w, h) == (side, side) {
+            self.planes(rgb, out);
+            return Ok(());
         }
-        let resized = resize_rgb_f32_bilinear(normalized, h, w, side, side)?;
-        for (i, pixel) in resized.chunks_exact(3).enumerate() {
-            for (c, value) in pixel.iter().enumerate() {
-                out[c * side * side + i] = *value;
-            }
-        }
-        Ok(())
+        resize_rgb_planes_f32_bilinear(rgb, (h, w), (side, side), &self.lut, out)
     }
 }
 
@@ -374,25 +402,33 @@ impl MmFamilyProcessor for Step3VlProcessor {
         } else {
             stretch(&source, side, plan.size)?
         };
-        let mut pixel_values = try_filled(Some(3 * GLOBAL * GLOBAL), 0f32, FAILED)?;
+        let mut pixel_values = buffers::try_dirty(3 * GLOBAL * GLOBAL).map_err(|_| failed())?;
         self.view(&image, plan.size, GLOBAL, &mut pixel_values)?;
 
         let ((columns, rows), window, patches) = (plan.grid, plan.window, plan.patches());
         let cut = if plan.crop == plan.size {
             image
         } else {
-            stretch(&image, plan.size, plan.crop)?
+            let cut = stretch(&image, plan.size, plan.crop)?;
+            if let Cow::Owned(image) = image {
+                buffers::give_back(image);
+            }
+            cut
         };
-        let mut patch_values = try_filled(Some(patches * 3 * PATCH * PATCH), 0f32, FAILED)?;
+        let mut patch_values =
+            buffers::try_dirty(patches * 3 * PATCH * PATCH).map_err(|_| failed())?;
         let corners = (0..rows).flat_map(|row| (0..columns).map(move |column| (column, row)));
         for ((column, row), out) in corners.zip(patch_values.chunks_exact_mut(3 * PATCH * PATCH)) {
-            let tile = crop(
-                &cut,
-                plan.crop,
-                (column * window, row * window),
-                (window, window),
-            )?;
+            let (x, y) = (column * window, row * window);
+            if window == PATCH && x + window <= plan.crop.0 && y + window <= plan.crop.1 {
+                self.window_planes(&cut, plan.crop.0, (x, y), out);
+                continue;
+            }
+            let tile = crop(&cut, plan.crop, (x, y), (window, window))?;
             self.view(&tile, (window, window), PATCH, out)?;
+        }
+        if let Cow::Owned(cut) = cut {
+            buffers::give_back(cut);
         }
         let newlines = (1..=patches)
             .map(|n| i64::from(n % columns == 0 && n < patches))

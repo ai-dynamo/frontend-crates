@@ -267,6 +267,12 @@ fn kept_or_fresh<T: Pooled>(
     Ok((buf, was_kept))
 }
 
+/// A buffer with room for `len` values that holds a previous call's values
+/// when the pool kept one, for a producer that overwrites them.
+pub(crate) fn try_kept<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+    kept_or_fresh(len, reserved).map(|(buf, _)| buf)
+}
+
 /// An empty buffer with room for `len` values, for a producer that appends
 /// them or writes its spare capacity.
 pub(crate) fn try_empty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {

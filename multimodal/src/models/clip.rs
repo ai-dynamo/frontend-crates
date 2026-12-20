@@ -12,9 +12,9 @@
 
 use std::borrow::Cow;
 
-use crate::image::resize::try_resize_rgb;
+use crate::image::resize::try_resize_rgb_window;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, buffers};
 
 /// A bound on the resized image, which is far larger than the file for a thin
 /// image (1x3080 resizes to 336x1,034,880). It equals the largest image that
@@ -101,11 +101,8 @@ impl ClipPipeline {
     /// RGB image.
     pub fn pixel_values(&self, rgb: &[u8], height: usize, width: usize) -> Result<Vec<f32>> {
         let [crop_h, crop_w] = self.crop_size;
-        let mut pixel_values = Vec::new();
-        pixel_values
-            .try_reserve_exact(3 * crop_h * crop_w)
+        let mut pixel_values = buffers::try_dirty(3 * crop_h * crop_w)
             .map_err(|_| MmError::limit_exceeded("clip: feature allocation failed"))?;
-        pixel_values.resize(3 * crop_h * crop_w, 0.0f32);
         self.pixel_values_into(rgb, height, width, &mut pixel_values)?;
         Ok(pixel_values)
     }
@@ -124,33 +121,78 @@ impl ClipPipeline {
             ));
         }
         let (h, w) = self.resized_size(height, width)?;
-        let resized = if (h, w) == (height, width) {
-            Cow::Borrowed(rgb)
+        let [crop_h, crop_w] = self.crop_size;
+        let (src_y, dst_y, rows) = crop_axis(h, crop_h, self.resample);
+        let (src_x, dst_x, cols) = crop_axis(w, crop_w, self.resample);
+        // The window the crop keeps, with its stride and origin in `resized`.
+        let (resized, stride, src_y, src_x) = if (h, w) == (height, width) {
+            (Cow::Borrowed(rgb), w, src_y, src_x)
         } else {
-            Cow::Owned(try_resize_rgb(
+            let window = try_resize_rgb_window(
                 rgb,
                 height,
                 width,
                 h,
                 w,
                 self.resample.into(),
-            )?)
+                src_y..src_y + rows,
+                src_x..src_x + cols,
+            )?;
+            (Cow::Owned(window), cols, 0, 0)
         };
-        let [crop_h, crop_w] = self.crop_size;
-        let (src_y, dst_y, rows) = crop_axis(h, crop_h, self.resample);
-        let (src_x, dst_x, cols) = crop_axis(w, crop_w, self.resample);
-        let plane = crop_h * crop_w;
-        execution::for_chunks_mut(out, plane, |c, channel| {
-            channel.fill(self.lut[c][0]);
-            for y in 0..rows {
-                let src = ((src_y + y) * w + src_x) * 3 + c;
-                let dst = (dst_y + y) * crop_w + dst_x;
-                for (x, value) in channel[dst..dst + cols].iter_mut().enumerate() {
-                    *value = self.lut[c][resized[src + x * 3] as usize];
-                }
-            }
-        });
+        self.normalize_window(
+            &resized,
+            stride,
+            (src_y, src_x),
+            (dst_y, dst_x),
+            (rows, cols),
+            out,
+        );
+        if let Cow::Owned(window) = resized {
+            buffers::give_back(window);
+        }
         Ok(())
+    }
+
+    /// The `(rows, cols)` window of `rgb` (`stride` pixels a row) at
+    /// `(src_y, src_x)` normalized into `out`'s planar crop at `(dst_y, dst_x)`,
+    /// with the zero pixel's values around it.
+    pub(crate) fn normalize_window(
+        &self,
+        rgb: &[u8],
+        stride: usize,
+        (src_y, src_x): (usize, usize),
+        (dst_y, dst_x): (usize, usize),
+        (rows, cols): (usize, usize),
+        out: &mut [f32],
+    ) {
+        let [crop_h, crop_w] = self.crop_size;
+        let plane = crop_h * crop_w;
+        let (red, rest) = out.split_at_mut(plane);
+        let (green, blue) = rest.split_at_mut(plane);
+        for (channel, lut) in [&mut *red, &mut *green, &mut *blue]
+            .into_iter()
+            .zip(&self.lut)
+        {
+            channel[..dst_y * crop_w].fill(lut[0]);
+            channel[(dst_y + rows) * crop_w..].fill(lut[0]);
+            for line in channel[dst_y * crop_w..(dst_y + rows) * crop_w].chunks_exact_mut(crop_w) {
+                line[..dst_x].fill(lut[0]);
+                line[dst_x + cols..].fill(lut[0]);
+            }
+        }
+        let [r, g, b] = &self.lut;
+        for y in 0..rows {
+            let src = ((src_y + y) * stride + src_x) * 3;
+            let dst = (dst_y + y) * crop_w + dst_x;
+            let pixels = rgb[src..src + cols * 3].chunks_exact(3);
+            let planes = (red[dst..dst + cols].iter_mut())
+                .zip(&mut green[dst..dst + cols])
+                .zip(&mut blue[dst..dst + cols]);
+            for (((red, green), blue), px) in planes.zip(pixels) {
+                (*red, *green, *blue) = (r[px[0] as usize], g[px[1] as usize], b[px[2] as usize]);
+            }
+        }
     }
 }
 
