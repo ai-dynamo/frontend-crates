@@ -386,7 +386,7 @@ Qwen3-ASR family below composes them with model-specific prompt geometry.
    yields owned `DecodedMedia::Audio { samples, sample_rate, channels }`.
    Native mono and stereo are interleaved f32 at the source rate. FFmpeg
    from the serving image decodes additional formats (including Opus) and
-   applies MP4 edit lists; this path produces mono at the source rate.
+   applies MP4 edit lists; this path keeps mono or stereo at the source rate.
    WAV with an unknown length decodes through EOF. General decode may
    recover complete frames from a truncated PCM WAV; `decode_wav_pcm16`
    does not allow this recovery. MP3 honors gapless metadata when present.

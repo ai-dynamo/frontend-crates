@@ -122,8 +122,8 @@ fn host_demuxer(data: &[u8]) -> Option<&'static str> {
 
 fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<DecodedMedia> {
     // FFmpeg writes a streamed WAV, so its own header records the native rate.
-    // Use its explicit speaker-aware mono mix (including for surround).
-    let max = limits.max_frames.saturating_mul(4).saturating_add(4096);
+    // Keep stereo: FFmpeg mixes to mono at 0.7071, not the 0.5 of to_mono.
+    let max = limits.max_frames.saturating_mul(8).saturating_add(4096);
     let wav = crate::host_codec::run(
         false,
         demuxer,
@@ -135,8 +135,8 @@ fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<Deco
             "-vn",
             "-sn",
             "-dn",
-            "-ac",
-            "1",
+            "-af",
+            "aformat=channel_layouts=mono|stereo",
             "-c:a",
             "pcm_f32le",
             "-f",
@@ -500,5 +500,32 @@ mod tests {
         assert!(decode(&[], &DecodeLimits::default()).is_err());
         let nan = wav(&f32::NAN.to_le_bytes(), 1, 3, 32);
         assert!(decode(&nan, &DecodeLimits::default()).is_err());
+    }
+
+    #[test]
+    fn host_stereo_mixes_to_mono_as_the_native_path_does() {
+        if !std::path::Path::new("/usr/bin/ffmpeg").is_file()
+            && std::env::var_os("DMM_REQUIRE_HOST_CODECS").is_none()
+        {
+            return;
+        }
+        let pcm = [0.5f32, 0.25]
+            .repeat(1600)
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let DecodedMedia::Audio {
+            samples,
+            sample_rate,
+            channels,
+        } = decode_host(&wav(&pcm, 2, 3, 32), &DecodeLimits::default(), "wav").unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!((sample_rate, channels), (16000, 2));
+        assert_eq!(
+            super::super::to_mono(&samples, sample_rate, channels).unwrap(),
+            [0.375; 1600]
+        );
     }
 }
