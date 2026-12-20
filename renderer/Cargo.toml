@@ -20,7 +20,11 @@ exclude = ["tests/generation_state.rs"]
 # the HF chat_template jinja engine (minijinja). `dynamo-tokenizers` supplies the
 # public EncodeSegment type and is re-exported for consumers.
 dynamo-protocols = { workspace = true }
-dynamo-tokenizers = { workspace = true }
+dynamo-tokenizers = { path = "../tokenizers", version = "5.0.0", default-features = false, features = [
+    "hf",
+    "fastokens",
+    "baseten",
+] }
 
 aho-corasick = { workspace = true }
 anyhow = { workspace = true }

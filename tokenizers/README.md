@@ -34,10 +34,9 @@ the file factory requires `hf`; Tekken JSON files remain supported.
 
 Hugging Face `tokenizers 1.0.0`, `fastokens`, and `basetenkenizer` each depend on
 Rayon independently of `parallel`. Enabling these backend features brings Rayon
-back. Cargo unifies features, so every dependency on `dynamo-tokenizers` in a build
-must disable defaults to retain the minimal graph. `dynamo-renderer` depends on
-`dynamo-tokenizers` with default features, so a build that links `dynamo-renderer`
-gets all four features.
+back. `dynamo-renderer` enables `hf`, `fastokens`, and `baseten` for its re-export.
+Cargo unifies features, so any dependency that enables `dynamo-tokenizers` defaults
+or explicitly requests `parallel` enables Rayon batch encoding for the whole build.
 
 ## Hugging Face backend
 
