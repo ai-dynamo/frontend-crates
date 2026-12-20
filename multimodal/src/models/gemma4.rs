@@ -28,7 +28,7 @@ use crate::processor::{
     try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
-use crate::{MmError, Result};
+use crate::{MmError, Result, buffers};
 
 /// The budgets that `Gemma4ImageProcessor` accepts.
 pub const MAX_SOFT_TOKENS: [u32; 5] = [70, 140, 280, 560, 1120];
@@ -413,11 +413,10 @@ impl Gemma4Processor {
         // Before the resize: a spec, not an image, sets these sizes.
         let failed = "gemma4: feature allocation failed";
         let all_rows = rows.checked_mul(frames);
-        let mut values = try_filled(
-            all_rows.and_then(|n| n.checked_mul(patch * line)),
-            0f32,
-            failed,
-        )?;
+        let mut values = all_rows
+            .and_then(|n| n.checked_mul(patch * line))
+            .and_then(|len| buffers::try_dirty(len).ok())
+            .ok_or_else(|| MmError::limit_exceeded(failed))?;
         let mut positions = try_filled(all_rows.and_then(|n| n.checked_mul(2)), -1i64, failed)?;
         let (grid_h, grid_w) = (th / patch, tw / patch);
         for ((frame, values), positions) in (rgb.chunks_exact(h * w * 3))
@@ -429,6 +428,7 @@ impl Gemma4Processor {
             } else {
                 Cow::Owned(try_resize_rgb(frame, h, w, th, tw, resample)?)
             };
+            values[grid_h * grid_w * patch * line..].fill(0.0);
             for (row, (out, xy)) in (values.chunks_exact_mut(patch * line))
                 .zip(positions.chunks_exact_mut(2))
                 .take(grid_h * grid_w)
@@ -442,6 +442,9 @@ impl Gemma4Processor {
                     }
                 }
                 xy.copy_from_slice(&[x as i64, y as i64]);
+            }
+            if let Cow::Owned(resized) = resized {
+                buffers::give_back(resized);
             }
         }
         let feature = Tensor {

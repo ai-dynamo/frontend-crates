@@ -10,8 +10,9 @@
 
 use super::image::pad_to_canvas;
 use super::{Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoSpec, plan_video_grid};
-use crate::image::resize::{Resample, try_resize_rgb};
-use crate::models::qwen_vl::patchify;
+use crate::buffers;
+use crate::image::resize::{Resample, resize_rgb};
+use crate::models::qwen_vl::Normalize;
 use crate::processor::{
     ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder, grid_tensor,
     try_collect, try_vec,
@@ -21,7 +22,7 @@ use crate::{MmError, Result};
 /// What the video path reads from the pixel processor.
 pub(super) struct VideoStage<'a> {
     pub(super) video: &'a Glm5NextVideoSpec,
-    pub(super) lut: &'a [[f32; 256]; 3],
+    pub(super) lut: &'a Normalize,
     pub(super) image_token_id: i32,
 }
 
@@ -100,15 +101,27 @@ pub(super) fn process(
     let num_patches = grid.iter().map(|&g| g as usize).product::<usize>();
     // `Glm5NextProcessor.replace_video_token`: every second frame's time,
     // whatever the temporal patch size, padded with the last.
-    let last = (num_frames - 1) / 2;
-    let timestamps =
-        try_vec((0..plan.grid_t as usize).map(|t| frame_indices[2 * t.min(last)] as f64 / fps))?;
+    let mut timestamps: Vec<f64> = frame_indices
+        .iter()
+        .step_by(2)
+        .take(plan.grid_t as usize)
+        .map(|&index| index as f64 / fps)
+        .collect();
+    let last = timestamps[timestamps.len() - 1];
+    timestamps.resize(plan.grid_t as usize, last);
+    let feature = lut.patchify(&padded, (th, tw), (ps, m, tps))?;
+    drop(padded);
+    for frame in frames {
+        if let std::borrow::Cow::Owned(frame) = frame {
+            buffers::give_back(frame);
+        }
+    }
     Ok(ProcessedItem {
         modality: Modality::Video,
         feature_token_count: plan.grid_t as usize * plan.tokens_per_group as usize,
         feature: Tensor {
             shape: try_vec([num_patches, 3 * tps * ps * ps])?,
-            data: TensorData::F32(patchify(&padded, (th, tw), (ps, m, tps), lut)?),
+            data: TensorData::F32(feature),
         },
         aux: try_vec([grid_tensor("video_grid_thw", grid)?])?,
         geometry: Some(Geometry::TimedGrid { grid, timestamps }),

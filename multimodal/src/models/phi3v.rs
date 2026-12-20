@@ -13,15 +13,17 @@
 
 use std::borrow::Cow;
 
-use crate::buffers::zeroed;
-use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
+use crate::buffers;
+use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed, orient};
 use crate::image::resize::{Filter, Resample, try_resize_rgb};
+use crate::image::transforms;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, ProcessedItem, Segment, Tensor,
     TensorData, TokenLayout, try_name, try_vec,
 };
 use crate::{MmError, Result};
+use image::metadata::Orientation;
 
 const TILE: usize = 336;
 /// The remote code's literals: features per tile and per tile row.
@@ -180,20 +182,10 @@ impl Phi3VProcessor {
     }
 }
 
-/// PIL's `Image.transpose(TRANSPOSE)` of an HWC RGB buffer.
+/// PIL's `Image.transpose(TRANSPOSE)` of an HWC RGB buffer: EXIF's
+/// `Rotate90FlipH`, the same pixel map.
 fn transpose(rgb: &[u8], height: usize, width: usize) -> Result<Vec<u8>> {
-    let mut out = zeroed(rgb.len()).map_err(|_| failed())?;
-    for y in 0..height {
-        for x in 0..width {
-            let (src, dst) = ((y * width + x) * 3, (x * height + y) * 3);
-            out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
-        }
-    }
-    Ok(out)
-}
-
-fn failed() -> MmError {
-    MmError::allocation_failed("phi3_v: cannot allocate the pixels")
+    orient(rgb, (height, width), Orientation::Rotate90FlipH)
 }
 
 /// Each output index's four taps and weights: torch's `HelperInterpCubic`
@@ -222,20 +214,95 @@ fn sum4(values: [f32; 4], weights: [f32; 4]) -> f32 {
     values[3].mul_add(weights[3], sum)
 }
 
-/// `torch.nn.functional.interpolate(mode="bicubic")` of a planar `[3, H, W]`
-/// f32 image to `[3, TILE, TILE]`: rows weigh the columns' sums.
+/// `torch.nn.functional.interpolate(mode="bicubic")` of an `H x W` f32
+/// image, given as its row-major `[3, TILE, TILE]` tiles, to `[3, TILE, TILE]`: rows weigh the columns' sums. Each source
+/// row's column sums are made once and read by every output row that takes it.
 fn global_view(planar: &[f32], height: usize, width: usize, out: &mut [f32]) -> Result<()> {
-    let (rows, cols) = (cubic_taps(height, TILE)?, cubic_taps(width, TILE)?);
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
+        // SAFETY: this CPU has AVX2 and FMA.
+        return unsafe { global_view_avx2(planar, height, width, out) };
+    }
+    global_view_portable(planar, height, width, out, widths)
+}
+
+/// The column sums of one source row.
+fn widths(row: &[f32], cols: &[([usize; 4], [f32; 4])], lines: &mut Vec<f32>) {
+    lines.extend(
+        cols.iter()
+            .map(|(taps, weights)| sum4(taps.map(|i| row[i]), *weights)),
+    );
+}
+
+/// [`global_view`] with `mul_add` as one instruction and the column sums of
+/// eight outputs gathered at once, each lane summed as [`sum4`] sums it.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+fn global_view_avx2(planar: &[f32], height: usize, width: usize, out: &mut [f32]) -> Result<()> {
+    use std::arch::x86_64::*;
+    let lanes = |cols: &[([usize; 4], [f32; 4])]| -> ([[i32; 8]; 4], [[f32; 8]; 4]) {
+        (
+            std::array::from_fn(|j| std::array::from_fn(|k| cols[k].0[j] as i32)),
+            std::array::from_fn(|j| std::array::from_fn(|k| cols[k].1[j])),
+        )
+    };
+    let mut eights = Vec::new();
+    global_view_portable(planar, height, width, out, |row, cols, lines| {
+        if eights.is_empty() {
+            eights.extend(cols.chunks_exact(8).map(lanes));
+        }
+        for (taps, weights) in &eights {
+            // SAFETY: `cubic_taps` clamps every tap into the row.
+            let tap = |j: usize| unsafe {
+                let at = _mm256_loadu_si256(taps[j].as_ptr().cast());
+                let value = _mm256_i32gather_ps::<4>(row.as_ptr(), at);
+                (value, _mm256_loadu_ps(weights[j].as_ptr()))
+            };
+            let [(v0, w0), (v1, w1), (v2, w2), (v3, w3)] = std::array::from_fn(tap);
+            let sum = _mm256_fmadd_ps(v0, w0, _mm256_mul_ps(v1, w1));
+            let sum = _mm256_fmadd_ps(v3, w3, _mm256_fmadd_ps(v2, w2, sum));
+            let mut eight = [0.0f32; 8];
+            // SAFETY: `eight` holds eight values.
+            unsafe { _mm256_storeu_ps(eight.as_mut_ptr(), sum) };
+            lines.extend_from_slice(&eight);
+        }
+        widths(row, cols.chunks_exact(8).remainder(), lines);
+    })
+}
+
+#[inline(always)]
+fn global_view_portable(
+    tiles: &[f32],
+    height: usize,
+    width: usize,
+    out: &mut [f32],
+    mut widths: impl FnMut(&[f32], &[([usize; 4], [f32; 4])], &mut Vec<f32>),
+) -> Result<()> {
+    let (rows, cols) = (cubic_taps(height, TILE), cubic_taps(width, TILE));
+    let mut lines = buffers::try_empty(height * TILE).map_err(|_| failed())?;
+    let mut row = vec![0.0f32; width];
     for (c, plane) in out.chunks_exact_mut(TILE * TILE).enumerate() {
-        let src = &planar[c * height * width..(c + 1) * height * width];
-        for (y, (row_taps, row_weights)) in rows.iter().enumerate() {
-            for (x, (col_taps, col_weights)) in cols.iter().enumerate() {
-                let line = |r: usize| sum4(col_taps.map(|i| src[r * width + i]), *col_weights);
-                plane[y * TILE + x] = sum4(row_taps.map(line), *row_weights);
+        lines.clear();
+        for r in 0..height {
+            for (j, piece) in row.chunks_exact_mut(TILE).enumerate() {
+                let at = ((r / TILE * (width / TILE) + j) * 3 + c) * TILE * TILE + r % TILE * TILE;
+                piece.copy_from_slice(&tiles[at..at + TILE]);
+            }
+            widths(&row, &cols, &mut lines);
+        }
+        for (line, (taps, weights)) in plane.chunks_exact_mut(TILE).zip(&rows) {
+            let [r0, r1, r2, r3] = taps.map(|r| &lines[r * TILE..][..TILE]);
+            for (x, value) in line.iter_mut().enumerate() {
+                *value = sum4([r0[x], r1[x], r2[x], r3[x]], *weights);
             }
         }
     }
+    buffers::give_back(lines);
     Ok(())
+}
+
+fn failed() -> MmError {
+    MmError::limit_exceeded("phi3_v: cannot allocate the pixels")
 }
 
 impl MmFamilyProcessor for Phi3VProcessor {
@@ -281,54 +348,52 @@ impl MmFamilyProcessor for Phi3VProcessor {
         let resized = if (plan.height, plan.width) == (sh, sw) {
             src
         } else {
-            Cow::Owned(try_resize_rgb(
-                &src,
-                sh,
-                sw,
-                plan.height,
-                plan.width,
-                Resample::Pil(Filter::Bilinear),
-            )?)
-        };
-        let row = plan.width * 3;
-        let top = (plan.padded_height - plan.height) / 2;
-        let mut padded = Vec::new();
-        (padded.try_reserve_exact(plan.padded_height * row)).map_err(|_| failed())?;
-        padded.resize(plan.padded_height * row, 255u8);
-        padded[top * row..(top + plan.height) * row].copy_from_slice(&resized);
-        let (hd, ph, pw) = if plan.transposed {
-            (
-                transpose(&padded, plan.padded_height, plan.width)?,
-                plan.width,
-                plan.padded_height,
-            )
-        } else {
-            (padded, plan.padded_height, plan.width)
-        };
-        let mut planar = zeroed::<f32>(3 * ph * pw).map_err(|_| failed())?;
-        for (c, plane) in planar.chunks_exact_mut(ph * pw).enumerate() {
-            for (value, pixel) in plane.iter_mut().zip(hd.chunks_exact(3)) {
-                *value = self.lut[c][pixel[c] as usize];
+            let bilinear = Resample::Pil(Filter::Bilinear);
+            let resized = try_resize_rgb(&src, sh, sw, plan.height, plan.width, bilinear)?;
+            if let Cow::Owned(src) = src {
+                buffers::give_back(src);
             }
-        }
-        let tile = 3 * TILE * TILE;
+            Cow::Owned(resized)
+        };
+        let (ph, pw) = plan.padded();
+        let (cols, tile) = (pw / TILE, 3 * TILE * TILE);
+        let tiles = ph / TILE * cols;
         let crops = self.spec.num_crops as usize + 1;
-        let mut pixel_values = zeroed(crops * tile).map_err(|_| failed())?;
-        global_view(&planar, ph, pw, &mut pixel_values[..tile])?;
-        let cols = pw / TILE;
-        for (t, out) in pixel_values[tile..]
-            .chunks_exact_mut(tile)
-            .take((ph / TILE) * cols)
-            .enumerate()
-        {
-            let (y0, x0) = (t / cols * TILE, t % cols * TILE);
-            for (c, plane) in out.chunks_exact_mut(TILE * TILE).enumerate() {
-                for (y, line) in plane.chunks_exact_mut(TILE).enumerate() {
-                    let start = c * ph * pw + (y0 + y) * pw + x0;
-                    line.copy_from_slice(&planar[start..start + TILE]);
-                }
-            }
+        let mut pixel_values = buffers::try_dirty(crops * tile).map_err(|_| failed())?;
+        let (view, rest) = pixel_values.split_at_mut(tile);
+        let (hd, rest) = rest.split_at_mut(tiles * tile);
+        rest.fill(0.0);
+        let [r, g, b] = &self.lut;
+        let top = (plan.padded_height - plan.height) / 2;
+        if plan.transposed {
+            let row = plan.width * 3;
+            let mut padded = buffers::try_dirty(plan.padded_height * row).map_err(|_| failed())?;
+            let (above, rest) = padded.split_at_mut(top * row);
+            let (image, below) = rest.split_at_mut(plan.height * row);
+            above.fill(255);
+            image.copy_from_slice(&resized);
+            below.fill(255);
+            let transposed = transpose(&padded, plan.padded_height, plan.width)?;
+            buffers::give_back(padded);
+            transforms::lut_patches(
+                &transposed,
+                (ph, pw),
+                (0, 0),
+                TILE,
+                cols,
+                [r, g, b],
+                255,
+                hd,
+            );
+            buffers::give_back(transposed);
+        } else {
+            let at = (plan.height, plan.width);
+            transforms::lut_patches(&resized, at, (top, 0), TILE, cols, [r, g, b], 255, hd);
         }
+        if let Cow::Owned(resized) = resized {
+            buffers::give_back(resized);
+        }
+        global_view(hd, ph, pw, view)?;
         Ok(ProcessedItem {
             modality: media.modality(),
             feature_token_count: plan.tokens(),

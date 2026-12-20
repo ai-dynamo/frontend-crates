@@ -33,7 +33,7 @@ use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout, try_vec,
 };
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, buffers, execution};
 
 /// SGLang's `PreprocessConfig.frame_factor`: a video keeps a multiple of this
 /// many frames, and at least this many.
@@ -911,11 +911,8 @@ impl MuseSparkProcessor {
             .checked_mul(tw)
             .filter(|plane| plane.checked_mul(3 * frames.len()).is_some())
             .ok_or_else(|| MmError::limit_exceeded("muse_spark: feature size overflows usize"))?;
-        let mut pixel_values = Vec::new();
-        pixel_values
-            .try_reserve_exact(3 * plane * frames.len())
-            .map_err(|_| MmError::allocation_failed("muse_spark: feature allocation failed"))?;
-        pixel_values.resize(3 * plane * frames.len(), 0.0f32);
+        let mut pixel_values = buffers::try_dirty(3 * plane * frames.len())
+            .map_err(|_| MmError::limit_exceeded("muse_spark: feature allocation failed"))?;
         let resize = |rgb: &[u8]| {
             ((th, tw) != (h, w))
                 .then(|| try_resize_rgb(rgb, h, w, th, tw, Resample::Pil(Filter::Lanczos)))
@@ -928,11 +925,19 @@ impl MuseSparkProcessor {
         };
         if let [rgb] = frames {
             // One job per channel keeps a lone image parallel.
-            let resized = resize(rgb)?;
-            let rgb = resized.as_deref().unwrap_or(rgb);
-            execution::for_chunks_mut(&mut pixel_values, plane, |c, channel| {
-                normalize(rgb, c, channel)
-            });
+            let mut run = || {
+                let resized = resize(rgb)?;
+                let rgb = resized.as_deref().unwrap_or(rgb);
+                execution::for_chunks_mut(&mut pixel_values, plane, |c, channel| {
+                    normalize(rgb, c, channel)
+                });
+                Ok::<_, MmError>(())
+            };
+            // On a small image the pool's hand-off costs more than the split saves.
+            match h * w < 500_000 {
+                true => execution::on_caller(run),
+                false => run(),
+            }?;
         } else {
             // One frame per thread at a time bounds the resized frames held at once.
             let batch = execution::threads().min(frames.len());
