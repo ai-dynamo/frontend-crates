@@ -300,6 +300,9 @@ struct Track<'a> {
     turns: u8,
     /// The MP4 track ID, when the crate's MP4 reader picked the track.
     track_id: Option<u32>,
+    /// Seconds to add to a packet's time for the time the host FFmpeg gives
+    /// its frame, which reads an MP4 track without its edit list.
+    ffmpeg_shift: f64,
     /// Where the last complete sample of a cut MP4 file ends.
     cut_at: Option<u64>,
     /// The file ffprobe read, when the crate's demuxers do not read the
@@ -1204,8 +1207,10 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
             sample.displays = packet_displays(codec, &scratch, &mut vp9_colour)?;
         }
     }
+    let raw_end = movie.samples.iter().map(|s| s.cts).max().unwrap_or(0);
     let video = movie.finish()?;
     let timescale = video.timescale as f64;
+    let end = video.samples.iter().map(|s| s.cts).max().unwrap_or(0);
     // Samples are in decode order, which is what the decoders need.
     let mut packets = Vec::with_capacity(video.samples.len());
     for sample in &video.samples {
@@ -1238,6 +1243,7 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
         average_fps: None,
         turns: video.turns,
         track_id: Some(video.track_id),
+        ffmpeg_shift: raw_end as f64 / timescale - (video.start_time + end as f64 / timescale),
         cut_at,
         probed: None,
         source,
@@ -1402,6 +1408,7 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         average_fps,
         turns: 0,
         track_id: None,
+        ffmpeg_shift: 0.0,
         cut_at: None,
         probed: None,
         source,
@@ -4296,6 +4303,40 @@ mod tests {
                     assert_frame_color(&frames, i as usize, color(first + i));
                 }
             }
+        }
+
+        #[test]
+        fn a_frame_the_decoder_drops_fails_the_decode_and_moves_no_other() {
+            if !ffmpeg_here("a_frame_the_decoder_drops_fails_the_decode_and_moves_no_other") {
+                return;
+            }
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/video_decode/gop_h264.mp4");
+            let out = std::process::Command::new("/usr/bin/ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(path)
+                .args(["-c", "copy", "-f", "mpegts", "-"])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            let ts = out.stdout;
+            let limits = VideoDecodeLimits::default();
+            let full = decode_sampled_with(&ts.as_slice(), 40, &limits, ffmpeg::decode).unwrap();
+            // Without the first two packets of the video (PID 0x100), the
+            // decoder drops the six frames before the next keyframe.
+            let mut starts = (0..ts.len())
+                .step_by(188)
+                .filter(|&at| ts[at + 1] & 0x5f == 0x41 && ts[at + 2] == 0);
+            let cut = &ts[starts.nth(2).unwrap()..];
+            assert_eq!(probe(cut).unwrap().frame_count, 38);
+            let e =
+                decode_frames_with(&cut, &[0, 6, 31], None, &limits, ffmpeg::decode).unwrap_err();
+            assert!(matches!(e, MmError::InvalidInput { .. }), "{e:?}");
+            assert_eq!(e.to_string(), "ffmpeg returned 2 of the 3 frames asked");
+            let frames =
+                decode_frames_with(&cut, &[6, 20, 31], None, &limits, ffmpeg::decode).unwrap();
+            assert_eq!(frames.timestamps(), [2.4, 3.8, 4.9]);
+            assert_frames_present_in(&frames, &full, 3);
         }
 
         #[test]

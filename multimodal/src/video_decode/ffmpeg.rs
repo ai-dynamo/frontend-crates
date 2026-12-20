@@ -26,11 +26,14 @@
 //! A track that the crate's MP4 reader opened keeps that reader's frames:
 //! ffmpeg decodes the same track (by its ID) without the edit list, so it
 //! returns every frame that displays, and the crate keeps the ones its edit
-//! list shows. Frames are picked by their place in display order. The filter
-//! graph is not rebuilt when the pixel format changes mid-stream, as a rebuild
-//! counts the frames again from 0; the scaler converts each frame from its own
-//! format. The turn that autorotate puts before the pick is not rebuilt either,
-//! so a turned stream that changes its pixel format gets wrong colours.
+//! list shows. ffmpeg keeps each wanted frame by its time (`-copyts`): the
+//! frame whose time is nearer to that frame's time than to the times next to
+//! it. So a frame that the decoder drops (a stream cut before a keyframe)
+//! fails the run, and moves no other frame. The filter graph is not rebuilt
+//! when the pixel format changes mid-stream; the scaler converts each frame
+//! from its own format. The turn that autorotate puts before the pick is not
+//! rebuilt either, so a turned stream that changes its pixel format gets wrong
+//! colours.
 //!
 //! Each decode holds one copy of the video in memory and may run for up to
 //! [`TIMEOUT`], so the caller must bound how many decodes run at once.
@@ -127,6 +130,7 @@ fn track(probe: Probe, source: &dyn ByteSource) -> Result<Track<'_>> {
         vp9_colour: Default::default(),
         turns: 0,
         track_id: None,
+        ffmpeg_shift: 0.0,
         cut_at: None,
         probed: None,
         source,
@@ -260,16 +264,22 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
         .filter_map(|&i| shown.get(i as usize).copied())
         .collect();
     wanted.dedup();
-    let selected = wanted.len() <= MAX_SELECT;
-    let returned: Vec<u64> = match wanted.last() {
-        Some(&last) if !selected => (0..=last).collect(),
-        _ => wanted.clone(),
+    let times: Vec<f64> = frames.iter().map(|p| p.pts + track.ffmpeg_shift).collect();
+    let (returned, terms): (Vec<u64>, Vec<String>) = match wanted.last() {
+        Some(&last) if wanted.len() > MAX_SELECT => (
+            (0..=last).collect(),
+            vec![near(&times, last as usize, true)],
+        ),
+        _ => {
+            let terms = wanted.iter().map(|&j| near(&times, j as usize, false));
+            (wanted.clone(), terms.collect())
+        }
     };
     let stream = match track.track_id {
         Some(id) => format!("0:i:{id}"),
         None => "0:v:0".into(),
     };
-    let args = frame_args(&stream, selected.then_some(&wanted[..]), returned.len());
+    let args = frame_args(&stream, &terms.join("+"), returned.len());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let info = track.info();
     let header = format!("P6\n{} {}\n255\n", info.width, info.height);
@@ -283,7 +293,8 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
         piece: Some(len),
         input: &input_options,
     };
-    let max_output = returned.len() * len;
+    let asked = returned.len();
+    let max_output = asked * len;
     let mut returned = returned.into_iter();
     host_codec::run_with(false, format, input, max_output, &args, &options, |frame| {
         let rgb = pixels(&frame, &header, len)?;
@@ -294,16 +305,36 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
             sampler.push_turned_rgb(rgb, frames[at as usize].pts, index as u64);
         }
         Ok(())
-    })
+    })?;
+    match returned.len() {
+        0 => Ok(()),
+        missing => Err(MmError::invalid_input(format!(
+            "ffmpeg returned {} of the {asked} frames asked",
+            asked - missing
+        ))),
+    }
 }
 
-/// `ffmpeg` arguments that return `count` frames of `stream` as PPM: those
-/// at `select` (display order, from 0), or the first `count`.
-fn frame_args(stream: &str, select: Option<&[u64]>, count: usize) -> Vec<String> {
-    let mut args = vec!["-map".to_string(), stream.into()];
-    if let Some(select) = select {
-        let terms: Vec<String> = select.iter().map(|i| format!("eq(n\\,{i})")).collect();
-        args.extend(["-vf".into(), format!("select={}", terms.join("+"))]);
+/// A `select` term for the frame whose time is nearer to `times[j]` than to
+/// the times next to it, or with `up_to` for every frame until that one.
+fn near(times: &[f64], j: usize, up_to: bool) -> String {
+    let mid = |i: usize| (times[i] + times[i + 1]) / 2.0;
+    let from = j.checked_sub(1).filter(|_| !up_to).map(mid);
+    let until = (j + 1 < times.len()).then(|| mid(j));
+    match (from, until) {
+        (Some(from), Some(until)) => format!("between(t\\,{from}\\,{until})"),
+        (Some(from), None) => format!("gte(t\\,{from})"),
+        (None, Some(until)) => format!("lte(t\\,{until})"),
+        (None, None) => "1".into(),
+    }
+}
+
+/// `ffmpeg` arguments that return `count` frames of `stream` as PPM: the
+/// first `count` that the `select` expression keeps, if one is given.
+fn frame_args(stream: &str, select: &str, count: usize) -> Vec<String> {
+    let mut args = vec!["-copyts".to_string(), "-map".into(), stream.into()];
+    if !select.is_empty() {
+        args.extend(["-vf".into(), format!("select={select}")]);
     }
     args.extend(["-fps_mode".into(), "passthrough".into()]);
     args.extend(["-frames:v".into(), count.to_string()]);
@@ -443,13 +474,27 @@ stream|codec_name=mpeg4|width=64|height=48|time_base=1/10
     }
 
     #[test]
-    fn frames_are_selected_by_display_index() {
+    fn frames_are_selected_by_time() {
+        let times = [0.0, 0.5, 1.0, 2.0];
+        let terms: Vec<String> = (0..4).map(|j| near(&times, j, false)).collect();
         assert_eq!(
-            frame_args("0:i:2", Some(&[0, 30, 59]), 3).join(" "),
-            "-map 0:i:2 -vf select=eq(n\\,0)+eq(n\\,30)+eq(n\\,59) -fps_mode passthrough \
-             -frames:v 3 -pix_fmt rgb24 -c:v ppm -f image2pipe -"
+            terms,
+            [
+                "lte(t\\,0.25)",
+                "between(t\\,0.25\\,0.75)",
+                "between(t\\,0.75\\,1.5)",
+                "gte(t\\,1.5)"
+            ]
         );
-        assert!(!frame_args("0:v:0", None, 2).iter().any(|a| a == "-vf"));
+        assert_eq!(near(&times, 2, true), "lte(t\\,1.5)");
+        assert_eq!(near(&times, 3, true), "1");
+        assert_eq!(near(&[7.0], 0, false), "1");
+        assert_eq!(
+            frame_args("0:i:2", &terms[..2].join("+"), 2).join(" "),
+            "-copyts -map 0:i:2 -vf select=lte(t\\,0.25)+between(t\\,0.25\\,0.75) \
+             -fps_mode passthrough -frames:v 2 -pix_fmt rgb24 -c:v ppm -f image2pipe -"
+        );
+        assert!(!frame_args("0:v:0", "", 2).iter().any(|a| a == "-vf"));
     }
 
     #[test]
