@@ -17,7 +17,7 @@ pub(super) enum Format {
 impl Format {
     /// Recognize JP2 boxes and raw JPEG 2000 codestreams by signature; PCX
     /// has a one-byte magic, so check the version, encoding, storage layout
-    /// and bounds before probing.
+    /// and bounds.
     pub(super) fn sniff_extra(data: &[u8]) -> Option<Self> {
         if data.starts_with(b"\x00\x00\x00\x0cjP  \x0d\x0a\x87\x0a")
             || data.starts_with(b"\xff\x4f\xff\x51")
@@ -51,33 +51,22 @@ impl Format {
         }
     }
 
+    /// The size in the header, as Pillow reads it, so that no decoder runs
+    /// before the caller's limits apply.
     pub(super) fn dimensions(self, data: &[u8]) -> Result<(usize, usize)> {
         if data.len() > MAX_BYTES {
             return Err(MmError::limit_exceeded(format!(
                 "{self:?}: encoded byte limit exceeded"
             )));
         }
-        let max_pixels = MAX_PIXELS.to_string();
-        let output = host_codec::run(
-            true,
-            self.demuxer(),
-            data,
-            128,
-            &[
-                "-max_pixels",
-                &max_pixels,
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "stream=width,height",
-                "-of",
-                "csv=p=0",
-            ],
-        )?;
-        let size = std::str::from_utf8(&output)
-            .ok()
-            .and_then(|s| s.trim().split_once(','))
-            .and_then(|(w, h)| Some((h.parse::<usize>().ok()?, w.parse::<usize>().ok()?)));
+        let size = match self {
+            Self::Jpeg2000 => jp2_size(data)?,
+            // `sniff_extra` checked the header and that max >= min.
+            Self::Pcx => Some((
+                usize::from(le16(data, 10) - le16(data, 6)) + 1,
+                usize::from(le16(data, 8) - le16(data, 4)) + 1,
+            )),
+        };
         let (h, w) = size
             .filter(|(h, w)| *h > 0 && *w > 0)
             .ok_or_else(|| MmError::invalid_input(format!("{self:?}: invalid image dimensions")))?;
@@ -118,6 +107,58 @@ impl Format {
         }
         Ok(rgb)
     }
+}
+
+/// `(height, width)` from the image header box of a JP2 file, or from the
+/// SIZ marker of a raw codestream. A JP2 file that declares CMYK is refused:
+/// FFmpeg would read its four channels as RGBA.
+fn jp2_size(data: &[u8]) -> Result<Option<(usize, usize)>> {
+    if let Some(siz) = data.strip_prefix(b"\xff\x4f\xff\x51") {
+        // Lsiz, Rsiz, then Xsiz, Ysiz, XOsiz and YOsiz.
+        let size = (|| {
+            let width = be32(siz, 4)?.checked_sub(be32(siz, 12)?)?;
+            let height = be32(siz, 8)?.checked_sub(be32(siz, 16)?)?;
+            Some((height as usize, width as usize))
+        })();
+        return Ok(size);
+    }
+    let Some(header) = jp2_box(data, b"jp2h") else {
+        return Ok(None);
+    };
+    // A colour specification by enumerated colour space 12, CMYK.
+    if jp2_box(header, b"colr")
+        .is_some_and(|colr| colr.first() == Some(&1) && be32(colr, 3) == Some(12))
+    {
+        return Err(MmError::unsupported(
+            "Jpeg2000: CMYK images are not supported",
+        ));
+    }
+    Ok(jp2_box(header, b"ihdr")
+        .and_then(|ihdr| Some((be32(ihdr, 0)? as usize, be32(ihdr, 4)? as usize))))
+}
+
+/// The contents of the first box of type `kind` in `data`.
+fn jp2_box<'a>(mut data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    while let Some(head) = data.first_chunk::<8>() {
+        let (start, len) = match be32(head, 0)? {
+            0 => (8, data.len() as u64),
+            1 => (16, u64::from_be_bytes(*data.get(8..16)?.first_chunk()?)),
+            len => (8, u64::from(len)),
+        };
+        let len = usize::try_from(len)
+            .ok()
+            .filter(|len| (start..=data.len()).contains(len))?;
+        let (this, rest) = data.split_at(len);
+        if &this[4..8] == kind {
+            return Some(&this[start..]);
+        }
+        data = rest;
+    }
+    None
+}
+
+fn be32(bytes: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(*bytes.get(offset..)?.first_chunk()?))
 }
 
 fn le16(bytes: &[u8], offset: usize) -> u16 {

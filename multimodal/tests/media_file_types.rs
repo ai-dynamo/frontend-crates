@@ -306,6 +306,36 @@ fn a9_corpus_matches_hf_sizes_and_tokens() {
 }
 
 #[test]
+fn a9_sizes_come_from_the_header_without_a_decoder() {
+    use dynamo_multimodal::image::decode::dimensions;
+
+    let table: Value =
+        serde_json::from_str(include_str!("fixtures/file_types/hf-a9.json")).unwrap();
+    for case in table["cases"].as_array().unwrap() {
+        let name = case["file"].as_str().unwrap();
+        let size = (
+            case["height"].as_u64().unwrap() as usize,
+            case["width"].as_u64().unwrap() as usize,
+        );
+        assert_eq!(dimensions(&fixture(name)).unwrap(), size, "{name}");
+    }
+
+    let jp2_box =
+        |kind: &[u8], body: &[u8]| [&(8 + body.len() as u32).to_be_bytes(), kind, body].concat();
+    let ihdr = jp2_box(b"ihdr", &[0, 0, 0, 32, 0, 0, 0, 64, 0, 4, 7, 7, 0, 0]);
+    let jp2 = |colour_space: u8| {
+        let colr = jp2_box(b"colr", &[1, 0, 0, 0, 0, 0, colour_space]);
+        let header = jp2_box(b"jp2h", &[ihdr.as_slice(), &colr].concat());
+        [b"\0\0\0\x0cjP  \r\n\x87\n".as_slice(), &header].concat()
+    };
+    assert_eq!(dimensions(&jp2(16)).unwrap(), (32, 64));
+    let cmyk = dimensions(&jp2(12)).unwrap_err();
+    assert!(matches!(cmyk, MmError::Unsupported { .. }), "{cmyk}");
+    let cmyk = decode_rgb(&jp2(12), &DecodeLimits::default()).unwrap_err();
+    assert_eq!(cmyk.to_string(), "Jpeg2000: CMYK images are not supported");
+}
+
+#[test]
 fn a9_footerless_tga_matches_the_same_pixel_data_and_rejects_truncation() {
     let tga = fixture("tga.tga");
     let footerless = &tga[..tga.len() - 26];
