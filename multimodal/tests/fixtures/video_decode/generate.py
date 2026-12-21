@@ -54,11 +54,31 @@ Clips:
 * h264_quad.mp4 is one 96x64 frame of four coloured quadrants (`QUADRANTS`);
   h264_quad.rgb is its exact RGB: a software decoder's YUV planes converted
   with BT.601 limited range and nearest chroma, the conversion the crate
-  implements (H.264 decoding is bit-exact, so NVDEC must match it).
+  implements (H.264 decoding is bit-exact, so NVDEC must match it);
+* h264_10bit.mp4, h264_444.mp4, hevc_10bit.mkv, av1.webm and mpeg4.avi are
+  the ten colours at 64x48 that only the host FFmpeg tier decodes on a CPU
+  host (see `HOST_CLIPS`): 10-bit and 4:4:4 H.264, 10-bit HEVC in
+  Matroska, AV1 in WebM, and MPEG-4 Part 2 in AVI, which the crate's
+  demuxers do not read;
+* vp9_odd_rot90.mp4 is vp9_odd.webm remuxed into MP4 with
+  `-display_rotation 90`: its display matrix turns the frame a quarter turn
+  counter-clockwise, to 129x130;
+* h264_444_cut.mp4 and mpeg4_cut.mp4 are h264_444.mp4 and the ten colours in
+  MPEG-4 Part 2 with one keyframe, cut at 0.45 s into MP4 without re-encoding,
+  so the edit list starts inside frame 4.
+  The crate's MP4 reader shows frame 4 from the cut; ffprobe marks it and the
+  frames before it discarded. The crate does not read MPEG-4 Part 2, so
+  mpeg4_cut.mp4 goes through ffprobe;
+* h264_format_change.mkv is the ten colours as H.264 in Matroska: three 4:2:0
+  frames, then seven 4:4:4 frames, so the decoded pixel format changes at
+  frame 3.
 
 Requires PyAV (tested with av 19.0.1, whose wheels bundle the encoders),
 numpy, and for vp9_altref.webm, delay.mp4, cut.mp4 and the gop_* clips the
-ffmpeg CLI with libvpx, libx264, libx265 and libsvtav1 (tested with 6.1.1):
+ffmpeg CLI with libvpx, libx264, libx265 and libsvtav1 (tested with 6.1.1).
+`HOST_CLIPS` and vp9_odd_rot90.mp4 need the ffmpeg CLI with libx264,
+libx265 and libaom-av1 (tested with 7.0.2); the cuts and
+h264_format_change.mkv were made with 6.1.1:
 
     python multimodal/tests/fixtures/video_decode/generate.py
 """
@@ -78,6 +98,15 @@ COLORS = [(40 + 16 * i, 200 - 12 * i, 90 + (i % 3) * 40) for i in range(10)]
 QUADRANTS = [(220, 40, 40), (40, 200, 60), (50, 60, 220), (230, 220, 40)]
 QUAD_W, QUAD_H = 96, 64
 COLOR_709 = (220, 40, 200)
+HOST_W, HOST_H = 64, 48
+HOST_CLIPS = [
+    ("h264_10bit.mp4", ["-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p10le"]),
+    ("h264_444.mp4", ["-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv444p"]),
+    ("hevc_10bit.mkv", ["-c:v", "libx265", "-crf", "10", "-pix_fmt", "yuv420p10le",
+                        "-x265-params", "log-level=error"]),
+    ("av1.webm", ["-c:v", "libaom-av1", "-crf", "10", "-cpu-used", "8", "-pix_fmt", "yuv420p"]),
+    ("mpeg4.avi", ["-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p"]),
+]
 
 CLIPS = [
     ("vp8.webm", "webm", "libvpx", {"crf": "4", "b": "1M"}),
@@ -480,6 +509,54 @@ def write_bt709(path: Path, fmt: str, codec: str, options: dict) -> None:
             out.mux(packet)
 
 
+def write_host_clips(here: Path) -> None:
+    raw = b"".join(bytes(color) * (HOST_W * HOST_H) for color in COLORS)
+    for name, codec in HOST_CLIPS:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+             "-s", f"{HOST_W}x{HOST_H}", "-r", str(FPS), "-i", "-", *codec, str(here / name)],
+            input=raw,
+            check=True,
+        )
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-display_rotation", "90", "-i",
+         str(here / "vp9_odd.webm"), "-c", "copy", str(here / "vp9_odd_rot90.mp4")],
+        check=True,
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        mpeg4 = Path(tmp) / "mpeg4.mp4"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+             "-s", f"{HOST_W}x{HOST_H}", "-r", str(FPS), "-i", "-", "-c:v", "mpeg4",
+             "-q:v", "2", "-g", "10", str(mpeg4)],
+            input=raw,
+            check=True,
+        )
+        for full, cut in [(here / "h264_444.mp4", "h264_444_cut.mp4"), (mpeg4, "mpeg4_cut.mp4")]:
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-ss", "0.45", "-i", str(full),
+                 "-c", "copy", str(here / cut)],
+                check=True,
+            )
+        stream = Path(tmp) / "all.h264"
+        with stream.open("wb") as out:
+            for colors, pix_fmt in [(COLORS[:3], "yuv420p"), (COLORS[3:], "yuv444p")]:
+                raw = b"".join(bytes(color) * (HOST_W * HOST_H) for color in colors)
+                out.write(subprocess.run(
+                    ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                     "-s", f"{HOST_W}x{HOST_H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264",
+                     "-crf", "10", "-bf", "0", "-pix_fmt", pix_fmt, "-f", "h264", "-"],
+                    input=raw,
+                    check=True,
+                    capture_output=True,
+                ).stdout)
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-r", str(FPS), "-f", "h264", "-i", str(stream),
+             "-c", "copy", str(here / "h264_format_change.mkv")],
+            check=True,
+        )
+
+
 def main() -> None:
     here = Path(__file__).parent
     for name, fmt, codec, options in CLIPS:
@@ -508,8 +585,9 @@ def main() -> None:
     write(here / "av1_odd.mp4", "mp4", "libsvtav1", CLIPS[3][3], frames=quadrant_frame(130, 129))
     write_edit_lists(here)
     write_gops(here)
+    write_host_clips(here)
     for path in sorted(here.glob("*.*")):
-        if path.suffix in (".mp4", ".webm"):
+        if path.suffix in (".mp4", ".webm", ".mkv", ".avi"):
             print(f"{path.name}: {path.stat().st_size} bytes")
 
 

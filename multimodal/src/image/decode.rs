@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+mod host;
 mod native;
 mod smart;
+mod tga;
 mod transparency;
 mod webp;
 
@@ -37,18 +39,19 @@ impl DecodeLimits {
     }
 }
 
-/// Decode encoded image bytes (JPEG, PNG, WebP, GIF, BMP, TIFF, ICO and
-/// PNM) to `(HWC u8 RGB, height, width)`, refusing
-/// anything the header says is over `limits`.
+/// Decode JPEG, PNG, WebP, GIF, BMP, TIFF, ICO, PNM and TGA to
+/// `(HWC u8 RGB, height, width)`. JPEG 2000 and PCX use the serving
+/// image's codec tools. Reject images whose dimensions exceed `limits`.
 ///
 /// JPEG goes through libjpeg-turbo, Pillow's own backend, with its default
 /// accurate IDCT and fancy upsampling, and WebP through libwebp, Pillow's
 /// own decoder. A 16-bit PNG gives the pixels of Pillow's `convert("RGB")`:
 /// gray clips at 255 and the other color types keep the high byte. Other
-/// samples deeper than 8 bits are refused except for TIFF. A TIFF is
-/// oriented, as Pillow applies its orientation tag when it loads the pixels.
+/// samples deeper than 8 bits are refused except for TIFF and the host
+/// decoder formats. A TIFF is oriented, as Pillow applies its orientation
+/// tag when it loads the pixels.
 pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize, usize)> {
-    if format(data)? == ImageFormat::Tiff {
+    if matches!(format(data), Ok(ImageFormat::Tiff)) {
         return decode_rgb_exif_transposed(data, limits);
     }
     let (h, w) = stored_dimensions(data)?;
@@ -58,6 +61,9 @@ pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize,
 }
 
 fn decode_rgb_pixels(data: &[u8], h: usize, w: usize) -> Result<Vec<u8>> {
+    if let Some(format) = host::Format::sniff_extra(data) {
+        return format.decode_rgb(data, h, w);
+    }
     let inner = &*ico_entry(data)?;
     Ok(match format(inner)? {
         ImageFormat::Jpeg => decode_jpeg(data)?,
@@ -193,6 +199,9 @@ fn oriented_dimensions(h: usize, w: usize, orientation: Orientation) -> (usize, 
 }
 
 fn exif_orientation(data: &[u8]) -> Result<Orientation> {
+    if host::Format::sniff_extra(data).is_some() {
+        return Ok(Orientation::NoTransforms);
+    }
     let exif = match format(data)? {
         // Read APP1 without linking a second JPEG pixel decoder.
         ImageFormat::Jpeg => {
@@ -602,13 +611,16 @@ fn ico_entry(data: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
 /// for pixel-free token accounting. A TIFF gives its oriented size, because
 /// Pillow applies the TIFF orientation when it loads the pixels.
 pub fn dimensions(data: &[u8]) -> Result<(usize, usize)> {
-    if format(data)? == ImageFormat::Tiff {
+    if matches!(format(data), Ok(ImageFormat::Tiff)) {
         return dimensions_exif_transposed(data);
     }
     stored_dimensions(data)
 }
 
 fn stored_dimensions(data: &[u8]) -> Result<(usize, usize)> {
+    if let Some(format) = host::Format::sniff_extra(data) {
+        return format.dimensions(data);
+    }
     let entry = ico_entry(data)?;
     let data = &*entry;
     let format = format(data)?;
@@ -639,7 +651,11 @@ fn stored_dimensions(data: &[u8]) -> Result<(usize, usize)> {
 }
 
 fn format(data: &[u8]) -> Result<ImageFormat> {
-    image::guess_format(data).map_err(invalid("unrecognized image format"))
+    match image::guess_format(data) {
+        Ok(format) => Ok(format),
+        Err(_) if tga::looks_like_tga(data) => Ok(ImageFormat::Tga),
+        Err(error) => Err(invalid("unrecognized image format")(error)),
+    }
 }
 
 fn invalid<E>(context: &'static str) -> impl Fn(E) -> MmError

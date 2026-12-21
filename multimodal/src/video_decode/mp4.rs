@@ -86,6 +86,10 @@ pub(super) struct Mp4Video {
     /// Coded size, from the sample entry.
     pub width: u32,
     pub height: u32,
+    /// Clockwise quarter turns the track header's display matrix gives.
+    pub turns: u8,
+    /// The track ID, which FFmpeg gives the track's stream.
+    pub track_id: u32,
     /// The payload of `avcC`, `hvcC` or `av1C`.
     pub config: Option<Vec<u8>>,
     /// Whether the sample entry lets parameter sets travel in the samples
@@ -230,6 +234,7 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
     let mut media = Vec::new();
     let mut pos = 0u64;
     let mut boxes = 0u64;
+    let mut cut = false;
     let header_read = |at: u64, buf: &mut [u8]| {
         source
             .read_at(at, buf)
@@ -265,10 +270,17 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
             1 => return Err(malformed("box size")),
             n => (8, u64::from(n)),
         };
+        let kind = [head[4], head[5], head[6], head[7]];
+        if &kind == b"mdat" && size > remaining && size >= header {
+            // A cut file keeps the frames that are present, as a cut WAV keeps
+            // its samples, and as FFmpeg and torchcodec read it.
+            media.push((pos + header, len));
+            cut = true;
+            break;
+        }
         if size < header || size > remaining {
             return Err(malformed("box size"));
         }
-        let kind = [head[4], head[5], head[6], head[7]];
         if &kind == b"mdat" {
             media.push((pos + header, pos + size));
         }
@@ -294,19 +306,36 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
         }
         pos += size;
     }
-    let movie = movie.ok_or_else(|| malformed("no moov box"))?;
+    let mut movie = movie.ok_or_else(|| malformed("no moov box"))?;
     // Each sample lies within one media data box: not in the movie's boxes,
-    // and not in another file.
-    for sample in &movie.samples {
+    // and not in another file. In a cut file, the first sample that the cut
+    // reaches and every sample after it are gone.
+    let mut kept = None;
+    for (i, sample) in movie.samples.iter().enumerate() {
+        let sample_end = sample.offset.checked_add(u64::from(sample.size));
         let after = media.partition_point(|&(start, _)| start <= sample.offset);
         let inside = after
             .checked_sub(1)
             .and_then(|i| media.get(i))
-            .zip(sample.offset.checked_add(u64::from(sample.size)))
+            .zip(sample_end)
             .is_some_and(|(&(_, end), sample_end)| sample_end <= end);
-        if !inside {
-            return Err(malformed("sample lies outside the media data"));
+        if inside {
+            continue;
         }
+        if cut && sample_end.is_some_and(|end| end > len) {
+            kept = Some(i);
+            break;
+        }
+        return Err(malformed("sample lies outside the media data"));
+    }
+    if let Some(kept) = kept {
+        movie.samples.truncate(kept);
+        let end = movie
+            .samples
+            .iter()
+            .map(|s| s.offset + u64::from(s.size))
+            .max();
+        movie.cut_at = Some(end.ok_or_else(|| malformed("the cut leaves no sample"))?);
     }
     Ok(movie)
 }
@@ -320,11 +349,13 @@ struct TrakHead<'a> {
     stbl: Option<&'a [u8]>,
     elst: Option<&'a [u8]>,
     dref: Option<&'a [u8]>,
+    /// [`quarter_turns`] of the display matrix.
+    turns: Option<u8>,
 }
 
 fn trak_head(trak: &[u8]) -> Result<TrakHead<'_>> {
     let (mut id, mut mdhd, mut handler, mut stbl) = (None, None, None, None);
-    let (mut elst, mut dref) = (None, None);
+    let (mut elst, mut dref, mut turns) = (None, None, Some(0));
     for child in Boxes::new(trak) {
         let (kind, body) = child?;
         match &kind {
@@ -332,6 +363,10 @@ fn trak_head(trak: &[u8]) -> Result<TrakHead<'_>> {
                 let (version, _, rest) = full_box(body, &[0, 1], "tkhd")?;
                 let at = if version == 1 { 16 } else { 8 };
                 set_once(&mut id, be32(rest, at)?, "tkhd")?;
+                let matrix = at + if version == 1 { 32 } else { 28 };
+                turns = quarter_turns(
+                    [0, 4, 12, 16].map(|i| be32(rest, matrix + i).unwrap_or(0) as i32),
+                );
             }
             b"edts" => {
                 for child in Boxes::new(body) {
@@ -396,7 +431,20 @@ fn trak_head(trak: &[u8]) -> Result<TrakHead<'_>> {
         stbl,
         elst,
         dref,
+        turns,
     })
+}
+
+/// The clockwise quarter turns FFmpeg's autorotate gives a track whose display
+/// matrix starts `[a, b, c, d]`, or `None` for a flip or another angle.
+pub(super) fn quarter_turns(matrix: [i32; 4]) -> Option<u8> {
+    match matrix.map(i32::signum) {
+        [0, 0, 0, 0] | [1, 0, 0, 1] => Some(0),
+        [0, 1, -1, 0] => Some(1),
+        [-1, 0, 0, -1] => Some(2),
+        [0, -1, 1, 0] => Some(3),
+        _ => None,
+    }
 }
 
 /// Refuse media data that is not in this file. The sample entry names entry
@@ -434,6 +482,7 @@ pub(super) struct Movie {
     pub codec: VideoCodec,
     width: u32,
     height: u32,
+    turns: u8,
     config: Option<Vec<u8>>,
     inband_parameter_sets: bool,
     track_id: u32,
@@ -454,6 +503,10 @@ pub(super) struct Movie {
     /// continues.
     next_dts: i64,
     file_len: u64,
+    /// Where the last complete sample ends in a file cut inside its last
+    /// media data box; the samples from the first one the cut reaches are
+    /// dropped.
+    pub cut_at: Option<u64>,
 }
 
 impl Movie {
@@ -496,6 +549,11 @@ impl Movie {
         if trak.timescale == 0 {
             return Err(malformed("zero timescale"));
         }
+        let turns = trak.turns.ok_or_else(|| {
+            MmError::unsupported(
+                "MP4 display matrix flips the video or turns it by other than a quarter turn",
+            )
+        })?;
         let stbl = trak
             .stbl
             .ok_or_else(|| malformed("video track without a sample table"))?;
@@ -503,6 +561,7 @@ impl Movie {
             codec: VideoCodec::H264,
             width: 0,
             height: 0,
+            turns,
             config: None,
             inband_parameter_sets: false,
             track_id: trak.id,
@@ -518,6 +577,7 @@ impl Movie {
             last_displayed: None,
             next_dts: 0,
             file_len,
+            cut_at: None,
         };
         let mut trex = None;
         for body in trexs {
@@ -1111,6 +1171,8 @@ impl Movie {
         Mp4Video {
             width: self.width,
             height: self.height,
+            turns: self.turns,
+            track_id: self.track_id,
             config: self.config,
             inband_parameter_sets: self.inband_parameter_sets,
             timescale: u64::from(self.timescale),

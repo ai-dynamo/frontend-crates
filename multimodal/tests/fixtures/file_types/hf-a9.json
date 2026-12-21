@@ -1,0 +1,29 @@
+{
+  "target": "hf",
+  "model": "Qwen/Qwen3-VL-8B-Instruct",
+  "revision": "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b",
+  "source": "Recorded HF CPU probes in vllm/vllm-openai:v0.35.0 and lmsysorg/sglang:v1.0.1",
+  "cases": [
+    {
+      "file": "jp2.jp2",
+      "sha256": "cdf993de0d06888bf85942247f931d55f19de431ed5ce836376ab09d6f1dfdd3",
+      "width": 640,
+      "height": 480,
+      "tokens": 300
+    },
+    {
+      "file": "tga.tga",
+      "sha256": "ccb93fb0f0eab4d3cdfa110c91bb52d8d348ba5846f9bbb93b470c0aa2441f69",
+      "width": 640,
+      "height": 480,
+      "tokens": 300
+    },
+    {
+      "file": "pcx.pcx",
+      "sha256": "2fcace55224e81f740a9ad6a5004ac15b6c01a0626588d2c0dc281bf7f43330c",
+      "width": 640,
+      "height": 480,
+      "tokens": 300
+    }
+  ]
+}
