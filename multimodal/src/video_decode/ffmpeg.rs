@@ -90,8 +90,8 @@ pub(super) fn demux(source: &dyn ByteSource, max_input_bytes: usize) -> Result<T
         "67108864",
     ];
     // find_stream_info decodes a frame before the caller's limits apply.
-    // Matroska keeps the frame size in its track header, so it needs none.
-    if format == "matroska" {
+    // Matroska and AVI keep the frame size in their headers, so they need none.
+    if matches!(format, "matroska" | "avi") {
         args.push("-nofind_stream_info");
     }
     let out = host_codec::run(true, format, &input, MAX_PROBE_BYTES, &args)?;
@@ -296,9 +296,10 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
         None => "0:v:0".into(),
     };
     let extra = usize::from(in_order);
-    let args = frame_args(&stream, &terms.join("+"), returned.len() + extra);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let info = track.info();
+    let size = (info.width, info.height);
+    let args = frame_args(&stream, &terms.join("+"), returned.len() + extra, size);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let header = format!("P6\n{} {}\n255\n", info.width, info.height);
     let len = header.len() + info.width as usize * info.height as usize * 3;
     let mut input_options = vec!["-reinit_filter", "0"];
@@ -348,11 +349,22 @@ fn near(times: &[f64], j: usize, up_to: bool) -> String {
 
 /// `ffmpeg` arguments that return `count` frames of `stream` as PPM: the
 /// first `count` that the `select` expression keeps, if one is given.
-fn frame_args(stream: &str, select: &str, count: usize) -> Vec<String> {
+/// FFmpeg scales a frame of another size to the size of the first, so a
+/// frame that is not `width` x `height` fails the scale expression.
+fn frame_args(
+    stream: &str,
+    select: &str,
+    count: usize,
+    (width, height): (u32, u32),
+) -> Vec<String> {
     let mut args = vec!["-copyts".to_string(), "-map".into(), stream.into()];
-    if !select.is_empty() {
-        args.extend(["-vf".into(), format!("select={select}")]);
-    }
+    let same_size =
+        format!("scale=w=if(eq(iw\\,{width})*eq(ih\\,{height})\\,iw\\,0/0):h=ih:eval=frame");
+    let filters = match select {
+        "" => same_size,
+        select => format!("select={select},{same_size}"),
+    };
+    args.extend(["-vf".into(), filters]);
     args.extend(["-fps_mode".into(), "passthrough".into()]);
     args.extend(["-frames:v".into(), count.to_string()]);
     let output = ["-pix_fmt", "rgb24", "-c:v", "ppm", "-f", "image2pipe", "-"];
@@ -511,11 +523,14 @@ stream|codec_name=mpeg4|width=64|height=48|time_base=1/10
         assert_eq!(near(&times, 3, true), "1");
         assert_eq!(near(&[7.0], 0, false), "1");
         assert_eq!(
-            frame_args("0:i:2", &terms[..2].join("+"), 2).join(" "),
-            "-copyts -map 0:i:2 -vf select=lte(t\\,0.25)+between(t\\,0.25\\,0.75) \
+            frame_args("0:i:2", &terms[..2].join("+"), 2, (64, 48)).join(" "),
+            "-copyts -map 0:i:2 -vf select=lte(t\\,0.25)+between(t\\,0.25\\,0.75),\
+             scale=w=if(eq(iw\\,64)*eq(ih\\,48)\\,iw\\,0/0):h=ih:eval=frame \
              -fps_mode passthrough -frames:v 2 -pix_fmt rgb24 -c:v ppm -f image2pipe -"
         );
-        assert!(!frame_args("0:v:0", "", 2).iter().any(|a| a == "-vf"));
+        let args = frame_args("0:v:0", "", 2, (64, 48));
+        let vf = args.iter().position(|a| a == "-vf").unwrap();
+        assert!(args[vf + 1].starts_with("scale="));
     }
 
     #[test]

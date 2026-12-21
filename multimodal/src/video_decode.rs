@@ -4398,6 +4398,55 @@ mod tests {
         }
 
         #[test]
+        fn a_change_of_frame_size_is_refused_and_not_scaled() {
+            if !ffmpeg_here("a_change_of_frame_size_is_refused_and_not_scaled") {
+                return;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let ffmpeg = |args: &[&str]| {
+                let status = std::process::Command::new("/usr/bin/ffmpeg")
+                    .current_dir(dir.path())
+                    .args(["-v", "error"])
+                    .args(args)
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+            };
+            // Five 128x96 frames, then five 256x192 frames, in one MP4.
+            for size in ["128x96", "256x192"] {
+                let source = format!("testsrc2=size={size}:rate=10:duration=0.5");
+                let out = format!("{size}.mp4");
+                ffmpeg(&[
+                    "-f", "lavfi", "-i", &source, "-c:v", "libx264", "-g", "1", &out,
+                ]);
+            }
+            std::fs::write(
+                dir.path().join("list.txt"),
+                "file '128x96.mp4'\nfile '256x192.mp4'\n",
+            )
+            .unwrap();
+            ffmpeg(&[
+                "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "join.mp4",
+            ]);
+            let join = std::fs::read(dir.path().join("join.mp4")).unwrap();
+            let limits = VideoDecodeLimits::default();
+            let decode = |indices: &[u64]| {
+                decode_frames_with(&join.as_slice(), indices, None, &limits, ffmpeg::decode)
+            };
+            assert_eq!(
+                decode(&[0, 4]).unwrap().frame(0).unwrap().len(),
+                128 * 96 * 3
+            );
+            for indices in [&[9][..], &[0, 9]] {
+                let e = decode(indices).unwrap_err();
+                assert!(
+                    matches!(e, MmError::InvalidInput { .. }),
+                    "{indices:?}: {e:?}"
+                );
+            }
+        }
+
+        #[test]
         fn a_change_of_pixel_format_keeps_the_frame_count() {
             if !ffmpeg_here("a_change_of_pixel_format_keeps_the_frame_count") {
                 return;
