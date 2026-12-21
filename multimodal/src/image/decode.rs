@@ -45,9 +45,13 @@ impl DecodeLimits {
 /// accurate IDCT and fancy upsampling, and WebP through libwebp, Pillow's
 /// own decoder. A 16-bit PNG gives the pixels of Pillow's `convert("RGB")`:
 /// gray clips at 255 and the other color types keep the high byte. Other
-/// samples deeper than 8 bits are refused except for TIFF.
+/// samples deeper than 8 bits are refused except for TIFF. A TIFF is
+/// oriented, as Pillow applies its orientation tag when it loads the pixels.
 pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize, usize)> {
-    let (h, w) = dimensions(data)?;
+    if format(data)? == ImageFormat::Tiff {
+        return decode_rgb_exif_transposed(data, limits);
+    }
+    let (h, w) = stored_dimensions(data)?;
     limits.check(h, w)?;
     let rgb = decode_rgb_pixels(data, h, w)?;
     Ok((rgb, h, w))
@@ -75,11 +79,6 @@ fn decode_8bit(
 ) -> Result<image::DynamicImage> {
     use image::ColorType;
     let format = reader.format();
-    if format == Some(ImageFormat::Tiff) && tiff_premultiplied_alpha(data) {
-        return Err(MmError::unsupported(
-            "image: TIFF with premultiplied alpha is not supported",
-        ));
-    }
     // `decode` reserves the output buffer against the reader's allocation
     // budget; calling `DynamicImage::from_decoder` directly skips that guard.
     let image = reader.decode().map_err(invalid("image decode failed"))?;
@@ -156,7 +155,7 @@ pub fn decode_rgb_exif_transposed(
     data: &[u8],
     limits: &DecodeLimits,
 ) -> Result<(Vec<u8>, usize, usize)> {
-    let (h, w) = dimensions(data)?;
+    let (h, w) = stored_dimensions(data)?;
     let orientation = exif_orientation(data)?;
     let (out_h, out_w) = oriented_dimensions(h, w, orientation);
     limits.check(out_h, out_w)?;
@@ -179,7 +178,7 @@ pub fn decode_rgb_exif_transposed(
 /// container errors propagate. XMP-only orientation is not supported.
 /// Encoded bytes remain unchanged.
 pub fn dimensions_exif_transposed(data: &[u8]) -> Result<(usize, usize)> {
-    let (h, w) = dimensions(data)?;
+    let (h, w) = stored_dimensions(data)?;
     Ok(oriented_dimensions(h, w, exif_orientation(data)?))
 }
 
@@ -452,18 +451,33 @@ impl<'a> GifImage<'a> {
     }
 }
 
-/// `ExtraSamples` (tag 338) value 1 in the first IFD: Pillow unpremultiplies
-/// the color samples, and the image crate does not.
-fn tiff_premultiplied_alpha(data: &[u8]) -> bool {
+/// Refuse the TIFF forms whose pixels Pillow converts other than the image
+/// crate does: premultiplied alpha (`ExtraSamples` 1) and CMYK.
+fn refuse_tiff_forms(data: &[u8]) -> Result<()> {
+    if tiff_shorts(data, 338)?.is_some_and(|extra| extra.contains(&1)) {
+        return Err(MmError::unsupported(
+            "image: TIFF with premultiplied alpha is not supported",
+        ));
+    }
+    if tiff_shorts(data, 262)?.as_deref() == Some(&[5]) {
+        return Err(MmError::unsupported("image: CMYK TIFF is not supported"));
+    }
+    Ok(())
+}
+
+/// The SHORT values of `tag` in the first IFD, `None` when it is absent.
+/// A duplicate tag, another field type or values past the input are refused.
+fn tiff_shorts(data: &[u8], tag: u16) -> Result<Option<Vec<u16>>> {
     let le = data.starts_with(b"II");
-    let u16_at = |at: usize| {
-        let b = data.get(at..at.checked_add(2)?)?.try_into().ok()?;
-        Some(if le {
+    let u16_from = |b: &[u8]| {
+        let b = [b[0], b[1]];
+        if le {
             u16::from_le_bytes(b)
         } else {
             u16::from_be_bytes(b)
-        })
+        }
     };
+    let u16_at = |at: usize| data.get(at..at.checked_add(2)?).map(u16_from);
     let u32_at = |at: usize| {
         let b = data.get(at..at.checked_add(4)?)?.try_into().ok()?;
         Some(if le {
@@ -472,20 +486,33 @@ fn tiff_premultiplied_alpha(data: &[u8]) -> bool {
             u32::from_be_bytes(b)
         } as usize)
     };
-    let Some(ifd) = u32_at(4) else { return false };
-    let entries = u16_at(ifd).unwrap_or(0);
-    (0..usize::from(entries)).any(|i| {
+    let malformed = || MmError::unsupported(format!("image: malformed TIFF tag {tag}"));
+    let Some(ifd) = u32_at(4) else {
+        return Ok(None);
+    };
+    let mut values = None;
+    for i in 0..usize::from(u16_at(ifd).unwrap_or(0)) {
         let entry = ifd + 2 + 12 * i;
-        let Some(count) = u32_at(entry + 4).filter(|_| u16_at(entry) == Some(338)) else {
-            return false;
-        };
-        let values = if count <= 2 {
-            Some(entry + 8)
+        match u16_at(entry) {
+            None => break,
+            Some(t) if t != tag => continue,
+            Some(_) if values.is_some() || u16_at(entry + 2) != Some(3) => {
+                return Err(malformed());
+            }
+            Some(_) => {}
+        }
+        let count = u32_at(entry + 4).ok_or_else(malformed)?;
+        let at = if count <= 2 {
+            entry + 8
         } else {
-            u32_at(entry + 8)
+            u32_at(entry + 8).ok_or_else(malformed)?
         };
-        values.is_some_and(|at| (0..count).any(|k| u16_at(at + 2 * k) == Some(1)))
-    })
+        let bytes = (count.checked_mul(2))
+            .and_then(|len| data.get(at..at.checked_add(len)?))
+            .ok_or_else(malformed)?;
+        values = Some(bytes.chunks_exact(2).map(u16_from).collect());
+    }
+    Ok(values)
 }
 
 /// Pillow opens the largest ICO entry, then the one with the lowest color
@@ -532,11 +559,23 @@ fn ico_entry(data: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
 /// `(height, width)` from the encoded header alone — no pixel decode (PIL's
 /// lazy `Image.open(...).size`). Supplies
 /// [`MediaMetadata::Image`](crate::processor::MediaMetadata::Image)
-/// for pixel-free token accounting.
+/// for pixel-free token accounting. A TIFF gives its oriented size, because
+/// Pillow applies the TIFF orientation when it loads the pixels.
 pub fn dimensions(data: &[u8]) -> Result<(usize, usize)> {
+    if format(data)? == ImageFormat::Tiff {
+        return dimensions_exif_transposed(data);
+    }
+    stored_dimensions(data)
+}
+
+fn stored_dimensions(data: &[u8]) -> Result<(usize, usize)> {
     let entry = ico_entry(data)?;
     let data = &*entry;
-    let (w, h) = match format(data)? {
+    let format = format(data)?;
+    if format == ImageFormat::Tiff {
+        refuse_tiff_forms(data)?;
+    }
+    let (w, h) = match format {
         ImageFormat::Jpeg => {
             let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
             (header.width, header.height)
@@ -1195,43 +1234,88 @@ mod tests {
         }
     }
 
+    /// An uncompressed 8-bit TIFF with `samples` per pixel and the extra
+    /// IFD0 `tags` as (tag, type, count, value).
+    fn tiff(
+        size: (u32, u32),
+        samples: u16,
+        tags: &[(u16, u16, u32, u32)],
+        pixels: &[u8],
+    ) -> Vec<u8> {
+        let (w, h) = size;
+        let photometric = tags.iter().find(|t| t.0 == 262).map_or(2, |t| t.3);
+        let mut fields = vec![
+            (256, 3, 1, w),
+            (257, 3, 1, h),
+            (258, 3, u32::from(samples), 0),
+            (259, 3, 1, 1),
+            (262, 3, 1, photometric),
+            (273, 4, 1, 0),
+            (277, 3, 1, u32::from(samples)),
+            (278, 3, 1, h),
+            (279, 4, 1, pixels.len() as u32),
+        ];
+        fields.extend(tags.iter().filter(|t| t.0 != 262));
+        fields.sort_by_key(|field| field.0);
+        let bits_at = 8 + 2 + 12 * fields.len() as u32 + 4;
+        let pixels_at = bits_at + 2 * u32::from(samples);
+        let mut out = b"II\x2a\x00\x08\x00\x00\x00".to_vec();
+        out.extend_from_slice(&(fields.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in fields {
+            let value = match tag {
+                258 => bits_at,
+                273 => pixels_at,
+                _ => value,
+            };
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&kind.to_le_bytes());
+            out.extend_from_slice(&count.to_le_bytes());
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&[8, 0].repeat(usize::from(samples)));
+        out.extend_from_slice(pixels);
+        out
+    }
+
     #[test]
-    fn premultiplied_tiff_alpha_is_refused() {
-        // A 4x2 RGBA8 TIFF: IFD0 at 8, BitsPerSample at 134, pixels at 142.
-        let tiff = |extra_samples: u32| {
-            let mut out = b"II\x2a\x00\x08\x00\x00\x00\x0a\x00".to_vec();
-            for (tag, kind, count, value) in [
-                (256u16, 3u16, 1u32, 4u32),
-                (257, 3, 1, 2),
-                (258, 3, 4, 134),
-                (259, 3, 1, 1),
-                (262, 3, 1, 2),
-                (273, 4, 1, 142),
-                (277, 3, 1, 4),
-                (278, 3, 1, 2),
-                (279, 4, 1, 32),
-                (338, 3, 1, extra_samples),
-            ] {
-                out.extend_from_slice(&tag.to_le_bytes());
-                out.extend_from_slice(&kind.to_le_bytes());
-                out.extend_from_slice(&count.to_le_bytes());
-                out.extend_from_slice(&value.to_le_bytes());
-            }
-            out.extend_from_slice(&[0; 4]);
-            out.extend_from_slice(&[8, 0].repeat(4));
-            out.extend_from_slice(&[100, 32, 64, 128].repeat(8));
-            out
-        };
+    fn tiff_premultiplied_alpha_cmyk_and_malformed_tags_are_refused() {
+        let rgba = [100, 32, 64, 128].repeat(8);
+        let straight = tiff((4, 2), 4, &[(338, 3, 1, 2)], &rgba);
         assert_eq!(
-            decode_rgb(&tiff(2), &DecodeLimits::default()).unwrap(),
+            decode_rgb(&straight, &DecodeLimits::default()).unwrap(),
             ([100, 32, 64].repeat(8), 2, 4)
         );
-        for decode in [decode_rgb, decode_rgb_smart, decode_rgb_on_white] {
-            assert!(matches!(
-                decode(&tiff(1), &DecodeLimits::default()),
-                Err(MmError::Unsupported { .. })
-            ));
+        for data in [
+            tiff((4, 2), 4, &[(338, 3, 1, 1)], &rgba),
+            tiff((4, 2), 4, &[(338, 3, 16_000_000, 2)], &rgba),
+            tiff((4, 2), 4, &[(338, 4, 1, 2)], &rgba),
+            tiff((4, 2), 4, &[(338, 3, 1, 2), (338, 3, 1, 2)], &rgba),
+            tiff((4, 2), 4, &[(262, 3, 1, 5)], &[43, 43, 43, 193].repeat(8)),
+        ] {
+            for decode in [decode_rgb, decode_rgb_smart, decode_rgb_on_white] {
+                let refused = decode(&data, &DecodeLimits::default());
+                assert!(
+                    matches!(refused, Err(MmError::Unsupported { .. })),
+                    "{refused:?}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn tiff_orientation_applies_on_the_plain_path() {
+        let mut pixels = [255, 0, 0].repeat(8);
+        pixels[..3].copy_from_slice(&[0, 0, 255]);
+        let data = tiff((4, 2), 3, &[(274, 3, 1, 6)], &pixels);
+        assert_eq!(dimensions(&data).unwrap(), (4, 2));
+        let mut rotated = [255, 0, 0].repeat(8);
+        rotated[3..6].copy_from_slice(&[0, 0, 255]);
+        assert_eq!(
+            decode_rgb(&data, &DecodeLimits::default()).unwrap(),
+            (rotated, 4, 2)
+        );
+        assert_eq!(dimensions_exif_transposed(&data).unwrap(), (4, 2));
     }
 
     #[test]

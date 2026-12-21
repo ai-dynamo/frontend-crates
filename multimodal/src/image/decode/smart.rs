@@ -52,7 +52,7 @@ fn decode_composited(
         _ => {}
     }
 
-    let (stored_h, stored_w) = super::dimensions(data)?;
+    let (stored_h, stored_w) = super::stored_dimensions(data)?;
     let orientation = super::exif_orientation(data)?;
     let (h, w) = super::oriented_dimensions(stored_h, stored_w, orientation);
     limits.check(h, w)?;
