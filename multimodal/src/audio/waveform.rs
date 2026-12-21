@@ -195,11 +195,12 @@ fn resample(mono: &[f32], source_rate: u32, target_rate: u32, expected: usize) -
             .map_err(|e| MmError::internal_with_source("audio: FFT resampling failed", e))?;
         collected.extend_from_slice(&output[0]);
     }
-    let output = collected[delay..needed].to_vec();
-    if output.iter().any(|sample| !sample.is_finite()) {
+    collected.copy_within(delay..needed, 0);
+    collected.truncate(needed - delay);
+    if collected.iter().any(|sample| !sample.is_finite()) {
         return Err(MmError::invalid_input("audio: non-finite resampler output"));
     }
-    Ok(output)
+    Ok(collected)
 }
 
 #[cfg(test)]
