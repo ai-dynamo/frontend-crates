@@ -374,7 +374,14 @@ impl LogMelConfig {
 
 /// `len` copies of `value` for the extractor's scratch; `LimitExceeded` when the allocation fails.
 fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
-    crate::image::try_filled(Some(len), value, "audio: cannot allocate log-mel scratch")
+    let mut out = Vec::new();
+    if out.try_reserve_exact(len).is_err() {
+        crate::buffers::release();
+        out.try_reserve_exact(len)
+            .map_err(|_| MmError::allocation_failed("audio: cannot allocate log-mel scratch"))?;
+    }
+    out.resize(len, value);
+    Ok(out)
 }
 
 fn hz_to_mel(hz: f64, scale: MelScale) -> f64 {
@@ -402,7 +409,6 @@ fn log10_f32(x: f64) -> f32 {
     if low == high { low } else { x.log10() as f32 }
 }
 
-/// [`log10_f32`] of each of `xs` into `out`.
 fn log10_f32_all(xs: &[f64], out: &mut [f32]) {
     #[cfg(target_arch = "x86_64")]
     let done = if std::arch::is_x86_feature_detected!("avx2")
@@ -471,7 +477,6 @@ mod avx2 {
         )
     }
 
-    /// Two complex values from `index`.
     #[target_feature(enable = "avx2")]
     fn pair(values: &[Complex<f64>], index: usize) -> __m256d {
         let pair = &values[index..index + 2];
@@ -698,7 +703,7 @@ impl LogMelExtractor {
         let floor = cfg.log_floor.log10() as f32;
         // Every value is written below: computed frames here, skipped ones in the padding fill.
         let mut features = crate::buffers::try_dirty(cfg.n_mels * plan.num_frames)
-            .map_err(|e| MmError::internal_with_source("audio: cannot allocate features", e))?;
+            .map_err(|_| MmError::allocation_failed("audio: cannot allocate features"))?;
         let mut energies = filled(self.validated.filters.len(), [0.0f64; LANES])?;
         let mut logs = filled(energies.len() * LANES, 0.0f32)?;
         let mut lanes = [0; LANES];

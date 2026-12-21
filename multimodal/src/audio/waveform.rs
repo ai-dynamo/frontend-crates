@@ -145,9 +145,11 @@ pub fn prepare(
             source_rate,
             config.sample_rate,
             plan.resampled_samples,
+            plan.output_samples,
         )?
     };
     output.truncate(plan.valid_samples);
+    reserve(&mut output, plan.output_samples)?;
     output.resize(plan.output_samples, 0.0);
     Ok(PreparedAudio {
         samples: output,
@@ -156,7 +158,26 @@ pub fn prepare(
     })
 }
 
-fn resample(mono: &[f32], source_rate: u32, target_rate: u32, expected: usize) -> Result<Vec<f32>> {
+/// Room in `buf` for `len` samples; idle pool buffers are freed before the allocation fails.
+fn reserve(buf: &mut Vec<f32>, len: usize) -> Result<()> {
+    let additional = len.saturating_sub(buf.len());
+    if buf.try_reserve_exact(additional).is_err() {
+        crate::buffers::release();
+        buf.try_reserve_exact(additional)
+            .map_err(|_| MmError::allocation_failed("audio: cannot allocate waveform"))?;
+    }
+    Ok(())
+}
+
+/// `expected` resampled samples in a buffer with room for `padded`, so that the
+/// padding needs no second allocation.
+fn resample(
+    mono: &[f32],
+    source_rate: u32,
+    target_rate: u32,
+    expected: usize,
+    padded: usize,
+) -> Result<Vec<f32>> {
     // A fixed input block of 1024 at e.g. 1 Hz -> 384 kHz would allocate
     // hundreds of millions of output samples. Bound the requested output
     // block too; rubato rounds to a multiple of the reduced rate ratio.
@@ -172,28 +193,24 @@ fn resample(mono: &[f32], source_rate: u32, target_rate: u32, expected: usize) -
     let needed = expected
         .checked_add(delay)
         .ok_or_else(|| MmError::limit_exceeded("audio: resampler length overflow"))?;
-    let mut collected = Vec::new();
     let capacity = needed
         .checked_add(resampler.output_frames_next())
         .ok_or_else(|| MmError::limit_exceeded("audio: resampler capacity overflow"))?;
-    if collected.try_reserve(capacity).is_err() {
-        // Idle pool buffers must not fail an allocation that succeeds without them.
-        crate::buffers::release();
-        collected.try_reserve(capacity).map_err(|e| {
-            MmError::internal_with_source("audio: cannot allocate resampler output", e)
-        })?;
-    }
+    // The small blocks come first, so that the large reservation is the last allocation.
     let mut input = vec![0.0; chunk];
+    let mut block = resampler.output_buffer_allocate(true);
+    let mut collected = Vec::new();
+    reserve(&mut collected, capacity.max(padded))?;
     let mut consumed = 0;
     while collected.len() < needed {
         input.fill(0.0);
         let count = chunk.min(mono.len() - consumed);
         input[..count].copy_from_slice(&mono[consumed..consumed + count]);
         consumed += count;
-        let output = resampler
-            .process(&[&input], None)
+        let (_, written) = resampler
+            .process_into_buffer(&[&input], &mut block, None)
             .map_err(|e| MmError::internal_with_source("audio: FFT resampling failed", e))?;
-        collected.extend_from_slice(&output[0]);
+        collected.extend_from_slice(&block[0][..written]);
     }
     collected.copy_within(delay..needed, 0);
     collected.truncate(needed - delay);

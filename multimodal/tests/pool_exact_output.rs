@@ -191,9 +191,6 @@ fn glm5_next_video_after_recycled_images(
     height: usize,
     width: usize,
 ) -> Result<Vec<ProcessedItem>, MmError> {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let glm = glm5_next_video();
     let (small, large) = (rgb(112, 112), rgb(1008, 1232));
     let video = DecodedMedia::Video {
@@ -215,12 +212,18 @@ fn glm5_next_video_after_recycled_images(
 
 #[test]
 fn glm5_next_video_360x640_after_recycled_images() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let result = glm5_next_video_after_recycled_images(360, 640);
     assert!(result.is_ok(), "{:?}", result.err());
 }
 
 #[test]
 fn glm5_next_video_256x1024_after_recycled_images() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let result = glm5_next_video_after_recycled_images(256, 1024);
     assert!(result.is_ok(), "{:?}", result.err());
 }
@@ -401,4 +404,89 @@ fn a_log_mel_scratch_failure_returns_an_error() {
         "{:?}",
         result.map(|features| features.data.len())
     );
+}
+
+/// The extractor's error path allocates nothing: under every heap cap up to its
+/// need, `extract` returns features or `LimitExceeded` and does not abort.
+#[cfg(feature = "audio")]
+#[test]
+fn log_mel_errors_need_no_allocation() {
+    use dynamo_multimodal::audio::features::{
+        CenterPadding, FeatureLimits, FftOutputPrecision, LogMelConfig, LogMelExtractor, MelScale,
+        WindowFunction,
+    };
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let extractor = LogMelExtractor::new(LogMelConfig {
+        sample_rate: 16000,
+        n_fft: 400,
+        hop_length: 160,
+        n_mels: 128,
+        min_frequency: 0.0,
+        max_frequency: 8000.0,
+        mel_scale: MelScale::Slaney,
+        slaney_normalize: true,
+        window: WindowFunction::HannPeriodic,
+        center: CenterPadding::Reflect,
+        fft_output: FftOutputPrecision::F32,
+        drop_last_frame: true,
+        log_floor: 1e-10,
+        dynamic_range: Some(8.0),
+        output_offset: 4.0,
+        output_scale: 0.25,
+    })
+    .unwrap();
+    let mono = vec![0.25f32; 29_920];
+    buffers::set_idle_limit(0);
+    let base = LIVE.load(Ordering::Relaxed);
+    let need = (0..4 << 20).find(|extra| {
+        CAP.store(base + extra, Ordering::Relaxed);
+        let result = extractor.extract(&mono, 16000, mono.len(), &FeatureLimits::default());
+        CAP.store(usize::MAX, Ordering::Relaxed);
+        match result {
+            Ok(_) => true,
+            Err(MmError::LimitExceeded { .. }) => false,
+            Err(error) => panic!("{extra}: {error:?}"),
+        }
+    });
+    buffers::set_idle_limit(640 << 20);
+    assert!(need.is_some());
+}
+
+/// The resampler reserves the padded length, so the padding needs no second allocation.
+#[cfg(feature = "audio-decode")]
+#[test]
+fn a_padded_resample_reserves_its_padding() {
+    use dynamo_multimodal::audio::{decode, waveform};
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mono = vec![0.25f32; 1 << 20];
+    let config = waveform::WaveformConfig {
+        sample_rate: 16000,
+        resample: waveform::ResamplePolicy::RubatoFft,
+        max_samples: None,
+        pad_to_samples: Some(2_304_000),
+    };
+    buffers::set_idle_limit(0);
+    buffers::set_idle_limit(640 << 20);
+    let pcm = decode::decode(
+        &wav(4 << 20, 16000, false),
+        &decode::DecodeLimits::default(),
+    )
+    .unwrap();
+    buffers::recycle_decoded_media([pcm]);
+    // The 4 MiB copy of `mono` and the 8.4 MB resampler output fit next to the
+    // idle 16 MiB PCM; the 9.2 MB padded output fits only once that PCM is freed.
+    CAP.store(LIVE.load(Ordering::Relaxed) + 12_900_000, Ordering::Relaxed);
+    let result = waveform::prepare(
+        &mono,
+        8000,
+        1,
+        &config,
+        &waveform::WaveformLimits::default(),
+    );
+    CAP.store(usize::MAX, Ordering::Relaxed);
+    assert!(result.is_ok(), "{:?}", result.err());
 }
