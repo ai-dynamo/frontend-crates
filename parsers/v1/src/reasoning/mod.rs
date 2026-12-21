@@ -1839,6 +1839,31 @@ mod tests {
         assert_eq!(calls[0].function.arguments, r#"{"x":1}"#);
     }
 
+    #[tokio::test]
+    async fn test_kimi_k3_abandoned_call_keeps_following_response_channel() {
+        let input = concat!(
+            "<|open|>call tool=\"calc\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"x\" type=\"number\"<|sep|>1",
+            "<|open|>response<|sep|>The answer is 42."
+        );
+        let output = ReasoningOutput {
+            reasoning_text: "checking the calculation".to_string(),
+            normal_segments: vec![NormalTextSegment::Protocol(input.to_string())],
+        };
+
+        let (calls, content) =
+            crate::tool_calling::parsers::detect_and_parse_tool_call_with_context(
+                &output,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert!(calls.is_empty());
+        assert_eq!(content.as_deref(), Some("The answer is 42."));
+    }
+
     fn parse_streamed_kimi_k3(
         completion: &str,
         split: usize,

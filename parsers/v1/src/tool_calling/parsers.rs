@@ -169,6 +169,7 @@ pub async fn detect_and_parse_tool_call_with_context(
                 if matches!(parser_str, Some("kimi_k3" | "kimi-k3"))
                     && is_unclosed_reasoning_call_handoff(text)
                     && parsed.is_empty()
+                    && !text.contains(super::xtml::RESPONSE_OPEN)
                 {
                     continue;
                 }
