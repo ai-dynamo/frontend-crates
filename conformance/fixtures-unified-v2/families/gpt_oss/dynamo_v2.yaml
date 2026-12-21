@@ -12114,3 +12114,134 @@ records:
         - kind: text
           text: '{"note":"<|end|>"}'
       - expected: []
+  dynamic_parameter_types:
+    case_key: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: 73a4c06ef0c6cf92b41fb1ce7ee1663546af7b40a9b7270e15b1d2d2f7f9a7b5
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"station": "007", "table_4": 3, "code_a": "12", "rain_mm": 12}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: station
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '":'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' "'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '007'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '",'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' "'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: table
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: _
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '4'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '":'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' '
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '3'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ','
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' "'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: code
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: _a
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '":'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' "'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '12'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '",'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' "'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: rain
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: _mm
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '":'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' '
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '12'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '}'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ''
+          complete: true
+      - expected: []

@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::super::ToolDefinition;
 use super::super::config::XmlParserConfig;
 use super::response::{CalledFunction, ToolCallResponse, ToolCallType};
+use crate::tool_calling::arguments::schema::ParameterMap;
 #[cfg(test)]
 use crate::tool_calling::arguments::schema::types::exact_schema_types;
 use crate::tool_calling::arguments::schema::types::{
@@ -543,36 +544,25 @@ pub fn type_raw_arguments(
 fn get_arguments_config(
     func_name: &str,
     tools: Option<&[ToolDefinition]>,
-) -> HashMap<String, SchemaCoercion> {
-    let Some(tools) = tools else {
-        return HashMap::new();
-    };
-
-    for tool in tools {
-        if tool.name == func_name {
-            if let Some(params) = &tool.parameters {
-                // Try to extract "properties" from the parameters schema
-                if let Some(properties) = params.get("properties") {
-                    if let Some(props_obj) = properties.as_object() {
-                        return props_obj
-                            .iter()
-                            .map(|(k, v)| (k.clone(), SchemaCoercion::new(v, params, &mut 4096)))
-                            .collect();
-                    }
-                } else if let Some(params_obj) = params.as_object() {
-                    // If no "properties" field, treat the whole thing as the config
-                    return params_obj
-                        .iter()
-                        .map(|(k, v)| (k.clone(), SchemaCoercion::new(v, params, &mut 4096)))
-                        .collect();
-                }
-            }
-            return HashMap::new();
-        }
+) -> ParameterMap<SchemaCoercion> {
+    let tool = tools.and_then(|list| list.iter().find(|tool| tool.name == func_name));
+    if tools.is_some() && tool.is_none() {
+        tracing::warn!("Tool '{}' is not defined in the tools list.", func_name);
     }
-
-    tracing::warn!("Tool '{}' is not defined in the tools list.", func_name);
-    HashMap::new()
+    let root = tool
+        .and_then(|tool| tool.parameters.as_ref())
+        .unwrap_or(&Value::Null);
+    let properties = root
+        .get("properties")
+        .or_else(|| {
+            // A bare parameter map has no JSON Schema property keywords.
+            (root.get("patternProperties").is_none() && root.get("additionalProperties").is_none())
+                .then_some(root)
+        })
+        .and_then(Value::as_object);
+    ParameterMap::new(root, properties, |schema| {
+        SchemaCoercion::new(schema, root, &mut 4096)
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -687,7 +677,7 @@ impl SchemaCoercion {
 fn convert_param_value(
     param_value: &str,
     param_name: &str,
-    param_config: &HashMap<String, SchemaCoercion>,
+    param_config: &ParameterMap<SchemaCoercion>,
     func_name: &str,
 ) -> ParsedValue {
     convert_prepared_param_value(
@@ -702,12 +692,13 @@ fn convert_param_value(
 fn convert_prepared_param_value(
     param_value: String,
     param_name: &str,
-    param_config: &HashMap<String, SchemaCoercion>,
+    param_config: &ParameterMap<SchemaCoercion>,
     func_name: &str,
     extra_true: &[&str],
 ) -> ParsedValue {
+    let param_schema = param_config.get(param_name);
     if param_value.trim().eq_ignore_ascii_case("null") {
-        if param_config.get(param_name).is_some_and(|schema| {
+        if param_schema.is_some_and(|schema| {
             schema.allowed_types.contains(&SchemaType::String)
                 && !schema.allowed_types.contains(&SchemaType::Null)
         }) {
@@ -717,7 +708,7 @@ fn convert_prepared_param_value(
     }
 
     // Check if parameter is in config
-    if !param_config.contains_key(param_name) {
+    if param_schema.is_none() {
         tracing::debug!(
             "Parsed parameter '{}' is not defined in the tool parameters for tool '{}', directly returning the string value.",
             param_name,
@@ -727,7 +718,6 @@ fn convert_prepared_param_value(
     }
 
     // Get the type from schema.
-    let param_schema = param_config.get(param_name);
     let direct_type = param_schema
         .and_then(|schema| schema.direct_type.clone())
         .filter(|name| {
@@ -1196,10 +1186,9 @@ mod coderabbit_fix_tests {
     use super::*;
     use serde_json::json;
 
-    fn one_param(name: &str, schema: Value) -> HashMap<String, SchemaCoercion> {
-        let mut m = HashMap::new();
-        m.insert(name.to_string(), SchemaCoercion::local(&schema));
-        m
+    fn one_param(name: &str, schema: Value) -> ParameterMap<SchemaCoercion> {
+        let root = json!({name: schema});
+        ParameterMap::new(&root, root.as_object(), SchemaCoercion::local)
     }
 
     fn ser(pv: &ParsedValue) -> String {
@@ -1424,13 +1413,12 @@ mod schema_composition_tests {
     use crate::tool_calling::arguments::schema::scope::RefScope;
     use serde_json::json;
 
-    fn one_param(name: &str, schema: Value) -> HashMap<String, SchemaCoercion> {
-        let mut m = HashMap::new();
-        m.insert(name.to_string(), SchemaCoercion::local(&schema));
-        m
+    fn one_param(name: &str, schema: Value) -> ParameterMap<SchemaCoercion> {
+        let root = json!({name: schema});
+        ParameterMap::new(&root, root.as_object(), SchemaCoercion::local)
     }
 
-    fn document_config(parameters: Value) -> HashMap<String, SchemaCoercion> {
+    fn document_config(parameters: Value) -> ParameterMap<SchemaCoercion> {
         let tool = ToolDefinition {
             name: "f".into(),
             parameters: Some(parameters),

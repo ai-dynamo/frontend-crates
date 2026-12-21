@@ -48,6 +48,49 @@ fn object(property: Value) -> Value {
     json!({"type": "object", "properties": {"value": property}})
 }
 
+#[test]
+fn dynamic_parameters_use_their_schema_for_native_text() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"station": {"type": "string"}},
+        "patternProperties": {
+            "^table_[0-9]+$": {"type": "integer"},
+            "^code_": {"type": "string"}
+        },
+        "additionalProperties": {"type": "integer"}
+    });
+    let want = json!({"station": "007", "table_4": 3, "code_a": "12", "rain_mm": 12});
+    let glm = concat!(
+        "<tool_call>record<arg_key>station</arg_key><arg_value>007</arg_value>",
+        "<arg_key>table_4</arg_key><arg_value>3</arg_value>",
+        "<arg_key>code_a</arg_key><arg_value>12</arg_value>",
+        "<arg_key>rain_mm</arg_key><arg_value>12</arg_value></tool_call>"
+    );
+    let m3 = "<station>007</station><table_4>3</table_4><code_a>12</code_a><rain_mm>12</rain_mm>";
+    assert_eq!(parse("glm47", schema.clone(), glm), want);
+    assert_eq!(minimax_m3(schema, m3), want);
+}
+
+#[test]
+fn dynamic_parameters_do_not_guess_from_digits() {
+    for schema in [
+        json!({"additionalProperties": true}),
+        json!({"additionalProperties": false}),
+        json!({"patternProperties": {"^other": {"type": "integer"}}}),
+        json!({"patternProperties": {"val": true}, "additionalProperties": {"type": "integer"}}),
+        json!({"patternProperties": {"[": {}}, "additionalProperties": {"type": "integer"}}),
+        json!({"patternProperties": {"^va": {"type": "integer"}, "ue$": {"type": "string"}}}),
+    ] {
+        let want = json!({"value": "007"});
+        assert_eq!(glm47(schema.clone(), "007"), want, "{schema}");
+        assert_eq!(
+            minimax_m3(schema.clone(), "<value>007</value>"),
+            want,
+            "{schema}"
+        );
+    }
+}
+
 // Many `$defs` models must not stop references from resolving: the `$id`
 // resources are found by one pass over the whole schema.
 #[test]

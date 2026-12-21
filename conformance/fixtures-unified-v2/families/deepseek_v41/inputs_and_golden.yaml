@@ -233,6 +233,20 @@ tools:
       required:
       - city
       - value
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_14bcb316cd445c47:
   - name: write_file
     parameters:
@@ -2352,6 +2366,9 @@ requests:
   210722724348030a5193d10cc5139a1e34bef32d6bb2bc81f2bfd4368fc90a17:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="echo"><｜DSML｜ parameter name="city" string="true">Paris</｜DSML｜ parameter><｜DSML｜ parameter name="value" string="false">1e400</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     tools: tools_81ef407beab6fe3e
+  217189958a3dce95c5a71281fad110a887462bc23874659d155de932e9d0f62f:
+    input: <｜DSML｜ calls><｜DSML｜ invoke name="capture_payload"><｜DSML｜ parameter name="station" string="true">007</｜DSML｜ parameter><｜DSML｜ parameter name="table_4" string="false">3</｜DSML｜ parameter><｜DSML｜ parameter name="code_a" string="true">12</｜DSML｜ parameter><｜DSML｜ parameter name="rain_mm" string="false">12</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+    tools: tools_9ba3e6080949642c
   21adf7e2971a3aaebaa2284c20bc3c56e122075a387a7d754d2023af8ca4edef:
     init:
       starting_state: Reasoning
@@ -11082,3 +11099,17 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: 217189958a3dce95c5a71281fad110a887462bc23874659d155de932e9d0f62f
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

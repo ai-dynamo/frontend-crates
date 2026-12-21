@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::super::ToolDefinition;
 use super::super::config::Glm47ParserConfig;
 use super::response::{CalledFunction, ToolCallResponse, ToolCallType};
+use crate::tool_calling::arguments::schema::scope::RefScope;
 #[cfg(test)]
 use crate::tool_calling::arguments::schema_type_match;
 use crate::tool_calling::arguments::{
@@ -434,16 +435,12 @@ fn coerce_value(raw: &str, schema_type: Option<&str>) -> ParsedValue {
 }
 
 /// Look up the JSON Schema type for a parameter by name from a tool's parameter schema.
-fn get_param_schema_type<'a>(
-    tools: Option<&'a [ToolDefinition]>,
-    function_name: &str,
-    param_name: &str,
-    raw: &str,
-) -> Option<&'a str> {
-    let tool = tools?.iter().find(|t| t.name == function_name)?;
-    let schema = tool.parameters.as_ref()?;
-    let props = schema.get("properties")?;
-    let param = props.get(param_name)?;
+fn get_param_schema_type<'a>(scope: &RefScope<'a>, param_name: &str, raw: &str) -> Option<&'a str> {
+    let schema = scope.root();
+    let param = schema
+        .get("properties")
+        .and_then(|props| props.get(param_name))
+        .or_else(|| scope.dynamic_parameter(param_name))?;
     // Prefer JSON null for a bare null when the schema permits it. The wire
     // spelling can also represent a string; keep string preference for other values.
     if raw.trim() == "null" {
@@ -567,6 +564,10 @@ pub fn parse_glm47_invoke(
     );
 
     let regex = Regex::new(&pattern)?;
+    let scope = tools
+        .and_then(|tools| tools.iter().find(|tool| tool.name == function_name))
+        .and_then(|tool| tool.parameters.as_ref())
+        .map(RefScope::new);
 
     for cap in regex.captures_iter(args_section) {
         let key = cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
@@ -574,7 +575,9 @@ pub fn parse_glm47_invoke(
 
         if !key.is_empty() {
             // Look up the expected type from the tool's parameter schema
-            let schema_type = get_param_schema_type(tools, &function_name, key, raw_value);
+            let schema_type = scope
+                .as_ref()
+                .and_then(|scope| get_param_schema_type(scope, key, raw_value));
             let json_value = coerce_value(raw_value, schema_type);
 
             arguments.insert(key.to_string(), json_value);

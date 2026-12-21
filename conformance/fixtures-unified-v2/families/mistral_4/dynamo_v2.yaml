@@ -4341,3 +4341,18 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  dynamic_parameter_types:
+    case_key: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: 63a63700bdb3fa8b0281b8b4995335fa788fc20d163f984351de69675d9dd1ea
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"station": "007", "table_4": 3, "code_a": "12", "rain_mm": 12}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"station": "007", "table_4": 3, "code_a": "12", "rain_mm": 12}'
+          complete: true
+      - expected: []

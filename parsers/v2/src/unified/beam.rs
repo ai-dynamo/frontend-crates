@@ -49,8 +49,9 @@
 //! the serving grammar's own union type rule, not the conjunctive typing rule (see
 //! `JsonKeys`), because it recovers how the bytes were framed, not what they mean.
 
+use crate::tool_calling::arguments::schema::ParameterMap;
 use crate::tool_calling::beam_body::{
-    JsonKeys, PARAM_FOLLOW, ValueCursor, held_json_keys, param_value_span_with,
+    JsonKeys, PARAM_FOLLOW, ParameterSchema, ValueCursor, held_json_keys, param_value_span_with,
     recipient_admits_empty_arguments, recipient_len, recipient_properties, typed_arguments,
     typed_value, unframe, value_framing, verbatim_string,
 };
@@ -434,8 +435,7 @@ impl BeamBoundary {
 struct OpenCall {
     tool_index: usize,
     /// The recipient's typed `properties`, resolved once per call.
-    properties:
-        Option<std::collections::BTreeMap<String, crate::tool_calling::beam_body::ParameterSchema>>,
+    properties: Option<ParameterMap<ParameterSchema>>,
     json_keys: JsonKeys,
     /// JSON text already handed to the sink.
     emitted: String,

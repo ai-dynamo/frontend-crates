@@ -5930,3 +5930,18 @@ records:
           arguments: '{"cmd":"Paris"}'
           complete: true
       - expected: []
+  dynamic_parameter_types:
+    case_key: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: 30b919d49d9c241cdcba340f88c367f02e5969df7660d8e5e393561006d7dd30
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"station":"007","table_4":3,"code_a":"12","rain_mm":12}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"station":"007","table_4":3,"code_a":"12","rain_mm":12}'
+          complete: true
+      - expected: []

@@ -53,6 +53,15 @@ def _local_reference(root_schema: dict, reference: str) -> dict:
     return target
 
 
+def property_schemas(schema, key):
+    """All matching constraints apply to a key. Only unmatched keys use the fallback."""
+    properties = schema.get("properties", {})
+    matches = [properties[key]] if key in properties else []
+    matches.extend(rule for pattern, rule in schema.get("patternProperties", {}).items()
+                   if re.search(pattern, key))
+    return matches or [schema.get("additionalProperties", True)]
+
+
 def matches_schema(
     value: object, schema: dict, root_schema: dict | None = None,
     _references: tuple[str, ...] = (),
@@ -68,7 +77,7 @@ def matches_schema(
         "$id", "type", "properties", "items", "anyOf", "oneOf", "const", "enum",
         "nullable", "minLength", "required", "$ref", "$defs", "definitions",
         "allOf", "minimum", "additionalProperties", "not", "if", "then", "else",
-        "description",
+        "description", "patternProperties",
     }, schema
     if "$ref" in schema:
         reference = schema["$ref"]
@@ -135,21 +144,12 @@ def matches_schema(
     if isinstance(value, dict):
         if not set(schema.get("required", [])) <= value.keys():
             return False
-        properties = schema.get("properties", {})
-        additional = schema.get("additionalProperties", True)
-        assert isinstance(additional, (bool, dict)), schema
         for key, item in value.items():
-            if key not in properties:
-                if additional is False:
+            for rule in property_schemas(schema, key):
+                assert isinstance(rule, (bool, dict)), rule
+                if rule is False or (rule is not True and not matches_schema(item, rule, root_schema)):
                     return False
-                if isinstance(additional, dict) and not matches_schema(
-                    item, additional, root_schema
-                ):
-                    return False
-        return all(
-            matches_schema(item, properties[key], root_schema)
-            for key, item in value.items() if key in properties
-        )
+        return True
     if isinstance(value, list) and "items" in schema:
         return all(matches_schema(item, schema["items"], root_schema) for item in value)
     return True

@@ -1040,6 +1040,20 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_d634a43e2a693178:
   - name: schema_probe
     parameters:
@@ -2617,6 +2631,9 @@ requests:
       named_tool: null
     input: '</tool_call>[{"name": "get_weather", "arguments": {"city": "Paris"}}]'
     tools: tools_cbf47ccf5fd2ef00
+  79abb8366844c44c575c289fcc4e8598b4f5e3c64a897cc91ad85d7e5d89f743:
+    input: <tool_call>{"name":"capture_payload","arguments":{"station":"007","table_4":3,"code_a":"12","rain_mm":12}}</tool_call>
+    tools: tools_9ba3e6080949642c
   7b06147d58fe8ad959d30270e18b9773fa4b92b007d465f3642291a44af2f397:
     input: <tool_call>{"name":"get_weather","arguments":{"value":0.10000000000000000001}}</tool_call>
     tools: tools_be922244cdee705c
@@ -7179,3 +7196,17 @@ cases:
     - kind: text
       text: '".'
     display_id: UNIFIED.8-native_quoted_complete_call_default
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: 79abb8366844c44c575c289fcc4e8598b4f5e3c64a897cc91ad85d7e5d89f743
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

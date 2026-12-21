@@ -32,7 +32,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from conformance.utils.tests import GPT_OSS_STANDALONE_HEADER_SCENARIOS, MODEL_CONTRACTS
-from conformance.utils.tests.schema_oracle import _local_reference, matches_schema
+from conformance.utils.tests.schema_oracle import _local_reference, matches_schema, property_schemas
 from conformance.utils.tests.fixture_test_support import assert_unique_behaviour, semantic_key
 
 import pytest  # noqa: E402
@@ -898,6 +898,7 @@ def test_scenario_families_matches_declared_scope():
         "arg_json_null_ref": set(FAMILIES) - {"gpt_oss"},
         "arg_string_null_ref": set(FAMILIES) - {"gpt_oss"},
         "arg_null_mixed_labels": set(FAMILIES),
+        "dynamic_parameter_types": set(FAMILIES),
         "glm_ref_object": set(FAMILIES),
         "glm_ref_encoded_targets": set(FAMILIES),
         "glm_ref_json_looking_strings": set(FAMILIES),
@@ -1697,8 +1698,9 @@ def _parse_gemma_value(raw, index=0, *, exact_numbers=False):
 
 def _fixture_property_schema(parameters, key, root=None, references=()):
     root = parameters if root is None else root
-    if key in parameters.get("properties", {}):
-        return parameters["properties"][key]
+    rules = [rule for rule in property_schemas(parameters, key) if isinstance(rule, dict)]
+    if rules:
+        return rules[0] if len(rules) == 1 else {"allOf": rules}
     if "$ref" in parameters:
         reference = parameters["$ref"]
         assert reference not in references, ("cyclic fixture root reference", reference)

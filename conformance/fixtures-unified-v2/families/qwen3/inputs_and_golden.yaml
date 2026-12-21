@@ -449,6 +449,20 @@ tools:
         Literal:
           const: '  spaced  '
     strict: true
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_d37e0a92eadeb518:
   - name: inspect
     parameters:
@@ -3419,6 +3433,39 @@ requests:
     chunk_sizes:
     - 34
     finish_step: true
+  30b919d49d9c241cdcba340f88c367f02e5969df7660d8e5e393561006d7dd30:
+    input: '<tool_call>
+
+      <function=capture_payload>
+
+      <parameter=station>
+
+      007
+
+      </parameter>
+
+      <parameter=table_4>
+
+      3
+
+      </parameter>
+
+      <parameter=code_a>
+
+      12
+
+      </parameter>
+
+      <parameter=rain_mm>
+
+      12
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_9ba3e6080949642c
   31231374e4ae37fb4f617d6f24635721105e3b33ef447d464b085a775a610591:
     init:
       starting_state: Reasoning
@@ -14915,3 +14962,17 @@ cases:
 
 
         {"note":"</think>"}'
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: 30b919d49d9c241cdcba340f88c367f02e5969df7660d8e5e393561006d7dd30
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

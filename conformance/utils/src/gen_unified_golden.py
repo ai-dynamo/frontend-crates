@@ -3858,10 +3858,19 @@ _REFERENCE_CASES = (
         {"metrics": '["temperature","humidity"]', "count": "5"},
         {"metrics": ["temperature", "humidity"], "count": 5},
     ),
+    (
+        "dynamic_parameter_types",
+        "A station ID and a sensor code stay strings. The table count and rainfall are integers.",
+        {"type": "object", "properties": {"station": {"type": "string"}},
+         "patternProperties": {"^table_[0-9]+$": {"type": "integer"}, "^code_": {"type": "string"}},
+         "additionalProperties": {"type": "integer"}},
+        {"station": "007", "table_4": "3", "code_a": "12", "rain_mm": "12"},
+        {"station": "007", "table_4": 3, "code_a": "12", "rain_mm": 12},
+    ),
 )
 for scenario, description, parameters, raw_arguments, arguments in _REFERENCE_CASES:
     EDGE.append((
-        scenario, description + " GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.", ["I7"],
+        scenario, description if scenario == "dynamic_parameter_types" else description + " GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.", ["I7"],
         [{"kind": "tool_call", "name": "capture_payload", "arguments": arguments}],
         {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
         {"finish_reason": "stop"},
