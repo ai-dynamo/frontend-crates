@@ -6,7 +6,8 @@
 //! the global allocator.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use dynamo_multimodal::processor::{DecodedMedia, ProcessedItem};
 use dynamo_multimodal::{MmError, buffers, registry};
@@ -18,13 +19,23 @@ static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// The most live heap bytes since the last reset.
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// When set, the cap fails only the allocations of the threads that set `CAPPED`.
+static SCOPED: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    static CAPPED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn over_cap(live: usize) -> bool {
+    live > CAP.load(Ordering::Relaxed)
+        && (!SCOPED.load(Ordering::Relaxed) || CAPPED.with(Cell::get))
+}
 
 struct Capped;
 
 unsafe impl GlobalAlloc for Capped {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let live = LIVE.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
-        if live > CAP.load(Ordering::Relaxed) {
+        if over_cap(live) {
             LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
             return std::ptr::null_mut();
         }
@@ -39,7 +50,7 @@ unsafe impl GlobalAlloc for Capped {
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let grow = size.saturating_sub(layout.size());
         let live = LIVE.fetch_add(grow, Ordering::Relaxed) + grow;
-        if live > CAP.load(Ordering::Relaxed) {
+        if over_cap(live) {
             LIVE.fetch_sub(grow, Ordering::Relaxed);
             return std::ptr::null_mut();
         }
@@ -420,7 +431,7 @@ fn a_log_mel_scratch_failure_returns_an_error() {
 #[cfg(feature = "audio")]
 #[test]
 fn log_mel_errors_need_no_allocation() {
-    // The cap also limits the test harness, so the sweep runs alone in a child process.
+    // The sweep runs alone in a child process, and its cap fails only its own thread.
     if std::env::var_os("POOL_EXACT_OUTPUT_CHILD").is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -432,8 +443,11 @@ fn log_mel_errors_need_no_allocation() {
             .env("POOL_EXACT_OUTPUT_CHILD", "1")
             .output()
             .unwrap();
-        let log = String::from_utf8_lossy(&status.stdout);
-        assert!(status.status.success(), "{log}");
+        let (out, err) = (
+            String::from_utf8_lossy(&status.stdout),
+            String::from_utf8_lossy(&status.stderr),
+        );
+        assert!(status.status.success(), "{out}{err}");
         return;
     }
     use dynamo_multimodal::audio::features::{
@@ -464,6 +478,8 @@ fn log_mel_errors_need_no_allocation() {
     .unwrap();
     let mono = vec![0.25f32; 29_920];
     buffers::set_idle_limit(0);
+    CAPPED.with(|capped| capped.set(true));
+    SCOPED.store(true, Ordering::Relaxed);
     let base = LIVE.load(Ordering::Relaxed);
     let need = (0..4 << 20).find(|extra| {
         CAP.store(base + extra, Ordering::Relaxed);
@@ -475,6 +491,7 @@ fn log_mel_errors_need_no_allocation() {
             Err(error) => panic!("{extra}: {error:?}"),
         }
     });
+    SCOPED.store(false, Ordering::Relaxed);
     buffers::set_idle_limit(640 << 20);
     assert!(need.is_some());
 }
