@@ -71,7 +71,7 @@ thread_local! {
 }
 
 /// Run `f` on the calling thread with every fan-out inside it inline.
-pub fn on_caller<R>(f: impl FnOnce() -> R) -> R {
+pub(crate) fn on_caller<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(feature = "parallel")]
     {
         struct Restore(bool);

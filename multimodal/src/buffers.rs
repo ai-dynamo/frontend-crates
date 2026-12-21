@@ -17,13 +17,16 @@
 
 use std::collections::{TryReserveError, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use crate::processor::{DecodedMedia, ProcessedItem, TensorData};
 
-/// The idle capacity the pools keep together, in bytes. A buffer given back
-/// past it is freed.
-const BOUND: usize = 640 << 20;
+/// The idle bytes the pools keep together unless [`set_idle_limit`] or
+/// `DYN_MM_BUFFER_POOL_MB` sets another limit. A buffer given back past the
+/// limit is freed.
+const DEFAULT_LIMIT: usize = 640 << 20;
+/// The limit from [`set_idle_limit`]; `usize::MAX` until its first call.
+static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// A buffer under this many bytes stays with the allocator, which reuses it
 /// without page faults.
 const SMALLEST: usize = 256 << 10;
@@ -107,8 +110,35 @@ pub fn recycle_media(media: impl IntoIterator<Item = DecodedMedia>) {
     }
 }
 
-/// Free every idle buffer, for a caller that wants the memory back.
-pub fn release() {
+/// Keep at most `bytes` of idle buffers, and free them all when more are idle.
+/// The last call wins over `DYN_MM_BUFFER_POOL_MB` (MiB) and the 640 MiB
+/// default; 0 keeps none.
+pub fn set_idle_limit(bytes: usize) {
+    LIMIT.store(bytes.min(usize::MAX - 1), Ordering::Relaxed);
+    if HELD.load(Ordering::Relaxed) > bytes {
+        release();
+    }
+}
+
+fn limit() -> usize {
+    static ENV: OnceLock<usize> = OnceLock::new();
+    match LIMIT.load(Ordering::Relaxed) {
+        usize::MAX => *ENV.get_or_init(|| env_limit(std::env::var("DYN_MM_BUFFER_POOL_MB").ok())),
+        set => set,
+    }
+}
+
+/// The limit for a `DYN_MM_BUFFER_POOL_MB` value; the default when it is unset
+/// or not a whole number.
+fn env_limit(mib: Option<String>) -> usize {
+    mib.and_then(|mib| mib.trim().parse::<usize>().ok())
+        .map_or(DEFAULT_LIMIT, |mib| {
+            mib.saturating_mul(1 << 20).min(usize::MAX - 1)
+        })
+}
+
+/// Free every idle buffer.
+pub(crate) fn release() {
     fn drain<T: Pooled>() {
         let idle = std::mem::take(&mut pool::<T>().idle);
         HELD.fetch_sub(idle.iter().map(bytes).sum(), Ordering::Relaxed);
@@ -121,7 +151,8 @@ pub fn release() {
 /// Keep `buf` for a later take when the pool handed it out.
 pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
     let size = bytes(&buf);
-    if !KEEP.load(Ordering::Relaxed) || !(SMALLEST..=BOUND).contains(&size) {
+    let limit = limit();
+    if !KEEP.load(Ordering::Relaxed) || size < SMALLEST || size > limit {
         return;
     }
     let mut pool = pool::<T>();
@@ -133,7 +164,7 @@ pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
         return;
     }
     let fits = HELD.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
-        (held + size <= BOUND).then_some(held + size)
+        (held + size <= limit).then_some(held + size)
     });
     if fits.is_ok() {
         pool.idle.push(buf);
@@ -271,5 +302,22 @@ mod tests {
         let at = foreign.as_ptr();
         give_back(foreign);
         assert!(pool::<f32>().idle.iter().all(|b| b.as_ptr() != at));
+
+        give_back(zeros);
+        assert_eq!(pool::<f32>().idle.len(), 1);
+        set_idle_limit(0);
+        assert!(pool::<f32>().idle.is_empty());
+        give_back(try_dirty::<f32>(len).unwrap());
+        assert!(pool::<f32>().idle.is_empty());
+        LIMIT.store(usize::MAX, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_env_limit_is_whole_mib_or_the_default() {
+        assert_eq!(env_limit(None), DEFAULT_LIMIT);
+        assert_eq!(env_limit(Some(" 512 ".into())), 512 << 20);
+        assert_eq!(env_limit(Some("0".into())), 0);
+        assert_eq!(env_limit(Some("1.5".into())), DEFAULT_LIMIT);
+        assert_eq!(env_limit(Some("-1".into())), DEFAULT_LIMIT);
     }
 }
