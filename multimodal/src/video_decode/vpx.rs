@@ -567,7 +567,7 @@ pub(super) fn decode_parts(
                 };
                 let picture = to_nv12(image, matrix, full_range, &mut uv)?;
                 let mut rgb = Vec::new();
-                convert_frame(&picture, resize, conversion, &mut full, &mut rgb);
+                convert_frame(&picture, resize, conversion, &mut full, &mut rgb)?;
                 kept.push((rgb, packet.pts, shown));
             }
             Ok(kept)
