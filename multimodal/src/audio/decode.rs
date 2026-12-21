@@ -13,7 +13,11 @@ use symphonia::core::{
         audio::{AudioCodecParameters, AudioDecoderOptions, well_known as codecs},
     },
     errors::Error,
-    formats::{FormatOptions, FormatReader, TrackType, probe::Hint, well_known::FORMAT_ID_WAVE},
+    formats::{
+        FormatOptions, FormatReader, TrackType,
+        probe::Hint,
+        well_known::{FORMAT_ID_ADTS, FORMAT_ID_ISOMP4, FORMAT_ID_WAVE},
+    },
     io::{MediaSource, MediaSourceStream, ReadOnlySource},
     meta::MetadataOptions,
 };
@@ -89,7 +93,18 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
     {
         return Err(MmError::unsupported("audio: more than one audio track"));
     }
-    let host = host_demuxer(data);
+    // A leading ID3 tag or another MP4 box hides the magic that host_demuxer reads.
+    let format = probed
+        .as_ref()
+        .ok()
+        .map(|format| format.format_info().format);
+    let host = if format == Some(FORMAT_ID_ADTS) {
+        Some("aac")
+    } else if format == Some(FORMAT_ID_ISOMP4) {
+        Some("mov")
+    } else {
+        host_demuxer(data)
+    };
     if host == Some("mov") {
         // Symphonia does not apply MP4 edit lists. Do not silently return the
         // wrong timeline when the host codec is unavailable for edited clips.
@@ -137,13 +152,13 @@ fn host_demuxer(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// An MP4 can open with top-level padding boxes (`free`, `skip`) before `ftyp`.
+/// An MP4 can open with top-level padding boxes (`free`, `skip`, `wide`) before `ftyp`.
 fn is_mp4(data: &[u8]) -> bool {
     let mut rest = data;
     loop {
         match rest.get(4..8) {
             Some(b"ftyp") => return true,
-            Some(b"free" | b"skip") => {}
+            Some(b"free" | b"skip" | b"wide") => {}
             _ => return false,
         }
         // Size 1 puts a 64-bit size after the type; size 0 runs to the end.

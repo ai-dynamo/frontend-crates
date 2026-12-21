@@ -141,14 +141,17 @@ fn upstream_audio_codecs_match_hf_tokens_and_bounds() {
         }
         if name.ends_with(".m4a") {
             // A `free` box before `ftyp` must still reach the edit-aware host path.
-            let reordered = [&bytes[28..36], &bytes[..28], &bytes[36..]].concat();
-            let DecodedMedia::Audio {
-                samples: reordered, ..
-            } = decode(&reordered, &limits).unwrap()
-            else {
-                panic!()
-            };
-            assert_eq!(&reordered, samples, "{name}");
+            // A `wide` box there too: the probe, not the magic, finds MP4.
+            for padding in [b"free", b"wide"] {
+                let reordered = [&bytes[28..32], padding, &bytes[..28], &bytes[36..]].concat();
+                let DecodedMedia::Audio {
+                    samples: reordered, ..
+                } = decode(&reordered, &limits).unwrap()
+                else {
+                    panic!()
+                };
+                assert_eq!(&reordered, samples, "{name}");
+            }
         }
         let item = family.process_item(&pcm).unwrap();
         assert_eq!(
@@ -192,18 +195,24 @@ fn a_second_audio_track_is_refused() {
 fn adts_decodes_through_the_host_codec_only() {
     use dynamo_multimodal::audio::decode::{DecodeLimits, decode};
 
-    let decoded = decode(&fixture("adts_lc.aac"), &DecodeLimits::default());
-    if !host_available() {
-        assert!(matches!(decoded, Err(MmError::Unsupported { .. })));
-        return;
+    let adts = fixture("adts_lc.aac");
+    // An empty ID3v2 tag hides the ADTS sync word from the magic check.
+    let tagged = [b"ID3\x04\0\0\0\0\0\0".as_slice(), &adts].concat();
+    let host = host_available();
+    for data in [adts, tagged] {
+        let decoded = decode(&data, &DecodeLimits::default());
+        if !host {
+            assert!(matches!(decoded, Err(MmError::Unsupported { .. })));
+            continue;
+        }
+        let DecodedMedia::Audio {
+            samples,
+            sample_rate,
+            channels,
+        } = decoded.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!((sample_rate, channels, samples.len()), (16000, 1, 17408));
     }
-    let DecodedMedia::Audio {
-        samples,
-        sample_rate,
-        channels,
-    } = decoded.unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!((sample_rate, channels, samples.len()), (16000, 1, 17408));
 }
