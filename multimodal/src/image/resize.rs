@@ -252,7 +252,8 @@ fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> R
 }
 
 /// [`precompute_coeffs`] of the axes resized last, most recent first: a
-/// stream of same-sized images plans each axis once.
+/// stream of same-sized images plans each axis once. Kept only while
+/// [`buffers::keeps_idle`], so a caller that never recycles holds no tables.
 type CoeffsKey = (usize, usize, FixedPoint);
 static KEPT_COEFFS: Mutex<Vec<(CoeffsKey, Coeffs)>> = Mutex::new(Vec::new());
 
@@ -275,7 +276,9 @@ impl Drop for KeptCoeffs {
         let Some(coeffs) = self.1.take() else {
             return;
         };
-        if size_of_val(&*coeffs.kk) + size_of_val(&*coeffs.bounds) > MAX_BYTES {
+        if !buffers::keeps_idle()
+            || size_of_val(&*coeffs.kk) + size_of_val(&*coeffs.bounds) > MAX_BYTES
+        {
             return;
         }
         let mut kept = KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -292,6 +295,9 @@ impl Drop for KeptCoeffs {
 fn kept_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<KeptCoeffs> {
     let key = (in_size, out_size, resample);
     let mut kept = KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner);
+    if !buffers::keeps_idle() {
+        kept.clear();
+    }
     let coeffs = match kept.iter().position(|(k, _)| *k == key) {
         Some(at) => kept.remove(at).1,
         None => {
