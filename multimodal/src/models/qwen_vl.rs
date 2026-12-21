@@ -734,22 +734,6 @@ impl MmFamilyProcessor for QwenVlProcessor {
         self.layout_items(input_ids, items, &NoTextEncoder)
     }
 
-    fn process_items(
-        &self,
-        _input_ids: &[i32],
-        media: &[DecodedMedia],
-    ) -> Result<Vec<ProcessedItem>> {
-        // One item stays on the caller, so its stages keep the pool's fan-out.
-        if media.len() < 2 {
-            return media.iter().map(|item| self.process_item(item)).collect();
-        }
-        // Every item runs, so the error returned is the first in prompt order.
-        let Ok(items) = execution::try_map(media, |item| {
-            Ok::<_, std::convert::Infallible>(self.process_item(item))
-        });
-        items.into_iter().collect()
-    }
-
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
         match media {
             DecodedMedia::Image { rgb, height, width } => self.process_image(rgb, *height, *width),

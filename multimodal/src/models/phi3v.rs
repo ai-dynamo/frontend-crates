@@ -247,6 +247,7 @@ fn global_view_avx2(planar: &[f32], height: usize, width: usize, out: &mut [f32]
         )
     };
     let mut eights = Vec::new();
+    eights.try_reserve_exact(TILE / 8).map_err(|_| failed())?;
     global_view_portable(planar, height, width, out, |row, cols, lines| {
         if eights.is_empty() {
             eights.extend(cols.chunks_exact(8).map(lanes));
@@ -280,7 +281,9 @@ fn global_view_portable(
 ) -> Result<()> {
     let (rows, cols) = (cubic_taps(height, TILE), cubic_taps(width, TILE));
     let mut lines = buffers::try_empty(height * TILE).map_err(|_| failed())?;
-    let mut row = vec![0.0f32; width];
+    let mut row = Vec::new();
+    row.try_reserve_exact(width).map_err(|_| failed())?;
+    row.resize(width, 0.0f32);
     for (c, plane) in out.chunks_exact_mut(TILE * TILE).enumerate() {
         lines.clear();
         for r in 0..height {
