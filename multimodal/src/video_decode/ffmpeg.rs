@@ -43,13 +43,19 @@
 use std::io::BufRead;
 use std::time::Duration;
 
-use super::{ByteSource, MAX_PACKETS, Packet, Payload, Sampler, Track, VideoCodec, read_error};
+use super::{
+    ByteSource, MAX_PACKETS, Packet, Payload, Sampler, Track, VideoCodec, VideoDecodeLimits,
+    read_error,
+};
 use crate::host_codec::{self, Options};
 use crate::{MmError, Result};
 
 /// Wall-clock limit of one ffmpeg run, which decodes every frame up to the
 /// last one sampled.
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The decoder pixel cap that [`host_codec`] gives ffmpeg.
+const MAX_PIXELS: u64 = 67_108_864;
 
 /// Cap on ffprobe's output: a packet line takes about 45 bytes.
 const MAX_PROBE_BYTES: usize = MAX_PACKETS * 64;
@@ -74,28 +80,48 @@ struct Probe {
     end: i64,
 }
 
-/// Read the first video stream of `source` with ffprobe.
-pub(super) fn demux(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'_>> {
+/// Read the first video stream of `source` with ffprobe: from the headers,
+/// else from a frame within `limits`, since find_stream_info decodes one
+/// before the caller's limits apply.
+pub(super) fn demux<'a>(
+    source: &'a dyn ByteSource,
+    limits: &VideoDecodeLimits,
+) -> Result<Track<'a>> {
     let format = format(source)?;
-    let input = load(source, max_input_bytes)?;
-    let mut args = vec![
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=codec_name,width,height,time_base:stream_side_data=rotation:packet=pts,dts,duration,flags",
-        "-of",
-        "compact",
-        // The decoder pixel cap that host_codec gives ffmpeg.
-        "-max_pixels",
-        "67108864",
-    ];
-    // find_stream_info decodes a frame before the caller's limits apply.
-    // Matroska and AVI keep the frame size in their headers, so they need none.
-    if matches!(format, "matroska" | "avi") {
-        args.push("-nofind_stream_info");
-    }
-    let out = host_codec::run(true, format, &input, MAX_PROBE_BYTES, &args)?;
-    let mut track = track(parse_probe(out.as_slice())?, source)?;
+    let input = load(source, limits.max_input_bytes)?;
+    let pixels = u64::from(limits.max_width) * u64::from(limits.max_height);
+    let run_probe = |max_pixels: u64, find_stream_info: bool| {
+        let max_pixels = max_pixels.min(MAX_PIXELS).to_string();
+        let mut args = vec![
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,width,height,time_base:stream_side_data=rotation:packet=pts,dts,duration,flags",
+            "-of",
+            "compact",
+            "-max_pixels",
+            &max_pixels,
+        ];
+        if !find_stream_info {
+            args.push("-nofind_stream_info");
+        }
+        parse_probe(host_codec::run(true, format, &input, MAX_PROBE_BYTES, &args)?.as_slice())
+    };
+    let probe = match run_probe(MAX_PIXELS, false) {
+        Err(MmError::InvalidInput { .. } | MmError::Unsupported { .. }) => {
+            run_probe(pixels, true).map_err(|e| match e {
+                MmError::InvalidInput { .. } if pixels < MAX_PIXELS => {
+                    MmError::limit_exceeded(format!(
+                        "ffprobe finds no frame size in the headers or in frames within the {}x{} decode limit",
+                        limits.max_width, limits.max_height
+                    ))
+                }
+                e => e,
+            })?
+        }
+        header => header?,
+    };
+    let mut track = track(probe, source)?;
     track.probed = Some(input);
     Ok(track)
 }

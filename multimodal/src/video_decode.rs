@@ -362,8 +362,9 @@ pub fn probe_from(source: &dyn ByteSource) -> Result<VideoInfo> {
 /// `decode`; [`probe`] followed by [`decode_frames`] reads the container
 /// twice (for WebM / Matroska, every packet twice).
 ///
-/// `limits.max_input_bytes` applies when the video is opened; the frame-size
-/// and output limits apply to each decode.
+/// `limits.max_input_bytes` applies when the video is opened, as does the
+/// frame-size limit to a frame ffprobe decodes to find the size; the
+/// frame-size and output limits apply to each decode.
 pub struct Video<'a> {
     track: Track<'a>,
 }
@@ -379,7 +380,7 @@ impl<'a> Video<'a> {
     /// `limits.max_input_bytes` [`MmError::LimitExceeded`].
     pub fn open(source: &'a dyn ByteSource, limits: &VideoDecodeLimits) -> Result<Self> {
         Ok(Self {
-            track: demux_with(source, limits.max_input_bytes)?,
+            track: demux_with(source, limits)?,
         })
     }
 
@@ -551,7 +552,7 @@ fn decode_sampled_with(
 ) -> Result<VideoFrames> {
     // Checked before the container is read: a bad count is a cheap error.
     check_count(num_frames)?;
-    let track = demux_with(source, limits.max_input_bytes)?;
+    let track = demux_with(source, limits)?;
     decode_count(&track, num_frames, limits, backend)
 }
 
@@ -589,7 +590,7 @@ fn decode_frames_with(
 ) -> Result<VideoFrames> {
     // Checked before the container is read: a bad list is a cheap error.
     check_indices(indices)?;
-    let track = demux_with(source, limits.max_input_bytes)?;
+    let track = demux_with(source, limits)?;
     decode_indices(&track, indices, fit, limits, RgbConversion::Float, backend)
 }
 
@@ -1092,25 +1093,25 @@ fn read_error(e: std::io::Error, what: &str) -> MmError {
 /// [`demux_with`] under the default input limit.
 #[cfg(test)]
 fn demux(source: &dyn ByteSource) -> Result<Track<'_>> {
-    demux_with(source, VideoDecodeLimits::default().max_input_bytes)
+    demux_with(source, &VideoDecodeLimits::default())
 }
 
 /// Read the container's video track. A WebM / Matroska file, whose packets
-/// are held in memory, must be at most `max_input_bytes`; MP4 holds none.
-fn demux_with(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'_>> {
+/// are held in memory, must be at most `limits.max_input_bytes`; MP4 holds none.
+fn demux_with<'a>(source: &'a dyn ByteSource, limits: &VideoDecodeLimits) -> Result<Track<'a>> {
     let mut magic = [0u8; 8];
     let magic = &mut magic[..source.len().min(8) as usize];
     source
         .read_at(0, magic)
         .map_err(|e| read_error(e, "the container header"))?;
     let track = if magic.get(4..8) == Some(b"ftyp") {
-        or_ffprobe(demux_mp4(source), source, max_input_bytes)?
+        or_ffprobe(demux_mp4(source), source, limits)?
     } else if magic.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
-        let matroska = demux_matroska(source, max_input_bytes);
-        or_ffprobe(matroska, source, max_input_bytes)?
+        let matroska = demux_matroska(source, limits.max_input_bytes);
+        or_ffprobe(matroska, source, limits)?
     } else if container(source).is_some() {
         let other = MmError::unsupported("the container is not MP4, WebM or Matroska");
-        or_ffprobe(Err(other), source, max_input_bytes)?
+        or_ffprobe(Err(other), source, limits)?
     } else {
         return Err(MmError::invalid_input(
             "unrecognised video container: expected MP4, WebM or Matroska",
@@ -1130,13 +1131,13 @@ fn demux_with(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'
 fn or_ffprobe<'a>(
     native: Result<Track<'a>>,
     source: &'a dyn ByteSource,
-    max_input_bytes: usize,
+    limits: &VideoDecodeLimits,
 ) -> Result<Track<'a>> {
     let Err(MmError::Unsupported { message, .. }) = native else {
         return native;
     };
     #[cfg(target_os = "linux")]
-    let probed = ffmpeg::demux(source, max_input_bytes);
+    let probed = ffmpeg::demux(source, limits);
     #[cfg(not(target_os = "linux"))]
     let probed = Err(MmError::unsupported("host FFmpeg: runs on Linux only"));
     probed.map_err(|e| match e {
@@ -4572,6 +4573,63 @@ mod tests {
                     "total difference {diff}"
                 );
             }
+        }
+
+        #[test]
+        fn ffprobe_reads_the_headers_and_decodes_only_within_the_limits() {
+            if !ffmpeg_here("ffprobe_reads_the_headers_and_decodes_only_within_the_limits") {
+                return;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let clip = |name: &str, size: &str, codec: &str| {
+                let out = dir.path().join(name);
+                let status = std::process::Command::new("/usr/bin/ffmpeg")
+                    .args(["-v", "error", "-f", "lavfi", "-i"])
+                    .arg(format!("testsrc2=size={size}:rate=10:duration=0.3"))
+                    .args(["-c:v", codec])
+                    .arg(&out)
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                std::fs::read(out).unwrap()
+            };
+            let limits = |max_width, max_height| VideoDecodeLimits {
+                max_width,
+                max_height,
+                ..Default::default()
+            };
+            for name in ["ffv1.mov", "ffv1.asf"] {
+                let bytes = clip(name, "3072x3072", "ffv1");
+                let e = decode_sampled(&bytes, 1, &limits(1, 1)).unwrap_err();
+                assert!(matches!(e, MmError::LimitExceeded { .. }), "{name}: {e:?}");
+            }
+            // 16x16 MJPEG frames whose headers give 3072x3072: only a decode
+            // finds the frames' own size.
+            let mut mov = clip("mjpeg.mov", "16x16", "mjpeg");
+            let at = mov.windows(4).position(|w| w == b"stsd").unwrap();
+            let at = at + mov[at..].windows(4).position(|w| w == b"jpeg").unwrap() + 28;
+            mov[at..at + 4].copy_from_slice(&[12, 0, 12, 0]);
+            let mut asf = clip("mjpeg.asf", "16x16", "mjpeg");
+            let header = [40, 0, 0, 0, 16, 0, 0, 0, 16, 0, 0, 0];
+            let at = asf.windows(12).position(|w| w == header).unwrap() + 4;
+            asf[at..at + 8].copy_from_slice(&[0, 12, 0, 0, 0, 12, 0, 0]);
+            for bytes in [mov, asf] {
+                let e = decode_sampled(&bytes, 1, &limits(1, 1)).unwrap_err();
+                assert_eq!(
+                    e.to_string(),
+                    "3072x3072 video exceeds the 1x1 decode limit"
+                );
+            }
+            // MPEG-4 Part 2 in MOV gives its size only in the frames.
+            let mpeg4 = clip("mpeg4.mov", "64x48", "mpeg4");
+            let frames = decode_sampled(&mpeg4, 3, &limits(64, 48)).unwrap();
+            assert_eq!((frames.width(), frames.height()), (64, 48));
+            let e = decode_sampled(&mpeg4, 3, &limits(63, 48)).unwrap_err();
+            assert!(matches!(e, MmError::LimitExceeded { .. }), "{e:?}");
+            assert_eq!(
+                e.to_string(),
+                "ffprobe finds no frame size in the headers or in frames within the 63x48 decode limit"
+            );
         }
     }
 }
