@@ -16,6 +16,7 @@ against the mirrored HF processor.
 | `parallel` | **on**  | links rayon; kernels still run inline until `execution::init_pool` arms the crate-owned pool |
 | `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
 | `fetch-native-tls` | off | `fetch` on the system TLS library (OpenSSL on Linux) and its root store instead of rustls; adds no rustls or ring. By default, building on Linux needs the OpenSSL development files. On macOS and Windows the system certificate check can download missing intermediate certificates itself, outside the fetch policy. It wins when both fetch features are on. `fetch` alone follows reqwest's default: the system library when any crate in the build turns on its native-tls or default features, unless a crate also turns on its http3, which gives rustls precedence |
+| `image-extra-formats` | off | the `image` crate's decoders for TIFF, ICO, PNM and QOI, which only `image::decode::decode_channels` with `DecodeOptions::other_formats` uses (§2.6) |
 | `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
 | `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
 | `audio-decode` | off | includes `audio`; in-memory WAV/FLAC/MP3/Ogg-Vorbis decoding through Symphonia; preserves source rate and mono/stereo channels |
@@ -76,7 +77,7 @@ prompt length (token costs)         │
 | `processor` | the model-family seam: `MmFamilyProcessor` trait + data carriers |
 | `registry` | family selection from a typed/JSON spec, or resolved straight from the HF config files (the `AutoProcessor` entry) |
 | `models/` | one module per family — `models::qwen_vl` first |
-| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
+| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching, or in the channels of the file), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
 | `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
 | `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget`; `video::sample`: a model's `FrameRule` → `plan_frames` |
@@ -450,6 +451,191 @@ capture scripts. PCM imported from a future SHM snapshot enters at stage 1
 and bypasses container decoding; mapping validation and read receipts stay
 with the host. No SHM transport changes are part of this crate.
 
+### 2.6 A frontend that decodes for its workers: the image that Pillow loads
+
+| when | call | data |
+| --- | --- | --- |
+| per image | `image::decode::decode_channels` | bytes + `DecodeOptions` → `DecodedImage`: what Pillow's `Image.open` holds after it loads the file, as HWC `u8` pixels in one of four formats (`PixelFormat`: `L8`, `La8`, `Rgb8` or `Rgba8`), and the container (`SourceFormat`) |
+| per image part, routing | `image::decode::dimensions_exif_transposed_with` | bytes or a prefix of them + `ExifOptions` → `OrientedDimensions`: the size after the EXIF orientation, and `exif_cut_off` when the prefix ends inside the EXIF block |
+
+`decode_channels` is for a host that sends decoded pixels to a worker whose
+engine would otherwise load the file itself. Its reference is the first step
+of that loader: `Image.open(f)` and `load()` of Pillow (vLLM 0.35.0,
+`ImageMediaIO.load_bytes` in `vllm/multimodal/media/image.py`). The worker
+applies the rest of its loader to the pixels: the conversion to RGB and the
+paste of alpha on a background color. `decode_channels` composites no alpha,
+and does an EXIF transpose only when `DecodeOptions::exif` is set.
+
+The pixel format follows the mode of the loaded image `im`:
+
+| mode of `im` | `PixelFormat` | pixels |
+| --- | --- | --- |
+| `L`, `LA`, `RGB`, `RGBA` | `L8`, `La8`, `Rgb8`, `Rgba8` | `im.tobytes()` |
+| `P` (a palette: PNG, GIF, BMP) | `Rgb8` | `im.convert("RGB").tobytes()` |
+| `1`, `I;16`, `I` (1-bit and 16-bit gray) | `L8` | `im.convert("L").tobytes()`: 0 or 255, and 16-bit gray clips at 255 |
+| `CMYK` (JPEG) | `Rgb8` | `im.convert("RGB").tobytes()` |
+| `L`, `1` or `I;16` with a `transparency` entry | `La8` | `im.convert("LA").tobytes()` |
+| `RGB` or `P` with a `transparency` entry | `Rgba8` | `im.convert("RGBA").tobytes()` |
+
+A `transparency` entry is the key of a PNG `tRNS` chunk or the transparent
+index of a GIF. The four formats have no place for it but the alpha channel,
+so it becomes alpha as Pillow's conversion makes it. A loader that converts
+to RGB, or that pastes on a background color as vLLM's `convert_image_mode`
+does, then gets from the pixels what it gets from the file;
+`decode_channels.py` checks this for each file of the table. The mode, and
+whether alpha was a key, are not carried: a loader that treats a keyed RGB
+file otherwise than an RGBA file cannot tell them apart.
+
+So a GIF is `Rgb8`, `Rgba8` with a transparent index, and `L8` or `La8` when
+its color table is the gray ramp; a 16-bit gray and alpha PNG is `Rgba8`,
+because Pillow has no 16-bit mode for it; and a BMP whose palette is black
+and white or the gray ramp is `L8`. The rustdoc of `decode_channels` has the
+mode that each source opens in.
+
+One GIF form has another mode than Pillow reports: a frame whose own color
+table is the gray ramp, in a file with a global table of colors. Pillow
+reports mode `L` and paints the frame with the global table as it loads the
+pixels, so its loaders get those colors. `decode_channels` gives them:
+`Rgb8`, or `Rgba8` with a transparent index.
+
+The gate is `tests/fixtures/mm_parity/decode_channels.json`, which
+`decode_channels.py` records from Pillow 12.3.0 and
+`src/image/decode_channels_table.rs` replays, without and with
+`ExifOptions::default()`. Its rows are the parity corpus, the image files of
+`tests/fixtures/decode`, and one file per form that these lack. The forms
+where the crate gives something else have a row and a reason
+(`tests/fixtures/mm_parity/README.md`, "The decode_channels table"):
+
+- BMP: 16-bit fields, which the `image` crate rounds where Pillow truncates,
+  and whose alpha mask Pillow ignores; gaps in RLE data; an 8-bit file with a
+  black and white palette, which Pillow reads one bit per pixel.
+- PNM: RGB samples over 8 bits, which Pillow scales by `255 / maxval`.
+- Refused: a 4-bit BMP whose palette is the gray ramp. Pillow opens it in
+  mode `L` with a decoder that takes a byte per pixel, so its `load()` fails,
+  or, for a file up to four pixels wide, gives other pixels.
+- Refused where Pillow decodes: a GIF frame with no color table; a palette
+  PNG whose last `tRNS` chunk follows IDAT or another `tRNS` chunk and has
+  more entries than the palette; a PNG with a text chunk named `interlace`
+  before IDAT; TIFF with float gray, gray and alpha, or a palette; DDS, AVIF
+  and TGA.
+
+A palette PNG takes its alpha from the last `tRNS` chunk of the file, before
+or after IDAT, as Pillow does.
+
+Two PNG forms that Pillow reads otherwise than the file says:
+
+- Palette alpha of the bytes `FF* 00 FF* 0A`. Pillow reads one transparent
+  entry and takes the last entry, whose alpha is 10, as opaque: its pattern
+  for a single transparent entry also matches before a final newline byte.
+  `decode_channels` gives what Pillow gives. The misreading is one alpha
+  value, the image is whole, and both Pillow 12.3.0 and 13.0.0 read it so. A
+  refusal would turn away a valid file that the engine's loader accepts.
+- A text chunk named `interlace` before IDAT. Pillow keeps a text chunk in
+  `info` under its keyword and reads `interlace` back as its switch for
+  interlaced rows. For a file whose rows are not interlaced it then fails
+  (`load()` raises), or, where the row sizes happen to fit, gives the rows
+  in another order. `decode_channels` refuses the file as `Unsupported`: it
+  gives neither the rows of the file, which no loader on Pillow sees, nor a
+  copy of the misreading, which is a broken image or an error.
+
+`DecodeOptions` holds the caps. A file over a cap is `LimitExceeded`. The
+size and byte caps are checked from the header, before any pixel is decoded:
+
+| field | default | caps |
+| --- | --- | --- |
+| `limits` (`DecodeLimits`) | none | the width, the height and the pixel count of the returned image |
+| `max_output_bytes` | 128 MiB | the returned buffer: `height * width * channels` bytes |
+| `decode_budget` | 512 MiB | the pixel memory of the decode: the `image::ImageReader` budget for PNG and BMP (two bytes per sample of a 16-bit PNG), three RGBA canvases for an animated WebP, four bytes per pixel for a CMYK JPEG and for a gray GIF, else the returned buffer |
+| `exif` (`ExifOptions`) | off | not a cap: turns the image by its EXIF orientation. The caps of `limits` apply to the turned image |
+| `other_formats` | off | not a cap: admits the formats past the five (see below) |
+| `jpeg_scan_limit` | 500 | the scans of a JPEG, read while libjpeg-turbo decodes: a small progressive file with many scans costs one pass over the image per scan. 500 is the limit of libjpeg-turbo's `TJFLAG_LIMITSCANS`. The `decode_rgb*` functions set no limit |
+
+These defaults are this crate's own. A host with one byte limit sets both
+byte fields to it. `decode_budget` replaces the fixed 512 MiB that the
+`decode_rgb*` functions keep for PNG, BMP and WebP.
+
+A JPEG or WebP pixel buffer that the host cannot allocate is `Internal`, in
+`decode_rgb*` too: the file is within the caps, so the input is not at fault.
+The JPEG buffer was an abort before. The buffers that the `image`, `png` and
+`gif` crates allocate for PNG, BMP and GIF still abort.
+
+Formats past JPEG, PNG, WebP, GIF and BMP. `decode_channels` refuses them as
+`Unsupported`, unless `DecodeOptions::other_formats` is set. Then a TIFF,
+ICO, PNM or QOI file decodes through `image::ImageReader`, to the channel
+count of its decoder: 16-bit gray clips at 255, as Pillow's modes `I;16` and
+`I` do, and other 16-bit samples keep the high byte. A TIFF is turned by its
+Orientation tag with or without `exif`, because Pillow's TIFF reader turns it
+as it loads it. A build decodes only the formats whose `image` decoder it
+has: the `image-extra-formats` feature turns all of them on, and a format
+with no decoder in the build is `Unsupported`. Radiance HDR,
+OpenEXR and farbfeld are `Unsupported` with or without the option, because
+Pillow does not open them, and so is DDS: the `image` crate reports it as a
+format that it does not read (`ImageFormat::Dds.reading_enabled()`), and its
+decoder gives other channels or colors than Pillow's. The
+`decode_rgb*` functions do not take the option: there, a format past the five
+still decodes only when another crate of the build turns its `image` decoder
+on, and only with 8-bit samples.
+
+`ExifOptions` says how an EXIF orientation is read, for `decode_channels`
+and for `dimensions_exif_transposed_with`:
+
+- `sources` names the EXIF data that counts. `ExifSources::Pillow`, the
+  default, is what Pillow's `ImageOps.exif_transpose` reads, with the XMP
+  packet from which Pillow takes an orientation when the EXIF data holds
+  none: the table's `decode_channels_exif` column gates it. The
+  `*_exif_transposed` functions read the same, but for XMP, for an `eXIf`
+  chunk after the pixel data and for a JPEG whose first EXIF segment is
+  empty.
+  `ExifSources::VllmRs` is what vllm-rs reads, the Rust frontend that vLLM
+  ships: at vLLM 0.35.0 it loads an image with llm-multimodal 1.16.0, which
+  takes the orientation that the `image` crate's decoder reports
+  (`encoded_image_size` and `decode_frame_bytes` in
+  `crates/multimodal/src/media.rs` of smg-project/smg `f23bf087be27`). A unit
+  test compares the set with the `image` crate's decoders; llm-multimodal
+  itself was not run. The sets differ in five places:
+
+  | | `Pillow` | `VllmRs` |
+  | --- | --- | --- |
+  | JPEG with several EXIF segments | all, joined: the first that holds data decides | the last that is not empty |
+  | PNG `eXIf` chunk after the pixel data | read, and the last `eXIf` chunk wins | not read |
+  | PNG legacy `Raw profile type exif` text | read, before or after the pixel data | not read |
+  | PNG or WebP block that starts with `Exif\0\0` | read | no orientation |
+  | XMP packet with `tiff:Orientation` | read, when the EXIF data holds no Orientation entry | not read |
+
+  Both turn a TIFF by its Orientation tag.
+
+  The XMP rule is Pillow's (`Image.getexif` of Pillow 12.3.0, the same in
+  13.0.0). The packet counts when the EXIF data is missing or empty, or is
+  TIFF data whose first directory holds no Orientation entry. EXIF data
+  with an entry decides alone, also when the entry is no valid orientation,
+  and so does EXIF data that is not TIFF data, which Pillow fails to read.
+  The orientation is the digit after the first `tiff:Orientation="` or
+  `tiff:Orientation>` of the packet. The packet is:
+
+  | | packet |
+  | --- | --- |
+  | JPEG | the last APP1 segment before the scan that starts with `http://ns.adobe.com/xap/1.0/\0` |
+  | PNG | the last text chunk with the keyword `XML:com.adobe.xmp` (iTXt or tEXt), before or after the pixel data |
+  | WebP | the first `XMP ` chunk of a file whose `VP8X` chunk flags XMP, as libwebp's demuxer gives it |
+
+  A PNG whose packet is a compressed text chunk (zTXt, or iTXt with its
+  compression flag) is `Unsupported` when the packet would decide, with or
+  without `ignore_unreadable`: Pillow inflates it, and this crate does not.
+- `ignore_unreadable` makes EXIF that cannot be read count as no
+  orientation, as vLLM's loader and vllm-rs both take it. Without it, such
+  EXIF is an error, as in the `*_exif_transposed` functions.
+
+Both functions read a WebP `EXIF` chunk in place, so a chunk that declares
+4 GiB costs no allocation. The `*_exif_transposed` functions read it through
+image-webp, which allocates the declared size first.
+
+`dimensions_exif_transposed_with` takes a prefix of an image, such as the
+first 4 KiB of a ranged fetch. When the prefix ends inside a WebP `EXIF`
+chunk, it returns the stored size with `exif_cut_off` set, so a router can
+fetch more or settle for the stored size. `dimensions_exif_transposed`
+returns an error there that looks like a broken file. A JPEG or a PNG that
+ends before its pixel data has no size, which is an error from both.
+
 ## 3. Python-parity map
 
 Each item reproduces a specific Python behavior, most of them **bit-exactly**:
@@ -469,9 +655,11 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
 | `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
+| `image::decode::decode_channels` | `PIL.Image.open(...)` after `load()`, in its own mode: `im.tobytes()` for `L`, `LA`, `RGB` and `RGBA`, and a named conversion for the other modes (§2.6) | **bitwise** on the rows of `tests/fixtures/mm_parity/decode_channels.json` (Pillow 12.3.0) but those it marks `diverges`, `known_gap` or `accepted` |
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
+| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
 | `fetch::fetch_bytes` *(signatures only so far)* | `transformers.image_utils.load_image` (`requests` proxy + `NO_PROXY` semantics, source precedence) | optional trusted-source compatibility behavior, plus streaming byte caps; the protected untrusted-URL path is `fetch::MediaFetcher` |
 | `content_hash_bytes` | SGLang Rust tokenizer fallback | BLAKE3 over encoded bytes |
 | `content_hash_canonical_image` | Dynamo decoded-image identity | XXH3-64 over rank, dimensions, dtype, and contiguous RGB bytes |
@@ -519,7 +707,8 @@ PNG EXIF includes `eXIf` chunks and legacy `Raw profile type exif` tEXt/zTXt
 profiles, including trailing text metadata, with a 1 MiB profile-text cap.
 The cap applies to both encodings; for plain tEXt it is stricter than Pillow.
 Competing tEXt/zTXt profiles are rejected. XMP-only orientation is outside
-these EXIF APIs; Pillow also supports that separate fallback.
+these EXIF APIs; Pillow also supports that separate fallback, and
+`ExifSources::Pillow` reads it (§2.6).
 
 
 ## 4. Testing
