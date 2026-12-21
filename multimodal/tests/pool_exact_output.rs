@@ -16,6 +16,8 @@ static LIVE: AtomicUsize = AtomicUsize::new(0);
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// The most live heap bytes; an allocation past it fails.
 static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// The most live heap bytes since the last reset.
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 
 struct Capped;
 
@@ -26,6 +28,7 @@ unsafe impl GlobalAlloc for Capped {
             LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
             return std::ptr::null_mut();
         }
+        PEAK.fetch_max(live, Ordering::Relaxed);
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
@@ -35,10 +38,12 @@ unsafe impl GlobalAlloc for Capped {
     /// Counts only the growth, as an in-place or remapped reallocation does.
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let grow = size.saturating_sub(layout.size());
-        if LIVE.fetch_add(grow, Ordering::Relaxed) + grow > CAP.load(Ordering::Relaxed) {
+        let live = LIVE.fetch_add(grow, Ordering::Relaxed) + grow;
+        if live > CAP.load(Ordering::Relaxed) {
             LIVE.fetch_sub(grow, Ordering::Relaxed);
             return std::ptr::null_mut();
         }
+        PEAK.fetch_max(live, Ordering::Relaxed);
         let moved = unsafe { System.realloc(pointer, layout, size) };
         match moved.is_null() {
             true => LIVE.fetch_sub(grow, Ordering::Relaxed),
@@ -353,13 +358,17 @@ fn a_streamed_wav_grows_its_pcm_in_place() {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let wav = wav(480_000, 16000, true);
+    let (finalized, streamed) = (wav(480_000, 16000, false), wav(480_000, 16000, true));
     buffers::set_idle_limit(0);
-    CAP.store(LIVE.load(Ordering::Relaxed) + 3_100_000, Ordering::Relaxed);
-    let result = decode::decode(&wav, &decode::DecodeLimits::default());
-    CAP.store(usize::MAX, Ordering::Relaxed);
+    drop(decode::decode(&finalized, &decode::DecodeLimits::default()));
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let result = decode::decode(&streamed, &decode::DecodeLimits::default());
+    let peak = PEAK.load(Ordering::Relaxed) - base;
     buffers::set_idle_limit(640 << 20);
     assert!(result.is_ok(), "{:?}", result.err());
+    // A copy to a doubled buffer holds 1.5 times the PCM while both are live.
+    assert!(peak < 480_000 * 4 * 3 / 2, "{peak}");
 }
 
 /// A log-mel scratch allocation that fails returns `LimitExceeded` and does not abort.
@@ -411,6 +420,22 @@ fn a_log_mel_scratch_failure_returns_an_error() {
 #[cfg(feature = "audio")]
 #[test]
 fn log_mel_errors_need_no_allocation() {
+    // The cap also limits the test harness, so the sweep runs alone in a child process.
+    if std::env::var_os("POOL_EXACT_OUTPUT_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "log_mel_errors_need_no_allocation",
+                "--test-threads",
+                "1",
+            ])
+            .env("POOL_EXACT_OUTPUT_CHILD", "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&status.stdout);
+        assert!(status.status.success(), "{log}");
+        return;
+    }
     use dynamo_multimodal::audio::features::{
         CenterPadding, FeatureLimits, FftOutputPrecision, LogMelConfig, LogMelExtractor, MelScale,
         WindowFunction,
