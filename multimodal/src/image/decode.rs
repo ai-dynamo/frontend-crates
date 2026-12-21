@@ -452,11 +452,16 @@ impl<'a> GifImage<'a> {
 }
 
 /// Refuse the TIFF forms whose pixels Pillow converts other than the image
-/// crate does: premultiplied alpha (`ExtraSamples` 1) and CMYK.
+/// crate does: premultiplied alpha (`ExtraSamples` 1), `FillOrder` 2 and CMYK.
 fn refuse_tiff_forms(data: &[u8]) -> Result<()> {
     if tiff_shorts(data, 338)?.is_some_and(|extra| extra.contains(&1)) {
         return Err(MmError::unsupported(
             "image: TIFF with premultiplied alpha is not supported",
+        ));
+    }
+    if tiff_shorts(data, 266)?.is_some_and(|order| order != [1]) {
+        return Err(MmError::unsupported(
+            "image: TIFF with reversed bit fill order is not supported",
         ));
     }
     if tiff_shorts(data, 262)?.as_deref() == Some(&[5]) {
@@ -1279,15 +1284,16 @@ mod tests {
     }
 
     #[test]
-    fn tiff_premultiplied_alpha_cmyk_and_malformed_tags_are_refused() {
+    fn unsupported_tiff_forms_are_refused() {
         let rgba = [100, 32, 64, 128].repeat(8);
-        let straight = tiff((4, 2), 4, &[(338, 3, 1, 2)], &rgba);
+        let straight = tiff((4, 2), 4, &[(266, 3, 1, 1), (338, 3, 1, 2)], &rgba);
         assert_eq!(
             decode_rgb(&straight, &DecodeLimits::default()).unwrap(),
             ([100, 32, 64].repeat(8), 2, 4)
         );
         for data in [
             tiff((4, 2), 4, &[(338, 3, 1, 1)], &rgba),
+            tiff((4, 2), 4, &[(266, 3, 1, 2), (338, 3, 1, 2)], &rgba),
             tiff((4, 2), 4, &[(338, 3, 16_000_000, 2)], &rgba),
             tiff((4, 2), 4, &[(338, 4, 1, 2)], &rgba),
             tiff((4, 2), 4, &[(338, 3, 1, 2), (338, 3, 1, 2)], &rgba),
