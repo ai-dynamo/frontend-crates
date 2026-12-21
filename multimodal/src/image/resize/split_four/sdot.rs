@@ -86,7 +86,7 @@ impl<'a, const D: usize> Width<'a, D> {
         if !(1..=max_groups).contains(&groups) {
             return None;
         }
-        let starts = pack_starts(c, row_in, (groups - 1) * 12 + 16);
+        let starts = pack_starts(c, row_in, (groups - 1) * 12 + 16)?;
         if starts.is_empty() {
             return None;
         }
@@ -409,9 +409,9 @@ mod tests {
             .flat_map(|y| &full[(y * tw + cols.start) * 3..(y * tw + cols.end) * 3])
             .copied()
             .collect();
-        let ch = ch.window(cols.clone());
+        let ch = ch.window(cols.clone()).unwrap();
         assert_eq!(ch.bounds.iter().map(|b| b.1).max().unwrap().div_ceil(4), 7);
-        let mut cv = cv.window(rows.clone());
+        let mut cv = cv.window(rows.clone()).unwrap();
         let first = cv.bounds[0].0;
         let end = cv.bounds.iter().map(|(y, n)| y + n).max().unwrap();
         cv.bounds.iter_mut().for_each(|(y, _)| *y -= first);

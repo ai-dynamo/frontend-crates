@@ -50,14 +50,18 @@ fn taps<const D: usize>(c: &Coeffs, x: usize, g: usize) -> Option<[i32; D]> {
     Some(packed)
 }
 
-fn pack_starts(c: &Coeffs, row_in: usize, reach: usize) -> Vec<[usize; 4]> {
-    c.bounds[..c.bounds.len().saturating_sub(2)]
+fn pack_starts(c: &Coeffs, row_in: usize, reach: usize) -> Option<Vec<[usize; 4]>> {
+    let packs = c.bounds[..c.bounds.len().saturating_sub(2)]
         .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|bounds| bounds.map(|(x, _)| x * 3))
-        .take_while(|at| at.iter().all(|&x| x + reach <= row_in))
-        .collect()
+        .0;
+    let mut starts = Vec::new();
+    starts.try_reserve_exact(packs.len()).ok()?;
+    starts.extend(
+        (packs.iter())
+            .map(|bounds| bounds.map(|(x, _)| x * 3))
+            .take_while(|at| at.iter().all(|&x| x + reach <= row_in)),
+    );
+    Some(starts)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -78,11 +82,12 @@ impl<'a> Width<'a> {
             return None;
         }
         let reach = (groups - 1) * 12 + 16;
-        let starts = pack_starts(c, row_in, reach);
+        let starts = pack_starts(c, row_in, reach)?;
         if starts.is_empty() {
             return None;
         }
-        let mut taps = Vec::with_capacity(starts.len() * 4 * groups);
+        let mut taps = Vec::new();
+        taps.try_reserve_exact(starts.len() * 4 * groups).ok()?;
         for (x, &(_, count)) in c.bounds[..starts.len() * 4].iter().enumerate() {
             let weights = &c.kk[x * c.ksize..][..count];
             for g in 0..groups {
@@ -221,7 +226,7 @@ pub(super) fn resize(
     let Some(width) = Width::new(ch, w * 3) else {
         return Ok(None);
     };
-    let pairs = VerticalPairs::new(cv);
+    let pairs = VerticalPairs::new(cv)?;
     banded::<2>(
         src,
         (w, h),
@@ -397,9 +402,9 @@ mod tests {
             expected.extend_from_slice(&row[cols.start * 3..cols.end * 3]);
         }
 
-        let ch = ch.window(cols.clone());
+        let ch = ch.window(cols.clone()).unwrap();
         assert_eq!(ch.bounds.iter().map(|b| b.1).max().unwrap().div_ceil(4), 7);
-        let mut cv = cv.window(rows.clone());
+        let mut cv = cv.window(rows.clone()).unwrap();
         let first = cv.bounds[0].0;
         let end = cv.bounds.iter().map(|(y, n)| y + n).max().unwrap();
         cv.bounds.iter_mut().for_each(|(y, _)| *y -= first);
