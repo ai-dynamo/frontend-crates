@@ -276,13 +276,12 @@ impl Drop for KeptCoeffs {
         let Some(coeffs) = self.1.take() else {
             return;
         };
-        if !buffers::keeps_idle()
-            || size_of_val(&*coeffs.kk) + size_of_val(&*coeffs.bounds) > MAX_BYTES
-        {
+        if size_of_val(&*coeffs.kk) + size_of_val(&*coeffs.bounds) > MAX_BYTES {
             return;
         }
+        // Under the lock, so set_idle_limit(0) cannot run between the check and the insert.
         let mut kept = KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner);
-        if kept.iter().any(|(k, _)| *k == self.0) {
+        if !buffers::keeps_idle() || kept.iter().any(|(k, _)| *k == self.0) {
             return;
         }
         kept.truncate(KEPT - 1);
@@ -292,12 +291,16 @@ impl Drop for KeptCoeffs {
     }
 }
 
+pub(crate) fn forget_kept_coeffs() {
+    KEPT_COEFFS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+}
+
 fn kept_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<KeptCoeffs> {
     let key = (in_size, out_size, resample);
     let mut kept = KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner);
-    if !buffers::keeps_idle() {
-        kept.clear();
-    }
     let coeffs = match kept.iter().position(|(k, _)| *k == key) {
         Some(at) => kept.remove(at).1,
         None => {
