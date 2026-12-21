@@ -120,12 +120,20 @@ pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
         return;
     };
     pool.out.remove(at);
+    if pool.idle.try_reserve(1).is_err() {
+        return;
+    }
     let fits = HELD.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
         (held + size <= BOUND).then_some(held + size)
     });
     if fits.is_ok() {
         pool.idle.push(buf);
     }
+}
+
+/// Free `buf` without keeping it, for a producer whose decode failed.
+pub(crate) fn discard<T: Pooled>(buf: Vec<T>) {
+    pool::<T>().out.retain(|&out| out != id(&buf));
 }
 
 /// The idle buffer with the least capacity that holds `len` values and no
@@ -140,14 +148,15 @@ fn kept<T>(pool: &mut Pool<T>, len: usize) -> Option<Vec<T>> {
 }
 
 fn kept_or_reserved<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+    let mut buf = Vec::new();
     if len.saturating_mul(size_of::<T>()) < SMALLEST {
-        return Ok(Vec::with_capacity(len));
+        buf.try_reserve_exact(len)?;
+        return Ok(buf);
     }
     let mut pool = pool::<T>();
     let buf = match kept(&mut pool, len) {
         Some(buf) => buf,
         None => {
-            let mut buf = Vec::new();
             buf.try_reserve_exact(len)?;
             buf
         }
@@ -155,7 +164,10 @@ fn kept_or_reserved<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
     if pool.out.len() == OUT {
         pool.out.pop_front();
     }
-    pool.out.push_back(id(&buf));
+    // An untracked buffer goes back to the allocator when it is given back.
+    if pool.out.try_reserve(1).is_ok() {
+        pool.out.push_back(id(&buf));
+    }
     Ok(buf)
 }
 

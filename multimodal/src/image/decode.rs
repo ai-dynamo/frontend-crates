@@ -62,18 +62,24 @@ pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize,
 /// alpha drops, without the crate's per-sample float round trip.
 fn rgb8(image: image::DynamicImage) -> Result<Vec<u8>> {
     use image::DynamicImage;
-    let expand = |samples: Vec<u8>, step: usize, rgb: fn(&[u8]) -> [u8; 3]| -> Result<Vec<u8>> {
-        let mut out = buffers::try_empty(samples.len() / step * 3)
+    fn expand<const STEP: usize>(
+        samples: Vec<u8>,
+        rgb: fn(&[u8; STEP]) -> [u8; 3],
+    ) -> Result<Vec<u8>> {
+        let (pixels, _) = samples.as_chunks::<STEP>();
+        let mut out = buffers::try_dirty(pixels.len() * 3)
             .map_err(|_| MmError::limit_exceeded("image decode: RGB allocation failed"))?;
-        out.extend(samples.chunks_exact(step).flat_map(rgb));
+        for (to, from) in out.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+            *to = rgb(from);
+        }
         buffers::give_back(samples);
         Ok(out)
-    };
+    }
     match image {
         DynamicImage::ImageRgb8(image) => Ok(image.into_raw()),
-        DynamicImage::ImageLuma8(image) => expand(image.into_raw(), 1, |p| [p[0]; 3]),
-        DynamicImage::ImageLumaA8(image) => expand(image.into_raw(), 2, |p| [p[0]; 3]),
-        DynamicImage::ImageRgba8(image) => expand(image.into_raw(), 4, |p| [p[0], p[1], p[2]]),
+        DynamicImage::ImageLuma8(image) => expand::<1>(image.into_raw(), |&[l]| [l; 3]),
+        DynamicImage::ImageLumaA8(image) => expand::<2>(image.into_raw(), |&[l, _]| [l; 3]),
+        DynamicImage::ImageRgba8(image) => expand::<4>(image.into_raw(), |&[r, g, b, _]| [r, g, b]),
         image => Ok(image.into_rgb8().into_raw()),
     }
 }
@@ -129,7 +135,7 @@ fn decode_8bit(
                 MmError::limit_exceeded("image decode: pixel buffer allocation failed")
             })?;
             if let Err(error) = decoder.read_image(&mut pixels) {
-                buffers::give_back(pixels);
+                buffers::discard(pixels);
                 return Err(failed(error));
             }
             pixels
@@ -598,9 +604,13 @@ impl<'a> GifImage<'a> {
             ) == (h, w);
         // A frame that covers the canvas writes every pixel below.
         if !covers {
-            for pixel in pixels.chunks_exact_mut(CHANNELS) {
-                pixel.copy_from_slice(&background[..CHANNELS]);
-            }
+            repeat_into(&mut pixels, &background[..CHANNELS]);
+        }
+        // `fold` vectorizes here; `Iterator::max` took 0.6 ms per 1M indices.
+        color(indices.iter().fold(0, |top, &index| top.max(index)))?;
+        let mut lut = [[0; CHANNELS]; 256];
+        for (entry, index) in lut.iter_mut().zip(0..=u8::MAX).take(palette.len() / 3) {
+            entry.copy_from_slice(&color(index)?[..CHANNELS]);
         }
         for (y, row) in indices
             .chunks_exact(usize::from(self.frame.width))
@@ -608,14 +618,25 @@ impl<'a> GifImage<'a> {
         {
             let start =
                 ((y + usize::from(self.frame.top)) * w + usize::from(self.frame.left)) * CHANNELS;
-            for (pixel, &index) in pixels[start..start + row.len() * CHANNELS]
-                .chunks_exact_mut(CHANNELS)
-                .zip(row)
-            {
-                pixel.copy_from_slice(&color(index)?[..CHANNELS]);
+            let (out, _) = pixels[start..start + row.len() * CHANNELS].as_chunks_mut::<CHANNELS>();
+            for (pixel, &index) in out.iter_mut().zip(row) {
+                *pixel = lut[usize::from(index)];
             }
         }
         Ok(pixels)
+    }
+}
+
+fn repeat_into(out: &mut [u8], pattern: &[u8]) {
+    let Some(first) = out.get_mut(..pattern.len()) else {
+        return;
+    };
+    first.copy_from_slice(pattern);
+    let mut filled = pattern.len();
+    while filled < out.len() {
+        let n = filled.min(out.len() - filled);
+        out.copy_within(..n, filled);
+        filled += n;
     }
 }
 
