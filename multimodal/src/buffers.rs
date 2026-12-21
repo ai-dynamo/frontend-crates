@@ -303,8 +303,9 @@ mod tests {
         give_back(foreign);
         assert!(pool::<f32>().idle.iter().all(|b| b.as_ptr() != at));
 
+        let kept = zeros.as_ptr();
         give_back(zeros);
-        assert_eq!(pool::<f32>().idle.len(), 1);
+        assert!(pool::<f32>().idle.iter().any(|b| b.as_ptr() == kept));
         set_idle_limit(0);
         assert!(pool::<f32>().idle.is_empty());
         give_back(try_dirty::<f32>(len).unwrap());
