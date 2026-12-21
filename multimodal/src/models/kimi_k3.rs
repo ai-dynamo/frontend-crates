@@ -133,22 +133,22 @@ impl KimiK3Spec {
 
 /// [`composite`]'s blend of each `(background, alpha, channel)` byte triple,
 /// the gray background first.
-struct Blend(Box<[[[u8; 256]; 256]; 2]>);
+struct Blend(Vec<[u8; 256]>);
 
 impl Blend {
-    fn new(bg: &TransparentBgConfig) -> Self {
-        let mut table = Box::new([[[0u8; 256]; 256]; 2]);
-        let backs = [bg.chessboard_gray_value, bg.chessboard_white_value];
-        for (plane, back) in table.iter_mut().zip(backs) {
+    fn new(bg: &TransparentBgConfig) -> Result<Self> {
+        let mut table = Vec::new();
+        table
+            .try_reserve_exact(2 * 256)
+            .map_err(|_| MmError::limit_exceeded("kimi_k3: blend table allocation failed"))?;
+        for back in [bg.chessboard_gray_value, bg.chessboard_white_value] {
             let back = f32::from(back);
-            for (a, row) in plane.iter_mut().enumerate() {
+            table.extend((0..256).map(|a| {
                 let alpha = a as f32 / 255.0;
-                for (c, value) in row.iter_mut().enumerate() {
-                    *value = (alpha * c as f32 + (1.0 - alpha) * back) as u8;
-                }
-            }
+                core::array::from_fn(|c| (alpha * c as f32 + (1.0 - alpha) * back) as u8)
+            }));
         }
-        Self(table)
+        Ok(Self(table))
     }
 }
 
@@ -163,10 +163,13 @@ fn composite(
     let mut out = buffers::try_dirty(h * w * 3)
         .map_err(|_| MmError::limit_exceeded("kimi_k3: composite allocation failed"))?;
     let s = bg.chessboard_square_size;
+    // A square wider than the image covers the row; min keeps 4 * s from wrapping.
+    let run = s.min(w);
     execution::for_chunks_mut(&mut out, w * 3, |y, row| {
         let src = &rgba[y * w * 4..(y + 1) * w * 4];
-        for (x, (square, src)) in row.chunks_mut(3 * s).zip(src.chunks(4 * s)).enumerate() {
-            let table = &blend.0[usize::from(!bg.gray(y / s + x))];
+        for (x, (square, src)) in row.chunks_mut(3 * run).zip(src.chunks(4 * run)).enumerate() {
+            let back = usize::from(!bg.gray(y / s + x)) * 256;
+            let table = &blend.0[back..back + 256];
             for (o, p) in square.chunks_exact_mut(3).zip(src.chunks_exact(4)) {
                 let t = &table[usize::from(p[3])];
                 o[0] = t[usize::from(p[0])];
@@ -187,7 +190,7 @@ pub struct KimiK3Processor {
 impl KimiK3Processor {
     pub fn new(spec: KimiK3Spec) -> Result<Self> {
         let navit = spec.navit()?;
-        let blend = Blend::new(&spec.transparent_bg_config);
+        let blend = Blend::new(&spec.transparent_bg_config)?;
         Ok(Self { spec, navit, blend })
     }
 
@@ -620,8 +623,21 @@ mod tests {
         ];
         let bg = spec(512).transparent_bg_config;
         assert_eq!(
-            composite(&rgba, 2, 16, bg, &Blend::new(&bg)).unwrap(),
+            composite(&rgba, 2, 16, bg, &Blend::new(&bg).unwrap()).unwrap(),
             expected
+        );
+    }
+
+    #[test]
+    fn a_square_wider_than_the_row_writes_every_pixel() {
+        let rgba: Vec<u8> = (0..32u8).flat_map(|i| [200, 13, 255, i * 8]).collect();
+        let mut bg = spec(512).transparent_bg_config;
+        bg.chessboard_square_size = 16;
+        let one_square = composite(&rgba, 2, 16, bg, &Blend::new(&bg).unwrap()).unwrap();
+        bg.chessboard_square_size = usize::MAX / 4 + 1;
+        assert_eq!(
+            composite(&rgba, 2, 16, bg, &Blend::new(&bg).unwrap()).unwrap(),
+            one_square
         );
     }
 

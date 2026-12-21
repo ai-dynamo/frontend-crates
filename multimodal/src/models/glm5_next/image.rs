@@ -106,11 +106,16 @@ impl Glm5NextImageProcessor {
             geometry.temporal_patch_size as usize,
         );
         let (gh, gw) = (h / ps, w / ps);
-        let patch = 3 * tps * ps * ps;
-        let block_row = (gw / m) * m * m * patch;
-        let len = (gh / m)
-            .checked_mul(block_row)
-            .ok_or_else(|| MmError::limit_exceeded("glm5_next: feature size overflows usize"))?;
+        let overflow = || MmError::limit_exceeded("glm5_next: feature size overflows usize");
+        let patch = (ps.checked_mul(ps))
+            .and_then(|n| n.checked_mul(tps))
+            .and_then(|n| n.checked_mul(3))
+            .ok_or_else(overflow)?;
+        let block_row = ((gw / m).checked_mul(m))
+            .and_then(|n| n.checked_mul(m))
+            .and_then(|n| n.checked_mul(patch))
+            .ok_or_else(overflow)?;
+        let len = (gh / m).checked_mul(block_row).ok_or_else(overflow)?;
         let mut out = buffers::try_dirty(len)
             .map_err(|_| MmError::limit_exceeded("glm5_next: feature allocation failed"))?;
         if len == 0 {
@@ -468,4 +473,39 @@ pub(super) fn pad_to_canvas(
         buffers::give_back(resized);
     }
     Ok(canvas)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::glm5_next::Glm5NextGeometrySpec;
+
+    #[test]
+    fn patchify_refuses_a_feature_size_that_overflows() {
+        let processor = Glm5NextImageProcessor::new(Glm5NextImageSpec {
+            planner: Glm5NextSpec {
+                image_token_id: 154854,
+                video_token_id: None,
+                image_start_token_id: None,
+                image_end_token_id: None,
+                geometry: Glm5NextGeometrySpec {
+                    patch_size: 1,
+                    merge_size: 40089,
+                    temporal_patch_size: 3826026921,
+                    patch_expand_factor: 1,
+                    min_image_tokens: 0,
+                    max_image_tokens: 8000,
+                },
+                video: None,
+            },
+            image_mean: [0.5; 3],
+            image_std: [0.5; 3],
+            resample: Default::default(),
+        })
+        .unwrap();
+        assert!(matches!(
+            processor.patchify(&[], 40089, 40089),
+            Err(MmError::LimitExceeded { .. })
+        ));
+    }
 }
