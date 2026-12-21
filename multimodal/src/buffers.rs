@@ -8,15 +8,15 @@
 //! buffer costs one page fault per page on its first write. A caller that
 //! gives its outputs back with [`recycle`], and its decoded media with
 //! [`recycle_media`], lets the next call write into pages that are already
-//! mapped. A caller that does neither gets the allocations it had without the
-//! pool.
+//! mapped. The pool keeps nothing until the first such call, so a caller that
+//! does neither gets the allocations it had without the pool.
 //!
 //! The pool keeps only the buffers it handed out. A buffer that another
 //! producer allocated goes back to the allocator, which reuses it for that
 //! producer's next call.
 
 use std::collections::{TryReserveError, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::processor::{DecodedMedia, ProcessedItem, TensorData};
@@ -32,6 +32,8 @@ const OUT: usize = 256;
 
 /// The idle bytes of every pool.
 static HELD: AtomicUsize = AtomicUsize::new(0);
+/// Set by the first [`recycle`] or [`recycle_media`].
+static KEEP: AtomicBool = AtomicBool::new(false);
 
 pub(crate) struct Pool<T> {
     idle: Vec<Vec<T>>,
@@ -79,6 +81,7 @@ fn bytes<T>(buf: &Vec<T>) -> usize {
 
 /// Give the tensor buffers of `items` to the next calls of any processor.
 pub fn recycle(items: impl IntoIterator<Item = ProcessedItem>) {
+    KEEP.store(true, Ordering::Relaxed);
     for item in items {
         let tensors = std::iter::once(item.feature).chain(item.aux.into_iter().map(|(_, t)| t));
         for tensor in tensors {
@@ -93,6 +96,7 @@ pub fn recycle(items: impl IntoIterator<Item = ProcessedItem>) {
 
 /// Give the pixel buffers of decoded `media` to the next decodes.
 pub fn recycle_media(media: impl IntoIterator<Item = DecodedMedia>) {
+    KEEP.store(true, Ordering::Relaxed);
     for media in media {
         match media {
             DecodedMedia::Image { rgb: buf, .. }
@@ -117,7 +121,7 @@ pub fn release() {
 /// Keep `buf` for a later take when the pool handed it out.
 pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
     let size = bytes(&buf);
-    if !(SMALLEST..=BOUND).contains(&size) {
+    if !KEEP.load(Ordering::Relaxed) || !(SMALLEST..=BOUND).contains(&size) {
         return;
     }
     let mut pool = pool::<T>();
@@ -181,21 +185,23 @@ fn kept_or_fresh<T: Pooled>(
     len: usize,
     fresh: fn(usize) -> Result<Vec<T>, TryReserveError>,
 ) -> Result<Vec<T>, TryReserveError> {
-    if len.saturating_mul(size_of::<T>()) < SMALLEST {
-        return fresh(len);
+    // Idle buffers must not fail an allocation that succeeds without them.
+    let alloc = || {
+        fresh(len).or_else(|error| {
+            if std::alloc::Layout::array::<T>(len).is_err() {
+                return Err(error);
+            }
+            release();
+            fresh(len)
+        })
+    };
+    if !KEEP.load(Ordering::Relaxed) || len.saturating_mul(size_of::<T>()) < SMALLEST {
+        return alloc();
     }
     let kept = kept(&mut pool::<T>(), len);
     let buf = match kept {
         Some(buf) => buf,
-        // Idle buffers must not fail an allocation that succeeds without them.
-        None => match fresh(len) {
-            Ok(buf) => buf,
-            Err(error) if std::alloc::Layout::array::<T>(len).is_err() => return Err(error),
-            Err(_) => {
-                release();
-                fresh(len)?
-            }
-        },
+        None => alloc()?,
     };
     let mut pool = pool::<T>();
     if pool.out.len() == OUT {
@@ -230,8 +236,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_buffer_given_back_serves_the_next_take_and_a_foreign_one_stays_out() {
+    fn the_pool_keeps_nothing_before_a_recycle_then_serves_the_next_take() {
         let len = 9_999_991;
+        give_back(try_dirty::<f32>(len).unwrap());
+        assert!(pool::<f32>().idle.is_empty());
+
+        recycle(Vec::new());
         let mut buf = try_dirty::<f32>(len).unwrap();
         buf[len - 1] = 7.0;
         let at = buf.as_ptr();

@@ -13,18 +13,16 @@ use dynamo_multimodal::image::decode::{DecodeLimits, decode_rgb};
 
 const WEBP: &[u8] = include_bytes!("fixtures/mm_parity/images/lossy_90x70.webp");
 
-/// The size of the next allocation to refuse, once; 0 refuses none.
+/// The size of the allocations to refuse; 0 refuses none.
 static REFUSE: AtomicUsize = AtomicUsize::new(0);
+static REFUSED: AtomicUsize = AtomicUsize::new(0);
 
-struct OneShot;
+struct Refuse;
 
-unsafe impl GlobalAlloc for OneShot {
+unsafe impl GlobalAlloc for Refuse {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let size = layout.size();
-        if REFUSE
-            .compare_exchange(size, 0, Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok()
-        {
+        if layout.size() == REFUSE.load(Ordering::Relaxed) {
+            REFUSED.fetch_add(1, Ordering::Relaxed);
             return std::ptr::null_mut();
         }
         unsafe { System.alloc(layout) }
@@ -35,16 +33,16 @@ unsafe impl GlobalAlloc for OneShot {
 }
 
 #[global_allocator]
-static ALLOCATOR: OneShot = OneShot;
+static ALLOCATOR: Refuse = Refuse;
 
 #[test]
-fn a_failed_small_webp_pixel_allocation_is_an_error_and_a_retry_succeeds() {
+fn a_refused_small_webp_pixel_allocation_is_retried_once_then_an_error() {
     let limits = DecodeLimits::default();
     let expected = decode_rgb(WEBP, &limits).unwrap();
     REFUSE.store(90 * 70 * 3, Ordering::Relaxed);
     let refused = decode_rgb(WEBP, &limits);
-    let armed = REFUSE.swap(0, Ordering::Relaxed);
-    assert_eq!(armed, 0, "the decode never asked for the pixel buffer");
+    REFUSE.store(0, Ordering::Relaxed);
+    assert_eq!(REFUSED.load(Ordering::Relaxed), 2);
     let error = refused.unwrap_err();
     assert!(matches!(error, MmError::Internal { .. }), "{error:?}");
     assert_eq!(error.to_string(), "webp: cannot allocate the pixel buffer");
