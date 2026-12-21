@@ -78,7 +78,7 @@ class Publication:
     def identify(self):
         result = self.python("ci_publication_cache.py", "identify", "--context", self.context,
                              "--publication-policy", PUBLICATION_POLICY, *self.history_args(),
-                             capture_output=True, text=True)
+                             stdout=subprocess.PIPE, text=True)
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as handle:
             handle.write(f"key={result.stdout.strip()}\n")
 

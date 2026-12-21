@@ -251,6 +251,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn kimi_k3_jail_preserves_text_after_literal_response_frame_in_argument() {
+        let input_chunks = [
+            "<|open|>tools<|sep|><|open|>call tool=\"lookup\" index=\"1\"<|sep|><",
+            "|open|>argument key=\"q\" type=\"string\"<|sep|><|close|>argument<|s",
+            "ep|><|open|>response<|sep|>literal<|close|>response<|sep|>after<",
+            "|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>",
+        ];
+        let input = input_chunks.concat();
+        let (direct_calls, direct_text) =
+            dynamo_parsers::tool_calling::parsers::detect_and_parse_tool_call_with_recovery(
+                &input,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(direct_calls.is_empty());
+        assert_eq!(direct_text.as_deref(), Some("literal"));
+
+        let mut chunks: Vec<_> = input_chunks
+            .into_iter()
+            .map(|text| test_utils::create_mock_response_chunk(text.to_string(), 0))
+            .collect();
+        chunks.last_mut().unwrap().data.as_mut().unwrap().choices[0].finish_reason =
+            Some(FinishReason::Stop);
+
+        let results: Vec<_> = JailedStream::builder()
+            .tool_call_parser("kimi_k3")
+            .build()
+            .apply_with_finish_reason(stream::iter(chunks))
+            .collect()
+            .await;
+        let choices: Vec<_> = results
+            .iter()
+            .flat_map(|chunk| &chunk.data.as_ref().unwrap().choices)
+            .collect();
+
+        assert_eq!(test_utils::reconstruct_content(&results), "literalafter");
+        assert!(
+            choices
+                .iter()
+                .all(|choice| choice.delta.tool_calls.is_none())
+        );
+        assert_eq!(
+            choices.last().unwrap().finish_reason,
+            Some(FinishReason::Stop)
+        );
+    }
+
+    #[tokio::test]
     async fn test_reserved_partial_marker_defers_contentless_metadata() {
         let marker = "<|close|>mes";
         for finish in [FinishReason::Length, FinishReason::Stop] {
@@ -3632,6 +3682,177 @@ mod tests {
             assert_eq!(reconstruct_content(&results), "", "{reasoning_parser}");
             assert_eq!(digit_calls(&results), 1, "{reasoning_parser}");
         }
+    }
+
+    async fn assert_kimi_k3_regression_chunks(
+        input: &str,
+        expected_text: &str,
+        expected_calls: &[(&str, &str)],
+    ) {
+        let one_char_chunks = input
+            .char_indices()
+            .map(|(start, ch)| &input[start..start + ch.len_utf8()])
+            .collect();
+        let split_chunks = input
+            .char_indices()
+            .skip(1)
+            .map(|(split, _)| vec![&input[..split], &input[split..]]);
+        let mut mismatches = Vec::new();
+        let mut markup_leaks = 0;
+        let mut chunking_count = 0;
+        for (index, chunks) in [vec![input], one_char_chunks]
+            .into_iter()
+            .chain(split_chunks)
+            .enumerate()
+        {
+            let stream = chunks
+                .into_iter()
+                .map(|chunk| create_mock_response_chunk(chunk.into(), 0))
+                .chain([create_final_response_chunk(0)])
+                .collect::<Vec<_>>();
+            let results: Vec<_> = JailedStream::builder()
+                .tool_call_parser("kimi_k3")
+                .build()
+                .apply_with_finish_reason(stream::iter(stream))
+                .collect()
+                .await;
+            let calls: Vec<_> = results
+                .iter()
+                .filter_map(|result| result.data.as_ref())
+                .flat_map(|data| &data.choices)
+                .filter_map(|choice| choice.delta.tool_calls.as_ref())
+                .flatten()
+                .filter_map(|call| {
+                    Some((
+                        call.function.as_ref()?.name.as_deref()?,
+                        call.function.as_ref()?.arguments.as_deref()?,
+                    ))
+                })
+                .collect();
+            let output_text = reconstruct_content(&results);
+            markup_leaks += usize::from(output_text.contains("<|open|>"));
+            let calls_match = calls == expected_calls;
+            let text_matches = output_text == expected_text;
+            let finish_reason = if expected_calls.is_empty() {
+                FinishReason::Stop
+            } else {
+                FinishReason::ToolCalls
+            };
+            let finish_matches = finish_reasons(&results) == [finish_reason];
+            if !calls_match || !text_matches || !finish_matches {
+                mismatches.push(format!(
+                    "chunking {index}: calls={calls:?}, text={output_text:?}, finish={:?}",
+                    finish_reasons(&results)
+                ));
+            }
+            chunking_count += 1;
+        }
+        assert!(
+            mismatches.is_empty(),
+            "{markup_leaks} markup leaks and {} mismatches in {chunking_count} Kimi K3 jail chunkings; first: {}",
+            mismatches.len(),
+            mismatches.first().map(String::as_str).unwrap_or("none")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_quoted_bare_call_opener_is_structural() {
+        let input = "The literal \"<|open|>call\" marker is part of the explanation.";
+        let (calls, text) =
+            dynamo_parsers::tool_calling::parsers::detect_and_parse_tool_call_with_recovery(
+                input,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(calls.is_empty());
+        assert_eq!(text.as_deref(), Some("The literal \""));
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_quoted_bare_call_opener_is_structural_in_jail() {
+        let input = "The literal \"<|open|>call\" marker is part of the explanation.";
+        assert_kimi_k3_regression_chunks(input, "The literal \"", &[]).await;
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_incomplete_bare_call_header_is_structural() {
+        let input = "Sure.<|open|>call tool=\"get_weather\"";
+        let (calls, text) =
+            dynamo_parsers::tool_calling::parsers::detect_and_parse_tool_call_with_recovery(
+                input,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(calls.is_empty());
+        assert_eq!(text.as_deref(), Some("Sure."));
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_incomplete_bare_call_header_is_structural_in_jail() {
+        let input = "Sure.<|open|>call tool=\"get_weather\"";
+        assert_kimi_k3_regression_chunks(input, "Sure.", &[]).await;
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_regression_literal_call_opener_with_close_marker_keeps_prefix() {
+        let input = "To show syntax, print `<|open|>call` and `<|close|>call<|sep|>` as written.";
+        assert_kimi_k3_regression_chunks(input, "To show syntax, print `", &[]).await;
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_regression_argument_response_closer_does_not_finish_tools() {
+        for input in [
+            concat!(
+                "<|open|>tools<|sep|><|open|>call tool=\"echo\"<|sep|>",
+                "<|open|>argument key=\"x\"<|sep|>a<|close|>response<|sep|>b"
+            ),
+            concat!(
+                "<|open|>tools<|sep|><|open|>call tool=\"echo\" index=\"1\"<|sep|>",
+                "<|open|>argument key=\"message\" type=\"string\"<|sep|>",
+                "literal <|close|>response<|sep|> here"
+            ),
+        ] {
+            assert_kimi_k3_regression_chunks(input, "", &[]).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_call_without_call_close_recovers_at_eof() {
+        let input = concat!(
+            "<|open|>call tool=\"calc\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"x\" type=\"number\"<|sep|>1",
+            "<|close|>argument<|sep|>"
+        );
+        assert_kimi_k3_regression_chunks(input, "", &[("calc", r#"{"x":1}"#)]).await;
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_abandoned_call_preserves_response_at_eof() {
+        let input = concat!(
+            "<|open|>call tool=\"calc\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"x\" type=\"number\"<|sep|>1",
+            "<|open|>response<|sep|>The answer is 42."
+        );
+        assert_kimi_k3_regression_chunks(input, "The answer is 42.", &[]).await;
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_incomplete_retry_after_response() {
+        let input = concat!(
+            r#"<|open|>tools<|sep|>"#,
+            r#"<|open|>call tool="a" index="1"<|sep|>"#,
+            r#"<|open|>argument key="x" type="number"<|sep|>1<|close|>argument<|sep|>"#,
+            r#"<|open|>response<|sep|>Let me answer directly.<|close|>response<|sep|>"#,
+            r#"<|open|>tools<|sep|>"#,
+            r#"<|open|>call tool="a" index="1"<|sep|>"#,
+            r#"<|open|>argument key="x" type="number"<|sep|>2<|close|>argument<|sep|>"#,
+            r#"<|open|>argument key="y" type="string"<|sep|>hel"#,
+        );
+        assert_kimi_k3_regression_chunks(input, "Let me answer directly.", &[]).await;
     }
 
     #[tokio::test]
