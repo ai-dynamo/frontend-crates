@@ -101,12 +101,13 @@ pub(crate) fn run(format: &str, data: &[u8], max_output: usize, args: &[&str]) -
         }
         loop {
             if let Some(status) = child.try_wait().map_err(internal)? {
-                return if status.success() && !out.is_empty() {
-                    Ok(out)
-                } else {
-                    Err(MmError::invalid_input(
+                return match status.code() {
+                    // A signal (such as the OOM killer) is a host failure, not bad input.
+                    None => Err(MmError::internal("media: codec process ended by a signal")),
+                    Some(0) if !out.is_empty() => Ok(out),
+                    Some(_) => Err(MmError::invalid_input(
                         "media: container codec could not decode input",
-                    ))
+                    )),
                 };
             }
             if Instant::now() >= deadline {

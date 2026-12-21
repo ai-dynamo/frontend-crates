@@ -112,7 +112,7 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
 }
 
 fn host_demuxer(data: &[u8]) -> Option<&'static str> {
-    if data.get(4..8) == Some(b"ftyp") {
+    if is_mp4(data) {
         Some("mov")
     } else if data.starts_with(b"OggS") {
         Some("ogg")
@@ -131,6 +131,28 @@ fn host_demuxer(data: &[u8]) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// An MP4 can open with top-level padding boxes (`free`, `skip`) before `ftyp`.
+fn is_mp4(data: &[u8]) -> bool {
+    let mut at = 0usize;
+    for _ in 0..4 {
+        let Some(size) = data.get(at..at + 4) else {
+            return false;
+        };
+        match data.get(at + 4..at + 8) {
+            Some(b"ftyp") => return true,
+            Some(b"free" | b"skip") => {
+                let size = u32::from_be_bytes(size.try_into().unwrap()) as usize;
+                if size < 8 {
+                    return false;
+                }
+                at = at.saturating_add(size);
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<DecodedMedia> {

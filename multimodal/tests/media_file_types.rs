@@ -94,8 +94,7 @@ fn tiff_decode_is_bounded_and_avif_is_refused() {
         decode_rgb(&tiff, &tight),
         Err(MmError::LimitExceeded { .. })
     ));
-    let avif = b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf";
-    let refused = decode_rgb(avif, &DecodeLimits::default());
+    let refused = decode_rgb(&fixture("avif_32x32.avif"), &DecodeLimits::default());
     assert!(
         matches!(refused, Err(MmError::InvalidInput { .. })),
         "{refused:?}"
@@ -139,6 +138,17 @@ fn upstream_audio_codecs_match_hf_tokens_and_bounds() {
                 case["frames_16khz"].as_u64().unwrap() as usize,
                 "{name}"
             );
+        }
+        if name.ends_with(".m4a") {
+            // A `free` box before `ftyp` must still reach the edit-aware host path.
+            let reordered = [&bytes[28..36], &bytes[..28], &bytes[36..]].concat();
+            let DecodedMedia::Audio {
+                samples: reordered, ..
+            } = decode(&reordered, &limits).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(&reordered, samples, "{name}");
         }
         let item = family.process_item(&pcm).unwrap();
         assert_eq!(
