@@ -5,16 +5,50 @@
 //! llm-multimodal 2.0.2 (smg-project/smg, Apache-2.0). Keep dmm's original
 //! bounds, 22-bit coefficients, and the u8 rounding between the passes.
 
+#[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
-use super::{
-    Coeffs, VerticalPairs, allocation_failed, fixed_vertical_window_avx2, horizontal_pixel,
-};
+use super::{Coeffs, allocation_failed, horizontal_pixel};
+#[cfg(target_arch = "x86_64")]
+use super::{VerticalPairs, fixed_vertical_window_avx2};
 use crate::{Result, buffers};
 
 pub(super) const BAND_BYTES: usize = 512 * 1024;
 
+#[cfg(target_arch = "aarch64")]
+pub(super) mod sdot;
+#[cfg(target_arch = "x86_64")]
 pub(super) mod vnni;
+
+#[cfg(target_arch = "aarch64")]
+pub(super) use sdot as dot;
+#[cfg(target_arch = "x86_64")]
+pub(super) use vnni as dot;
+
+fn digits(v: i32) -> Option<[i8; 3]> {
+    let lo = v as i8;
+    let rest = (i64::from(v) - i64::from(lo)) >> 8;
+    let mid = rest as i8;
+    let hi = i8::try_from((rest - i64::from(mid)) >> 8).ok()?;
+    Some([lo, mid, hi])
+}
+
+/// Four signed digits in the order that a 4-byte dot product reads the four pixels.
+fn taps<const D: usize>(c: &Coeffs, x: usize, g: usize) -> Option<[i32; D]> {
+    let count = c.bounds[x].1;
+    let k = &c.kk[x * c.ksize..][..count];
+    let mut packed = [0i32; D];
+    for j in 0..4 {
+        let weight = digits(k.get(4 * g + j).copied().unwrap_or(0))?;
+        if D == 2 && weight[2] != 0 {
+            return None;
+        }
+        for (p, v) in packed.iter_mut().zip(weight) {
+            *p |= i32::from(v as u8) << (8 * j);
+        }
+    }
+    Some(packed)
+}
 
 fn pack_starts(c: &Coeffs, row_in: usize, reach: usize) -> Vec<[usize; 4]> {
     c.bounds[..c.bounds.len().saturating_sub(2)]
@@ -26,6 +60,7 @@ fn pack_starts(c: &Coeffs, row_in: usize, reach: usize) -> Vec<[usize; 4]> {
         .collect()
 }
 
+#[cfg(target_arch = "x86_64")]
 struct Width<'a> {
     c: &'a Coeffs,
     /// Four taps: [lo01, hi01, lo23, hi23], two i16 taps per word.
@@ -35,6 +70,7 @@ struct Width<'a> {
     groups: usize,
 }
 
+#[cfg(target_arch = "x86_64")]
 impl<'a> Width<'a> {
     fn new(c: &'a Coeffs, row_in: usize) -> Option<Self> {
         let groups = c.bounds.iter().map(|b| b.1).max()?.div_ceil(4);
@@ -172,6 +208,7 @@ impl<'a> Width<'a> {
 /// Each band renders the output rows whose vertical windows fit; retain the
 /// overlap for the next band rather than computing those width rows twice.
 /// A single vertical window can exceed the budget, so allow one at minimum.
+#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub(super) fn resize(
     src: &[u8],
@@ -254,6 +291,41 @@ fn banded<const BLOCK: usize>(
 }
 
 #[cfg(test)]
+mod digit_tests {
+    use super::*;
+
+    #[test]
+    fn two_digits_never_truncate_a_tap() {
+        let mut c = Coeffs {
+            bounds: vec![(0, 4)],
+            kk: vec![-32768, -1, 256, 32639],
+            ksize: 4,
+            prec: 16,
+        };
+        let [lo, hi] = taps::<2>(&c, 0, 0).unwrap().map(i32::to_le_bytes);
+        for (i, v) in c.kk.iter().enumerate() {
+            assert_eq!(i32::from(lo[i] as i8) + (i32::from(hi[i] as i8) << 8), *v);
+        }
+        c.kk[3] = 32640;
+        assert!(taps::<2>(&c, 0, 0).is_none());
+        assert!(taps::<3>(&c, 0, 0).is_some());
+    }
+
+    #[test]
+    fn signed_byte_digit_sums_equal_full_i32_sums() {
+        for v in (-1 << 22..=1 << 22).step_by(107) {
+            let [a, b, c] = digits(v).unwrap().map(i32::from);
+            for u in [0, 1, 17, 128, 254, 255] {
+                assert_eq!(u * v, u * a + ((u * b) << 8) + ((u * c) << 16));
+            }
+        }
+        for boundary in [i32::MIN, i32::MAX] {
+            assert_eq!(digits(boundary), None);
+        }
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
     use super::*;
     use crate::image::resize::{Filter, FixedPoint, fixed_vertical_row, precompute_coeffs};
