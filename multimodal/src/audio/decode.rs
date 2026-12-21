@@ -109,7 +109,10 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
         // Symphonia does not apply MP4 edit lists. Do not silently return the
         // wrong timeline when the host codec is unavailable for edited clips.
         match decode_host(data, limits, "mov") {
-            Err(MmError::Unsupported { .. }) if !data.windows(4).any(|w| w == b"elst") => {}
+            // Native AAC also ignores iTunSMPB gapless data and HE-AAC SBR.
+            Err(MmError::Unsupported { .. })
+                if !data.windows(4).any(|w| w == b"elst")
+                    && !probed.as_ref().is_ok_and(|format| is_aac(format.as_ref())) => {}
             result => return result,
         }
     }
@@ -128,6 +131,12 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
         }
         result => result,
     }
+}
+
+fn is_aac(format: &(dyn FormatReader + '_)) -> bool {
+    (format.default_track(TrackType::Audio))
+        .and_then(|track| track.codec_params.as_ref()?.audio())
+        .is_some_and(|params| params.codec == codecs::CODEC_ID_AAC)
 }
 
 fn host_demuxer(data: &[u8]) -> Option<&'static str> {
@@ -196,6 +205,8 @@ fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<Deco
             "-vn",
             "-sn",
             "-dn",
+            "-map_metadata",
+            "-1",
             "-c:a",
             "pcm_f32le",
             "-f",

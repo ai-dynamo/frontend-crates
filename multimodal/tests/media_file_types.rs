@@ -107,6 +107,8 @@ fn upstream_audio_codecs_match_hf_tokens_and_bounds() {
     use dynamo_multimodal::audio::decode::{DecodeLimits, decode};
 
     if !host_available() {
+        let refused = decode(&fixture("m4a_aac.m4a"), &DecodeLimits::default());
+        assert!(matches!(refused, Err(MmError::Unsupported { .. })));
         return;
     }
     let family = processor_from_spec(
