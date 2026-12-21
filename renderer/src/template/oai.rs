@@ -971,10 +971,7 @@ impl HfTokenizerConfigJsonFormatter {
         // after rendering as ordinary text.
         let tmpl = self.env.get_template(template_name)?;
         let mut literals = ControlLiterals::default();
-        let mut tool_json = tools
-            .as_ref()
-            .map(crate::python::template_json)
-            .transpose()?;
+        let mut tool_json = tools.map(crate::python::template_json).transpose()?;
         let mut response_format = req
             .response_format()
             .as_ref()
