@@ -37,6 +37,9 @@ const OUT: usize = 256;
 static HELD: AtomicUsize = AtomicUsize::new(0);
 /// Set by the first [`recycle`] or [`recycle_media`].
 static KEEP: AtomicBool = AtomicBool::new(false);
+/// Held while a buffer is admitted and while [`set_idle_limit`] swaps the
+/// limit, so the setter sees the admitted bytes or the giver sees the new limit.
+static ADMIT: Mutex<()> = Mutex::new(());
 
 pub(crate) struct Pool<T> {
     idle: Vec<Vec<T>>,
@@ -84,7 +87,7 @@ fn bytes<T>(buf: &Vec<T>) -> usize {
 
 /// Give the tensor buffers of `items` to the next calls of any processor.
 pub fn recycle(items: impl IntoIterator<Item = ProcessedItem>) {
-    KEEP.store(true, Ordering::Relaxed);
+    keep();
     for item in items {
         let tensors = std::iter::once(item.feature).chain(item.aux.into_iter().map(|(_, t)| t));
         for tensor in tensors {
@@ -99,7 +102,7 @@ pub fn recycle(items: impl IntoIterator<Item = ProcessedItem>) {
 
 /// Give the pixel buffers of decoded `media` to the next decodes.
 pub fn recycle_media(media: impl IntoIterator<Item = DecodedMedia>) {
-    KEEP.store(true, Ordering::Relaxed);
+    keep();
     for media in media {
         match media {
             DecodedMedia::Image { rgb: buf, .. }
@@ -114,10 +117,20 @@ pub fn recycle_media(media: impl IntoIterator<Item = DecodedMedia>) {
 /// The last call wins over `DYN_MM_BUFFER_POOL_MB` (MiB) and the 640 MiB
 /// default; 0 keeps none.
 pub fn set_idle_limit(bytes: usize) {
-    LIMIT.store(bytes.min(usize::MAX - 1), Ordering::Relaxed);
-    if HELD.load(Ordering::Relaxed) > bytes {
+    let held = {
+        let _admit = ADMIT.lock().unwrap_or_else(PoisonError::into_inner);
+        LIMIT.store(bytes.min(usize::MAX - 1), Ordering::Relaxed);
+        HELD.load(Ordering::Relaxed)
+    };
+    if held > bytes {
         release();
     }
+}
+
+fn keep() {
+    // Read the environment here: give_back also runs when an allocation fails.
+    limit();
+    KEEP.store(true, Ordering::Release);
 }
 
 fn limit() -> usize {
@@ -151,8 +164,7 @@ pub(crate) fn release() {
 /// Keep `buf` for a later take when the pool handed it out.
 pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
     let size = bytes(&buf);
-    let limit = limit();
-    if !KEEP.load(Ordering::Relaxed) || size < SMALLEST || size > limit {
+    if !KEEP.load(Ordering::Acquire) || size < SMALLEST {
         return;
     }
     let mut pool = pool::<T>();
@@ -163,10 +175,11 @@ pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
     if pool.idle.try_reserve(1).is_err() {
         return;
     }
-    let fits = HELD.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
-        (held + size <= limit).then_some(held + size)
-    });
-    if fits.is_ok() {
+    let admit = ADMIT.lock().unwrap_or_else(PoisonError::into_inner);
+    let held = HELD.load(Ordering::Relaxed);
+    if held.checked_add(size).is_some_and(|held| held <= limit()) {
+        HELD.fetch_add(size, Ordering::Relaxed);
+        drop(admit);
         pool.idle.push(buf);
     }
 }
@@ -279,10 +292,24 @@ pub(crate) fn try_zeroed<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveErro
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Barrier;
+
     use super::*;
+
+    /// Serializes the tests that change `KEEP` or the limit.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn all_idle_empty() -> bool {
+        pool::<u8>().idle.is_empty()
+            && pool::<u16>().idle.is_empty()
+            && pool::<f32>().idle.is_empty()
+    }
 
     #[test]
     fn the_pool_keeps_nothing_before_a_recycle_then_serves_the_next_take() {
+        let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        KEEP.store(false, Ordering::Relaxed);
+        set_idle_limit(DEFAULT_LIMIT);
         let len = 9_999_991;
         give_back(try_dirty::<f32>(len).unwrap());
         assert!(pool::<f32>().idle.is_empty());
@@ -310,6 +337,31 @@ mod tests {
         assert!(pool::<f32>().idle.is_empty());
         give_back(try_dirty::<f32>(len).unwrap());
         assert!(pool::<f32>().idle.is_empty());
+        LIMIT.store(usize::MAX, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn no_buffer_is_idle_after_set_idle_limit_zero_returns_during_give_backs() {
+        let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        recycle(Vec::new());
+        for _ in 0..500 {
+            set_idle_limit(DEFAULT_LIMIT);
+            let bufs: Vec<Vec<u8>> = (0..8).map(|_| try_dirty::<u8>(SMALLEST).unwrap()).collect();
+            let start = Barrier::new(bufs.len() + 1);
+            std::thread::scope(|s| {
+                for buf in bufs {
+                    let start = &start;
+                    s.spawn(move || {
+                        start.wait();
+                        give_back(buf);
+                    });
+                }
+                start.wait();
+                set_idle_limit(0);
+                assert!(all_idle_empty());
+            });
+            assert!(all_idle_empty());
+        }
         LIMIT.store(usize::MAX, Ordering::Relaxed);
     }
 
