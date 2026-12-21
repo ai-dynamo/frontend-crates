@@ -321,6 +321,10 @@ fn resample_horizontal<const C: usize>(
     if C == 3 && std::arch::is_x86_feature_detected!("avx2") {
         return avx2::horizontal(src, h, w, out_w, c);
     }
+    #[cfg(target_arch = "aarch64")]
+    if C == 3 && std::arch::is_aarch64_feature_detected!("neon") {
+        return neon::horizontal(src, h, w, out_w, c);
+    }
     let len = h.checked_mul(out_w).and_then(|n| n.checked_mul(C));
     try_rows(len, out_w * C, |y, row| {
         let src_row = &src[y * w * C..(y + 1) * w * C];
@@ -343,6 +347,15 @@ fn resample_vertical<const C: usize>(
         return try_rows(len, w * C, |yy, row| {
             // SAFETY: this CPU has AVX2.
             unsafe { fixed_vertical_row_avx2(row, src, yy, c, &pairs) }
+        });
+    }
+    #[cfg(target_arch = "aarch64")]
+    if std::arch::is_aarch64_feature_detected!("neon") {
+        let wide = neon::wide(c);
+        return try_rows(len, w * C, |yy, row| {
+            let first = c.bounds[yy].0;
+            // SAFETY: this CPU has NEON.
+            unsafe { neon::vertical_window(row, &src[first * w * C..], yy, c, wide) }
         });
     }
     try_rows(len, w * C, |yy, row| fixed_vertical_row(row, src, yy, c))
@@ -918,8 +931,36 @@ mod avx2 {
 
 #[cfg(target_arch = "x86_64")]
 mod bilinear_up;
-#[cfg(target_arch = "x86_64")]
+#[cfg(target_arch = "aarch64")]
+mod neon;
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod split_four;
+
+/// The fixed-point resample of a resize that the one-thread split-four
+/// bands take: both axes change, in the mirrored library's pass order, and
+/// the output is taller than one band.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+fn banded_fixed(
+    resample: Resample,
+    h: usize,
+    w: usize,
+    out_h: usize,
+    out_w: usize,
+) -> Option<FixedPoint> {
+    let fixed = match resample {
+        Resample::Pil(filter) => FixedPoint::Pil(filter),
+        Resample::AtenU8 if w.max(h) >= 2048 => FixedPoint::AtenU8(Filter::Bicubic),
+        _ => return None,
+    };
+    let banded = h != out_h
+        && w != out_w
+        && !fixed.vertical_first(h, w, out_h)
+        && out_w
+            .checked_mul(3)
+            .is_some_and(|n| n != 0 && h > split_four::BAND_BYTES / n)
+        && execution::threads() == 1;
+    banded.then_some(fixed)
+}
 
 /// Separable resize of a flat HWC RGB buffer, bit-exact against `resample`.
 pub fn resize_rgb(
@@ -946,18 +987,7 @@ pub(crate) fn try_resize_rgb(
     // Decide before entering the pool: inside a worker, `threads()` is 1
     // even when the usual two passes would fan out over multiple cores.
     #[cfg(target_arch = "x86_64")]
-    if let Some(fixed) = match resample {
-        Resample::Pil(filter) => Some(FixedPoint::Pil(filter)),
-        Resample::AtenU8 if w.max(h) >= 2048 => Some(FixedPoint::AtenU8(Filter::Bicubic)),
-        _ => None,
-    } && h != out_h
-        && w != out_w
-        && !fixed.vertical_first(h, w, out_h)
-        && out_w
-            .checked_mul(3)
-            .is_some_and(|n| n != 0 && h > split_four::BAND_BYTES / n)
-        && execution::threads() == 1
-    {
+    if let Some(fixed) = banded_fixed(resample, h, w, out_h, out_w) {
         let dot = split_four::vnni::available();
         if dot
             || (fixed == FixedPoint::Pil(Filter::Lanczos)
@@ -996,6 +1026,24 @@ pub(crate) fn try_resize_rgb(
             }
         }
     }
+    #[cfg(target_arch = "aarch64")]
+    if let Some(fixed) = banded_fixed(resample, h, w, out_h, out_w)
+        && split_four::dot::available()
+    {
+        let ch = kept_coeffs(w, out_w, fixed)?;
+        let cv = kept_coeffs(h, out_h, fixed)?;
+        let band = split_four::BAND_BYTES;
+        // SAFETY: available() checked the dot product feature.
+        let out = unsafe {
+            match fixed {
+                FixedPoint::Pil(_) => split_four::dot::resize::<3>(src, w, h, &ch, &cv, band),
+                FixedPoint::AtenU8(_) => split_four::dot::resize::<2>(src, w, h, &ch, &cv, band),
+            }
+        }?;
+        if let Some(out) = out {
+            return Ok(out);
+        }
+    }
     execution::in_pool(move || {
         let float = |filter, avx2| f32_resize(src, h, w, out_h, out_w, filter, avx2);
         let fixed = match resample {
@@ -1010,8 +1058,8 @@ pub(crate) fn try_resize_rgb(
     })
 }
 
-/// Llama4's ATen u8 bilinear resize, with the one-thread VNNI specialization
-/// outside the shared resize dispatcher.
+/// Llama4's ATen u8 bilinear resize, with the one-thread dot product
+/// specialization outside the shared resize dispatcher.
 pub(crate) fn resize_rgb_aten_u8_bilinear(
     src: &[u8],
     h: usize,
@@ -1019,7 +1067,7 @@ pub(crate) fn resize_rgb_aten_u8_bilinear(
     out_h: usize,
     out_w: usize,
 ) -> Vec<u8> {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     if w.max(h) >= 2048
         && h != out_h
         && w != out_w
@@ -1027,14 +1075,14 @@ pub(crate) fn resize_rgb_aten_u8_bilinear(
             .checked_mul(3)
             .is_some_and(|n| n != 0 && h > split_four::BAND_BYTES / n)
         && execution::threads() == 1
-        && split_four::vnni::available()
+        && split_four::dot::available()
     {
         let banded = || -> Result<Option<Vec<u8>>> {
             let fixed = FixedPoint::AtenU8(Filter::Bilinear);
             let ch = kept_coeffs(w, out_w, fixed)?;
             let cv = kept_coeffs(h, out_h, fixed)?;
-            // SAFETY: the feature check above covered AVX-512BW/VNNI.
-            unsafe { split_four::vnni::resize::<2>(src, w, h, &ch, &cv, split_four::BAND_BYTES) }
+            // SAFETY: the feature check above covered the dot product kernels.
+            unsafe { split_four::dot::resize::<2>(src, w, h, &ch, &cv, split_four::BAND_BYTES) }
         };
         if let Some(out) = banded().expect("the resize buffers fit in memory") {
             return out;
@@ -1073,11 +1121,11 @@ pub(crate) fn try_resize_rgb_window(
         return Ok(out);
     };
     // Check the caller's thread budget before entering the pool.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     let dot = fixed == FixedPoint::AtenU8(Filter::Bicubic)
         && w.max(h) >= 2048
         && execution::threads() == 1
-        && split_four::vnni::available();
+        && split_four::dot::available();
     execution::in_pool(move || {
         let mut cv = kept_coeffs(h, out_h, fixed)?.window(rows);
         let ch = kept_coeffs(w, out_w, fixed)?.window(cols);
@@ -1092,12 +1140,12 @@ pub(crate) fn try_resize_rgb_window(
             let end = cv.bounds.iter().map(|&(y, n)| y + n).max().unwrap_or(first);
             cv.bounds.iter_mut().for_each(|(y, _)| *y -= first);
             let src = &src[first * w * 3..end * w * 3];
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             if dot && cols != 0 && end - first > split_four::BAND_BYTES / (cols * 3) {
-                // SAFETY: dot checked AVX-512BW/VNNI; the input contains
+                // SAFETY: dot checked the dot product kernels; the input contains
                 // full rows and the cropped height taps were rebased above.
                 if let Some(out) = unsafe {
-                    split_four::vnni::resize::<2>(
+                    split_four::dot::resize::<2>(
                         src,
                         w,
                         end - first,
