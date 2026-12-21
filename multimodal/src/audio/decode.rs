@@ -77,13 +77,16 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
             "audio: encoded byte limit exceeded",
         ));
     }
+    let recovered = recover_wav_tail(data);
+    let input = recovered.as_deref().unwrap_or(data);
+    let probed = probe(input, limits);
     // vLLM decodes the default audio track and SGLang the first one.
-    let audio_tracks = |format: Box<dyn FormatReader + '_>| {
-        (format.tracks().iter())
+    if let Ok(format) = &probed
+        && (format.tracks().iter())
             .filter(|t| matches!(t.codec_params, Some(CodecParameters::Audio(_))))
             .count()
-    };
-    if probe(data).is_ok_and(|format| audio_tracks(format) > 1) {
+            > 1
+    {
         return Err(MmError::unsupported("audio: more than one audio track"));
     }
     let host = host_demuxer(data);
@@ -95,9 +98,7 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
             result => return result,
         }
     }
-    let recovered = recover_wav_tail(data);
-    let input = recovered.as_deref().unwrap_or(data);
-    match decode_inner(input, limits, false) {
+    match probed.and_then(|format| decode_inner(format, input, limits, false)) {
         Err(MmError::Unsupported { .. }) if host.is_some() => {
             decode_host(input, limits, host.expect("matched host demuxer"))
         }
@@ -155,14 +156,11 @@ fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<Deco
             "pipe:1",
         ],
     )?;
-    decode_inner(
-        &wav,
-        &DecodeLimits {
-            max_bytes: max,
-            ..*limits
-        },
-        false,
-    )
+    let limits = DecodeLimits {
+        max_bytes: max,
+        ..*limits
+    };
+    decode_inner(probe(&wav, &limits)?, &wav, &limits, false)
 }
 
 /// Adjust a known-length PCM data chunk down to the complete frames present.
@@ -213,10 +211,18 @@ fn recover_wav_tail(data: &[u8]) -> Option<Vec<u8>> {
 
 /// Limit the same decoder to WAV carrying signed 16-bit PCM.
 pub fn decode_wav_pcm16(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
-    decode_inner(data, limits, true)
+    decode_inner(probe(data, limits)?, data, limits, true)
 }
 
-fn probe(data: &[u8]) -> Result<Box<dyn FormatReader + '_>> {
+fn probe<'a>(data: &'a [u8], limits: &DecodeLimits) -> Result<Box<dyn FormatReader + 'a>> {
+    if data.len() > limits.max_bytes {
+        return Err(MmError::limit_exceeded(
+            "audio: encoded byte limit exceeded",
+        ));
+    }
+    if data.is_empty() {
+        return Err(MmError::invalid_input("audio: empty encoded input"));
+    }
     // Decode sequentially. For a seekable MP3 without Xing/VBRI, Symphonia
     // estimates the frame count from the bitrate and uses it to trim output.
     // A read-only source skips that estimate but still honors gapless tags.
@@ -236,16 +242,12 @@ fn probe(data: &[u8]) -> Result<Box<dyn FormatReader + '_>> {
         .map_err(|e| failure("cannot probe container", e))
 }
 
-fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<DecodedMedia> {
-    if data.len() > limits.max_bytes {
-        return Err(MmError::limit_exceeded(
-            "audio: encoded byte limit exceeded",
-        ));
-    }
-    if data.is_empty() {
-        return Err(MmError::invalid_input("audio: empty encoded input"));
-    }
-    let mut format = probe(data)?;
+fn decode_inner(
+    mut format: Box<dyn FormatReader + '_>,
+    data: &[u8],
+    limits: &DecodeLimits,
+    wav_pcm16: bool,
+) -> Result<DecodedMedia> {
     let is_wav = format.format_info().format == FORMAT_ID_WAVE;
     let track = format
         .default_track(TrackType::Audio)
