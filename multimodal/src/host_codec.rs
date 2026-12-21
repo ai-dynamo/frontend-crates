@@ -57,7 +57,6 @@ pub(crate) fn run(
     Ok(out)
 }
 
-/// [`run`] under `options`, giving the output to `take`.
 pub(crate) fn run_with(
     probe: bool,
     format: &str,
