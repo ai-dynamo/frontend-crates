@@ -339,7 +339,7 @@ impl MmFamilyProcessor for Llama4Processor {
                 resize_rgb_aten_u8_bilinear(rgb, h, w, out_h, out_w)
             })
         };
-        let resized = resize(nh, nw);
+        let resized = resize(nh, nw)?;
         let tiles = self.tiles(rows as u32, cols as u32);
         let size = 3 * tile * tile;
         let mut pixel_values = buffers::try_dirty::<u16>(tiles * size)
@@ -353,7 +353,7 @@ impl MmFamilyProcessor for Llama4Processor {
         }
         buffers::give_back(resized);
         if tiles > 1 {
-            let global = resize(tile, tile);
+            let global = resize(tile, tile)?;
             let out = &mut pixel_values[(tiles - 1) * size..];
             self.normalize_tile(&global, (tile, tile), (0, 0), out);
             buffers::give_back(global);
