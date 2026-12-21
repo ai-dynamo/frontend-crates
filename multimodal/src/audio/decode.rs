@@ -8,9 +8,12 @@
 use crate::{MmError, Result, processor::DecodedMedia};
 use std::io::Cursor;
 use symphonia::core::{
-    codecs::audio::{AudioCodecParameters, AudioDecoderOptions, well_known as codecs},
+    codecs::{
+        CodecParameters,
+        audio::{AudioCodecParameters, AudioDecoderOptions, well_known as codecs},
+    },
     errors::Error,
-    formats::{FormatOptions, TrackType, probe::Hint, well_known::FORMAT_ID_WAVE},
+    formats::{FormatOptions, FormatReader, TrackType, probe::Hint, well_known::FORMAT_ID_WAVE},
     io::{MediaSource, MediaSourceStream, ReadOnlySource},
     meta::MetadataOptions,
 };
@@ -74,6 +77,15 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
             "audio: encoded byte limit exceeded",
         ));
     }
+    // vLLM decodes the default audio track and SGLang the first one.
+    let audio_tracks = |format: Box<dyn FormatReader + '_>| {
+        (format.tracks().iter())
+            .filter(|t| matches!(t.codec_params, Some(CodecParameters::Audio(_))))
+            .count()
+    };
+    if probe(data).is_ok_and(|format| audio_tracks(format) > 1) {
+        return Err(MmError::unsupported("audio: more than one audio track"));
+    }
     let host = host_demuxer(data);
     if host == Some("mov") {
         // Symphonia does not apply MP4 edit lists. Do not silently return the
@@ -122,7 +134,9 @@ fn host_demuxer(data: &[u8]) -> Option<&'static str> {
 
 fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<DecodedMedia> {
     // FFmpeg writes a streamed WAV, so its own header records the native rate.
-    // Keep stereo: FFmpeg mixes to mono at 0.7071, not the 0.5 of to_mono.
+    // Keep the source channels: decode_inner refuses more than 2, and FFmpeg
+    // mixes stereo to mono at 0.7071, not the 0.5 of to_mono. The WAV muxer
+    // takes one stream, so "0:a" fails on a second audio track.
     let max = limits.max_frames.saturating_mul(8).saturating_add(4096);
     let wav = crate::host_codec::run(
         false,
@@ -131,12 +145,10 @@ fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<Deco
         max,
         &[
             "-map",
-            "0:a:0",
+            "0:a",
             "-vn",
             "-sn",
             "-dn",
-            "-af",
-            "aformat=channel_layouts=mono|stereo",
             "-c:a",
             "pcm_f32le",
             "-f",
@@ -205,15 +217,7 @@ pub fn decode_wav_pcm16(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMed
     decode_inner(data, limits, true)
 }
 
-fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<DecodedMedia> {
-    if data.len() > limits.max_bytes {
-        return Err(MmError::limit_exceeded(
-            "audio: encoded byte limit exceeded",
-        ));
-    }
-    if data.is_empty() {
-        return Err(MmError::invalid_input("audio: empty encoded input"));
-    }
+fn probe(data: &[u8]) -> Result<Box<dyn FormatReader + '_>> {
     // Decode sequentially. For a seekable MP3 without Xing/VBRI, Symphonia
     // estimates the frame count from the bitrate and uses it to trim output.
     // A read-only source skips that estimate but still honors gapless tags.
@@ -223,14 +227,26 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
         Box::new(ReadOnlySource::new(data))
     };
     let stream = MediaSourceStream::new(source, Default::default());
-    let mut format = symphonia::default::get_probe()
+    symphonia::default::get_probe()
         .probe(
             &Hint::new(),
             stream,
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .map_err(|e| failure("cannot probe container", e))?;
+        .map_err(|e| failure("cannot probe container", e))
+}
+
+fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<DecodedMedia> {
+    if data.len() > limits.max_bytes {
+        return Err(MmError::limit_exceeded(
+            "audio: encoded byte limit exceeded",
+        ));
+    }
+    if data.is_empty() {
+        return Err(MmError::invalid_input("audio: empty encoded input"));
+    }
+    let mut format = probe(data)?;
     let is_wav = format.format_info().format == FORMAT_ID_WAVE;
     let track = format
         .default_track(TrackType::Audio)
@@ -500,6 +516,54 @@ mod tests {
         assert!(decode(&[], &DecodeLimits::default()).is_err());
         let nan = wav(&f32::NAN.to_le_bytes(), 1, 3, 32);
         assert!(decode(&nan, &DecodeLimits::default()).is_err());
+    }
+
+    #[test]
+    fn more_than_two_channels_stay_refused() {
+        let pcm = [2500i16, 5000, 7500, 10000, 12500, 15000]
+            .repeat(1600)
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            decode(&wav(&pcm, 6, 1, 16), &DecodeLimits::default()),
+            Err(MmError::Unsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn a_second_audio_track_is_refused() {
+        if !std::path::Path::new("/usr/bin/ffmpeg").is_file()
+            && std::env::var_os("DMM_REQUIRE_HOST_CODECS").is_none()
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for (name, codec) in [
+            ("two.m4a", "aac"),
+            ("two.webm", "libopus"),
+            ("two.ogg", "libvorbis"),
+        ] {
+            let path = dir.path().join(name);
+            let status = std::process::Command::new("/usr/bin/ffmpeg")
+                .args(["-v", "error", "-f", "lavfi", "-i", "sine=f=321:d=1:r=48000"])
+                .args(["-f", "lavfi", "-i", "sine=f=777:d=2:r=48000"])
+                .args(["-map", "0", "-map", "1", "-c:a", codec])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{name}");
+            let data = std::fs::read(&path).unwrap();
+            assert!(
+                matches!(
+                    decode(&data, &DecodeLimits::default()),
+                    Err(MmError::Unsupported { .. })
+                ),
+                "{name}"
+            );
+            let demuxer = host_demuxer(&data).unwrap();
+            assert!(decode_host(&data, &DecodeLimits::default(), demuxer).is_err());
+        }
     }
 
     #[test]
