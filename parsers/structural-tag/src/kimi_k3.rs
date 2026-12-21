@@ -886,6 +886,9 @@ fn resolve_local_refs_inner(
                 let mut merged = match resolved {
                     Value::Object(object) => object,
                     other => {
+                        if !siblings.keys().any(|key| is_constraining_sibling(key)) {
+                            return Some(other);
+                        }
                         return Some(serde_json::json!({
                             "allOf": [other, Value::Object(siblings)]
                         }));
@@ -1810,6 +1813,24 @@ mod tests {
 
         assert_eq!(value["allOf"][0], json!(true));
         assert_eq!(value["allOf"][1], json!({"minLength": 3}));
+    }
+
+    #[test]
+    fn annotation_siblings_of_a_boolean_reference_return_the_boolean() {
+        for target in [json!(true), json!(false)] {
+            let root = json!({
+                "type": "object",
+                "properties": {"value": {
+                    "$ref": "#/$defs/anything",
+                    "description": "annotated",
+                    "x-note": 1
+                }},
+                "$defs": {"anything": target}
+            });
+            let resolved = resolve_local_refs(&root, &root, &HashSet::new()).unwrap();
+
+            assert_eq!(resolved["properties"]["value"], target);
+        }
     }
 
     #[test]
