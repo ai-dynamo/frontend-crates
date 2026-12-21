@@ -4427,21 +4427,31 @@ mod tests {
             ffmpeg(&[
                 "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "join.mp4",
             ]);
-            let join = std::fs::read(dir.path().join("join.mp4")).unwrap();
+            // The same turned a quarter turn: the check must see the size before the turn.
+            ffmpeg(&[
+                "-display_rotation:v:0",
+                "90",
+                "-i",
+                "join.mp4",
+                "-c",
+                "copy",
+                "turned.mp4",
+            ]);
             let limits = VideoDecodeLimits::default();
-            let decode = |indices: &[u64]| {
-                decode_frames_with(&join.as_slice(), indices, None, &limits, ffmpeg::decode)
-            };
-            assert_eq!(
-                decode(&[0, 4]).unwrap().frame(0).unwrap().len(),
-                128 * 96 * 3
-            );
-            for indices in [&[9][..], &[0, 9]] {
-                let e = decode(indices).unwrap_err();
-                assert!(
-                    matches!(e, MmError::InvalidInput { .. }),
-                    "{indices:?}: {e:?}"
-                );
+            for (name, size) in [("join.mp4", (128, 96)), ("turned.mp4", (96, 128))] {
+                let clip = std::fs::read(dir.path().join(name)).unwrap();
+                let decode = |indices: &[u64]| {
+                    decode_frames_with(&clip.as_slice(), indices, None, &limits, ffmpeg::decode)
+                };
+                let frames = decode(&[0, 4]).unwrap();
+                assert_eq!((frames.width(), frames.height()), size, "{name}");
+                for indices in [&[9][..], &[0, 9]] {
+                    let e = decode(indices).unwrap_err();
+                    assert!(
+                        matches!(e, MmError::InvalidInput { .. }),
+                        "{name} {indices:?}: {e:?}"
+                    );
+                }
             }
         }
 

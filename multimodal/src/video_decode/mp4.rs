@@ -437,7 +437,7 @@ fn trak_head(trak: &[u8]) -> Result<TrakHead<'_>> {
 
 /// The clockwise quarter turns FFmpeg's autorotate gives a track whose display
 /// matrix starts `[a, b, c, d]`, or `None` for a flip or another angle.
-fn quarter_turns(matrix: [i32; 4]) -> Option<u8> {
+pub(super) fn quarter_turns(matrix: [i32; 4]) -> Option<u8> {
     match matrix.map(i32::signum) {
         [0, 0, 0, 0] | [1, 0, 0, 1] => Some(0),
         [0, 1, -1, 0] => Some(1),

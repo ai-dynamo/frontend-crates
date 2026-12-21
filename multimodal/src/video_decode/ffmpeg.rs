@@ -17,11 +17,12 @@
 //! rotation.
 //!
 //! [`decode`] has ffmpeg decode the frames the sampler wants, turn them as the
-//! display matrix says (FFmpeg's autorotate) and convert them to RGB with its
-//! default scaler, which on the tested clips equals torchcodec's CPU output:
-//! the requested [`RgbConversion`] does not apply. Frames come back one at a
-//! time as PPM images, each checked against the expected size. A frame that
-//! does not decode fails the run, as on the other tiers.
+//! display matrix says (with the filters of FFmpeg's autorotate, after the
+//! frame size check) and convert them to RGB with its default scaler, which
+//! on the tested clips equals torchcodec's CPU output: the requested
+//! [`RgbConversion`] does not apply. Frames come back one at a time as PPM
+//! images, each checked against the expected size. A frame that does not
+//! decode fails the run, as on the other tiers.
 //!
 //! A track that the crate's MP4 reader opened keeps that reader's frames:
 //! ffmpeg decodes the same track (by its ID) without the edit list, so it
@@ -31,9 +32,9 @@
 //! it. So a frame that the decoder drops (a stream cut before a keyframe)
 //! fails the run, and moves no other frame. The filter graph is not rebuilt
 //! when the pixel format changes mid-stream; the scaler converts each frame
-//! from its own format. The turn that autorotate puts before the pick is not
-//! rebuilt either, so a turned stream that changes its pixel format gets wrong
-//! colours.
+//! from its own format. A turned stream that changes its pixel format is
+//! turned in its first format, so its colours can differ a little from those
+//! of the same stream unturned.
 //!
 //! Each decode holds one copy of the video in memory and may run for up to
 //! [`TIMEOUT`], so the caller must bound how many decodes run at once.
@@ -78,6 +79,8 @@ struct Probe {
     dts: bool,
     /// The latest packet end, in time units.
     end: i64,
+    /// Clockwise quarter turns the display matrix gives.
+    turns: u8,
 }
 
 /// Read the first video stream of `source` with ffprobe: from the headers,
@@ -96,7 +99,7 @@ pub(super) fn demux<'a>(
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=codec_name,width,height,time_base:stream_side_data=rotation:packet=pts,dts,duration,flags",
+            "stream=codec_name,width,height,time_base:stream_side_data=displaymatrix:packet=pts,dts,duration,flags",
             "-of",
             "compact",
             "-max_pixels",
@@ -161,7 +164,7 @@ fn track(probe: Probe, source: &dyn ByteSource) -> Result<Track<'_>> {
         average_fps: (duration > 0.0).then(|| packets.len() as f64 / duration),
         packets,
         vp9_colour: Default::default(),
-        turns: 0,
+        turns: probe.turns,
         track_id: None,
         ffmpeg_shift: 0.0,
         cut_at: None,
@@ -183,8 +186,8 @@ fn parse_probe(out: impl BufRead) -> Result<Probe> {
         times: Vec::new(),
         dts: false,
         end: i64::MIN,
+        turns: 0,
     };
-    let mut rotation = 0i64;
     for line in out.lines() {
         let line =
             line.map_err(|e| MmError::internal_with_source("cannot read ffprobe's output", e))?;
@@ -237,7 +240,9 @@ fn parse_probe(out: impl BufRead) -> Result<Probe> {
                     .and_then(|(n, d)| Some((n.parse().ok()?, d.parse().ok()?)))
                     .filter(|&(n, d): &(u64, u64)| n > 0 && d > 0)
                     .ok_or_else(|| bad("a video stream without a time base"))?;
-                rotation = int("rotation").transpose()?.unwrap_or(0);
+                if let Some(matrix) = field("displaymatrix") {
+                    probe.turns = display_turns(matrix)?;
+                }
             }
             _ => {}
         }
@@ -247,10 +252,27 @@ fn parse_probe(out: impl BufRead) -> Result<Probe> {
         "unknown" => return Err(MmError::unsupported("FFmpeg does not know this codec")),
         _ => {}
     }
-    if rotation.rem_euclid(180) == 90 {
-        (probe.width, probe.height) = (probe.height, probe.width);
-    }
     Ok(probe)
+}
+
+/// The quarter turns of ffprobe's `displaymatrix`: three rows of three
+/// numbers, each row after `\n` and its offset.
+fn display_turns(matrix: &str) -> Result<u8> {
+    let cells: Option<Vec<i32>> = matrix
+        .split("\\n")
+        .filter_map(|row| row.split_once(':'))
+        .flat_map(|(_, row)| row.split_whitespace().map(|v| v.parse().ok()))
+        .collect();
+    let Some([a, b, _, c, d, ..]) = cells.as_deref() else {
+        return Err(MmError::invalid_input(format!(
+            "ffprobe reports a display matrix of {matrix}"
+        )));
+    };
+    super::mp4::quarter_turns([*a, *b, *c, *d]).ok_or_else(|| {
+        MmError::unsupported(
+            "display matrix flips the video or turns it by other than a quarter turn",
+        )
+    })
 }
 
 fn format(source: &dyn ByteSource) -> Result<&'static str> {
@@ -321,12 +343,18 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
     };
     let extra = usize::from(in_order);
     let info = track.info();
-    let size = (info.width, info.height);
-    let args = frame_args(&stream, &terms.join("+"), returned.len() + extra, size);
+    let size = (track.width, track.height);
+    let args = frame_args(
+        &stream,
+        &terms.join("+"),
+        returned.len() + extra,
+        size,
+        track.turns,
+    );
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let header = format!("P6\n{} {}\n255\n", info.width, info.height);
     let len = header.len() + info.width as usize * info.height as usize * 3;
-    let mut input_options = vec!["-reinit_filter", "0"];
+    let mut input_options = vec!["-reinit_filter", "0", "-noautorotate"];
     if track.track_id.is_some() {
         input_options.extend(["-ignore_editlist", "1"]);
     }
@@ -372,21 +400,32 @@ fn near(times: &[f64], j: usize, up_to: bool) -> String {
 }
 
 /// `ffmpeg` arguments that return `count` frames of `stream` as PPM: the
-/// first `count` that the `select` expression keeps, if one is given.
+/// first `count` that the `select` expression keeps, if one is given,
+/// turned `turns` clockwise quarter turns with autorotate's filters.
 /// FFmpeg scales a frame of another size to the size of the first, so a
-/// frame that is not `width` x `height` fails the scale expression.
+/// frame that is not `width` x `height` fails the scale expression. The
+/// check comes before the turn, which reads a frame of another size
+/// unchecked; the last scaler converts to RGB after the turn, as after
+/// autorotate.
 fn frame_args(
     stream: &str,
     select: &str,
     count: usize,
     (width, height): (u32, u32),
+    turns: u8,
 ) -> Vec<String> {
     let mut args = vec!["-copyts".to_string(), "-map".into(), stream.into()];
     let same_size =
         format!("scale=w=if(eq(iw\\,{width})*eq(ih\\,{height})\\,iw\\,0/0):h=ih:eval=frame");
+    let turn = match turns % 4 {
+        0 => "",
+        1 => ",transpose=clock,scale",
+        2 => ",hflip,vflip,scale",
+        _ => ",transpose=cclock,scale",
+    };
     let filters = match select {
-        "" => same_size,
-        select => format!("select={select},{same_size}"),
+        "" => format!("{same_size}{turn}"),
+        select => format!("select={select},{same_size}{turn}"),
     };
     args.extend(["-vf".into(), filters]);
     args.extend(["-fps_mode".into(), "passthrough".into()]);
@@ -442,6 +481,7 @@ stream|codec_name=h264|width=256|height=256|time_base=1/10240
                 times: vec![0, 2048, 1024, 3072, 5120, 4096, 6144, 8192, 7168, 9216],
                 dts: false,
                 end: 10240,
+                turns: 0,
             }
         );
         let source: &[u8] = &[];
@@ -474,18 +514,26 @@ stream|codec_name=mpeg4|width=64|height=48|time_base=1/10240
     }
 
     #[test]
-    fn a_quarter_turn_swaps_the_size() {
-        // ffprobe 7.0.2's output for vp9_odd_rot90.mp4.
-        let text = "packet|pts=0|dts=0|duration=1600
-stream|codec_name=vp9|width=130|height=129|time_base=1/16000|side_datum/display_matrix:rotation=90
+    fn a_display_matrix_turns_the_size_and_a_flip_is_refused() {
+        // ffprobe 6.1.1's output for vp9_odd_rot90.mp4.
+        let text = r"packet|pts=0|dts=0|duration=1600
+stream|codec_name=vp9|width=130|height=129|time_base=1/16000|side_datum/display_matrix:displaymatrix=\n00000000:            0      -65536           0\n00000001:        65536           0           0\n00000002:            0           0  1073741824\n
 ";
         let probe = parse_probe(text.as_bytes()).unwrap();
-        assert_eq!((probe.width, probe.height), (129, 130));
-        for (rotation, size) in [(-90, (129, 130)), (180, (130, 129)), (0, (130, 129))] {
-            let text = text.replace("rotation=90", &format!("rotation={rotation}"));
-            let probe = parse_probe(text.as_bytes()).unwrap();
-            assert_eq!((probe.width, probe.height), size, "{rotation}");
+        assert_eq!((probe.width, probe.height, probe.turns), (130, 129, 3));
+        let source: &[u8] = &[];
+        let info = track(probe, &source).unwrap().info();
+        assert_eq!((info.width, info.height), (129, 130));
+        let matrix = |[a, b, c, d]: [i32; 4]| {
+            let rows = format!("{a} {b} 0\\n1: {c} {d}");
+            text.replace("0      -65536           0\\n00000001:        65536", &rows)
+        };
+        for (cells, turns) in [([0, 65536, -65536, 0], 1), ([-65536, 0, 0, -65536], 2)] {
+            let probe = parse_probe(matrix(cells).as_bytes()).unwrap();
+            assert_eq!(probe.turns, turns, "{cells:?}");
         }
+        let e = parse_probe(matrix([-65536, 0, 0, 65536]).as_bytes()).unwrap_err();
+        assert!(matches!(e, MmError::Unsupported { .. }), "{e}");
     }
 
     #[test]
@@ -547,14 +595,17 @@ stream|codec_name=mpeg4|width=64|height=48|time_base=1/10
         assert_eq!(near(&times, 3, true), "1");
         assert_eq!(near(&[7.0], 0, false), "1");
         assert_eq!(
-            frame_args("0:i:2", &terms[..2].join("+"), 2, (64, 48)).join(" "),
+            frame_args("0:i:2", &terms[..2].join("+"), 2, (64, 48), 0).join(" "),
             "-copyts -map 0:i:2 -vf select=lte(t\\,0.25)+between(t\\,0.25\\,0.75),\
              scale=w=if(eq(iw\\,64)*eq(ih\\,48)\\,iw\\,0/0):h=ih:eval=frame \
              -fps_mode passthrough -frames:v 2 -pix_fmt rgb24 -c:v ppm -f image2pipe -"
         );
-        let args = frame_args("0:v:0", "", 2, (64, 48));
+        let args = frame_args("0:v:0", "", 2, (64, 48), 3);
         let vf = args.iter().position(|a| a == "-vf").unwrap();
-        assert!(args[vf + 1].starts_with("scale="));
+        assert_eq!(
+            args[vf + 1],
+            "scale=w=if(eq(iw\\,64)*eq(ih\\,48)\\,iw\\,0/0):h=ih:eval=frame,transpose=cclock,scale"
+        );
     }
 
     #[test]
