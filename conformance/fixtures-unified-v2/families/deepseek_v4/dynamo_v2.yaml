@@ -8458,3 +8458,22 @@ records:
         - kind: text
           text: '{"note":"</think>"}'
       - expected: []
+  dynamic_parameter_types:
+    case_key: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: f960996e4d5b9c0b6a23750b5947e8c62d6504762f002feae4bf8c6ddd59cb4a
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"station":"007","table_4":3,"code_a":"12","rain_mm":12}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"station":"007","table_4":3,"code_a":"12","rain_mm":12}'
+          complete: true
+      - expected: []

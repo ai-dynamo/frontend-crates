@@ -746,6 +746,20 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_99160bb5b93d07f2:
   - name: schema_probe
     parameters:
@@ -4553,6 +4567,9 @@ requests:
     - 5
     - 7
     finish_step: true
+  52e6e7556469bd1362695b0e5833ae28e8b31a9c110c5d604f6fc606588aa249:
+    input: <|open|>tools<|sep|><|open|>call tool="capture_payload" index="1"<|sep|><|open|>argument key="station" type="string"<|sep|>007<|close|>argument<|sep|><|open|>argument key="table_4" type="integer"<|sep|>3<|close|>argument<|sep|><|open|>argument key="code_a" type="string"<|sep|>12<|close|>argument<|sep|><|open|>argument key="rain_mm" type="integer"<|sep|>12<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
+    tools: tools_9ba3e6080949642c
   5391666f2977e1bad08779b6407acf02d94293c982fece89a56d4b53cc600f0c:
     input: <|open|>tools<|sep|><|open|>call tool="lookup" index="1"<|sep|><|open|>json type="object"<|sep|>{"q":"unfinished"}<|close|>json<|sep|><|open|>response<|sep|>recovered<|close|>response<|sep|>
     tools: tools_9db8284c68087826
@@ -17930,3 +17947,17 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|close|>think<|sep|>"}'
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: 52e6e7556469bd1362695b0e5833ae28e8b31a9c110c5d604f6fc606588aa249
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

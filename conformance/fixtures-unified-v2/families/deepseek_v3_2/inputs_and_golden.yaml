@@ -1756,6 +1756,20 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_f9599a86b7b8e1d2:
   - name: schema_probe
     parameters:
@@ -3808,6 +3822,9 @@ requests:
   edce2c79922eda149356603fc9f0bd1935471a998b722a83dffdc9a9e96c39ee:
     input: <｜DSML｜function_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">auto</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
     tools: tools_c74338ba0ea3bd75
+  ee992ca95abb154f120cb2cc884199c967d67c4deec9c360fe4bd25bb0db64bb:
+    input: <｜DSML｜function_calls><｜DSML｜invoke name="capture_payload"><｜DSML｜parameter name="station" string="true">007</｜DSML｜parameter><｜DSML｜parameter name="table_4" string="false">3</｜DSML｜parameter><｜DSML｜parameter name="code_a" string="true">12</｜DSML｜parameter><｜DSML｜parameter name="rain_mm" string="false">12</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
+    tools: tools_9ba3e6080949642c
   f00a5421113038d753a1c1d29a8b0217c0577112abfd23ce0a575f97815e4ac1:
     input: <｜DSML｜function_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="city" string="true">Paris</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls><｜DSML｜function_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="city" string="true">Tokyo</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
     tools: tools_cbf47ccf5fd2ef00
@@ -7784,3 +7801,17 @@ cases:
     - kind: text
       text: '".'
     display_id: UNIFIED.8-native_quoted_complete_call_default
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: ee992ca95abb154f120cb2cc884199c967d67c4deec9c360fe4bd25bb0db64bb
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

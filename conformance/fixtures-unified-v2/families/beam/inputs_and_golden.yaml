@@ -1479,6 +1479,20 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_87f9a4e69313cc76:
   - name: schema_probe
     parameters:
@@ -6630,6 +6644,25 @@ requests:
     - 16
     - 8
     finish_step: true
+  c252988552f17573a9e42c0baf9d4d46afb9ae6765a6320153b66fabb5363636:
+    input: '<|start|>assistant to=capture_payload<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="station">
+
+      007
+
+      </rfl:parameter><rfl:parameter name="table_4">
+
+      3
+
+      </rfl:parameter><rfl:parameter name="code_a">
+
+      12
+
+      </rfl:parameter><rfl:parameter name="rain_mm">
+
+      12
+
+      </rfl:parameter><|call|>'
+    tools: tools_9ba3e6080949642c
   c2a2122f6f4b615892e753867ab6b12daa7e0dc7318c4aabea5e523685de2f6e:
     input: '<|start|>assistant to=schema_probe<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="value">
 
@@ -12527,3 +12560,17 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|end|>"}'
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: c252988552f17573a9e42c0baf9d4d46afb9ae6765a6320153b66fabb5363636
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

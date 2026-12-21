@@ -19,6 +19,7 @@
 //!   between parameters, so a malformed or truncated body is an error and never `{}`;
 //! * the last duplicate key wins and keeps its first position.
 
+use crate::tool_calling::arguments::schema::ParameterMap;
 use crate::tool_calling::arguments::schema::types::{
     LiteralTypes, SchemaType, categorize_type, collect_allowed_types,
 };
@@ -998,21 +999,18 @@ impl ParameterSchema {
     }
 }
 
-/// The typed `properties` of tool `name`. The reference builds its name -> schema map
-/// in order, so the LAST definition wins; `None` for an unknown tool or a schema
-/// without an object `properties` map (every parameter then keeps its text).
+/// The last tool definition wins, as in the reference implementation.
 pub(crate) fn recipient_properties(
     tools: &[Tool],
     name: &str,
-) -> Option<std::collections::BTreeMap<String, ParameterSchema>> {
+) -> Option<ParameterMap<ParameterSchema>> {
     let tool = tools.iter().rev().find(|tool| tool.name == name)?;
-    let properties = tool.parameters.get("properties")?.as_object()?;
-    Some(
-        properties
-            .iter()
-            .map(|(key, schema)| (key.clone(), ParameterSchema::new(&tool.parameters, schema)))
-            .collect(),
-    )
+    let root = &tool.parameters;
+    Some(ParameterMap::new(
+        root,
+        root.get("properties").and_then(Value::as_object),
+        |schema| ParameterSchema::new(root, schema),
+    ))
 }
 
 /// The typed value of one parameter: a schema `const`/`enum` naming the text keeps it a

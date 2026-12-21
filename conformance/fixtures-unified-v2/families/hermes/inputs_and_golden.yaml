@@ -1781,6 +1781,20 @@ tools:
       required:
       - location
       additionalProperties: false
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_1c73afa0b8f86878:
   - name: server.tools.weather
     parameters:
@@ -4788,6 +4802,13 @@ requests:
     tools: tools_cbf47ccf5fd2ef00
     chunk_sizes:
     - 47
+    - 12
+  de48f8b68ded872ba9f04b83323b346373dfb4538c0b8411f5ec85cc32d5e1ea:
+    input: <tool_call>{"name":"capture_payload","arguments":{"station":"007","table_4":3,"code_a":"12","rain_mm":12}}</tool_call>
+    tools: tools_9ba3e6080949642c
+    chunk_sizes:
+    - 11
+    - 95
     - 12
   de8173f5fbb5da72126d27a7fa041786e6ca35d08f5bb18f2c95508698d65c9c:
     init:
@@ -9235,3 +9256,17 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: de48f8b68ded872ba9f04b83323b346373dfb4538c0b8411f5ec85cc32d5e1ea
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

@@ -98,7 +98,7 @@ def argument_section(scenario: str) -> str:
         return "nullable"
     if scenario in {"not_keyword_type_complement", "conditional_schema_number_types"}:
         return "union"
-    if scenario == "enum_contradicting_declared_type":
+    if scenario in {"enum_contradicting_declared_type", "dynamic_parameter_types"}:
         return "declared"
     return "reference"
 

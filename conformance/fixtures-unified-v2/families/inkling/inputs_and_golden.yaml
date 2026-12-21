@@ -1036,6 +1036,20 @@ tools:
         Literal:
           const: 'true'
     strict: true
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_15d8cf86faa75ec3:
   - name: schema_probe
     parameters:
@@ -2504,6 +2518,9 @@ requests:
   754e510556fe8a73db95de0d8eb001c4d7da7bcadcd6d74efe583d2e6c46a8c1:
     input: <|message_model|>schema_probe<|content_invoke_tool_json|>{"name":"schema_probe","args":{"value":"true"}}<|end_message|>
     tools: tools_7592cfa2edef2954
+  75a4b11c72c9a6652aa6639a545167c24f3d868273cc4f4d120f000c5b8cdc5c:
+    input: <|message_model|>capture_payload<|content_invoke_tool_json|>{"name":"capture_payload","args":{"station":"007","table_4":3,"code_a":"12","rain_mm":12}}<|end_message|>
+    tools: tools_9ba3e6080949642c
   764a54c4e962f08c0eea1e916ad70581551ea293f618d504cb3e06b6b82a7dfb:
     input: <|message_model|>schema_probe<|content_invoke_tool_json|>{"name":"schema_probe","args":{"value":1}}<|end_message|>
     tools: tools_15d8cf86faa75ec3
@@ -6775,3 +6792,17 @@ cases:
       arguments:
         cmd: Paris
     display_id: UNIFIED.8-native_quoted_control_then_call_progress
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: 75a4b11c72c9a6652aa6639a545167c24f3d868273cc4f4d120f000c5b8cdc5c
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

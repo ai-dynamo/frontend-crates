@@ -5770,3 +5770,18 @@ records:
           arguments: '{"symbol":"NVDA","count":"3","live":"true"}'
           complete: true
       - expected: []
+  dynamic_parameter_types:
+    case_key: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: cae5decc0ecaecf1cc40a87dd222942ee6e063a10a9045a20717460b74a180c7
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"station":"007","table_4":3,"code_a":"12","rain_mm":12}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"station":"007","table_4":3,"code_a":"12","rain_mm":12}'
+          complete: true
+      - expected: []

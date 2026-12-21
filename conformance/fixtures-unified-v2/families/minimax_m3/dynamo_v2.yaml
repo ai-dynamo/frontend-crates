@@ -11367,3 +11367,18 @@ records:
         - kind: text
           text: '{"note":"</mm:think>"}'
       - expected: []
+  dynamic_parameter_types:
+    case_key: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: f7b70c8379a7d9c7c7da884cee66590e3e8efae7c87ab89242ee6120db9cc5dc
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"station":"007","table_4":3,"code_a":"12","rain_mm":12}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"station":"007","table_4":3,"code_a":"12","rain_mm":12}'
+          complete: true
+      - expected: []

@@ -244,7 +244,7 @@ fn parse_parameters_in(
     let mut parameters = ParsedObject::new();
 
     for (parameter_name, raw_value) in parameter_values(body, config, scope)? {
-        let schema = parameter_schema_in(scope, parameter_name);
+        let schema = present_parameter_schema(scope, parameter_name);
         let value = parse_parameter_value(raw_value, schema.as_deref(), scope, config);
         insert_parameter(&mut parameters, parameter_name.to_string(), value);
     }
@@ -298,7 +298,13 @@ fn parameter_schema_in<'s, 'a>(
         (None, []) => root
             .get("properties")
             .filter(|value| value.is_object())
-            .unwrap_or(root)
+            // Keep the bare-map fallback out of dynamic schemas. A user key
+            // such as "type" is an argument, not the root's type keyword.
+            .or_else(|| {
+                (root.get("patternProperties").is_none()
+                    && root.get("additionalProperties").is_none())
+                .then_some(root)
+            })?
             .get(name)
             .map(ParameterSchema::Borrowed),
         (None, [schema]) => Some(ParameterSchema::Borrowed(schema)),
@@ -306,6 +312,16 @@ fn parameter_schema_in<'s, 'a>(
             scope.compose("anyOf", &alternatives),
         )),
     }
+}
+
+// Dynamic type hints apply to received values only. They must not declare
+// a spelling for close-tag recovery or synthesize missing null arguments.
+fn present_parameter_schema<'s, 'a>(
+    scope: &'s Rc<RefScope<'a>>,
+    name: &str,
+) -> Option<ParameterSchema<'s, 'a>> {
+    parameter_schema_in(scope, name)
+        .or_else(|| scope.dynamic_parameter(name).map(ParameterSchema::Borrowed))
 }
 
 /// Native XML does not encode whether a scalar-looking value was a string.
@@ -383,7 +399,7 @@ fn path_kind(scope: &Rc<RefScope<'_>>, path: &[String]) -> M3ParameterKind {
     let Some(first) = path.first() else {
         return M3ParameterKind::Buffered;
     };
-    let Some(schema) = parameter_schema_in(scope, first) else {
+    let Some(schema) = present_parameter_schema(scope, first) else {
         return M3ParameterKind::Buffered;
     };
     if path.len() == 1 {
@@ -1395,13 +1411,13 @@ mod tests {
                 ),
                 vec![call("run", json!({"work_dir":"x"}))],
             ),
-            // Only a declared property renames a key, never a schema keyword.
+            // The schema keyword types the value but cannot rename the opener.
             (
                 invoke(
                     "loose",
                     &format!("{ns}<additional_properties>1{ns}</additionalProperties>"),
                 ),
-                vec![call("loose", json!({"additional_properties": "1"}))],
+                vec![call("loose", json!({"additional_properties": 1}))],
             ),
             // In a malformed call, `</invoke>` first closes an open parameter of
             // that name; the later string still owns a quoted invoke.

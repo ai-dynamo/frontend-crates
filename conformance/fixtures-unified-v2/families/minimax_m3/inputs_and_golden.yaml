@@ -1807,6 +1807,20 @@ tools:
           type: string
       required:
       - content
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_a7861137bdb03589:
   - name: write_file
     parameters:
@@ -8877,6 +8891,9 @@ requests:
   f740a541d0fb56903b3212342da0dced98176c453fa0f164901e04cc7434441a:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<value>9.007199254740993e15]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_5392949268685c6b
+  f7b70c8379a7d9c7c7da884cee66590e3e8efae7c87ab89242ee6120db9cc5dc:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="capture_payload">]<]minimax[>[<station>007]<]minimax[>[</station>]<]minimax[>[<table_4>3]<]minimax[>[</table_4>]<]minimax[>[<code_a>12]<]minimax[>[</code_a>]<]minimax[>[<rain_mm>12]<]minimax[>[</rain_mm>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_9ba3e6080949642c
   f7c6b69e0868a92a3488ce52776b076a4dcdf6f595a2a79c72858689a9481057:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="schema_probe">]<]minimax[>[<value>[1,2]]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_8de7a56dafcceaa4
@@ -13597,3 +13614,17 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</mm:think>"}'
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: f7b70c8379a7d9c7c7da884cee66590e3e8efae7c87ab89242ee6120db9cc5dc
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

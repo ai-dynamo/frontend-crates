@@ -13,6 +13,107 @@ use scope::RefScope;
 pub(crate) const MAX_SCHEMA_WORK: usize = 1024;
 pub(crate) const MAX_SCHEMA_DEPTH: usize = 64;
 
+// A key covered by a pattern is never an additional property. A failed
+// compilation or overlapping matches give no single safe type hint.
+#[derive(Debug)]
+enum PropertyPatterns {
+    Absent,
+    Compiled(regex::RegexSet),
+    Unsupported,
+}
+
+impl PropertyPatterns {
+    fn new(root: &Value) -> Self {
+        let Some(patterns) = root.get("patternProperties") else {
+            return Self::Absent;
+        };
+        let set = patterns.as_object().and_then(|patterns| {
+            // Bound both the source and compiled sizes of caller-supplied regexes.
+            if patterns.len() > MAX_SCHEMA_WORK
+                || patterns.keys().map(String::len).sum::<usize>() > 64 * 1024
+            {
+                return None;
+            }
+            regex::RegexSetBuilder::new(patterns.keys())
+                .size_limit(1 << 20)
+                .dfa_size_limit(1 << 20)
+                .build()
+                .ok()
+        });
+        set.map_or(Self::Unsupported, Self::Compiled)
+    }
+
+    fn select<T>(
+        &self,
+        name: &str,
+        mut schemas: impl Iterator<Item = T>,
+        additional: Option<T>,
+    ) -> Option<T> {
+        let set = match self {
+            Self::Absent => return additional,
+            Self::Unsupported => return None,
+            Self::Compiled(set) => set,
+        };
+        let matches = set.matches(name);
+        let mut indices = matches.iter();
+        match (indices.next(), indices.next()) {
+            (None, _) => additional,
+            (Some(i), None) => schemas.nth(i),
+            _ => None,
+        }
+    }
+}
+
+// Beam and XML prepare family-specific coercions once per call. Keep the
+// pattern order paired with the same map iteration used to compile the set.
+pub(crate) struct ParameterMap<T> {
+    named: std::collections::HashMap<String, T>,
+    patterns: PropertyPatterns,
+    rules: Vec<Option<T>>,
+    additional: Option<T>,
+}
+
+impl<T> ParameterMap<T> {
+    pub(crate) fn new(
+        root: &Value,
+        properties: Option<&serde_json::Map<String, Value>>,
+        prepare: impl Fn(&Value) -> T,
+    ) -> Self {
+        let named = properties
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), prepare(v)))
+            .collect();
+        let patterns = PropertyPatterns::new(root);
+        let rules = root
+            .get("patternProperties")
+            .and_then(Value::as_object)
+            .filter(|_| matches!(patterns, PropertyPatterns::Compiled(_)))
+            .into_iter()
+            .flat_map(|p| p.values())
+            .map(|v| v.is_object().then(|| prepare(v)))
+            .collect();
+        let additional = root
+            .get("additionalProperties")
+            .filter(|v| v.is_object())
+            .map(prepare);
+        Self {
+            named,
+            patterns,
+            rules,
+            additional,
+        }
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&T> {
+        self.named.get(name).or_else(|| {
+            self.patterns
+                .select(name, self.rules.iter(), Some(&self.additional))?
+                .as_ref()
+        })
+    }
+}
+
 // Each lookup tracks its own schema path: recursive schemas may be revisited
 // after consuming another XML child, but reference/composition cycles cannot loop.
 pub(crate) struct SchemaFacts<'a> {

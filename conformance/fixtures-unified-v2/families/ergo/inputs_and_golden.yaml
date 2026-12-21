@@ -1136,6 +1136,20 @@ tools:
           $ref: '#/$defs/Text'
         inline_text:
           type: string
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_3632e66e77144cef:
   - name: schema_probe
     parameters:
@@ -3920,6 +3934,21 @@ requests:
       admitted_pieces:
       - null
       - '{"name":"capture_payload","arguments":{"object_text":"{\"x\":1}","array_text":"[1,2]","quoted_text":"\"hello\"","inline_text":"{\"x\":1}"}}'
+      - null
+      - null
+  9ca42223e6a81f180375c11c243edb9e63f39f703276bcc60ded5673d2a59921:
+    input: '{"name":"capture_payload","arguments":{"station":"007","table_4":3,"code_a":"12","rain_mm":12}}'
+    tools: tools_9ba3e6080949642c
+    chunks:
+    - delta_text: '{"name":"capture_payload","arguments":{"station":"007","table_4":3,"code_a":"12","rain_mm":12}}'
+      token_ids:
+      - 10
+      - 1000
+      - 11
+      - 248
+      admitted_pieces:
+      - null
+      - '{"name":"capture_payload","arguments":{"station":"007","table_4":3,"code_a":"12","rain_mm":12}}'
       - null
       - null
   9d793e44a36892d31d48f7e71b5eaaf691d8d46daa4e24e67d67aae6831bdd13:
@@ -7729,3 +7758,17 @@ cases:
       name: echo
       arguments:
         value: Café
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: 9ca42223e6a81f180375c11c243edb9e63f39f703276bcc60ded5673d2a59921
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12

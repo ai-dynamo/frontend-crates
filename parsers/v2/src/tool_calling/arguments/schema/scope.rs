@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 // How `$ref` resolves inside one tool-parameter schema. A fragment reference
 // resolves against the nearest enclosing schema that declares an `$id`, or the
@@ -30,6 +30,8 @@ pub(crate) struct RefScope<'a> {
 // it is valid only while that root stays where it was.
 #[derive(Debug)]
 pub(crate) struct SchemaIndex {
+    // Compile tool-supplied patterns only once, including failed compilations.
+    parameter_patterns: OnceLock<super::PropertyPatterns>,
     // The address of the root the index describes.
     root: usize,
     // Each resource's JSON Pointer from the root; the root itself is first.
@@ -74,6 +76,26 @@ impl<'a> RefScope<'a> {
 
     pub(crate) fn root(&self) -> &'a Value {
         self.root
+    }
+
+    // A type hint for a top-level argument without a named declaration.
+    // Do not fall through to additionalProperties when a pattern matches
+    // or when we cannot decide whether one matches.
+    pub(crate) fn dynamic_parameter(&self, name: &str) -> Option<&'a Value> {
+        let additional = self
+            .root
+            .get("additionalProperties")
+            .filter(|v| v.is_object());
+        let Some(patterns) = self.root.get("patternProperties") else {
+            return additional;
+        };
+        let index = self
+            .resources()
+            .parameter_patterns
+            .get_or_init(|| super::PropertyPatterns::new(self.root));
+        index
+            .select(name, patterns.as_object()?.values(), additional)
+            .filter(|v| v.is_object())
     }
 
     // The schema `reference`, written on the schema `from`, points to; None
@@ -165,6 +187,7 @@ impl<'a> RefScope<'a> {
             });
         }
         SchemaIndex {
+            parameter_patterns: OnceLock::new(),
             root: address(self.root),
             pointers,
             ids,

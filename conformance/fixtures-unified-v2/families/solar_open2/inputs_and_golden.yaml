@@ -1556,6 +1556,20 @@ tools:
           type: array
           items:
             type: integer
+  tools_9ba3e6080949642c:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        station:
+          type: string
+      patternProperties:
+        ^table_[0-9]+$:
+          type: integer
+        ^code_:
+          type: string
+      additionalProperties:
+        type: integer
   tools_9df3142224567b2c:
   - name: schema_probe
     parameters:
@@ -4266,6 +4280,19 @@ requests:
       named_tool: null
     input: '{"unexpected": "shape"}<|tool_call:end|>'
     tools: tools_cbf47ccf5fd2ef00
+  cae5decc0ecaecf1cc40a87dd222942ee6e063a10a9045a20717460b74a180c7:
+    input: '<|tool_call:start|>capture_payload
+
+      <|tool_arg:start|>station<|tool_arg:value|>007<|tool_arg:end|>
+
+      <|tool_arg:start|>table_4<|tool_arg:value|>3<|tool_arg:end|>
+
+      <|tool_arg:start|>code_a<|tool_arg:value|>12<|tool_arg:end|>
+
+      <|tool_arg:start|>rain_mm<|tool_arg:value|>12<|tool_arg:end|>
+
+      <|tool_call:end|>'
+    tools: tools_9ba3e6080949642c
   cb6b64a4d7108262d8d10158f69d78cd1662082fce9cae2f68e652594dce7d98:
     input: '<|tool_call:start|>schema_probe
 
@@ -8866,3 +8893,17 @@ cases:
         symbol: NVDA
         count: '3'
         live: 'true'
+  dynamic_parameter_types:
+    description: A station ID and a sensor code stay strings. The table count and rainfall are integers.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-declared-types-dynamic_parameter_types
+    request: cae5decc0ecaecf1cc40a87dd222942ee6e063a10a9045a20717460b74a180c7
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        station: '007'
+        table_4: 3
+        code_a: '12'
+        rain_mm: 12
