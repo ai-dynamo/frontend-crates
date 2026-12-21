@@ -57,6 +57,7 @@ def multimodal_tests():
         "nemotron_vl_planning": _fixtures("nemotron_vl/*.json"),
         "nemotron_vl_video_golden": _fixtures("nemotron_vl_video/**"),
         "pixtral_planning": _fixtures("mm_parity/mistral-large-4.json"),
+        "pool_exact_output": _fixtures("glm5_next_video/odd_fill/case.json"),
         "qwen3_vl_video_golden": _fixtures("qwen3_vl_video/**"),
         "qwen_vl_golden": _fixtures("mm_parity/qwen2-vl.json") + parity_images,
         "spec_serialize": _fixtures("**/*.json"),

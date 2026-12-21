@@ -71,14 +71,20 @@ pub(super) fn process(
         geometry.temporal_patch_size as usize,
     );
     let frames: Vec<std::borrow::Cow<[u8]>> = match video.fit {
-        Glm5NextVideoFit::Stretch => (rgb.chunks_exact(h * w * 3))
-            .map(|frame| {
-                if (th, tw) == (h, w) {
-                    return Ok(frame.into());
-                }
-                try_resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic).map(Into::into)
-            })
-            .collect::<Result<_>>()?,
+        Glm5NextVideoFit::Stretch => {
+            let chunks = rgb.chunks_exact(h * w * 3);
+            let mut frames = Vec::new();
+            (frames.try_reserve_exact(chunks.len()))
+                .map_err(|_| MmError::limit_exceeded("glm5_next: frame list allocation failed"))?;
+            for frame in chunks {
+                frames.push(if (th, tw) == (h, w) {
+                    frame.into()
+                } else {
+                    try_resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic)?.into()
+                });
+            }
+            frames
+        }
         Glm5NextVideoFit::Pad => {
             // `Glm5NextVideoProcessor.resize`: a clip above the token minimum is never upscaled.
             let pixels_per_token = u128::from(geometry.temporal_patch_size)
