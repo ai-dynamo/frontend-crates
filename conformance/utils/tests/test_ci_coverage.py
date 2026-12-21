@@ -5,6 +5,7 @@ from dataclasses import replace
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -425,32 +426,37 @@ def test_qualification_matrix_installs_the_bundler_before_execution():
     assert "matrix.bundler" in steps[installation]["if"]
 
 
-def test_release_runs_full_cargo_checks_before_publishing_without_cache_restore():
+def test_release_runs_full_cargo_checks_before_publishing_without_cache_restore() -> None:
     root = Path(__file__).resolve().parents[3]
-    release = yaml.safe_load((root / ".github/workflows/release.yml").read_text())["jobs"]["release"]
+    jobs = yaml.safe_load((root / ".github/workflows/release.yml").read_text())["jobs"]
+    validation = jobs["validate-release"]
+    release = jobs["release"]
     ci_rust = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]["rust"]
-    steps = release["steps"]
-    cargo_tools = next(step for step in steps if step.get("name") == "Install cargo tools")
+    cargo_tools = next(step for step in validation["steps"] if step.get("name") == "Install cargo tools")
     rust_cargo_tools = next(step for step in ci_rust["steps"] if step.get("name") == "Install cargo tools")
-    full_cargo = next(step for step in steps if step.get("name") == "Full Cargo tests before publishing (no cache)")
-    bump = next(index for index, step in enumerate(steps)
-                if step.get("name") == "Bump versions for crates whose own files changed")
-    publish = next(index for index, step in enumerate(steps)
-                   if step.get("run", "").startswith("release-plz release"))
+    full_cargo = next(step for step in validation["steps"] if step.get("name") == "Full Cargo tests before publishing (no cache)")
+    assert release["needs"] == "validate-release"
+    assert release["if"] == "github.ref == 'refs/heads/main'"
+    assert validation["permissions"] == {"contents": "read"}
+    assert "environment" not in validation
+    assert validation["timeout-minutes"] > release["timeout-minutes"]
+    assert "chore: release" in validation["if"]
     assert release["timeout-minutes"] == 60
     assert cargo_tools["uses"] == rust_cargo_tools["uses"]
     assert cargo_tools["with"] == rust_cargo_tools["with"]
     load_versions = 'cat tools/cargo-tools.env >> "$GITHUB_ENV"'
-    for job, install in ((release, cargo_tools), (ci_rust, rust_cargo_tools)):
+    for job, install in ((validation, cargo_tools), (ci_rust, rust_cargo_tools)):
         job_steps = job["steps"]
         load = job_steps[job_steps.index(install) - 1]
         assert load["run"] == load_versions
         assert load.get("if") == install.get("if")
     assert full_cargo["run"] == "tools/rust.sh full"
-    full_cargo_index = steps.index(full_cargo)
-    assert full_cargo_index < bump < publish
     assert full_cargo.get("continue-on-error") is not True
-    assert not any(step.get("uses", "").startswith("actions/cache/restore@") for step in steps)
+    assert not any(step.get("uses", "").startswith("actions/cache") for step in validation["steps"])
+    assert validation["steps"][0]["with"]["persist-credentials"] is False
+    assert all("secrets." not in str(step) for step in validation["steps"])
+    assert release["environment"] == "automated-release"
+    assert release["steps"][0]["name"] == "Generate release app token"
 
 
 @pytest.mark.parametrize("include_history", [False, True])
@@ -1671,6 +1677,45 @@ def test_local_ci_wrapper_delegates_to_the_shared_runner(tmp_path, include_histo
     assert result.returncode == 23
     arguments = (tmp_path / "arguments.json").read_text().splitlines()
     assert arguments == [str(root / "conformance/utils/src/ci_plan.py"), "--run", "core"]
+
+
+@pytest.mark.parametrize("command", ["rustc", "rev-parse", "cat-file"])
+def test_publication_identity_surfaces_subprocess_diagnostics(tmp_path: Path, command: str) -> None:
+    root = _context_repo(tmp_path)
+    utils = root / "conformance/utils"
+    utils.mkdir(parents=True)
+    (utils / "src").symlink_to(Path(__file__).resolve().parents[1] / "src", target_is_directory=True)
+    if command == "cat-file":
+        subprocess.run(["git", "-c", "tag.gpgsign=false", "tag", "dynamo-parsers-v2-v1.2.3"], cwd=root, check=True)
+    diagnostic = f"publication {command} failed"
+    script = f"  echo {shlex.quote(diagnostic)} >&2\n  exit 1\n"
+    executable = tmp_path / "rustc"
+    if command != "rustc":
+        git = shutil.which("git")
+        assert git is not None
+        executable = tmp_path / "git"
+        script = (
+            f'if [ "$1" = "-C" ] && [ "$3" = {shlex.quote(command)} ]; then\n'
+            f"{script}fi\n"
+            f'exec {shlex.quote(git)} "$@"\n'
+        )
+    executable.write_text("#!/bin/sh\n" + script)
+    executable.chmod(0o700)
+    output = tmp_path / "output"
+    environment = {
+        **os.environ,
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_WORKSPACE": str(root),
+        "GITHUB_OUTPUT": str(output),
+        "CONFORMANCE_INCLUDE_HISTORY": "true",
+        "CONFORMANCE_PUBLICATION_CONTEXT": str(tmp_path / "context.json"),
+    }
+    result = subprocess.run([sys.executable, "conformance/utils/src/ci_publication.py", "identify"],
+                            cwd=root, env=environment, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert diagnostic in result.stderr
+    assert not output.exists()
 
 
 def test_only_history_can_replace_public_main_site():

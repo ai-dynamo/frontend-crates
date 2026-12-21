@@ -81,19 +81,19 @@ def is_publication_input(name):
     return True
 
 
-def publication_files(root):
-    paths = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
-    new_sources = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "--exclude=conformance/historic/", "-z"],
-                                 cwd=root, capture_output=True, check=True).stdout
+def publication_files(root: Path) -> dict[str, list[str | None]]:
+    paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+    new_sources = subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard", "--exclude=conformance/historic/", "-z"], cwd=root)
     paths += new_sources
     return {path: input_identity(root / path) for path in sorted(set(paths.decode().split("\0")))
             if path and is_publication_input(path)}
 
 
-def release_tags(root):
-    return subprocess.run(
+def release_tags(root: Path) -> str:
+    return subprocess.check_output(
         ["git", "for-each-ref", "--format=%(refname) %(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)",
-         "refs/tags/dynamo-parsers-v2-v*"], cwd=root, capture_output=True, check=True).stdout.decode()
+         "refs/tags/dynamo-parsers-v2-v*"], cwd=root).decode()
 
 
 def context_digest(context):
@@ -131,15 +131,15 @@ def read_context(root, *, path=None):
     return context
 
 
-def cache_key(root, publication_policy, *, include_history=False, history_source=None):
+def cache_key(root: Path, publication_policy: str, *, include_history: bool = False, history_source: Path | None = None) -> str:
     if not publication_policy:
         raise ValueError("publication policy is required")
     context = read_context(root)
     if context and context["generation_mode"] != ("history" if include_history else "latest"):
         raise ValueError("publication context generation mode differs")
     inputs = publication_files(root)
-    rust = subprocess.run(["rustc", "--version"], capture_output=True, check=True).stdout.decode().strip()
-    node = subprocess.run(["node", "--version"], capture_output=True, check=True).stdout.decode().strip()
+    rust = subprocess.check_output(["rustc", "--version"]).decode().strip()
+    node = subprocess.check_output(["node", "--version"]).decode().strip()
     tags = context["tags"] if context else release_tags(root)
     if history_source is not None and not include_history:
         raise ValueError("--history-source requires --include-history")
