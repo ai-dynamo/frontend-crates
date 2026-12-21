@@ -341,10 +341,9 @@ pub trait OAIChatLikeRequest {
     fn tools(&self) -> Option<Value> {
         None
     }
-    /// Tools exactly as the client sent them, before the schema backfill that
-    /// [`Self::tools`] may apply for Jinja templates. Native renderers that
-    /// reproduce a reference encoder use this; `None` when the request type
-    /// does not keep them apart.
+    /// Unadapted tools, when available. This may be only the callable subset
+    /// under `allowed_tools`. Renderers that need the selected prompt catalog
+    /// and custom-tool conversion should use [`Self::tools`] instead.
     fn raw_tools(&self) -> Option<Value> {
         None
     }

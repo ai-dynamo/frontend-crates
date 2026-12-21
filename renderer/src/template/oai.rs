@@ -5,90 +5,92 @@ use super::*;
 
 use crate::{OAIChatLikeRequest, PromptRenderError, TextInput};
 use aho_corasick::{AhoCorasick, Input, MatchKind, Span, packed};
-use minijinja::{context, value::Value};
+use minijinja::{
+    context,
+    value::{Enumerator, Object, ObjectRepr, Value},
+};
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     result::Result::Ok,
+    sync::OnceLock,
 };
 
-/// Fix a tool schema that is missing `type`/`properties`. `pub` so consumers
-/// can normalize their own `tools` value when implementing
-/// [`crate::OAIChatLikeRequest::tools`].
-pub fn may_be_fix_tool_schema(tools: serde_json::Value) -> Option<Value> {
-    // No need to validate or enforce other schema checks as the basic Named function schema is already validated while creating the request.
-    // Empty parameters is allowed by OpenAI at request level. Need to enforce it at template level.
-    // Whenever parameters is empty, insert "type": "object" and "properties": {}
-    let mut updated_tools = Vec::new();
-    if let Some(arr) = tools.as_array() {
-        for tool in arr {
-            let mut tool = tool.clone();
-            if let Some(function) = tool.get_mut("function") {
-                // Backfill a missing/null `description`. It's optional in the
-                // OpenAI tool schema, but some chat templates (e.g. gpt-oss
-                // harmony) concatenate it unconditionally and fail on an
-                // `undefined`/null value.
-                if let Some(obj) = function.as_object_mut()
-                    && !matches!(obj.get("description"), Some(serde_json::Value::String(_)))
-                {
-                    obj.insert(
-                        "description".to_string(),
-                        serde_json::Value::String(String::new()),
-                    );
-                }
-            }
-            if let Some(function) = tool.get_mut("function")
-                && let Some(parameters) = function.get_mut("parameters")
-            {
-                // Only operate if parameters is an object
-                if parameters.is_object() {
-                    let mut needs_type = false;
-                    let mut needs_properties = false;
-                    let is_empty = parameters
-                        .as_object()
-                        .map(|o| o.is_empty())
-                        .unwrap_or(false);
+/// Keep the selected catalog until the renderer chooses how to read it.
+/// Templates see a normal sequence with defaults. Native encoders can use
+/// the selected functions without guessing which fields were added.
+#[derive(Debug)]
+struct ToolCatalog {
+    selected: Vec<serde_json::Value>,
+    backfilled: OnceLock<Vec<Value>>,
+}
 
-                    // If empty, we need to insert both
-                    if is_empty {
-                        needs_type = true;
-                        needs_properties = true;
-                    } else {
-                        // If not empty, check if type/properties are missing
-                        if let Some(obj) = parameters.as_object() {
-                            if !obj.contains_key("type") {
-                                needs_type = true;
-                            }
-                            if !obj.contains_key("properties") {
-                                needs_properties = true;
-                            }
-                        }
-                    }
+impl Object for ToolCatalog {
+    fn repr(self: &Arc<Self>) -> ObjectRepr {
+        ObjectRepr::Seq
+    }
 
-                    if (needs_type || needs_properties)
-                        && let Some(obj) = parameters.as_object_mut()
-                    {
-                        if needs_type {
-                            obj.insert(
-                                "type".to_string(),
-                                serde_json::Value::String("object".to_string()),
-                            );
-                        }
-                        if needs_properties {
-                            obj.insert(
-                                "properties".to_string(),
-                                serde_json::Value::Object(Default::default()),
-                            );
-                        }
-                    }
-                }
-            }
-            updated_tools.push(tool);
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        Enumerator::Seq(self.selected.len())
+    }
+
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        let index = key.as_usize()?;
+        self.backfilled
+            .get_or_init(|| self.selected.iter().map(backfill_tool_schema).collect())
+            .get(index)
+            .cloned()
+    }
+}
+
+fn backfill_tool_schema(tool: &serde_json::Value) -> Value {
+    let mut tool = tool.clone();
+    if let Some(function) = tool
+        .get_mut("function")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        // Some templates concatenate the description unconditionally.
+        if !function
+            .get("description")
+            .is_some_and(serde_json::Value::is_string)
+        {
+            function.insert("description".into(), json!(""));
+        }
+        if let Some(parameters) = function
+            .get_mut("parameters")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            parameters.entry("type").or_insert_with(|| json!("object"));
+            parameters.entry("properties").or_insert_with(|| json!({}));
         }
     }
-    Some(crate::python::template_value(&serde_json::Value::Array(
-        updated_tools,
-    )))
+    crate::python::template_value(&tool)
+}
+
+/// Supply Jinja defaults for missing descriptions and parameter schema fields.
+/// Implementations of [`crate::OAIChatLikeRequest::tools`] should return this
+/// value directly (or clone it). Reserializing it loses the original fields
+/// needed by native encoders such as Kimi.
+pub fn may_be_fix_tool_schema(tools: serde_json::Value) -> Option<Value> {
+    let selected = match tools {
+        serde_json::Value::Array(tools) => tools,
+        _ => Vec::new(),
+    };
+    Some(Value::from_object(ToolCatalog {
+        selected,
+        backfilled: OnceLock::new(),
+    }))
+}
+
+pub(crate) fn tools_before_schema_backfill(tools: Value) -> Value {
+    match tools.downcast_object_ref::<ToolCatalog>() {
+        Some(catalog) => catalog
+            .selected
+            .iter()
+            .map(crate::python::template_value)
+            .collect(),
+        None => tools,
+    }
 }
 
 /// Default media type conversions for multimodal content.
@@ -3775,6 +3777,43 @@ mod tests {
         convert_media_url_to_placeholder(&mut content_array, DEFAULT_MEDIA_TYPE_CONVERSIONS);
 
         assert_eq!(content_array, vec![serde_json::json!({"type": "audio"})]);
+    }
+
+    #[test]
+    fn tool_catalog_selects_tool_template_without_eager_backfill() {
+        for input in [json!(null), json!({}), json!([])] {
+            let empty = may_be_fix_tool_schema(input).unwrap();
+            assert_eq!(empty.len(), Some(0));
+            assert!(!empty.is_true());
+        }
+        let tools = may_be_fix_tool_schema(json!([{"function":{"name":"noop"}}])).unwrap();
+        assert_eq!(tools.len(), Some(1));
+        assert!(
+            tools
+                .downcast_object_ref::<ToolCatalog>()
+                .unwrap()
+                .backfilled
+                .get()
+                .is_none()
+        );
+        assert_eq!(
+            tools.get_item_by_index(0).unwrap(),
+            tools.try_iter().unwrap().next().unwrap()
+        );
+
+        let formatter = formatter_for_templates(
+            "default",
+            r#"{% for tool in tools %}{{ tool.function.name ~ tool.function.description }} {{ tool.function.parameters.type }} {{ tool.function.parameters.properties | length }}{% endfor %}"#,
+        );
+        let messages = json!([{"role":"user","content":"hello"}]);
+        assert_eq!(
+            render_shape(&formatter, messages.clone()).unwrap(),
+            "default"
+        );
+        assert_eq!(
+            render_shape_with_tools(&formatter, messages).unwrap(),
+            "noop object 0"
+        );
     }
 
     #[test]

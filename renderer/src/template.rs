@@ -18,6 +18,7 @@ mod tool_result_order;
 
 use super::{OAIPromptFormatter, PromptFormatter};
 pub use oai::may_be_fix_tool_schema;
+pub(crate) use oai::tools_before_schema_backfill;
 pub use tokcfg::{ChatTemplate, ChatTemplateValue};
 
 /// If the model is a DeepSeek family whose HF repo doesn't ship a Jinja

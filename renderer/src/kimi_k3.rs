@@ -80,7 +80,11 @@ impl KimiK3Formatter {
 
         let tool_choice = req.tool_choice().map(json_value).transpose()?;
         let (tool_choice_kind, named_tool) = resolve_tool_choice(tool_choice.as_ref())?;
-        let mut tools = req.tools().map(json_value).transpose()?;
+        let mut tools = req
+            .tools()
+            .map(crate::template::tools_before_schema_backfill)
+            .map(json_value)
+            .transpose()?;
         // A named tool_choice may target a message-level declaration that
         // never appears in the top-level list.
         if let Some(named_tool) = named_tool
@@ -98,9 +102,6 @@ impl KimiK3Formatter {
         }
         if self.exclude_tools_when_tool_choice_none && tool_choice_kind == Some("none") {
             tools = None;
-        }
-        if let Some(tools) = tools.as_mut() {
-            strip_empty_descriptions(tools);
         }
         let tools = tools.map(deep_sort);
 
@@ -558,22 +559,6 @@ fn render_role_message(
     close_tag(segments, "message");
     end_of_msg(segments);
     Ok(())
-}
-
-/// `may_be_fix_tool_schema` backfills missing descriptions with `""` for Jinja
-/// templates. K3 serializes the full tool JSON, so strip them from top-level tools.
-fn strip_empty_descriptions(tools: &mut Value) {
-    let Some(items) = tools.as_array_mut() else {
-        return;
-    };
-    for tool in items {
-        if let Some(function) = tool.get_mut("function")
-            && let Some(obj) = function.as_object_mut()
-            && matches!(obj.get("description"), Some(Value::String(s)) if s.is_empty())
-        {
-            obj.shift_remove("description");
-        }
-    }
 }
 
 fn render_tool_declare(
@@ -2161,8 +2146,18 @@ mod tests {
         );
     }
 
+    fn declared_tools(rendered: &str) -> &str {
+        rendered
+            .split_once("```json\n")
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0
+    }
+
     #[test]
-    fn typed_request_omits_empty_tool_descriptions() {
+    fn typed_request_preserves_tool_schemas_before_backfill() {
         let request = typed(json!({
             "model": "kimi-k3",
             "messages": [{"role": "user", "content": "Look it up"}],
@@ -2170,30 +2165,119 @@ mod tests {
                 {"type": "function", "function": {"name": "missing"}},
                 {"type": "function", "function": {"name": "null_desc", "description": null}},
                 {"type": "function", "function": {"name": "empty_desc", "description": "", "parameters": {}}},
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "described",
-                        "description": "actual description",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {"x": {"type": "string", "description": "nested"}}
-                        }
-                    }
-                }
+                {"type": "function", "function": {"name": "partial", "parameters": {"type": "object"}}},
+                {"type": "function", "function": {
+                    "name": "described", "description": "Search",
+                    "parameters": {"properties": {"x": {"type": "string", "description": "nested"}}}
+                }},
+                {"type": "custom", "custom": {"name": "run"}}
             ]
         }));
 
-        let rendered = fmt().render(&request).unwrap();
+        for formatter in [fmt(), KimiK3Formatter::new_k31(true)] {
+            let rendered = formatter.render(&request).unwrap();
+            let tools: Value = serde_json::from_str(declared_tools(&rendered)).unwrap();
+            assert_eq!(tools[0]["function"], json!({"name": "missing"}));
+            // The typed protocol treats null as absent.
+            assert_eq!(tools[1]["function"], json!({"name": "null_desc"}));
+            assert_eq!(
+                tools[2]["function"],
+                json!({"name": "empty_desc", "description": "", "parameters": {}})
+            );
+            assert_eq!(
+                tools[3]["function"],
+                json!({"name": "partial", "parameters": {"type": "object"}})
+            );
+            assert_eq!(
+                tools[4]["function"],
+                json!({
+                    "name": "described", "description": "Search",
+                    "parameters": {"properties": {"x": {"type": "string", "description": "nested"}}}
+                })
+            );
+            assert_eq!(
+                tools[5],
+                json!({"type": "function", "function": {
+                    "name": "run", "parameters": dynamo_protocols::types::custom_tool_parameters()
+                }})
+            );
+        }
+    }
 
-        assert!(!rendered.contains("\"description\":\"\""), "{rendered}");
-        assert!(rendered.contains(concat!(
-            "[{\"function\":{\"name\":\"missing\"},\"type\":\"function\"},",
-            "{\"function\":{\"name\":\"null_desc\"},\"type\":\"function\"},",
-            "{\"function\":{\"name\":\"empty_desc\",\"parameters\":{\"properties\":{},\"type\":\"object\"}},\"type\":\"function\"},",
-            "{\"function\":{\"description\":\"actual description\",\"name\":\"described\",\"parameters\":{\"properties\":",
-            "{\"x\":{\"description\":\"nested\",\"type\":\"string\"}},\"type\":\"object\"}},\"type\":\"function\"}]"
-        )), "{rendered}");
+    #[test]
+    fn declares_selected_catalog_even_when_only_one_tool_is_callable() {
+        // Like Dynamo's Chat adapter with allowed_tools, expose the declared
+        // catalog through tools() and only callable tools through raw_tools().
+        struct Adapter(MiniValue);
+
+        impl OAIChatLikeRequest for Adapter {
+            fn model(&self) -> String {
+                "kimi-k3".into()
+            }
+            fn messages(&self) -> MiniValue {
+                MiniValue::from_serialize(json!([{"role": "user", "content": "hello"}]))
+            }
+            fn tools(&self) -> Option<MiniValue> {
+                Some(self.0.clone())
+            }
+            fn raw_tools(&self) -> Option<MiniValue> {
+                Some(MiniValue::from_serialize(
+                    json!([{"type": "function", "function": {"name": "lookup"}}]),
+                ))
+            }
+            fn should_add_generation_prompt(&self) -> bool {
+                true
+            }
+        }
+
+        let catalog = json!([
+            {"type": "function", "function": {"name": "lookup"}},
+            {"type": "function", "function": {"name": "delete", "description": "", "parameters": {}}}
+        ]);
+        let adapter = Adapter(crate::may_be_fix_tool_schema(catalog.clone()).unwrap());
+        // Reading the template view first must not change the shared catalog.
+        let template = json_value(adapter.tools().unwrap()).unwrap();
+        assert_eq!(template[0]["function"]["description"], "");
+        assert_eq!(
+            template[1]["function"]["parameters"],
+            json!({"type":"object","properties":{}})
+        );
+        for formatter in [fmt(), KimiK3Formatter::new_k31(true)] {
+            let rendered = formatter.render(&adapter).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(declared_tools(&rendered)).unwrap(),
+                catalog
+            );
+        }
+        for empty in [Value::Null, json!({}), json!([])] {
+            let adapter = Adapter(crate::may_be_fix_tool_schema(empty).unwrap());
+            assert!(!fmt().render(&adapter).unwrap().contains("tool-declare"));
+        }
+    }
+
+    #[test]
+    fn matches_moonshot_three_tool_declaration() {
+        // Kimi Vendor Verifier, k3_tool_choice_allowed_tools.
+        let tools = ["foo", "bar", "baz"].map(|name| json!({
+            "type": "function", "function": {"name": name, "parameters": {"type": "object", "properties": {}}}
+        }));
+        let request = typed(json!({
+            "model": "kimi-k3",
+            "messages": [{"role": "user", "content": "hello"}],
+            "tool_choice": "required",
+            "tools": tools
+        }));
+        let expected = concat!(
+            r#"[{"function":{"name":"foo","parameters":{"properties":{},"type":"object"}},"type":"function"},"#,
+            r#"{"function":{"name":"bar","parameters":{"properties":{},"type":"object"}},"type":"function"},"#,
+            r#"{"function":{"name":"baz","parameters":{"properties":{},"type":"object"}},"type":"function"}]"#,
+        );
+        for formatter in [fmt(), KimiK3Formatter::new_k31(true)] {
+            assert_eq!(
+                declared_tools(&formatter.render(&request).unwrap()),
+                expected
+            );
+        }
     }
 
     #[test]
