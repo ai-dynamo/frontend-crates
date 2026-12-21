@@ -38,8 +38,6 @@ image_cases = []
 for names in [
     ["tiff_lzw_32x32.tif"],
     ["ico.ico"],
-    ["avif_32x32.avif"],
-    ["avif_10bit.avif"],
     ["jpeg_exif_orient6.jpg"],
     ["png_palette_trns.png"],
     ["jpeg_exif_orient6.jpg", "tiff_lzw_32x32.tif"],

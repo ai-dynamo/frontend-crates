@@ -22,10 +22,9 @@ fn fixture(name: &str) -> Vec<u8> {
     .unwrap()
 }
 
+#[cfg(feature = "audio-decode")]
 fn host_available() -> bool {
-    let present = ["/usr/bin/ffmpeg", "/usr/bin/ffprobe"]
-        .iter()
-        .all(|p| Path::new(p).is_file());
+    let present = Path::new("/usr/bin/ffmpeg").is_file();
     assert!(
         present || std::env::var_os("DMM_REQUIRE_HOST_CODECS").is_none(),
         "this test run requires the upstream container's FFmpeg codec tools"
@@ -39,12 +38,8 @@ fn qwen_vl_corpus_matches_hf_geometry_and_tokens() {
     let spec = &table["image_spec"];
     let family = processor_from_spec(&spec.to_string()).unwrap();
     let placeholder = spec["image_token_id"].as_i64().unwrap() as i32;
-    let host = host_available();
     for case in table["images"].as_array().unwrap() {
         let files = case["files"].as_array().unwrap();
-        if !host && files.iter().any(|v| v.as_str().unwrap().ends_with(".avif")) {
-            continue;
-        }
         let mut items = Vec::new();
         for (i, name) in files.iter().enumerate() {
             let name = name.as_str().unwrap();
@@ -89,7 +84,7 @@ fn qwen_vl_corpus_matches_hf_geometry_and_tokens() {
 }
 
 #[test]
-fn tiff_decode_is_bounded_and_avif_refuses_bad_inputs() {
+fn tiff_decode_is_bounded_and_avif_is_refused() {
     let tight = DecodeLimits {
         max_width: Some(16),
         ..DecodeLimits::default()
@@ -99,14 +94,12 @@ fn tiff_decode_is_bounded_and_avif_refuses_bad_inputs() {
         decode_rgb(&tiff, &tight),
         Err(MmError::LimitExceeded { .. })
     ));
-    if host_available() {
-        let avif = fixture("avif_32x32.avif");
-        assert!(matches!(
-            decode_rgb(&avif, &tight),
-            Err(MmError::LimitExceeded { .. })
-        ));
-        assert!(decode_rgb(&avif[..24], &DecodeLimits::default()).is_err());
-    }
+    let avif = b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf";
+    let refused = decode_rgb(avif, &DecodeLimits::default());
+    assert!(
+        matches!(refused, Err(MmError::InvalidInput { .. })),
+        "{refused:?}"
+    );
 }
 
 #[test]

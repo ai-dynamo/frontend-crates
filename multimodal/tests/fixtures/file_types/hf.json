@@ -64,46 +64,6 @@
     },
     {
       "files": [
-        "avif_32x32.avif"
-      ],
-      "sizes": [
-        [
-          32,
-          32
-        ]
-      ],
-      "grids": [
-        [
-          1,
-          16,
-          16
-        ]
-      ],
-      "num_input_ids": 64,
-      "input_ids_sha256": "b3cf82c94966db266e6e09cfa564949eceff54c5362efc6e7810df9ac7b83abf"
-    },
-    {
-      "files": [
-        "avif_10bit.avif"
-      ],
-      "sizes": [
-        [
-          640,
-          480
-        ]
-      ],
-      "grids": [
-        [
-          1,
-          30,
-          40
-        ]
-      ],
-      "num_input_ids": 300,
-      "input_ids_sha256": "8fe81824624b6f7c5d7868323ebb8f9c6f470c360f271470a1a85aa27ce52035"
-    },
-    {
-      "files": [
         "jpeg_exif_orient6.jpg"
       ],
       "sizes": [
