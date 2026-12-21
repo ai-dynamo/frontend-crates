@@ -197,8 +197,12 @@ fn resample(
         .checked_add(resampler.output_frames_next())
         .ok_or_else(|| MmError::limit_exceeded("audio: resampler capacity overflow"))?;
     // The small blocks come first, so that the large reservation is the last allocation.
-    let mut input = vec![0.0; chunk];
-    let mut block = resampler.output_buffer_allocate(true);
+    let (mut input, mut output) = (Vec::new(), Vec::new());
+    reserve(&mut input, chunk)?;
+    reserve(&mut output, resampler.output_frames_max())?;
+    input.resize(chunk, 0.0);
+    output.resize(resampler.output_frames_max(), 0.0);
+    let mut block = [output];
     let mut collected = Vec::new();
     reserve(&mut collected, capacity.max(padded))?;
     let mut consumed = 0;
