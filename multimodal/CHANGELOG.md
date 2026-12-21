@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.52](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.51...dynamo-multimodal-v0.2.52) - 2026-12-21
+
+### Features
+
+- *(multimodal)* Resolve each modality under engine media settings ([#798](https://github.com/ai-dynamo/frontend-crates/pull/798))
+
+### Performance
+
+- *(multimodal)* Speed up Qwen3-ASR log-mel with bit-exact output ([#864](https://github.com/ai-dynamo/frontend-crates/pull/864))
+
+## [0.2.51](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.50...dynamo-multimodal-v0.2.51) - 2026-12-15
+
+### Features
+
+- *(multimodal)* Add Gemma 4 video preprocessing ([#793](https://github.com/ai-dynamo/frontend-crates/pull/793))
+
 ## [0.2.50](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.49...dynamo-multimodal-v0.2.50) - 2026-12-11
 
 ### Features

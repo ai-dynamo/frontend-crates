@@ -1725,6 +1725,50 @@ mod tests {
     }
 
     #[test]
+    fn literal_entities_stream_as_batch_prefixes_before_the_outer_close() {
+        let tools = vec![Tool {
+            name: "inspect".into(),
+            description: None,
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"text": {"type": "string"}}
+            }),
+            strict: None,
+        }];
+        let input = concat!(
+            "<tool_call>inspect<arg_key>text</arg_key><arg_value>",
+            "&lt; &gt; &amp; &quot;x&quot; &#x27;y&#39; &amp;lt; &amp;gt;",
+            "</arg_value></tool_call>"
+        );
+        let expected = batch_arguments(&tools, input);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&expected).unwrap(),
+            serde_json::json!({
+                "text": "&lt; &gt; &amp; &quot;x&quot; &#x27;y&#39; &amp;lt; &amp;gt;"
+            })
+        );
+        let outer_close = input.find("</arg_value>").unwrap();
+        let mut parser = Glm47ToolStreamParser::new(&tools);
+        let mut output = ToolParseResult::default();
+        let mut consumed = 0;
+        let mut progressed_before_outer_close = false;
+
+        // Character-sized chunks split every entity-like sequence to prove the
+        // streaming value remains byte-for-byte literal like the batch result.
+        for chunk in char_chunks(input) {
+            let update = parser.push(chunk).unwrap();
+            consumed += chunk.len();
+            progressed_before_outer_close |= consumed <= outer_close
+                && update.calls.iter().any(|call| !call.arguments.is_empty());
+            output.append(update);
+        }
+        output.append(parser.finish().unwrap());
+
+        assert!(progressed_before_outer_close);
+        assert_append_only(output, &expected);
+    }
+
+    #[test]
     fn composed_nonstring_arguments_keep_json_types() {
         for (schema, value) in [
             (

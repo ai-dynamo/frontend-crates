@@ -19,7 +19,7 @@ The six Node suites cover values, data/transport, resources/request bindings, mo
 
 Structural-tag cases require the pinned CPU verifier from `structural-tag-requirements.in`. Set `CONFORMANCE_GRAMMAR_PYTHON` to its interpreter when it differs from `python3`. The CI shard commands remain in `check.sh ci`; collection receipts reject missing or duplicate assignments.
 
-`ci/rust.sh` owns the workspace Rust CI commands, so adding a check does not require editing workflow YAML. It prepares one job-local authored GOLDEN snapshot for parallel tests, retains comparison reports after test failures, and skips reporting when an earlier check prevented tests from running. Task durations appear in the job summary. The workflow owns runner setup, the compilation cache, and artifact upload.
+`tools/rust.sh` owns the workspace Rust CI commands, so adding a check does not require editing workflow YAML. It prepares one job-local authored GOLDEN snapshot for parallel tests, retains comparison reports after test failures, and skips reporting when an earlier check prevented tests from running. Task durations appear in the job summary. The workflow owns runner setup, the compilation cache, and artifact upload.
 
 ## Generate and inspect the report
 

@@ -21,6 +21,6 @@ def test_dev_dependency_on_a_workspace_crate_must_have_only_a_path(tmp_path, dep
         (tmp_path / name / "src").mkdir(parents=True)
         (tmp_path / name / "src/lib.rs").write_text("")
         (tmp_path / name / "Cargo.toml").write_text(f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n{extra}')
-    result = subprocess.run([sys.executable, ROOT / "ci/check_dev_dependencies.py"], cwd=tmp_path,
+    result = subprocess.run([sys.executable, ROOT / "tools/check_dev_dependencies.py"], cwd=tmp_path,
                             capture_output=True, text=True)
     assert (result.returncode, result.stdout) == (code, stdout), result.stderr

@@ -727,7 +727,8 @@ mod resolve_snap_dir_tests {
 /// on demand, mirroring how [`ensure_fixtures`] shells out to `extract_fixtures.py`.
 /// The committed canonical family YAML is DERIVED from this via render -> explode
 /// -> package. CI prepares one job-owned `CONFORMANCE_GOLDEN_ROOT` for all readers.
-/// Alternate-source subprocesses regenerate against their changed authored inputs.
+/// Alternate-source subprocesses regenerate against their changed authored inputs
+/// into a private temporary directory.
 /// Otherwise each test process copies the generated tree to its own immutable
 /// directory while holding the lock, because the generator truncates files before
 /// rewriting them and another test binary may start as soon as the lock is released.
@@ -744,6 +745,26 @@ pub fn ensure_unified_golden() -> PathBuf {
     let generated = manifest.join("unified/golden_spec");
     static GOLDEN_COPY_ID: AtomicUsize = AtomicUsize::new(0);
     let copy_id = GOLDEN_COPY_ID.fetch_add(1, Ordering::Relaxed);
+    if std::env::var_os("FRONTEND_CRATES_ROOT").is_some() {
+        // An alternate source renders into a private directory, so the run never
+        // writes into the checkout (sandboxed test runners keep it read-only).
+        let private =
+            std::env::temp_dir().join(format!("unified-golden-{}-{copy_id}", std::process::id()));
+        let status = std::process::Command::new("python3")
+            .arg(&script)
+            .arg("--output")
+            .arg(&private)
+            .status()
+            .expect("python3 not found — ensure python3 is in PATH");
+        assert!(
+            status.success(),
+            "unified golden generation failed (exit {}). Run manually:\n  python3 {} --output {}",
+            status.code().unwrap_or(-1),
+            script.display(),
+            private.display()
+        );
+        return private;
+    }
     let isolated = manifest.join(format!(
         "unified/golden_spec-{}-{copy_id}",
         std::process::id()
@@ -1391,6 +1412,12 @@ impl Init {
         use dynamo_parsers_v2::{InvalidGuidedPayloadPolicy, UnifiedParserInit};
         #[cfg(not(conformance_legacy_message_phases))]
         parser.preserve_message_phases(self.preserve_message_phases);
+        // A response schema constrains the answer to one JSON document, which is the
+        // request fact the serving layer passes as the response framing.
+        #[cfg(not(conformance_no_response_framing))]
+        if self.structural_tag.is_some() {
+            parser.set_response_framing(dynamo_parsers_v2::ResponseFraming::ConstrainedJson)?;
+        }
         parser.initialize_request(UnifiedParserInit {
             starting_state: self.starting_state(),
             tool_output_mode: self.output_mode(),

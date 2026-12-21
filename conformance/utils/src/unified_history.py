@@ -1444,13 +1444,15 @@ def mutate_authored_store(root: Path, mutate: Callable[[Store], Any]) -> list[Pa
         return [destination for _candidate, destination in pairs]
 
 
-def load_store(root: Path) -> Store:
+def load_store(root: Path, family: str | None = None) -> Store:
     root = _canonical_store_root(root)
     checkout = root.parent.parent
     if capture_sources.is_current(checkout):
-        document = capture_sources.current(checkout)
+        document = capture_sources.current(checkout, family)
         implementations = sorted({row["implementation"] for row in document["captures"] if row["surface"] == "unified"})
-        store, _ = selected_materialization_store(root, [f"latest:{implementation}" for implementation in implementations])
+        store, _ = selected_materialization_store(
+            root, [f"latest:{implementation}" for implementation in implementations], family=family,
+        )
         return store
     if (checkout / capture_sources.DATASETS).is_file():
         return _routed_history_store(root)
@@ -2458,7 +2460,7 @@ def source_identity(relative: str) -> dict:
     }
 
 
-def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Store, dict[str, str]]:
+def selected_materialization_store(root: Path, captures: list[str], *, family: str | None = None) -> tuple[Store, dict[str, str]]:
     """Inventory each archive once, retaining and decoding only selected members."""
     checkout = root.parent.parent
     if capture_sources.is_current(checkout):
@@ -2467,8 +2469,10 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
         requested = {capture.removeprefix("latest:") for capture in captures}
         if len(requested) != len(captures):
             raise ValueError("request one selected version per implementation")
-        current = capture_sources.current(checkout)
-        rows = [row for row in current["captures"] if row["surface"] == "unified" and row["implementation"] in requested]
+        current = capture_sources.current(checkout, family)
+        rows = [row for row in current["captures"]
+                if row["surface"] == "unified" and row["implementation"] in requested
+                and (family is None or row["family"] == family)]
         targets = {}
         for implementation in requested:
             versions = [row["version"] for row in rows if row["implementation"] == implementation]
@@ -2477,7 +2481,7 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
             if normalized_yaml.NATIVE_LATEST_LABEL not in versions:
                 targets[implementation] = max(versions, key=_capture_release_sort_key)
         resources, source_data = [], {}
-        for name, data in capture_sources.authored_sources(checkout):
+        for name, data in capture_sources.authored_sources(checkout, family):
             source_data[name.removeprefix(capture_sources.STORE + "/")] = data
             resources.append({**source_identity(name.removeprefix(capture_sources.STORE + "/")), "path": name})
         for row in rows:
@@ -2486,7 +2490,7 @@ def selected_materialization_store(root: Path, captures: list[str]) -> tuple[Sto
             resources.append({**source_identity(name.removeprefix(capture_sources.STORE + "/")), "path": name})
         store = selected_store(root, resources, targets, source_data=source_data,
                                preselected=True, lineage=current["lineage"])
-        if capture_sources.current(checkout) != current:
+        if capture_sources.current(checkout, family) != current:
             raise ValueError("current capture changed during direct fixture read")
         return store, targets
     requested = {}
@@ -3081,6 +3085,18 @@ def _set_capture_snapshot(history: History, capture_id: str, target: dict, previ
                 inheritance_changes[key] = key in suppressed
         if inheritance_changes:
             capture["inheritance_changes"] = inheritance_changes
+    else:
+        # An explicit null inherited_from must not sit behind an earlier explicit
+        # False flag: the native publisher lets that flag win and labels the
+        # record as inherited. Restate suppression so both readers agree.
+        state = copy.deepcopy(cursor.state)
+        history._apply_capture(state, capture_id)
+        stale = {key: True for key, override in document_overrides.items()
+                 if "inherited_from" in override.get("capture_provenance", {})
+                 and override["capture_provenance"]["inherited_from"] is None
+                 and state[key].get("_suppress_inherited_from") is False}
+        if stale:
+            capture["inheritance_changes"] = {**capture.get("inheritance_changes", {}), **stale}
     cursor.advance(capture_id)
 
 
@@ -3179,9 +3195,10 @@ def _add_bound_legacy_cases(
     records: dict,
     additions: list[str],
 ) -> bool:
-    """Add only new, request-bound rows to a legacy checkpoint without rewriting old rows."""
+    """Add new request-bound rows without rewriting a checkpoint's prior evidence."""
     capture = history.captures[capture_id]
-    if capture["provenance"]["status"] != "legacy":
+    provenance_status = capture["provenance"]["status"]
+    if provenance_status not in {"legacy", "captured"}:
         return False
     if any(history.family.cases[case_id]["lifecycle"] != "active" for case_id in additions):
         return False
@@ -3193,6 +3210,7 @@ def _add_bound_legacy_cases(
             len(stimulus.keys() & {"ref", "inline"}) != 1
             or not isinstance(stimulus.get("semantic_sha256"), str)
             or not stimulus["semantic_sha256"]
+            or (provenance_status == "captured" and origin is None)
             or (origin is not None and origin.get("crate_version") != provenance_release_version(capture["runtime_version"]))
         ):
             return False

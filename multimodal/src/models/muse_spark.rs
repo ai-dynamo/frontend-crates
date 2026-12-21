@@ -45,7 +45,7 @@ const MAX_VIDEO_TOKENS: u32 = 4096;
 /// Resolved processor params: the ids from `tokenizer.json`, the cell size
 /// from `config.json` `vision_config`, and the bounds and normalization of
 /// SGLang's `PreprocessConfig`.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct MuseSparkSpec {
     /// `<|patch|>`: the chat-template placeholder and every feature position.
     pub image_token_id: i32,
@@ -64,9 +64,10 @@ pub struct MuseSparkSpec {
 /// A [`MuseSparkSpec`] with the checkpoint's video and audio settings, for
 /// [`MuseSparkProcessor::omni`]. In JSON, `video` and `audio` sit beside the
 /// image fields.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(try_from = "serde_json::Value")]
 pub struct MuseSparkOmniSpec {
+    #[serde(flatten)]
     pub image: MuseSparkSpec,
     /// `None`: the checkpoint takes no video.
     pub video: Option<MuseSparkVideoSpec>,
@@ -94,7 +95,7 @@ impl TryFrom<serde_json::Value> for MuseSparkOmniSpec {
 
 /// SGLang's Muse audio settings: the ids its audio replacement writes, and the
 /// samples per token, the product of `config.json` `audio_config.patch_sizes`.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct MuseSparkAudioSpec {
     /// `<|audio|>`: the chat-template placeholder and every feature position.
     pub audio_token_id: i32,
@@ -112,7 +113,7 @@ impl MuseSparkAudioSpec {
 
 /// SGLang's Muse video settings: the ids `_video_replacement` writes, and the
 /// `processor_config.json` `video_processor` values `PreprocessConfig` reads.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct MuseSparkVideoSpec {
     /// `<|video|>`: the chat-template placeholder and every feature position.
     pub video_token_id: i32,

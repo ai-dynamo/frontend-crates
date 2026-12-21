@@ -396,10 +396,7 @@ mod tests {
         let mut child = Command::new(
             std::env::var_os("CONFORMANCE_GRAMMAR_PYTHON").unwrap_or_else(|| "python3".into()),
         )
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../v2/tests/check_structural_tag_xgrammar.py"
-        ))
+        .arg(super::super::xgrammar_verifier())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

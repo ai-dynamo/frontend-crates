@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::events::{
-    NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedParserEvent,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedToolOutputMode,
+    NativeToolCompletion, ReasoningPrefillState, ResponseFraming, ToolCallPolicy,
+    UnifiedParserEvent, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedToolOutputMode,
 };
 use super::output::UnifiedParserOutput;
 use super::parser::{UnifiedParser, UnifiedParserContinuation};
@@ -104,6 +104,10 @@ impl UnifiedParser for DebugUnifiedParser {
         self.inner.set_tool_call_policy(policy)
     }
 
+    fn set_response_framing(&mut self, framing: ResponseFraming) -> Result<()> {
+        self.inner.set_response_framing(framing)
+    }
+
     fn initialize_request(&mut self, init: UnifiedParserInit) -> Result<()> {
         let mode = match &init.tool_output_mode {
             UnifiedToolOutputMode::Native => "native".to_string(),
@@ -146,6 +150,18 @@ impl UnifiedParser for DebugUnifiedParser {
         let mut mine = UnifiedParserOutput::default();
         let result = self.inner.parse_token_ids_into(token_ids, &mut mine);
         self.log("push_tokens", &mine.events);
+        output.append(&mut mine);
+        result
+    }
+
+    fn parse_decoded_pieces_into(
+        &mut self,
+        pieces: &[super::DecodedPiece<'_>],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        let mut mine = UnifiedParserOutput::default();
+        let result = self.inner.parse_decoded_pieces_into(pieces, &mut mine);
+        self.log("push_pieces", &mine.events);
         output.append(&mut mine);
         result
     }

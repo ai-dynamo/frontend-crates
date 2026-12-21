@@ -21,7 +21,7 @@ use crate::processor::{
 use crate::{MmError, Result};
 
 /// Resolved vision configuration, with the same field names as SGLang/HF.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct DeepseekV41GeometrySpec {
     #[serde(alias = "patch_size")]
     pub vision_patch_size: u32,
@@ -36,7 +36,7 @@ pub struct DeepseekV41GeometrySpec {
 }
 
 /// Planning parameters resolved from the checkpoint, without serving defaults.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct DeepseekV41Spec {
     pub image_token_id: i32,
     #[serde(flatten)]

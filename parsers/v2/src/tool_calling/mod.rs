@@ -8,6 +8,7 @@ pub mod debug;
 pub mod dsml;
 pub mod gemma4;
 pub mod glm47;
+#[cfg(feature = "harmony")]
 pub mod harmony;
 pub(crate) mod json_prefix;
 pub mod kimi_k2;
@@ -35,5 +36,6 @@ pub(crate) mod v1core;
 pub use v1core::{CalledFunctionStream, ToolCallResponseChunk, ToolCallType};
 
 pub use registry::{
-    REGISTERED_FAMILIES, create_tool_parser_for_family, structural_tag_builder_for_family,
+    REGISTERED_FAMILIES, create_tool_parser_for_family, standalone_batch_tool_family,
+    structural_tag_builder_for_family,
 };

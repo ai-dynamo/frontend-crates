@@ -5,6 +5,54 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [12.0.3](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v12.0.2...dynamo-renderer-v12.0.3) - 2026-12-21
+
+### Bug fixes
+
+- *(kimi-k3)* Preserve tool schemas before Jinja backfill ([#832](https://github.com/ai-dynamo/frontend-crates/pull/832))
+
+## [12.0.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v12.0.1...dynamo-renderer-v12.0.2) - 2026-12-16
+
+### Bug fixes
+
+- *(renderer)* Preserve direct reasoning effort fallbacks for Kimi and Beam ([#820](https://github.com/ai-dynamo/frontend-crates/pull/820))
+
+## [12.0.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v12.0.0...dynamo-renderer-v12.0.1) - 2026-12-16
+
+### Bug fixes
+
+- *(renderer)* Encode control-token spellings in native DeepSeek and Inkling prompts ([#671](https://github.com/ai-dynamo/frontend-crates/pull/671))
+
+## [12.0.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.5.1...dynamo-renderer-v12.0.0) - 2026-12-15
+
+### Breaking changes
+
+- Re-export `dynamo-tokenizers` 5.0.0. The renderer API is unchanged.
+
+## [11.5.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.5.0...dynamo-renderer-v11.5.1) - 2026-12-15
+
+### Bug fixes
+
+- *(renderer)* Preserve Kimi K3.1 tokenization across text parts ([#838](https://github.com/ai-dynamo/frontend-crates/pull/838))
+
+## [11.5.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.4.0...dynamo-renderer-v11.5.0) - 2026-12-14
+
+### Features
+
+- *(renderer)* Load templates and select formatters ([#808](https://github.com/ai-dynamo/frontend-crates/pull/808))
+
+## [11.4.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.3.0...dynamo-renderer-v11.4.0) - 2026-12-11
+
+### Features
+
+- *(renderer)* Share chat prompt rules ([#800](https://github.com/ai-dynamo/frontend-crates/pull/800))
+
+## [11.3.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.2.0...dynamo-renderer-v11.3.0) - 2026-12-11
+
+### Features
+
+- *(parsers)* Expose static parser registry capabilities (DIS-3562) ([#663](https://github.com/ai-dynamo/frontend-crates/pull/663))
+
 ## [11.2.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-renderer-v11.1.0...dynamo-renderer-v11.2.0) - 2026-12-09
 
 ### Features

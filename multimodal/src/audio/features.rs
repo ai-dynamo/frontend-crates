@@ -265,6 +265,15 @@ fn mel_to_hz(mel: f64, scale: MelScale) -> f64 {
     }
 }
 
+/// `x.log10() as f32` through the faster `ln`, bit for bit while libm `ln` and `log10` stay
+/// within 2^-48 relative error: near an f32 rounding edge (a 2^-46 band) it calls `log10`.
+fn log10_f32(x: f64) -> f32 {
+    let y = x.ln() * std::f64::consts::LOG10_E;
+    let tolerance = y.abs() * f64::powi(2.0, -46);
+    let (low, high) = ((y - tolerance) as f32, (y + tolerance) as f32);
+    if low == high { low } else { x.log10() as f32 }
+}
+
 fn build_mel_filters(config: &LogMelConfig) -> Result<Vec<Vec<(usize, f64)>>> {
     let mel_min = hz_to_mel(config.min_frequency, config.mel_scale);
     let mel_max = hz_to_mel(config.max_frequency, config.mel_scale);
@@ -368,7 +377,10 @@ impl LogMelExtractor {
         let mut spectrum = self.fft.make_output_vec();
         let mut scratch = self.fft.make_scratch_vec();
         let mut power = vec![0.0; spectrum.len()];
-        let mut features = vec![cfg.log_floor.log10() as f32; cfg.n_mels * plan.num_frames];
+        let floor = cfg.log_floor.log10() as f32;
+        let mut features = vec![floor; cfg.n_mels * plan.num_frames];
+        let mut max = f32::NEG_INFINITY;
+        let mut skipped = 0..0;
         let left = match cfg.center {
             CenterPadding::None => 0,
             _ => cfg.n_fft / 2,
@@ -378,6 +390,11 @@ impl LogMelExtractor {
             let end = start + cfg.n_fft as i128;
             if start >= mono.len() as i128 && end <= padded_samples as i128 {
                 // Every bin of a window wholly inside right padding is at the log floor.
+                max = max.max(floor);
+                if skipped.is_empty() {
+                    skipped = frame..frame;
+                }
+                skipped.end = frame + 1;
                 continue;
             }
             if start >= 0 && end <= mono.len() as i128 {
@@ -425,17 +442,30 @@ impl LogMelExtractor {
                     .iter()
                     .map(|&(bin, weight)| power[bin] * weight)
                     .sum();
-                features[mel * plan.num_frames + frame] = energy.max(cfg.log_floor).log10() as f32;
+                let value = log10_f32(energy.max(cfg.log_floor));
+                max = max.max(value);
+                features[mel * plan.num_frames + frame] = value;
             }
         }
-        let max = features.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        for feature in &mut features {
-            if let Some(range) = cfg.dynamic_range {
-                *feature = feature.max(max - range);
+        let lower = cfg
+            .dynamic_range
+            .map_or(f32::NEG_INFINITY, |range| max - range);
+        let transform = |value: f32| (value.max(lower) + cfg.output_offset) * cfg.output_scale;
+        let padding = transform(floor);
+        let mut finite = skipped.is_empty() || padding.is_finite();
+        // Skipped frames form one contiguous run; each mel row holds it at one constant.
+        for row in features.chunks_exact_mut(plan.num_frames) {
+            let (head, rest) = row.split_at_mut(skipped.start);
+            let (run, tail) = rest.split_at_mut(skipped.len());
+            run.fill(padding);
+            for part in [head, tail] {
+                for feature in part {
+                    *feature = transform(*feature);
+                    finite &= feature.is_finite();
+                }
             }
-            *feature = (*feature + cfg.output_offset) * cfg.output_scale;
         }
-        if features.iter().any(|v| !v.is_finite()) {
+        if !finite {
             return Err(MmError::invalid_input("audio: non-finite log-mel output"));
         }
         Ok(LogMelFeatures {
@@ -612,5 +642,18 @@ mod tests {
             .unwrap();
         assert_eq!(output.plan.num_frames, 1);
         assert!(output.data.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn log10_f32_matches_log10_at_f32_rounding_edges() {
+        let mut shortcut_misses = 0;
+        for i in 0..1400 {
+            let below = -10.0 + i as f32 / 100.0;
+            let x = 10f64.powf((f64::from(below) + f64::from(below.next_up())) / 2.0);
+            let expected = x.log10() as f32;
+            assert_eq!(log10_f32(x).to_bits(), expected.to_bits(), "x = {x:e}");
+            shortcut_misses += usize::from((x.ln() * std::f64::consts::LOG10_E) as f32 != expected);
+        }
+        assert!(shortcut_misses > 0);
     }
 }

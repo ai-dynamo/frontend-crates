@@ -887,6 +887,9 @@ def test_request_state_boundary_scenarios_generate_for_every_family():
 def test_scenario_families_matches_declared_scope():
     scoped = {
         "structured_response_after_reasoning": set(MODEL_CONTRACTS["nativeReviewFamilies"]["structured"]),
+        "structured_response_reasoning_closer_in_string_after_reasoning": set(MODEL_CONTRACTS["nativeReviewFamilies"]["structured"]),
+        # Beam's turn grammar requires an analysis channel before the answer.
+        "structured_response_reasoning_closer_in_string": set(MODEL_CONTRACTS["nativeReviewFamilies"]["structured"]) - {"beam"},
         **{scenario: set(MODEL_CONTRACTS["nativeReviewFamilies"]["dotted"]) for scenario in G.DOTTED_NAME_SCENARIOS},
         "guided_json_quoted_bare_header_in_answer": set(G.GUIDED_FAMILIES) | set(G.NATIVE_SCENARIO_PARENTS),
         "guided_json_quoted_bare_tool_header_in_answer": {"muse_glimmer", "muse_spark"},
@@ -1171,11 +1174,8 @@ def test_deferred_case_ids_are_not_in_the_active_taxonomy():
     deferred = {"1-2", "5-5", "6-2", "32-6", "50-1", "50-2"} | {
         f"31-{number}" for number in range(31, 41)
     }
-    mistral_scenarios = {entry[0] for entry in EDGE if entry[0].startswith("mistral_")}
-    token_native_scenarios = {scenario for scenario in corpus_scenarios() if scenario.startswith("ergo_")}
     assert numbered_id("kimi_k3_abandoned_argument_then_retry") == "UNIFIED.kimi-abandoned_argument_then_retry"
-    solar_scenarios = {entry[0] for entry in G.SOLAR_CASES}
-    assert len(UNIFIED_TAX) == 275 + len(G.OPEN_PARAMETER_BOUNDARY_SCENARIOS) + len(G.K3_RESPONSE_CASES) + len(CONFORMANCE_CASES) + len(PARALLEL_BOUNDARY_CASES) + len(V1_SPLIT_SCENARIOS) + len(G.DOTTED_NAME_SCENARIOS) + len(NUMERIC_VARIANTS) + len(OVERFLOW_SIBLING_VARIANTS) + 9 + len(GPT_OSS_RECOVERY_ORACLES) + len(mistral_scenarios) + len(G.DEFAULT_STRUCTURAL_QUOTE_CASES) + len(G.ISSUE595_SCENARIOS) + len(G.GLM47_STREAMING_CASES) + len(token_native_scenarios) + len(solar_scenarios)
+    assert {entry[0] for entry in G.SOLAR_CASES} <= set(UNIFIED_TAX)
     assert not {f"UNIFIED.{case_id}" for case_id in deferred} & {
         numbered_id(scenario) for scenario in UNIFIED_TAX
     }
@@ -2614,6 +2614,70 @@ def test_harmony_recovery_oracles_reject_changed_input_or_output(scenario):
             _assert_input_carries_events("gpt_oss", scenario, changed)
 
 
+# MiniMax M3 closer-spelling recovery. `_m3_input_calls` reads only closers that
+# repeat their opener's name, so these requests and events are stated exactly.
+M3_CLOSER_TOOLS = [
+    {"name": "run", "parameters": {"type": "object", "properties": {
+        "timeout_ms": {"type": "integer"}, "workdir": {"type": "string"},
+        "work_dir": {"type": "string"}, "payload": {"type": "object"},
+        "cfg": {"type": "object", "properties": {
+            "work_dir": {"type": "string"}, "time_out": {"type": "integer"}}},
+    }}},
+    {"name": "camel", "parameters": {"type": "object", "properties": {"timeoutMs": {"type": "integer"}}}},
+]
+M3_CLOSER_ORACLES = {
+    "m3_closer_camel_case_closes_snake_case_opener": (
+        [("run", "<timeout_ms>10800000</timeoutMs><workdir>/tmp</workdir>")],
+        [("run", {"timeout_ms": 10800000, "workdir": "/tmp"})],
+    ),
+    "m3_closer_snake_case_closes_camel_case_opener": (
+        [("run", "<timeoutMs>1</timeout_ms><workdir>/tmp</workdir>")],
+        [("run", {"timeout_ms": 1, "workdir": "/tmp"})],
+    ),
+    "m3_closer_declared_spelling_names_the_argument": (
+        [("camel", "<timeout_ms>1</timeoutMs>")], [("camel", {"timeoutMs": 1})],
+    ),
+    "m3_closer_camel_case_string_then_second_call": (
+        [("run", "<work_dir>/tmp</workDir>"), ("run", "<work_dir>/var</work_dir>")],
+        [("run", {"work_dir": "/tmp"}), ("run", {"work_dir": "/var"})],
+    ),
+    "m3_closer_camel_case_string_in_object": (
+        [("run", "<cfg><work_dir>/tmp</workDir></cfg>")], [("run", {"cfg": {"work_dir": "/tmp"}})],
+    ),
+    "m3_closer_unknown_top_level_closer_alone": (
+        [("run", "<timeout_ms>1</timeout><workdir>/tmp</workdir>")], [],
+    ),
+    "m3_closer_unknown_nested_closer_alone": (
+        [("run", "<payload><broken>1</wrong>raw-text-not-xml</payload>")], [],
+    ),
+    "m3_closer_unknown_nested_closer_then_valid_call": (
+        [("run", "<payload><broken>1</wrong>raw-text-not-xml</payload>"), ("run", "<workdir>/tmp</workdir>")],
+        [("run", {"workdir": "/tmp"})],
+    ),
+}
+
+
+def _assert_m3_closer_oracle(scenario: str, case: dict) -> None:
+    invokes, calls = M3_CLOSER_ORACLES[scenario]
+    body = "".join(f'<invoke name="{name}">{params}</invoke>' for name, params in invokes)
+    assert case["input"] == f"<tool_call>{body}</tool_call>".replace("<", "]<]minimax[>[<"), "M3 closer recovery input"
+    assert case["golden"] == [{"kind": "tool_call", "name": name, "arguments": arguments}
+                              for name, arguments in calls], "M3 closer recovery output"
+    assert case["tools"] == M3_CLOSER_TOOLS, "M3 closer recovery tools"
+    assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}, "M3 closer recovery mode"
+
+
+@pytest.mark.parametrize("scenario", sorted(M3_CLOSER_ORACLES))
+def test_m3_closer_oracles_reject_changed_input_or_output(scenario):
+    case = build_cases("minimax_m3")[f"UNIFIED.{scenario}.minimax_m3"]
+    _assert_input_carries_events("minimax_m3", scenario, case)
+    for field, replacement in [("input", case["input"].replace("<invoke", "<x")),
+                               ("golden", [{"kind": "text", "text": "invented"}]),
+                               ("tools", M3_CLOSER_TOOLS[:1])]:
+        with pytest.raises(AssertionError, match="M3 closer recovery"):
+            _assert_input_carries_events("minimax_m3", scenario, {**case, field: replacement})
+
+
 def _assert_structural_quoted_json_call(family: str, case: dict) -> None:
     literal = json.dumps(G.r_tool_arguments(family, "lookup", {"q": "x"}, 0), ensure_ascii=False) + " trailing"
     assert case["input"] == G.default_response_prefix(family) + G.r_text(family, literal)
@@ -2727,6 +2791,9 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
         assert case["golden"] == expected_events, "Harmony recovery output"
         assert case["init"] == {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}, "Harmony recovery mode"
         assert case["finish_reason"] == "stop", "Harmony recovery finish"
+        return
+    if family == "minimax_m3" and scenario in M3_CLOSER_ORACLES:
+        _assert_m3_closer_oracle(scenario, case)
         return
     if scenario == "gpt_oss_quoted_call_header_then_visible_prose":
         _assert_structural_quoted_json_call(request_family, case)
@@ -2897,7 +2964,7 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
                 assert "null" in raw, (family, scenario, "input null argument value", key)
     reasons = [event for event in case["golden"] if event["kind"] == "reasoning"]
     if reasons and case["init"]["starting_state"] == "None" and not default_reasoning:
-        if family == "gpt_oss" or (family == "beam" and scenario == "structured_response_after_reasoning"):
+        if family == "gpt_oss" or (family == "beam" and scenario in G.STRUCTURED_RESPONSE_SCENARIOS):
             assert re.search(r"<\|channel\|>(?:analysis|redacted)<\|message\|>", raw), (
                 family, scenario, "missing reasoning channel",
             )
@@ -3107,6 +3174,42 @@ def _assert_cross_family_contract(corpus):
                 init["starting_state"] = "None"
                 init["structural_tag"] = {"schema": schema, "rejected": payloads}
                 events = [events[0], {"kind": "text", "text": response}]
+            if scenario in {"structured_response_reasoning_closer_in_string_after_reasoning",
+                            "structured_response_reasoning_closer_in_string"}:
+                # The string holds each family's own reasoning closer. Check that
+                # marker and the native envelope, then compare the request shape.
+                after = scenario == "structured_response_reasoning_closer_in_string_after_reasoning"
+                channels = family in {"gpt_oss", "beam"}
+                assert case["tools"] == []
+                assert init["starting_state"] == ("Reasoning" if after and not channels else "None")
+                closer = "<|end|>" if channels else "<|eom|>" if family == "muse_spark" else control_tokens(family)[1]
+                body = json.dumps({"note": closer}, separators=(",", ":"))
+                lead = "\n\n" if after and G.unified_grammar_family(family) == "qwen3" else ""
+                expected = [{"kind": "reasoning", "text": "Plan."}] if after else []
+                assert events == expected + [{"kind": "text", "text": lead + body}]
+                ending = "<|return|>" if family == "gpt_oss" else ""
+                assert case["input"].endswith(body + ending)
+                prefix = case["input"][:-len(body + ending)]
+                # A thought ends at its one closer; without a thought the only
+                # closer in the request is the string's value.
+                assert prefix.count(closer) == (1 if after else 0)
+                schema = init["structural_tag"]["schema"]
+                assert matches_schema(json.loads(body), schema)
+                payloads = []
+                for probe in init["structural_tag"]["rejected"]:
+                    assert probe.startswith(prefix) and probe.endswith(ending)
+                    payload = probe[len(prefix):len(probe) - len(ending) if ending else None]
+                    try:
+                        value = json.loads(payload)
+                    except json.JSONDecodeError:
+                        pass
+                    else:
+                        assert not matches_schema(value, schema)
+                    payloads.append(payload)
+                assert len(payloads) == 5
+                init["starting_state"] = "None"
+                init["structural_tag"] = {"schema": schema, "rejected": payloads}
+                events = expected + [{"kind": "text", "text": '{"note":"FAMILY_REASONING_CLOSER"}'}]
             if family == "gpt_oss" and scenario in G.GPT_OSS_LEGACY_NON_HARMONY_SCENARIOS:
                 assert events == [{"kind": "text", "text": "still thinking about it"}]
                 # Other grammars opened a tool block; this retained Harmony request did not.

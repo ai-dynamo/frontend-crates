@@ -943,12 +943,18 @@ fn golden_only_change_warns_through_real_corpus_execution() {
 }
 
 /// I5: the assembled list must not depend on where chunk boundaries fall.
-#[test]
-fn unified_parser_is_chunk_invariant() {
-    let known = divergences::load();
+fn unified_parser_is_chunk_invariant_for_family(family: &str) {
+    static FILES: std::sync::OnceLock<Vec<GoldenFile>> = std::sync::OnceLock::new();
+    let files = FILES.get_or_init(load_native_golden);
+    let family_files: Vec<_> = files.iter().filter(|file| file.family == family).collect();
+    assert!(!family_files.is_empty(), "no native GOLDEN for {family}");
+
+    let mut known = divergences::load();
+    // A divergence for a removed family must still fail reconciliation.
+    known.retain(|owner, _| owner == family || !files.iter().any(|file| file.family == *owner));
     let mut observed = std::collections::BTreeSet::new();
     let mut failures = Vec::new();
-    for file in load_native_golden() {
+    for file in family_files {
         for (id, case) in &file.cases {
             let case_tools = common::unified_tools_for_schemas(case.tools.as_ref());
             let baseline = events(&file.family, &whole_chunks(case), &case.init, &case_tools);
@@ -999,6 +1005,11 @@ fn unified_parser_is_chunk_invariant() {
         failures.join("\n\n"),
     );
 }
+
+crate::native_family_tests!(
+    unified_parser_is_chunk_invariant,
+    unified_parser_is_chunk_invariant_for_family
+);
 
 fn assert_delivery_lifecycle(family: &str, case: &GoldenCase, id: &str) {
     let tools = common::unified_tools_for_schemas(case.tools.as_ref());

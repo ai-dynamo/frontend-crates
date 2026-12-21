@@ -6,8 +6,11 @@
 //! consumer selects one by its typed [`ProcessorSpec`] or by serializing a
 //! spec (`{"family": ..., resolved processor params}`).
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::models::deepseek_v41::{DeepseekV41GeometrySpec, DeepseekV41Processor, DeepseekV41Spec};
-use crate::models::gemma4::{Gemma4Processor, Gemma4Spec};
+use crate::models::gemma4::{Gemma4Processor, Gemma4Spec, Gemma4VideoSpec};
 use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
     Glm5NextSpec, Glm5NextVideoSpec,
@@ -38,14 +41,18 @@ use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
 mod facts;
+mod media_settings;
 pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
+pub use media_settings::{
+    MediaSettings, MediaSpecs, MediaStage, MediaStageKind, ModalitySettings, ModalitySpec,
+};
 
 /// Resolved parameters of one family processor, one variant per family.
 /// Built directly or deserialized via [`processor_from_spec`], where the
 /// `family` key selects the variant. [`ProcessorSpec::model_facts`] and
 /// [`ProcessorSpec::frame_rule`] give what a host reads around the processor.
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(try_from = "Value")]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(try_from = "Value", tag = "family", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ProcessorSpec {
     QwenVl(QwenVlSpec),
@@ -59,6 +66,7 @@ pub enum ProcessorSpec {
     Glm5Next(Glm5NextSpec),
     /// Full GLM image and video pipeline, selected by `glm5_next` specs with
     /// pixel knobs; [`glm5_next_pixel_spec`] resolves it from a checkpoint.
+    #[serde(rename = "glm5_next")]
     Glm5NextImage(Glm5NextImageSpec),
     /// Inkling and Inkling-Small images: a Lanczos rescale of the long edge, no
     /// EXIF transpose, and bfloat16 patches. Parity reference: SGLang a8f2d96a8f.
@@ -83,6 +91,7 @@ pub enum ProcessorSpec {
     MuseSpark(MuseSparkSpec),
     /// Muse Spark Omni images with video or audio, selected by `muse_spark`
     /// specs with a `video` or `audio` key.
+    #[serde(rename = "muse_spark")]
     MuseSparkOmni(MuseSparkOmniSpec),
     /// LLaVA-1.5 images: HF `LlavaProcessor` with a CLIP image processor.
     Llava(LlavaSpec),
@@ -925,7 +934,7 @@ const INKLING2_IMAGE_KEYS: &[&str] = &[
 /// tokenizer's own `image_token` names that token, else `processor_config.json`
 /// does, else it is `<|unused_200054|>`. `config.json` gives only `model_type`.
 fn resolve_inkling2(
-    dir: &std::path::Path,
+    dir: &ModelDir,
     config: &Value,
     sources: &ProcessorSources,
     tokenizer: &str,
@@ -1993,6 +2002,10 @@ impl ProcessorSources {
 }
 
 pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
+    processor_sources_in(&ModelDir::new(dir, &BTreeMap::new()))
+}
+
+fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
     let processor = match read_optional_json(dir, "processor_config.json")? {
         None => Map::new(),
         Some(Value::Object(processor)) => processor,
@@ -2002,18 +2015,21 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
             ));
         }
     };
-    // transformers reads the flat file only when the nested image entry is missing.
-    let flat = match read_optional_json(dir, "preprocessor_config.json") {
-        Err(error) if processor.get("image_processor").is_none_or(Value::is_null) => {
-            return Err(error);
-        }
-        flat => flat.unwrap_or_default(),
+    let nested = |name: &str| processor.get(name).is_some_and(|value| !value.is_null());
+    let video_file = if nested("video_processor") {
+        Ok(None)
+    } else {
+        read_optional_json(dir, "video_preprocessor_config.json")
     };
-    Ok(ProcessorSources::layered(
-        processor,
-        read_optional_json(dir, "video_preprocessor_config.json"),
-        flat,
-    ))
+    // transformers reads the flat file only for a modality with no nested entry or file of its own.
+    let flat = if !nested("image_processor") {
+        read_optional_json(dir, "preprocessor_config.json")?
+    } else if !nested("video_processor") && matches!(video_file, Ok(None)) {
+        read_optional_json(dir, "preprocessor_config.json").unwrap_or_default()
+    } else {
+        None
+    };
+    Ok(ProcessorSources::layered(processor, video_file, flat))
 }
 
 /// [`spec_from_hf_configs`] over a local model directory: `config.json` and
@@ -2051,12 +2067,16 @@ pub fn processor_sources(dir: &std::path::Path) -> Result<ProcessorSources> {
 /// (vLLM). Downloading from a hub stays the consumer's concern — hand this the
 /// resolved local dir.
 pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
+    spec_from_files(&ModelDir::new(dir, &BTreeMap::new()))
+}
+
+fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
     let parsed = read_optional_json(dir, "config.json")?;
     if (parsed.as_ref()).is_none_or(|config| config["model_type"] == "mistral_large4")
         && let Some(params) = read_optional_json(dir, "params.json")?
         && params["vision_encoder"].is_object()
     {
-        return resolve_pixtral(&params, parsed.as_ref(), &processor_sources(dir)?)
+        return resolve_pixtral(&params, parsed.as_ref(), &processor_sources_in(dir)?)
             .map(ProcessorSpec::Pixtral);
     }
     let config = parsed.ok_or_else(|| MmError::invalid_input("cannot read config.json"))?;
@@ -2072,11 +2092,11 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
         }
         Some("inkling_mm_model") => resolve_inkling(&config).map(ProcessorSpec::Inkling),
         Some("inkling2" | "inkling2_loop") => {
-            resolve_inkling2(dir, &config, &processor_sources(dir)?, &tokenizer()?)
+            resolve_inkling2(dir, &config, &processor_sources_in(dir)?, &tokenizer()?)
                 .map(ProcessorSpec::Inkling2)
         }
         Some("glm5_next") => {
-            let sources = processor_sources(dir)?;
+            let sources = processor_sources_in(dir)?;
             let planner = resolve_glm5_next(&config, &sources)?;
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
                 ProcessorSpec::Glm5Next(planner),
@@ -2104,23 +2124,24 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             resolve_nemotron_nano_omni(&config, knobs, &tokenizer()?).map(ProcessorSpec::NemotronVl)
         }
         Some("nemotron_h_omni") => {
-            resolve_nemotron_vl(&config, &processor_sources(dir)?, &tokenizer()?)
+            resolve_nemotron_vl(&config, &processor_sources_in(dir)?, &tokenizer()?)
                 .map(ProcessorSpec::NemotronVl)
         }
         Some("llama4") => {
             let tokenizer: Value = serde_json::from_str(&tokenizer()?).map_err(|error| {
                 MmError::invalid_input_with_source("invalid tokenizer.json", error)
             })?;
-            resolve_llama4(&config, &processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Llama4)
+            resolve_llama4(&config, &processor_sources_in(dir)?, &tokenizer)
+                .map(ProcessorSpec::Llama4)
         }
         Some("phi3_v") => {
             let tokenizer: Value = serde_json::from_str(&tokenizer()?).map_err(|error| {
                 MmError::invalid_input_with_source("invalid tokenizer.json", error)
             })?;
-            resolve_phi3_v(&processor_sources(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
+            resolve_phi3_v(&processor_sources_in(dir)?, &tokenizer).map(ProcessorSpec::Phi3V)
         }
         Some(model_type) if STEP3_VL.contains(&model_type) => {
-            let sources = match processor_sources(dir) {
+            let sources = match processor_sources_in(dir) {
                 Ok(sources) => sources,
                 // AutoProcessor reads no other file once processor_config.json names a class.
                 Err(error) => match read_optional_json(dir, "processor_config.json")? {
@@ -2191,7 +2212,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             resolve_step3_vl(&config, selectors, added).map(ProcessorSpec::Step3Vl)
         }
         Some(model_type @ ("llava" | "llava_next")) => {
-            let sources = processor_sources(dir)?;
+            let sources = processor_sources_in(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
             let processor_file = dir.join("processor_config.json").is_file();
             if model_type == "llava" {
@@ -2201,7 +2222,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             }
         }
         Some("hy_v4_vl") => {
-            let sources = processor_sources(dir)?;
+            let sources = processor_sources_in(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
             let spec = resolve_hy_v4_vl(&config, &sources)?;
             let tokenizer_config =
@@ -2307,7 +2328,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
             Ok(ProcessorSpec::HyV4Vl(spec))
         }
         Some("gemma4" | "gemma4_unified") => {
-            let sources = processor_sources(dir)?;
+            let sources = processor_sources_in(dir)?;
             // Gemma4Processor also loads its video processor, so an unreadable video file fails it.
             if sources.video.is_none() {
                 read_optional_json(dir, "video_preprocessor_config.json")?;
@@ -2328,7 +2349,13 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 tokenizer_config.as_ref().and_then(Value::as_object),
             ];
             // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
-            let added = NemotronTokenizer::<serde::de::IgnoredAny>::parse(&tokenizer()?)?;
+            let added = NemotronTokenizer::<ModelVocab>::parse(&tokenizer()?)?;
+            let token_id = |content: &str| match added.model.vocab[content].as_i64() {
+                Some(id) => i32::try_from(id).map_err(|_| {
+                    MmError::invalid_input(format!("gemma4: tokenizer.json maps {content} to {id}"))
+                }),
+                None => added.token_id(content),
+            };
             // A named extra_special_tokens entry replaces the top-level marker, and
             // either may be an AddedToken.
             fn marker(value: &Value) -> Option<&str> {
@@ -2345,7 +2372,7 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                             "gemma4: tokenizer_config.json has no {key}"
                         ))
                     })?;
-                added.token_id(content)
+                token_id(content)
             };
             let mut config = config.clone();
             for (field, key) in [
@@ -2353,11 +2380,26 @@ pub fn spec_from_model_dir(dir: &std::path::Path) -> Result<ProcessorSpec> {
                 ("boi_token_id", "boi_token"),
                 ("eoi_token_id", "eoi_token"),
             ] {
-                config[field] = json!(token(key)?);
+                let id = json!(token(key)?);
+                // The model finds image slots by config.json's image_token_id, which
+                // Gemma4Config sets to 258880 when absent.
+                let model_id = config.get(field).cloned().unwrap_or_else(|| json!(258_880));
+                if field == "image_token_id" && !model_id.is_null() && model_id != id {
+                    return Err(MmError::invalid_input(format!(
+                        "gemma4: the model's image_token_id {model_id} is not the tokenizer's image_token {id}"
+                    )));
+                }
+                config[field] = id;
             }
+            // Gemma4Processor names <|video|> itself, and the model finds video slots by
+            // config.json's video_token_id: unless both name one token, the video stays off.
+            let video = (token_id("<|video|>").ok())
+                .map(|id| json!(id))
+                .filter(|id| *id == config["video_token_id"]);
+            config["video_token_id"] = video.unwrap_or(Value::Null);
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
-        _ => spec_from_sources(&config, &processor_sources(dir)?),
+        _ => spec_from_sources(&config, &processor_sources_in(dir)?),
     }
 }
 
@@ -2791,6 +2833,14 @@ fn loaded_ids<'a>(
     ids
 }
 
+/// The vocabulary of a `tokenizer.json` model. `tokenizers` gives an added
+/// token the vocabulary's id when the vocabulary has the token.
+#[derive(Default, serde::Deserialize)]
+struct ModelVocab {
+    #[serde(default)]
+    vocab: Value,
+}
+
 /// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
 /// ids need only `added_tokens`; `M = IgnoredAny` skips the vocabulary.
 #[derive(serde::Deserialize)]
@@ -2845,7 +2895,7 @@ impl<M: serde::de::DeserializeOwned + Default> NemotronTokenizer<M> {
 }
 
 /// Refuses a knob outside `known`, and a pinned knob with another value.
-fn check_nemotron_knobs(
+fn check_knobs(
     model_type: &str,
     knobs: &Map<String, Value>,
     known: &[&str],
@@ -2901,7 +2951,7 @@ fn resolve_nemotron_vl(
         .as_object()
         .ok_or_else(|| MmError::invalid_input("preprocessor_config.json is not an object"))?;
     let known = [NEMOTRON_VL_CONSUMED, NEMOTRON_VL_INERT, NEMOTRON_VL_VIDEO].concat();
-    check_nemotron_knobs("nemotron_h_omni", knobs, &known, NEMOTRON_VL_PINNED)?;
+    check_knobs("nemotron_h_omni", knobs, &known, NEMOTRON_VL_PINNED)?;
     let knobs: Knobs = serde_json::from_value(pre.clone()).map_err(|error| {
         MmError::invalid_input_with_source("invalid nemotron_h_omni image processor knobs", error)
     })?;
@@ -3013,7 +3063,7 @@ fn resolve_nemotron_nano_omni(
     let known: Vec<&str> = (geometry.keys().map(String::as_str))
         .chain(NANO_OMNI_INERT.iter().copied())
         .collect();
-    check_nemotron_knobs(NANO_OMNI, knobs, &known, NANO_OMNI_PINNED)?;
+    check_knobs(NANO_OMNI, knobs, &known, NANO_OMNI_PINNED)?;
     if args.get("min_num_patches").is_none() {
         return Err(MmError::unsupported(format!(
             "{NANO_OMNI}: without vision_config.args.min_num_patches the checkpoint takes the \
@@ -3403,16 +3453,83 @@ fn resolve_muse_spark_video(
     })
 }
 
-fn read_optional_json(dir: &std::path::Path, name: &str) -> Result<Option<Value>> {
-    match std::fs::read_to_string(dir.join(name)) {
-        Ok(json) => serde_json::from_str(&json)
-            .map(Some)
-            .map_err(|error| MmError::invalid_input_with_source(format!("invalid {name}"), error)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(MmError::invalid_input_with_source(
-            format!("cannot read {name}"),
-            error,
-        )),
+/// A model directory as an engine runs it: each JSON file that the resolver
+/// reads, under the engine's RFC 7396 merge patch for that file.
+struct ModelDir<'a> {
+    path: &'a std::path::Path,
+    patches: &'a BTreeMap<String, Value>,
+    applied: RefCell<BTreeSet<String>>,
+}
+
+impl<'a> ModelDir<'a> {
+    fn new(path: &'a std::path::Path, patches: &'a BTreeMap<String, Value>) -> Self {
+        Self {
+            path,
+            patches,
+            applied: RefCell::default(),
+        }
+    }
+
+    fn join(&self, name: &str) -> std::path::PathBuf {
+        self.path.join(name)
+    }
+
+    /// `Err` for a patch that did not merge into a file that the resolver read.
+    fn check_patches_applied(&self) -> Result<()> {
+        let applied = self.applied.borrow();
+        match self.patches.keys().find(|name| !applied.contains(*name)) {
+            Some(name) => Err(MmError::unsupported(format!(
+                "the engine patches {name}, which the resolver does not read"
+            ))),
+            None => Ok(()),
+        }
+    }
+}
+
+fn read_optional_json(dir: &ModelDir, name: &str) -> Result<Option<Value>> {
+    let file = match std::fs::read_to_string(dir.join(name)) {
+        Ok(json) => Some(serde_json::from_str(&json).map_err(|error| {
+            MmError::invalid_input_with_source(format!("invalid {name}"), error)
+        })?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(MmError::invalid_input_with_source(
+                format!("cannot read {name}"),
+                error,
+            ));
+        }
+    };
+    match (file, dir.patches.get(name)) {
+        (file, None) => Ok(file),
+        (None, Some(_)) => Err(MmError::unsupported(format!(
+            "the engine patches {name}, which the model directory lacks"
+        ))),
+        (Some(mut file), Some(patch)) => {
+            merge_patch(&mut file, patch);
+            dir.applied.borrow_mut().insert(name.to_owned());
+            Ok(Some(file))
+        }
+    }
+}
+
+/// RFC 7396: an object patch merges key by key and a null removes the key.
+/// Any other patch replaces the target.
+fn merge_patch(target: &mut Value, patch: &Value) {
+    let Value::Object(patch) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(Map::new());
+    }
+    if let Value::Object(target) = target {
+        for (key, value) in patch {
+            if value.is_null() {
+                target.remove(key);
+            } else {
+                merge_patch(target.entry(key.clone()).or_insert(Value::Null), value);
+            }
+        }
     }
 }
 
@@ -3574,7 +3691,7 @@ fn processor_selector(settings: &Map<String, Value>) -> (Option<&Value>, Option<
 /// Transformers 5.19 `AutoProcessor` reads the image settings only when
 /// `preprocessor_config.json` exists, and the video settings only when it does not.
 fn check_auto_processor_class(
-    dir: &std::path::Path,
+    dir: &ModelDir,
     config: &Value,
     sources: &ProcessorSources,
 ) -> Result<()> {
@@ -4398,6 +4515,9 @@ fn resolve_gemma4(
         )
     })?;
     spec.resample = default_resampler(knobs);
+    // A video setting never fails a resolve: an unhonored block leaves video off.
+    spec.video =
+        (sources.video.as_ref()).and_then(|video| resolve_gemma4_video(&spec, video, config).ok());
     // The vision tower takes patches only at the geometry of config.json
     // vision_config; gemma4_unified takes each merged window of patches.
     let vision = |key: &str, default: u64| match &config["vision_config"][key] {
@@ -4710,6 +4830,77 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         )));
     }
     Ok(spec)
+}
+
+/// Video processor knobs of Gemma 4 with one honored value. With a zero mean
+/// and a unit std, `do_normalize` divides by 255.
+const GEMMA4_VIDEO_PINNED: &[(&str, Predicate)] = &[
+    ("video_processor_type", |v| {
+        v.is_null() || v.as_str() == Some("Gemma4VideoProcessor")
+    }),
+    ("do_convert_rgb", |v| v.as_bool() == Some(true)),
+    ("do_resize", |v| v.as_bool() == Some(true)),
+    ("do_rescale", |v| v.as_bool() == Some(true)),
+    ("do_normalize", |v| v.as_bool() == Some(true)),
+    ("do_sample_frames", |v| v.as_bool() == Some(true)),
+    ("resample", |v| v.as_i64() == Some(3)),
+    ("rescale_factor", |v| v.as_f64() == Some(1.0 / 255.0)),
+    ("image_mean", |v| channels(v, 0.0)),
+    ("image_std", |v| channels(v, 1.0)),
+];
+
+fn channels(value: &Value, each: f64) -> bool {
+    (value.as_array())
+        .is_some_and(|values| values.len() == 3 && values.iter().all(|v| v.as_f64() == Some(each)))
+}
+
+/// The `video_processor` block of a `gemma4` checkpoint, with
+/// `Gemma4VideoProcessor`'s defaults. Its frames take the image patch
+/// geometry, so the block must agree with it.
+fn resolve_gemma4_video(
+    spec: &Gemma4Spec,
+    video: &Value,
+    config: &Value,
+) -> Result<Gemma4VideoSpec> {
+    let knobs = (video.as_object())
+        .ok_or_else(|| MmError::invalid_input("gemma4: video_processor is not an object"))?;
+    let known = [
+        "patch_size",
+        "pooling_kernel_size",
+        "max_soft_tokens",
+        "num_frames",
+        "return_metadata",
+    ];
+    check_knobs("gemma4 video", knobs, &known, GEMMA4_VIDEO_PINNED)?;
+    let knob =
+        |name: &str, default: u32| knobs.get(name).cloned().unwrap_or_else(|| json!(default));
+    for (name, default, image) in [
+        ("patch_size", 16, spec.patch_size),
+        ("pooling_kernel_size", 3, spec.pooling_kernel_size),
+    ] {
+        if knob(name, default) != json!(image) {
+            return Err(MmError::unsupported(format!(
+                "gemma4: video {name} differs from the image processor's {image}"
+            )));
+        }
+    }
+    let video: Gemma4VideoSpec = serde_json::from_value(json!({
+        "video_token_id": config["video_token_id"],
+        "max_soft_tokens": knob("max_soft_tokens", 70),
+        "num_frames": knob("num_frames", 32),
+    }))
+    .map_err(|error| {
+        MmError::invalid_input_with_source(
+            "gemma4: config.json video_token_id or the video processor (max_soft_tokens, \
+             num_frames) lacks a valid field",
+            error,
+        )
+    })?;
+    Gemma4Processor::new(Gemma4Spec {
+        video: Some(video.clone()),
+        ..spec.clone()
+    })?;
+    Ok(video)
 }
 
 #[cfg(test)]
@@ -6436,6 +6627,7 @@ mod tests {
             max_soft_tokens: 280,
             merge_patches: false,
             resample: Resampler::AtenU8,
+            video: Some(gemma4_video()),
         };
         let resolved = |config: &str, processor: &str| match spec_from_hf_configs(config, processor)
         {
@@ -6470,6 +6662,7 @@ mod tests {
                 },
                 Gemma4Spec {
                     merge_patches: true,
+                    video: None,
                     ..spec.clone()
                 },
             ]
@@ -6523,10 +6716,12 @@ mod tests {
         let patch_14 = GEMMA4_PROCESSOR.replace(r#""patch_size": 16"#, r#""patch_size": 14"#);
         let vision_kernel_2 =
             GEMMA4_CONFIG.replace('}', r#", "vision_config": {"pooling_kernel_size": 2}}"#);
+        // The video block keeps the class default pooling of 3.
         assert_eq!(
             resolved(&vision_kernel_2, &kernel_2(GEMMA4_PROCESSOR)).unwrap(),
             Gemma4Spec {
                 pooling_kernel_size: 2,
+                video: None,
                 ..spec.clone()
             }
         );
@@ -6544,6 +6739,61 @@ mod tests {
                 Err(MmError::InvalidInput { .. })
             ));
         }
+    }
+
+    /// `Gemma4VideoProcessor`'s class defaults.
+    fn gemma4_video() -> Gemma4VideoSpec {
+        serde_json::from_str(
+            r#"{"video_token_id": 258884, "max_soft_tokens": 70, "num_frames": 32}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn gemma4_resolves_the_video_block_or_leaves_video_off() {
+        let video = |block: &str| {
+            let processor = GEMMA4_PROCESSOR.replace(
+                r#""video_processor_type": "Gemma4VideoProcessor""#,
+                &format!(r#""video_processor_type": "Gemma4VideoProcessor", {block}"#),
+            );
+            match spec_from_hf_configs(GEMMA4_CONFIG, &processor) {
+                Ok(ProcessorSpec::Gemma4(spec)) => spec.video,
+                _ => panic!("{block}: expected a Gemma 4 spec"),
+            }
+        };
+        // google/gemma-4-31B-it's block.
+        let shipped = r#""do_convert_rgb": true, "do_normalize": true, "do_rescale": true,
+            "do_resize": true, "do_sample_frames": true, "image_mean": [0.0, 0.0, 0.0],
+            "image_std": [1.0, 1.0, 1.0], "max_soft_tokens": 70, "num_frames": 32,
+            "patch_size": 16, "pooling_kernel_size": 3, "resample": 3,
+            "rescale_factor": 0.00392156862745098, "return_metadata": false"#;
+        assert_eq!(video(shipped), Some(gemma4_video()));
+        assert_eq!(
+            video(r#""max_soft_tokens": 280, "num_frames": 8"#),
+            Some(Gemma4VideoSpec {
+                max_soft_tokens: 280,
+                num_frames: 8,
+                ..gemma4_video()
+            })
+        );
+        for block in [
+            r#""fps": 2"#,
+            r#""do_normalize": false"#,
+            r#""do_sample_frames": false"#,
+            r#""image_std": [0.5, 0.5, 0.5]"#,
+            r#""patch_size": 14"#,
+            r#""max_soft_tokens": 100"#,
+            r#""num_frames": 0"#,
+            r#""do_rescale": null"#,
+        ] {
+            assert_eq!(video(block), None, "{block}");
+        }
+        let no_video_id = GEMMA4_CONFIG.replace(r#", "video_token_id": 258884"#, "");
+        let Ok(ProcessorSpec::Gemma4(spec)) = spec_from_hf_configs(&no_video_id, GEMMA4_PROCESSOR)
+        else {
+            panic!("a checkpoint without a video id still resolves its images");
+        };
+        assert_eq!(spec.video, None);
     }
 
     #[test]
@@ -6648,22 +6898,33 @@ mod tests {
             image["processor_class"] = json!(class);
             image.to_string()
         };
-        for (config, processor, honored) in [
-            (GEMMA4_CONFIG, flat("Gemma4Processor"), true),
-            (GEMMA4_CONFIG, flat("LlavaProcessor"), false),
-            (llava_config.as_str(), GEMMA4_PROCESSOR.to_owned(), true),
-            (llava_config.as_str(), classless.clone(), false),
-            (custom_config.as_str(), GEMMA4_PROCESSOR.to_owned(), true),
-            (custom_config.as_str(), classless.clone(), false),
+        let image_only = Gemma4Spec {
+            video: None,
+            ..expected.clone()
+        };
+        for (config, processor, want) in [
+            (GEMMA4_CONFIG, flat("Gemma4Processor"), Some(&image_only)),
+            (GEMMA4_CONFIG, flat("LlavaProcessor"), None),
+            (
+                llava_config.as_str(),
+                GEMMA4_PROCESSOR.to_owned(),
+                Some(&expected),
+            ),
+            (llava_config.as_str(), classless.clone(), None),
+            (
+                custom_config.as_str(),
+                GEMMA4_PROCESSOR.to_owned(),
+                Some(&expected),
+            ),
+            (custom_config.as_str(), classless.clone(), None),
         ] {
             let resolved = gemma4(spec_from_hf_configs(config, &processor));
-            if honored {
-                assert_eq!(resolved.unwrap(), expected, "{config} {processor}");
-            } else {
-                assert!(
+            match want {
+                Some(want) => assert_eq!(&resolved.unwrap(), want, "{config} {processor}"),
+                None => assert!(
                     matches!(resolved, Err(MmError::Unsupported { .. })),
                     "{config} {processor}"
-                );
+                ),
             }
         }
         let dir = std::env::temp_dir().join(format!("mm-registry-gemma4-{}", std::process::id()));
@@ -6805,6 +7066,47 @@ mod tests {
                 "{config}"
             );
         }
+        // The model finds video slots by config.json's video_token_id.
+        for config in [
+            GEMMA4_CONFIG.replace("258884", "258885"),
+            GEMMA4_CONFIG.replace(r#", "video_token_id": 258884"#, ""),
+        ] {
+            assert_eq!(
+                in_dir(&config, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                image_only,
+                "{config}"
+            );
+        }
+        // tokenizers takes the vocabulary's id when the vocabulary has the token.
+        let vocab =
+            GEMMA4_TOKENIZER.replacen('{', r#"{"model": {"vocab": {"<|video|>": 258885}}, "#, 1);
+        std::fs::write(dir.join("tokenizer.json"), vocab).unwrap();
+        assert_eq!(
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            image_only
+        );
+        let moved = GEMMA4_CONFIG.replace("258884", "258885");
+        let video = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap().video;
+        assert_eq!(video.unwrap().video_token_id, 258885);
+        let vocab =
+            GEMMA4_TOKENIZER.replacen('{', r#"{"model": {"vocab": {"<|image|>": 258885}}, "#, 1);
+        std::fs::write(dir.join("tokenizer.json"), vocab).unwrap();
+        for config in [
+            GEMMA4_CONFIG.to_owned(),
+            GEMMA4_CONFIG.replace(r#""image_token_id": 258880,"#, ""),
+        ] {
+            assert!(
+                matches!(
+                    in_dir(&config, GEMMA4_PROCESSOR, &json!({})),
+                    Err(MmError::InvalidInput { .. })
+                ),
+                "{config}"
+            );
+        }
+        let moved = GEMMA4_CONFIG.replace("258880", "258885");
+        let spec = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap();
+        assert_eq!(spec.image_token_id, 258885);
+        std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
         // A named extra_special_tokens entry replaces the top-level marker; either
         // may be an AddedToken. The list form names no marker.
         let added = json!({"__type": "AddedToken", "content": "<|video|>"});

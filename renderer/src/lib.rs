@@ -18,6 +18,8 @@
 //! formats (native ones, and chat templates unless
 //! [`ChatTemplate::with_request_control_tokens_as_text`] turns it off)
 //! preserve tokenizer policy through [`RenderedPrompt`].
+//! [`native_formatter_for_with`] gives the native DeepSeek and Inkling
+//! formatters the same choice.
 
 // TODO:
 // 1. Query if `add_generation_prompt` is present in the prompt template
@@ -42,14 +44,17 @@ pub mod ergo;
 pub mod inkling;
 pub mod kimi_k3;
 pub mod mistral;
+pub mod model;
 mod python;
 pub mod qwen4;
+pub mod request_rules;
 mod template;
+pub mod thinking;
 
 pub use template::{
     ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, MediaPlaceholders,
     deepseek_formatter_for, kimi_k3_formatter_for, may_be_fix_tool_schema, native_formatter_for,
-    qwen4_formatter_for,
+    native_formatter_for_with, qwen4_formatter_for,
 };
 
 /// Selects which context-mixin behaviors a template renders with.
@@ -170,6 +175,8 @@ pub struct RenderedPrompt {
     /// segments belong to that stub so callers can apply the same convention
     /// without hardcoding a token count. Zero for every other prompt.
     pending_segments: usize,
+    /// Thinking state the selected formatter applied, when it can report one.
+    applied_thinking: Option<bool>,
 }
 
 impl RenderedPrompt {
@@ -179,6 +186,7 @@ impl RenderedPrompt {
             segments: None,
             generation_state: GenerationState::Unknown,
             pending_segments: 0,
+            applied_thinking: None,
         }
     }
 
@@ -208,6 +216,7 @@ impl RenderedPrompt {
             segments: Some(segments),
             generation_state: GenerationState::Unknown,
             pending_segments,
+            applied_thinking: None,
         }
     }
 
@@ -218,6 +227,19 @@ impl RenderedPrompt {
     pub fn with_generation_state(mut self, state: GenerationState) -> Self {
         self.generation_state = state;
         self
+    }
+
+    /// Attach the thinking state applied by this formatter.
+    /// Dynamo keeps its own request rules until it adopts parser preparation.
+    pub fn with_applied_thinking(mut self, thinking: Option<bool>) -> Self {
+        self.applied_thinking = thinking;
+        self
+    }
+
+    /// Thinking state applied by this formatter, or None when it cannot report one.
+    /// Dynamo keeps its own request rules until it adopts parser preparation.
+    pub fn applied_thinking(&self) -> Option<bool> {
+        self.applied_thinking
     }
 
     pub fn generation_state(&self) -> GenerationState {
@@ -267,6 +289,49 @@ impl RenderedPrompt {
     /// Discard tokenization boundaries, pending segments, and generation-state metadata.
     pub fn into_text(self) -> String {
         self.text
+    }
+}
+
+/// Prompt text a native renderer writes in order: its own control tokens become
+/// control segments, and all other text, template wording and request text
+/// alike, joins one ordinary segment until the next control token.
+///
+/// Segments then break only where the tokenizer already splits on added tokens,
+/// so a prompt that spells no control token in its text encodes to the same ids
+/// as its joined text, and one that does keeps that spelling ordinary.
+#[derive(Debug, Default)]
+pub(crate) struct PromptBuilder {
+    segments: Vec<RenderedSegment>,
+}
+
+impl PromptBuilder {
+    pub(crate) fn control(&mut self, token: &str) {
+        self.segments.push(RenderedSegment::new(token, true));
+    }
+
+    pub(crate) fn push_str(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        match self.segments.last_mut() {
+            Some(segment) if !segment.allow_special => segment.text.push_str(text),
+            _ => self.segments.push(RenderedSegment::new(text, false)),
+        }
+    }
+
+    pub(crate) fn push(&mut self, ch: char) {
+        self.push_str(ch.encode_utf8(&mut [0; 4]));
+    }
+
+    pub(crate) fn into_prompt(self) -> RenderedPrompt {
+        RenderedPrompt::segmented(self.segments)
+    }
+}
+
+impl std::fmt::Write for PromptBuilder {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.push_str(text);
+        Ok(())
     }
 }
 
@@ -322,10 +387,9 @@ pub trait OAIChatLikeRequest {
     fn tools(&self) -> Option<Value> {
         None
     }
-    /// Tools exactly as the client sent them, before the schema backfill that
-    /// [`Self::tools`] may apply for Jinja templates. Native renderers that
-    /// reproduce a reference encoder use this; `None` when the request type
-    /// does not keep them apart.
+    /// Unadapted tools, when available. This may be only the callable subset
+    /// under `allowed_tools`. Renderers that need the selected prompt catalog
+    /// and custom-tool conversion should use [`Self::tools`] instead.
     fn raw_tools(&self) -> Option<Value> {
         None
     }
@@ -521,7 +585,8 @@ impl PromptFormatter {
 #[cfg(test)]
 mod rendered_prompt_tests {
     use super::{
-        NoOpFormatter, OAIPromptFormatter, PromptRenderError, RenderedPrompt, RenderedSegment,
+        NoOpFormatter, OAIPromptFormatter, PromptBuilder, PromptRenderError, RenderedPrompt,
+        RenderedSegment,
     };
 
     #[test]
@@ -537,6 +602,32 @@ mod rendered_prompt_tests {
         assert_eq!(segments[1].text, "user text");
         assert!(!segments[1].allow_special);
         assert_eq!(prompt.as_str(), "<|open|>user text");
+    }
+
+    #[test]
+    fn prompt_builder_joins_ordinary_text_between_control_tokens() {
+        use std::fmt::Write;
+
+        let mut prompt = PromptBuilder::default();
+        prompt.control("<s>");
+        prompt.push_str("user ");
+        let turn = 2;
+        write!(prompt, "turn {turn}").unwrap();
+        prompt.push('.');
+        prompt.push_str("");
+        prompt.control("</s>");
+        prompt.push_str("");
+        prompt.control("<s>");
+
+        assert_eq!(
+            prompt.into_prompt().segments().unwrap(),
+            [
+                RenderedSegment::new("<s>", true),
+                RenderedSegment::new("user turn 2.", false),
+                RenderedSegment::new("</s>", true),
+                RenderedSegment::new("<s>", true),
+            ]
+        );
     }
 
     #[test]
@@ -589,6 +680,17 @@ mod rendered_prompt_tests {
             RenderedPrompt::text("a".to_string())
                 .pending_encode_segments()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn rendered_prompt_exposes_formatter_applied_thinking() {
+        let prompt =
+            RenderedPrompt::text("assistant".to_string()).with_applied_thinking(Some(true));
+        assert_eq!(prompt.applied_thinking(), Some(true));
+        assert_eq!(
+            RenderedPrompt::text("assistant".to_string()).applied_thinking(),
+            None
         );
     }
 
