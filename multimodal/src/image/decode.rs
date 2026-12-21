@@ -452,8 +452,9 @@ impl<'a> GifImage<'a> {
 }
 
 /// Refuse the TIFF forms whose pixels Pillow converts other than the image
-/// crate does: premultiplied alpha (`ExtraSamples` 1), `FillOrder` 2, CMYK
-/// and 16-bit `WhiteIsZero`.
+/// crate does: premultiplied alpha (`ExtraSamples` 1), `FillOrder` 2, planar
+/// layout, JPEG compression, CMYK and 16-bit `WhiteIsZero`. The image crate's
+/// TIFF decoder also panics on some planar tiles.
 fn refuse_tiff_forms(data: &[u8]) -> Result<()> {
     if tiff_shorts(data, 338)?.is_some_and(|extra| extra.contains(&1)) {
         return Err(MmError::unsupported(
@@ -463,6 +464,14 @@ fn refuse_tiff_forms(data: &[u8]) -> Result<()> {
     if tiff_shorts(data, 266)?.is_some_and(|order| order != [1]) {
         return Err(MmError::unsupported(
             "image: TIFF with reversed bit fill order is not supported",
+        ));
+    }
+    if tiff_shorts(data, 284)?.is_some_and(|planar| planar != [1]) {
+        return Err(MmError::unsupported("image: planar TIFF is not supported"));
+    }
+    if tiff_shorts(data, 259)?.is_some_and(|c| c == [6] || c == [7]) {
+        return Err(MmError::unsupported(
+            "image: JPEG-compressed TIFF is not supported",
         ));
     }
     let photometric = tiff_shorts(data, 262)?;
@@ -1295,7 +1304,12 @@ mod tests {
     #[test]
     fn unsupported_tiff_forms_are_refused() {
         let rgba = [100, 32, 64, 128].repeat(8);
-        let straight = tiff((4, 2), 4, &[(266, 3, 1, 1), (338, 3, 1, 2)], &rgba);
+        let straight = tiff(
+            (4, 2),
+            4,
+            &[(266, 3, 1, 1), (284, 3, 1, 1), (338, 3, 1, 2)],
+            &rgba,
+        );
         assert_eq!(
             decode_rgb(&straight, &DecodeLimits::default()).unwrap(),
             ([100, 32, 64].repeat(8), 2, 4)
@@ -1308,6 +1322,8 @@ mod tests {
         for data in [
             tiff((4, 2), 4, &[(338, 3, 1, 1)], &rgba),
             tiff((4, 2), 4, &[(266, 3, 1, 2), (338, 3, 1, 2)], &rgba),
+            tiff((4, 2), 4, &[(284, 3, 1, 2), (338, 3, 1, 2)], &rgba),
+            tiff((4, 2), 4, &[(259, 3, 1, 7), (338, 3, 1, 2)], &rgba),
             tiff((4, 2), 4, &[(338, 3, 16_000_000, 2)], &rgba),
             tiff((4, 2), 4, &[(338, 4, 1, 2)], &rgba),
             tiff((4, 2), 4, &[(338, 3, 1, 2), (338, 3, 1, 2)], &rgba),
