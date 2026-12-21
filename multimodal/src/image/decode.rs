@@ -269,6 +269,13 @@ pub fn decode_rgb_exif_transposed(
 /// Pixels under which [`orient`] runs on its caller: below it the pool's
 /// hand-off costs more than the split saves.
 const ORIENT_ON_CALLER_PIXELS: usize = 1 << 18;
+const TILE: usize = 32;
+
+/// Pixels in one band of [`orient`]: `TILE` output rows, or every row of a
+/// shorter image, so a band never exceeds the output.
+fn band_pixels(out_h: usize, out_w: usize) -> usize {
+    TILE.min(out_h) * out_w
+}
 
 /// `image`'s `apply_orientation` of an HWC RGB buffer: each output pixel
 /// `(ox, oy)` reads source pixel `start + ox * across + oy * down`, in tiles
@@ -278,7 +285,6 @@ pub(crate) fn orient(
     (h, w): (usize, usize),
     orientation: Orientation,
 ) -> Result<Vec<u8>> {
-    const TILE: usize = 32;
     let (hi, wi) = (h as isize, w as isize);
     let (start, across, down) = match orientation {
         Orientation::NoTransforms => (0, 1, wi),
@@ -310,9 +316,9 @@ pub(crate) fn orient(
         }
     };
     if out_h * out_w < ORIENT_ON_CALLER_PIXELS {
-        execution::on_caller(|| execution::for_chunks_mut(pixels, TILE * out_w, band));
+        execution::on_caller(|| execution::for_chunks_mut(pixels, band_pixels(out_h, out_w), band));
     } else {
-        execution::for_chunks_mut(pixels, TILE * out_w, band);
+        execution::for_chunks_mut(pixels, band_pixels(out_h, out_w), band);
     }
     Ok(out)
 }
@@ -690,6 +696,12 @@ mod tests {
         let mut buf = std::io::Cursor::new(Vec::new());
         img.write_to(&mut buf, fmt).unwrap();
         buf.into_inner()
+    }
+
+    #[test]
+    fn an_orientation_band_never_exceeds_the_output() {
+        assert_eq!(band_pixels(1, 138_412_032), 138_412_032);
+        assert_eq!(band_pixels(100, 7), 32 * 7);
     }
 
     #[test]
