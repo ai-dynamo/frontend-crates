@@ -1,39 +1,39 @@
-capture_selection: {"family":"glm47","implementation":"vllm_python","lineage":[{"family":"glm47","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/vllm_python-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"d45f3786d39a42433577c615561cff012658065aa60b7f881a8ad8992ddb07fd","source":"conformance/fixtures-unified-v2/families/glm47/vllm_python-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"glm47","implementation":"vllm_python","lineage":[{"family":"glm47","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/glm47/vllm_python-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"b83cc7a87bbae37ad1f1edffb625eb8a07dd918768152a9e105bf7e68eca51a9","source":"conformance/fixtures-unified-v2/families/glm47/vllm_python-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: legacy
   captured_with:
-    vllm_python: 0.34.0
+    vllm_python: 0.35.0
 origins: {}
 producers:
-  producer_48a18b546ec28556:
+  producer_9cec5326e97d1818:
     captured_with:
-      vllm_python: 0.34.0
+      vllm_python: 0.35.0
 contexts:
-  context_dbb27e18c4f1a34b:
+  context_516f59f4b304f020:
     mode: unified
     record_metadata:
       vllm_capture_provenance:
         implementation: vllm_python
-        version: 0.34.0
-        artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-        extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+        version: 0.35.0
+        artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+        extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
         status: executed
         parser_apis:
           protocol: entrypoints.openai.chat_completion.protocol
           tools: tool_parsers
           reasoning: reasoning
           combined: parser.parser_manager
-        source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-        adapter_sha256: aa1bb58b98296504d9b08c3b3399e86f324041c9a4cc798f764c8be1272b3cda
-        job_sha256: 1a12d899b417dd9349634fa80ca9f622c5a80cc8c7a88dd7ee0dcb7d3b904d35
-        results_sha256: c1397357d3ba34699b6aabdbc90dacec6f468aeba2f5482539f5891e4e2410e3
+        source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+        adapter_sha256: ae9adaeae664bfd729b5798c7cee29afcad9b1a3300831acc551dffd4b72a870
+        job_sha256: 88d4365ae25ba0765a000cf056645c25e95bfd25e618363e3ed58d51eeee23a8
+        results_sha256: 381d86261906be5f69301cf516e9f432e036418b27a2c05723a399693905db85
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/glm47/vllm_python-0.34.0.yaml
-  producer: producer_48a18b546ec28556
-  context: context_dbb27e18c4f1a34b
+  member: conformance/fixtures-unified-v2/families/glm47/vllm_python-0.35.0.yaml
+  producer: producer_9cec5326e97d1818
+  context: context_516f59f4b304f020
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
     case_key: UNIFIED.40-native_quoted_reasoning_closer_default
@@ -1896,6 +1896,80 @@ records:
         - kind: tool_call
           name: capture_payload
           arguments: '{"metrics": ["temperature", "humidity"], "count": 5}'
+  glm47_ambiguous_outer_close_holdback:
+    case_key: glm47_ambiguous_outer_close_holdback
+    request: 54af6b30812417884c3c2436d9d95bf8e492b19ca9e9cd8768616ce607f76a45
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: {}
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"cmd": "prefix'
+      - expected: []
+      - expected:
+        - kind: text
+          text: ' first'
+      - expected:
+        - kind: text
+          text: ' second'
+      - expected:
+        - kind: text
+          text: </arg_value>
+      - expected:
+        - kind: text
+          text: </tool_call>
+      - expected: []
+  glm47_duplicate_argument_key_progress:
+    case_key: glm47_duplicate_argument_key_progress
+    request: 57315f15e1f2cbde430b2030f49d3d87a2918527cc210bc7268ee3412d8c927e
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments:
+          cmd: second
+      - kind: tool_call
+        name: get_time
+        arguments: {}
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"cmd": "first'
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_time
+          arguments: '{}'
+      - expected: []
+  glm47_missing_middle_argument_value_progress:
+    case_key: glm47_missing_middle_argument_value_progress
+    request: d999b8bd75f2fa1010eb8ef95315c4d6e22f4e323e31d290a1b262602e13c6df
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments:
+          cmd</arg_key><arg_key>cmd: Paris
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: null
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '{"cmd</arg_key><arg_key>cmd": '
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '"Paris"}'
+      - expected: []
   glm47_parameterless_call_shape_inside_argument:
     case_key: glm47_parameterless_call_shape_inside_argument
     request: df259a37fa01485d58e1f5509e33107a2fd40c601d3c01c76473df1e2f1cb384

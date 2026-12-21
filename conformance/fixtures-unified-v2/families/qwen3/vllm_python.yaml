@@ -1,39 +1,39 @@
-capture_selection: {"family":"qwen3","implementation":"vllm_python","lineage":[{"family":"qwen3","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3/vllm_python-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"c1e4acfebcb1840057054061a956dbec1b7dd149b857c7c40b61cf47efe8a0b9","source":"conformance/fixtures-unified-v2/families/qwen3/vllm_python-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"qwen3","implementation":"vllm_python","lineage":[{"family":"qwen3","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3/vllm_python-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"92bc1e1843c9ba7ee385886a82392cba8d6468d223a63ea3ed9662c69bfba8e4","source":"conformance/fixtures-unified-v2/families/qwen3/vllm_python-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: legacy
   captured_with:
-    vllm_python: 0.34.0
+    vllm_python: 0.35.0
 origins: {}
 producers:
-  producer_48a18b546ec28556:
+  producer_9cec5326e97d1818:
     captured_with:
-      vllm_python: 0.34.0
+      vllm_python: 0.35.0
 contexts:
-  context_1eeda27eb8f78f5e:
+  context_63e335e1723fd831:
     mode: unified
     record_metadata:
       vllm_capture_provenance:
         implementation: vllm_python
-        version: 0.34.0
-        artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-        extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+        version: 0.35.0
+        artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+        extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
         status: executed
         parser_apis:
           protocol: entrypoints.openai.chat_completion.protocol
           tools: tool_parsers
           reasoning: reasoning
           combined: parser.parser_manager
-        source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-        adapter_sha256: aa1bb58b98296504d9b08c3b3399e86f324041c9a4cc798f764c8be1272b3cda
-        job_sha256: 1d7e2b7645b3377ce84948d22611c5bd621f0888f6fdc0ce04a207710e37f570
+        source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+        adapter_sha256: ae9adaeae664bfd729b5798c7cee29afcad9b1a3300831acc551dffd4b72a870
+        job_sha256: 93d161fcf965d7990f510cf6ced5a889ba3fe07e43200714951c6dd9c49220c7
         results_sha256: 6c7517a9ca768f639fef48a76630027b9c739ac6901fc5fc30e7273592844a4e
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/qwen3/vllm_python-0.34.0.yaml
-  producer: producer_48a18b546ec28556
-  context: context_1eeda27eb8f78f5e
+  member: conformance/fixtures-unified-v2/families/qwen3/vllm_python-0.35.0.yaml
+  producer: producer_9cec5326e97d1818
+  context: context_63e335e1723fd831
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
     case_key: UNIFIED.40-native_quoted_reasoning_closer_default
