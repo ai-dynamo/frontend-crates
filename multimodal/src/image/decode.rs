@@ -75,6 +75,11 @@ fn decode_8bit(
 ) -> Result<image::DynamicImage> {
     use image::ColorType;
     let format = reader.format();
+    if format == Some(ImageFormat::Tiff) && tiff_premultiplied_alpha(data) {
+        return Err(MmError::unsupported(
+            "image: TIFF with premultiplied alpha is not supported",
+        ));
+    }
     // `decode` reserves the output buffer against the reader's allocation
     // budget; calling `DynamicImage::from_decoder` directly skips that guard.
     let image = reader.decode().map_err(invalid("image decode failed"))?;
@@ -445,6 +450,42 @@ impl<'a> GifImage<'a> {
         }
         Ok(pixels)
     }
+}
+
+/// `ExtraSamples` (tag 338) value 1 in the first IFD: Pillow unpremultiplies
+/// the color samples, and the image crate does not.
+fn tiff_premultiplied_alpha(data: &[u8]) -> bool {
+    let le = data.starts_with(b"II");
+    let u16_at = |at: usize| {
+        let b = data.get(at..at.checked_add(2)?)?.try_into().ok()?;
+        Some(if le {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        })
+    };
+    let u32_at = |at: usize| {
+        let b = data.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(if le {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        } as usize)
+    };
+    let Some(ifd) = u32_at(4) else { return false };
+    let entries = u16_at(ifd).unwrap_or(0);
+    (0..usize::from(entries)).any(|i| {
+        let entry = ifd + 2 + 12 * i;
+        let Some(count) = u32_at(entry + 4).filter(|_| u16_at(entry) == Some(338)) else {
+            return false;
+        };
+        let values = if count <= 2 {
+            Some(entry + 8)
+        } else {
+            u32_at(entry + 8)
+        };
+        values.is_some_and(|at| (0..count).any(|k| u16_at(at + 2 * k) == Some(1)))
+    })
 }
 
 /// Pillow opens the largest ICO entry, then the one with the lowest color
@@ -1151,6 +1192,45 @@ mod tests {
                     Err(MmError::Unsupported { .. })
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn premultiplied_tiff_alpha_is_refused() {
+        // A 4x2 RGBA8 TIFF: IFD0 at 8, BitsPerSample at 134, pixels at 142.
+        let tiff = |extra_samples: u32| {
+            let mut out = b"II\x2a\x00\x08\x00\x00\x00\x0a\x00".to_vec();
+            for (tag, kind, count, value) in [
+                (256u16, 3u16, 1u32, 4u32),
+                (257, 3, 1, 2),
+                (258, 3, 4, 134),
+                (259, 3, 1, 1),
+                (262, 3, 1, 2),
+                (273, 4, 1, 142),
+                (277, 3, 1, 4),
+                (278, 3, 1, 2),
+                (279, 4, 1, 32),
+                (338, 3, 1, extra_samples),
+            ] {
+                out.extend_from_slice(&tag.to_le_bytes());
+                out.extend_from_slice(&kind.to_le_bytes());
+                out.extend_from_slice(&count.to_le_bytes());
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+            out.extend_from_slice(&[0; 4]);
+            out.extend_from_slice(&[8, 0].repeat(4));
+            out.extend_from_slice(&[100, 32, 64, 128].repeat(8));
+            out
+        };
+        assert_eq!(
+            decode_rgb(&tiff(2), &DecodeLimits::default()).unwrap(),
+            ([100, 32, 64].repeat(8), 2, 4)
+        );
+        for decode in [decode_rgb, decode_rgb_smart, decode_rgb_on_white] {
+            assert!(matches!(
+                decode(&tiff(1), &DecodeLimits::default()),
+                Err(MmError::Unsupported { .. })
+            ));
         }
     }
 
