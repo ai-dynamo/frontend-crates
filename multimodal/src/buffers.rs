@@ -131,6 +131,12 @@ pub fn set_idle_limit(bytes: usize) {
     }
 }
 
+/// Whether given-back buffers can stay idle: [`recycle`] ran and the limit is
+/// positive.
+pub(crate) fn keeps_idle() -> bool {
+    KEEP.load(Ordering::Acquire) && limit() > 0
+}
+
 fn keep() {
     // Read the environment here: give_back also runs when an allocation fails.
     limit();
