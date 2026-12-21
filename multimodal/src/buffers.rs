@@ -145,8 +145,6 @@ pub(crate) fn discard<T: Pooled>(buf: Vec<T>) {
     pool::<T>().out.retain(|&out| out != id(&buf));
 }
 
-/// The idle buffer with the least capacity that holds `len` values and no
-/// more than twice that.
 fn kept<T>(pool: &mut Pool<T>, len: usize) -> Option<Vec<T>> {
     let (at, _) = (pool.idle.iter().enumerate())
         .filter(|(_, b)| (len..=len.saturating_mul(2)).contains(&b.capacity()))
@@ -181,10 +179,11 @@ fn zeroed<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
     Ok(buf)
 }
 
+/// A buffer for `len` values, and whether the pool kept it from an earlier call.
 fn kept_or_fresh<T: Pooled>(
     len: usize,
     fresh: fn(usize) -> Result<Vec<T>, TryReserveError>,
-) -> Result<Vec<T>, TryReserveError> {
+) -> Result<(Vec<T>, bool), TryReserveError> {
     // Idle buffers must not fail an allocation that succeeds without them.
     let alloc = || {
         fresh(len).or_else(|error| {
@@ -195,10 +194,15 @@ fn kept_or_fresh<T: Pooled>(
             fresh(len)
         })
     };
-    if !KEEP.load(Ordering::Relaxed) || len.saturating_mul(size_of::<T>()) < SMALLEST {
-        return alloc();
+    if len.saturating_mul(size_of::<T>()) < SMALLEST {
+        return Ok((alloc()?, false));
     }
-    let kept = kept(&mut pool::<T>(), len);
+    // Track every checkout, so that the first recycle keeps what it gives back.
+    let kept = KEEP
+        .load(Ordering::Relaxed)
+        .then(|| kept(&mut pool::<T>(), len))
+        .flatten();
+    let was_kept = kept.is_some();
     let buf = match kept {
         Some(buf) => buf,
         None => alloc()?,
@@ -211,13 +215,13 @@ fn kept_or_fresh<T: Pooled>(
     if pool.out.try_reserve(1).is_ok() {
         pool.out.push_back(id(&buf));
     }
-    Ok(buf)
+    Ok((buf, was_kept))
 }
 
 /// An empty buffer with room for `len` values, for a producer that appends
 /// them or writes its spare capacity.
 pub(crate) fn try_empty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
-    let mut buf = kept_or_fresh(len, reserved)?;
+    let (mut buf, _) = kept_or_fresh(len, reserved)?;
     buf.clear();
     Ok(buf)
 }
@@ -225,8 +229,19 @@ pub(crate) fn try_empty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError
 /// `len` values for a producer that writes every one: zeros in a fresh
 /// buffer, a previous call's values in a kept one.
 pub(crate) fn try_dirty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
-    let mut buf = kept_or_fresh(len, zeroed)?;
+    let (mut buf, _) = kept_or_fresh(len, zeroed)?;
     buf.truncate(len);
+    buf.resize(len, T::default());
+    Ok(buf)
+}
+
+/// `len` zeros, for a producer that may leave some values unwritten.
+pub(crate) fn try_zeroed<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+    let (mut buf, kept) = kept_or_fresh(len, zeroed)?;
+    buf.truncate(len);
+    if kept {
+        buf.fill(T::default());
+    }
     buf.resize(len, T::default());
     Ok(buf)
 }
@@ -241,13 +256,16 @@ mod tests {
         give_back(try_dirty::<f32>(len).unwrap());
         assert!(pool::<f32>().idle.is_empty());
 
-        recycle(Vec::new());
         let mut buf = try_dirty::<f32>(len).unwrap();
         buf[len - 1] = 7.0;
         let at = buf.as_ptr();
+        recycle(Vec::new());
         give_back(buf);
         let again = try_dirty::<f32>(len).unwrap();
         assert_eq!((again.as_ptr(), again[len - 1]), (at, 7.0));
+        give_back(again);
+        let zeros = try_zeroed::<f32>(len).unwrap();
+        assert_eq!((zeros.as_ptr(), zeros[len - 1]), (at, 0.0));
 
         let foreign = vec![0.0f32; len];
         let at = foreign.as_ptr();

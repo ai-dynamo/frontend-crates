@@ -67,7 +67,6 @@ fn armed() -> Option<&'static rayon::ThreadPool> {
 
 #[cfg(feature = "parallel")]
 thread_local! {
-    /// Set while [`on_caller`] runs a stage: every fan-out inside it runs inline.
     static ON_CALLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

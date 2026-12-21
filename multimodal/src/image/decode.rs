@@ -58,8 +58,8 @@ pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize,
     Ok((rgb, h, w))
 }
 
-/// `DynamicImage::into_rgb8` of an 8-bit image: gray repeats in each channel and
-/// alpha drops, without the crate's per-sample float round trip.
+/// `DynamicImage::into_rgb8` of an 8-bit image, without the crate's per-sample
+/// float round trip.
 fn rgb8(image: image::DynamicImage) -> Result<Vec<u8>> {
     use image::DynamicImage;
     fn expand<const STEP: usize>(
@@ -123,13 +123,13 @@ fn decode_8bit(
         Some(rgb) => rgb,
         None => {
             let pixels = usize::try_from(decoder.total_bytes()).ok().and_then(|len| {
-                // A PNG writes every byte; other decoders may skip some, which the
-                // crate's own buffer leaves zero.
-                let mut buf = buffers::try_dirty(len).ok()?;
-                if format != ImageFormat::Png {
-                    buf.fill(0);
+                // A PNG writes every byte; other decoders may skip some, which must
+                // read zero.
+                match format {
+                    ImageFormat::Png => buffers::try_dirty(len),
+                    _ => buffers::try_zeroed(len),
                 }
-                Some(buf)
+                .ok()
             });
             let mut pixels = pixels.ok_or_else(|| {
                 MmError::limit_exceeded("image decode: pixel buffer allocation failed")
@@ -487,8 +487,9 @@ fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
     let pitch = header.width * format.size();
     let len = (header.height.checked_mul(pitch))
         .ok_or_else(|| MmError::limit_exceeded("jpeg: pixel buffer allocation failed"))?;
-    let mut pixels = buffers::try_dirty(len + 16)
-        .map_err(|_| MmError::limit_exceeded("jpeg: pixel buffer allocation failed"))?;
+    let mut pixels = (len.checked_add(16))
+        .and_then(|padded| buffers::try_dirty(padded).ok())
+        .ok_or_else(|| MmError::limit_exceeded("jpeg: pixel buffer allocation failed"))?;
     // libjpeg-turbo writes a 32-byte aligned row with streaming stores, which
     // bypass the cache that the resize reads next. Up to 4 MiB, a copy that
     // stays in cache costs less.
@@ -603,13 +604,15 @@ impl<'a> GifImage<'a> {
                 usize::from(self.frame.height),
                 usize::from(self.frame.width),
             ) == (h, w);
-        let len = h * w * CHANNELS;
-        let failed = |_| MmError::limit_exceeded("gif: pixel buffer allocation failed");
+        let failed = || MmError::limit_exceeded("gif: pixel buffer allocation failed");
+        let len = (h.checked_mul(w))
+            .and_then(|n| n.checked_mul(CHANNELS))
+            .ok_or_else(failed)?;
         // A frame that covers the canvas writes every pixel below.
         let mut pixels = if covers {
-            buffers::try_dirty(len).map_err(failed)?
+            buffers::try_dirty(len).map_err(|_| failed())?
         } else {
-            let mut pixels = buffers::try_empty(len).map_err(failed)?;
+            let mut pixels = buffers::try_empty(len).map_err(|_| failed())?;
             pixels.extend_from_slice(&background[..CHANNELS]);
             while pixels.len() < len {
                 pixels.extend_from_within(..pixels.len().min(len - pixels.len()));
