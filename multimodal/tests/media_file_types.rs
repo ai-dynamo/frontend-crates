@@ -166,3 +166,44 @@ fn upstream_audio_codecs_match_hf_tokens_and_bounds() {
         );
     }
 }
+
+/// Each fixture is two sine tracks, 1 s at 321 Hz then 2 s at 777 Hz, from
+/// FFmpeg 6.1.1: `ffmpeg -f lavfi -i sine=f=321:d=1:r=16000 -f lavfi -i
+/// sine=f=777:d=2:r=16000 -map 0 -map 1 -c:a aac -b:a 16k two_tracks.m4a`;
+/// the WebM uses r=48000 and `-c:a libopus -b:a 8k`, the Ogg `-c:a libvorbis -q:a 0`.
+#[test]
+#[cfg(feature = "audio-decode")]
+fn a_second_audio_track_is_refused() {
+    use dynamo_multimodal::audio::decode::{DecodeLimits, decode};
+
+    for name in ["two_tracks.m4a", "two_tracks.webm", "two_tracks.ogg"] {
+        let refused = decode(&fixture(name), &DecodeLimits::default());
+        assert!(
+            matches!(refused, Err(MmError::Unsupported { .. })),
+            "{name}"
+        );
+    }
+}
+
+/// `ffmpeg -f lavfi -i sine=f=445:d=1:r=16000 -c:a aac -b:a 16k adts_lc.aac`
+/// (FFmpeg 6.1.1). ADTS goes to FFmpeg, which applies HE-AAC SBR.
+#[test]
+#[cfg(feature = "audio-decode")]
+fn adts_decodes_through_the_host_codec_only() {
+    use dynamo_multimodal::audio::decode::{DecodeLimits, decode};
+
+    let decoded = decode(&fixture("adts_lc.aac"), &DecodeLimits::default());
+    if !host_available() {
+        assert!(matches!(decoded, Err(MmError::Unsupported { .. })));
+        return;
+    }
+    let DecodedMedia::Audio {
+        samples,
+        sample_rate,
+        channels,
+    } = decoded.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((sample_rate, channels, samples.len()), (16000, 1, 17408));
+}

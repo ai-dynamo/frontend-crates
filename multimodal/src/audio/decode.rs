@@ -98,13 +98,17 @@ pub fn decode(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
             result => return result,
         }
     }
+    if host == Some("aac") {
+        // Symphonia decodes HE-AAC without SBR, at half the sample rate.
+        return decode_host(data, limits, "aac");
+    }
     match probed.and_then(|format| decode_inner(format, input, limits, false)) {
         Err(MmError::Unsupported { .. }) if host.is_some() => {
             decode_host(input, limits, host.expect("matched host demuxer"))
         }
-        // Some valid ADTS and WebM streams trigger a native EOF instead of
-        // Unsupported. The host still rejects malformed packets (-xerror).
-        Err(MmError::InvalidInput { .. }) if matches!(host, Some("aac" | "matroska")) => {
+        // Some valid WebM streams trigger a native EOF instead of Unsupported.
+        // The host still rejects malformed packets (-xerror).
+        Err(MmError::InvalidInput { .. }) if host == Some("matroska") => {
             decode_host(input, limits, host.expect("matched host demuxer"))
         }
         result => result,
@@ -587,41 +591,6 @@ mod tests {
             decode(&wav(&pcm, 6, 1, 16), &DecodeLimits::default()),
             Err(MmError::Unsupported { .. })
         ));
-    }
-
-    #[test]
-    fn a_second_audio_track_is_refused() {
-        if !std::path::Path::new("/usr/bin/ffmpeg").is_file()
-            && std::env::var_os("DMM_REQUIRE_HOST_CODECS").is_none()
-        {
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        for (name, codec) in [
-            ("two.m4a", "aac"),
-            ("two.webm", "libopus"),
-            ("two.ogg", "libvorbis"),
-        ] {
-            let path = dir.path().join(name);
-            let status = std::process::Command::new("/usr/bin/ffmpeg")
-                .args(["-v", "error", "-f", "lavfi", "-i", "sine=f=321:d=1:r=48000"])
-                .args(["-f", "lavfi", "-i", "sine=f=777:d=2:r=48000"])
-                .args(["-map", "0", "-map", "1", "-c:a", codec])
-                .arg(&path)
-                .status()
-                .unwrap();
-            assert!(status.success(), "{name}");
-            let data = std::fs::read(&path).unwrap();
-            assert!(
-                matches!(
-                    decode(&data, &DecodeLimits::default()),
-                    Err(MmError::Unsupported { .. })
-                ),
-                "{name}"
-            );
-            let demuxer = host_demuxer(&data).unwrap();
-            assert!(decode_host(&data, &DecodeLimits::default(), demuxer).is_err());
-        }
     }
 
     #[test]
