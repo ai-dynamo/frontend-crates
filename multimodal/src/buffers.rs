@@ -126,6 +126,9 @@ pub fn set_idle_limit(bytes: usize) {
         LIMIT.store(bytes.min(usize::MAX - 1), Ordering::Relaxed);
         HELD.load(Ordering::Relaxed)
     };
+    if bytes == 0 {
+        crate::image::resize::forget_kept_coeffs();
+    }
     if held > bytes {
         release();
     }
