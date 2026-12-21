@@ -488,6 +488,23 @@ fn refuse_tiff_forms(data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Refuse PAM (P7) and a P2, P3, P5 or P6 maxval other than 255: the image
+/// crate scales other maxvals with other rounding than Pillow. PBM stays.
+fn refuse_pnm_forms(data: &[u8]) -> Result<()> {
+    use image::codecs::pnm::{PnmDecoder, PnmSubtype};
+    let decoder =
+        PnmDecoder::new(std::io::Cursor::new(data)).map_err(invalid("PNM header probe failed"))?;
+    let header = decoder.header();
+    match header.subtype() {
+        PnmSubtype::Bitmap(_) => Ok(()),
+        PnmSubtype::ArbitraryMap => Err(MmError::unsupported("image: PAM is not supported")),
+        _ if header.maximal_sample() != 255 => Err(MmError::unsupported(
+            "image: PNM with a maxval other than 255 is not supported",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The SHORT values of `tag` in the first IFD, `None` when it is absent.
 /// A duplicate tag, another field type or values past the input are refused.
 fn tiff_shorts(data: &[u8], tag: u16) -> Result<Option<Vec<u16>>> {
@@ -595,8 +612,10 @@ fn stored_dimensions(data: &[u8]) -> Result<(usize, usize)> {
     let entry = ico_entry(data)?;
     let data = &*entry;
     let format = format(data)?;
-    if format == ImageFormat::Tiff {
-        refuse_tiff_forms(data)?;
+    match format {
+        ImageFormat::Tiff => refuse_tiff_forms(data)?,
+        ImageFormat::Pnm => refuse_pnm_forms(data)?,
+        _ => {}
     }
     let (w, h) = match format {
         ImageFormat::Jpeg => {
@@ -1330,6 +1349,38 @@ mod tests {
             tiff((4, 2), 4, &[(262, 3, 1, 5)], &[43, 43, 43, 193].repeat(8)),
             tiff((4, 2), 1, &[(258, 3, 1, 16), (262, 3, 1, 0)], &[0; 16]),
         ] {
+            for decode in [decode_rgb, decode_rgb_smart, decode_rgb_on_white] {
+                let refused = decode(&data, &DecodeLimits::default());
+                assert!(
+                    matches!(refused, Err(MmError::Unsupported { .. })),
+                    "{refused:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pnm_with_another_maxval_or_pam_is_refused() {
+        let ppm = |maxval: &str| [format!("P6\n4 2\n{maxval}\n").as_bytes(), &[1; 24]].concat();
+        assert_eq!(
+            decode_rgb(&ppm("255"), &DecodeLimits::default()).unwrap(),
+            (vec![1; 24], 2, 4)
+        );
+        assert_eq!(
+            decode_rgb(b"P4\n8 1\n\xf0", &DecodeLimits::default()).unwrap(),
+            ([[0; 12], [255; 12]].concat(), 1, 8)
+        );
+        let repro = [b"P6\n64 32\n6\n".as_slice(), &[1; 6144]].concat();
+        let pam = b"P7\nWIDTH 4\nHEIGHT 2\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n";
+        for data in [
+            repro,
+            [b"P5\n4 2\n65535\n".as_slice(), &[1; 16]].concat(),
+            [pam.as_slice(), &[1; 24]].concat(),
+        ] {
+            assert!(matches!(
+                dimensions(&data),
+                Err(MmError::Unsupported { .. })
+            ));
             for decode in [decode_rgb, decode_rgb_smart, decode_rgb_on_white] {
                 let refused = decode(&data, &DecodeLimits::default());
                 assert!(
