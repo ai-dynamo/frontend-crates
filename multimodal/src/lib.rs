@@ -121,6 +121,20 @@ impl MmError {
             source: Some(Box::new(source)),
         }
     }
+
+    /// `LimitExceeded` for a failed allocation; the message stays empty when
+    /// the heap cannot hold it, so building the error never aborts.
+    #[cfg(feature = "audio")]
+    pub(crate) fn allocation_failed(message: &'static str) -> Self {
+        let mut text = String::new();
+        if text.try_reserve_exact(message.len()).is_ok() {
+            text.push_str(message);
+        }
+        Self::LimitExceeded {
+            message: text,
+            source: None,
+        }
+    }
 }
 
 impl std::fmt::Display for MmError {
