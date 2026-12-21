@@ -85,7 +85,7 @@ pub(super) fn demux(source: &dyn ByteSource, max_input_bytes: usize) -> Result<T
         "stream=codec_name,width,height,time_base:stream_side_data=rotation:packet=pts,dts,duration,flags",
         "-of",
         "compact",
-        // As host_codec gives ffmpeg: find_stream_info decodes frames.
+        // The decoder pixel cap that host_codec gives ffmpeg.
         "-max_pixels",
         "67108864",
     ];
@@ -227,7 +227,6 @@ fn parse_probe(out: impl BufRead) -> Result<Probe> {
     Ok(probe)
 }
 
-/// FFmpeg's demuxer for `source`.
 fn format(source: &dyn ByteSource) -> Result<&'static str> {
     super::container(source).ok_or_else(|| MmError::invalid_input("unrecognised video container"))
 }
@@ -247,7 +246,6 @@ fn load(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Decode the frames `sampler` wants with ffmpeg.
 pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()> {
     let format = format(track.source)?;
     let loaded;

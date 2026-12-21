@@ -544,8 +544,6 @@ fn a_fragment_that_cannot_be_placed_or_read_is_refused() {
         &bytes[moov_at..moof_at],
     ]);
     assert_invalid(&reordered, "moof before moov");
-    // A cut file keeps the frames that are present, as a cut WAV keeps its
-    // samples.
     let (_, first) = fragmented();
     let whole = samples_of(&parse(&bytes).unwrap(), first);
     let cut = samples_of(&parse(&bytes[..bytes.len() - 1]).unwrap(), first);

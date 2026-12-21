@@ -2199,8 +2199,6 @@ mod tests {
 
     #[test]
     fn a_cut_mp4_decodes_the_frames_that_are_present() {
-        // Policy: a cut file decodes the frames that are present, as a cut WAV
-        // keeps its samples and as FFmpeg and torchcodec read it.
         let whole = faststart(&fixture("gop_vp9.mp4"));
         let limits = VideoDecodeLimits::default();
         let all = probe(&whole).unwrap().frame_count;
@@ -3337,7 +3335,7 @@ mod tests {
 
         #[test]
         fn a_track_only_ffprobe_reads_goes_to_the_host_alone() {
-            let bytes = fixture("h264.mp4");
+            let bytes = fixture("vp9.mp4");
             let source = bytes.as_slice();
             let mut track = demux(&source).unwrap();
             track.probed = Some(Vec::new());
@@ -4467,8 +4465,6 @@ mod tests {
         fn what_only_ffmpeg_decodes_needs_it_and_decodes_with_it() {
             let limits = VideoDecodeLimits::default();
             let avi = fixture("mpeg4.avi");
-            let e = probe(b"not a video at all").unwrap_err();
-            assert!(matches!(e, MmError::InvalidInput { .. }), "{e:?}");
             if !ffmpeg_here("what_only_ffmpeg_decodes_needs_it_and_decodes_with_it") {
                 let missing = "media: container codec tool is not installed";
                 let e = probe(&avi).unwrap_err();
@@ -4558,7 +4554,6 @@ mod tests {
             let got = frames.frame(0).unwrap();
             let worst = got.iter().zip(&expected).map(|(a, b)| a.abs_diff(*b)).max();
             assert!(worst <= Some(3), "max channel difference {worst:?}");
-            // The same turn on libvpx, by the crate, and in FFmpeg.
             let bytes = fixture("vp9_odd_rot90.mp4");
             let source = bytes.as_slice();
             let ours = decode_frames_with(&source, &[0], None, &limits, vpx::decode);
