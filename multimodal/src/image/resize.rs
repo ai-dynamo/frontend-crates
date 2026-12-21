@@ -9,7 +9,7 @@
 use std::mem::MaybeUninit;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use super::try_filled;
 use crate::buffers::{self, Pooled};
@@ -253,31 +253,53 @@ fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> R
 
 /// [`precompute_coeffs`] of the axes resized last, most recent first: a
 /// stream of same-sized images plans each axis once.
-type KeptCoeffs = Vec<((usize, usize, FixedPoint), Arc<Coeffs>)>;
-static KEPT_COEFFS: Mutex<KeptCoeffs> = Mutex::new(Vec::new());
+type CoeffsKey = (usize, usize, FixedPoint);
+static KEPT_COEFFS: Mutex<Vec<(CoeffsKey, Coeffs)>> = Mutex::new(Vec::new());
 
-fn kept_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<Arc<Coeffs>> {
-    const KEPT: usize = 8;
-    const MAX_BYTES: usize = 1 << 20;
-    let key = (in_size, out_size, resample);
-    let lock = || KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut kept = lock();
-    if let Some(at) = kept.iter().position(|(k, _)| *k == key) {
-        let entry = kept.remove(at);
-        let coeffs = Arc::clone(&entry.1);
-        kept.insert(0, entry);
-        return Ok(coeffs);
+/// A table checked out of [`KEPT_COEFFS`]; dropping it puts the table back.
+/// Moving the table in and out allocates nothing that could abort.
+struct KeptCoeffs(CoeffsKey, Option<Coeffs>);
+
+impl std::ops::Deref for KeptCoeffs {
+    type Target = Coeffs;
+
+    fn deref(&self) -> &Coeffs {
+        self.1.as_ref().expect("the table stays until drop")
     }
-    drop(kept);
-    let coeffs = Arc::new(precompute_coeffs(in_size, out_size, resample)?);
-    if size_of_val(&*coeffs.kk) + size_of_val(&*coeffs.bounds) <= MAX_BYTES {
-        let mut kept = lock();
+}
+
+impl Drop for KeptCoeffs {
+    fn drop(&mut self) {
+        const KEPT: usize = 8;
+        const MAX_BYTES: usize = 1 << 20;
+        let Some(coeffs) = self.1.take() else {
+            return;
+        };
+        if size_of_val(&*coeffs.kk) + size_of_val(&*coeffs.bounds) > MAX_BYTES {
+            return;
+        }
+        let mut kept = KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.iter().any(|(k, _)| *k == self.0) {
+            return;
+        }
         kept.truncate(KEPT - 1);
         if kept.try_reserve(1).is_ok() {
-            kept.insert(0, (key, Arc::clone(&coeffs)));
+            kept.insert(0, (self.0, coeffs));
         }
     }
-    Ok(coeffs)
+}
+
+fn kept_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<KeptCoeffs> {
+    let key = (in_size, out_size, resample);
+    let mut kept = KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner);
+    let coeffs = match kept.iter().position(|(k, _)| *k == key) {
+        Some(at) => kept.remove(at).1,
+        None => {
+            drop(kept);
+            precompute_coeffs(in_size, out_size, resample)?
+        }
+    };
+    Ok(KeptCoeffs(key, Some(coeffs)))
 }
 
 #[inline]
@@ -1095,7 +1117,7 @@ pub(crate) fn resize_rgb_aten_u8_bilinear(
     w: usize,
     out_h: usize,
     out_w: usize,
-) -> Vec<u8> {
+) -> Result<Vec<u8>> {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     if w.max(h) >= 2048
         && h != out_h
@@ -1106,18 +1128,17 @@ pub(crate) fn resize_rgb_aten_u8_bilinear(
         && execution::threads() == 1
         && split_four::dot::available()
     {
-        let banded = || -> Result<Option<Vec<u8>>> {
-            let fixed = FixedPoint::AtenU8(Filter::Bilinear);
-            let ch = kept_coeffs(w, out_w, fixed)?;
-            let cv = kept_coeffs(h, out_h, fixed)?;
-            // SAFETY: the feature check above covered the dot product kernels.
-            unsafe { split_four::dot::resize::<2>(src, w, h, &ch, &cv, split_four::BAND_BYTES) }
-        };
-        if let Some(out) = banded().expect("the resize buffers fit in memory") {
-            return out;
+        let fixed = FixedPoint::AtenU8(Filter::Bilinear);
+        let ch = kept_coeffs(w, out_w, fixed)?;
+        let cv = kept_coeffs(h, out_h, fixed)?;
+        // SAFETY: the feature check above covered the dot product kernels.
+        let banded =
+            unsafe { split_four::dot::resize::<2>(src, w, h, &ch, &cv, split_four::BAND_BYTES) }?;
+        if let Some(out) = banded {
+            return Ok(out);
         }
     }
-    resize_rgb(src, h, w, out_h, out_w, Resample::AtenU8Bilinear)
+    try_resize_rgb(src, h, w, out_h, out_w, Resample::AtenU8Bilinear)
 }
 
 /// The `rows x cols` window of [`try_resize_rgb`]'s `out_h x out_w` image.
