@@ -452,7 +452,8 @@ impl<'a> GifImage<'a> {
 }
 
 /// Refuse the TIFF forms whose pixels Pillow converts other than the image
-/// crate does: premultiplied alpha (`ExtraSamples` 1), `FillOrder` 2 and CMYK.
+/// crate does: premultiplied alpha (`ExtraSamples` 1), `FillOrder` 2, CMYK
+/// and 16-bit `WhiteIsZero`.
 fn refuse_tiff_forms(data: &[u8]) -> Result<()> {
     if tiff_shorts(data, 338)?.is_some_and(|extra| extra.contains(&1)) {
         return Err(MmError::unsupported(
@@ -464,8 +465,16 @@ fn refuse_tiff_forms(data: &[u8]) -> Result<()> {
             "image: TIFF with reversed bit fill order is not supported",
         ));
     }
-    if tiff_shorts(data, 262)?.as_deref() == Some(&[5]) {
+    let photometric = tiff_shorts(data, 262)?;
+    if photometric.as_deref() == Some(&[5]) {
         return Err(MmError::unsupported("image: CMYK TIFF is not supported"));
+    }
+    if photometric.as_deref() == Some(&[0])
+        && tiff_shorts(data, 258)?.is_some_and(|b| b.contains(&16))
+    {
+        return Err(MmError::unsupported(
+            "image: 16-bit WhiteIsZero TIFF is not supported",
+        ));
     }
     Ok(())
 }
@@ -1248,19 +1257,19 @@ mod tests {
         pixels: &[u8],
     ) -> Vec<u8> {
         let (w, h) = size;
-        let photometric = tags.iter().find(|t| t.0 == 262).map_or(2, |t| t.3);
         let mut fields = vec![
             (256, 3, 1, w),
             (257, 3, 1, h),
-            (258, 3, u32::from(samples), 0),
+            (258, 3, u32::from(samples), 8),
             (259, 3, 1, 1),
-            (262, 3, 1, photometric),
+            (262, 3, 1, 2),
             (273, 4, 1, 0),
             (277, 3, 1, u32::from(samples)),
             (278, 3, 1, h),
             (279, 4, 1, pixels.len() as u32),
         ];
-        fields.extend(tags.iter().filter(|t| t.0 != 262));
+        fields.retain(|field| !tags.iter().any(|tag| tag.0 == field.0));
+        fields.extend_from_slice(tags);
         fields.sort_by_key(|field| field.0);
         let bits_at = 8 + 2 + 12 * fields.len() as u32 + 4;
         let pixels_at = bits_at + 2 * u32::from(samples);
@@ -1268,7 +1277,7 @@ mod tests {
         out.extend_from_slice(&(fields.len() as u16).to_le_bytes());
         for (tag, kind, count, value) in fields {
             let value = match tag {
-                258 => bits_at,
+                258 if count > 2 => bits_at,
                 273 => pixels_at,
                 _ => value,
             };
@@ -1291,6 +1300,11 @@ mod tests {
             decode_rgb(&straight, &DecodeLimits::default()).unwrap(),
             ([100, 32, 64].repeat(8), 2, 4)
         );
+        let white_is_zero = tiff((4, 2), 1, &[(262, 3, 1, 0)], &[0; 8]);
+        assert_eq!(
+            decode_rgb(&white_is_zero, &DecodeLimits::default()).unwrap(),
+            (vec![255; 24], 2, 4)
+        );
         for data in [
             tiff((4, 2), 4, &[(338, 3, 1, 1)], &rgba),
             tiff((4, 2), 4, &[(266, 3, 1, 2), (338, 3, 1, 2)], &rgba),
@@ -1298,6 +1312,7 @@ mod tests {
             tiff((4, 2), 4, &[(338, 4, 1, 2)], &rgba),
             tiff((4, 2), 4, &[(338, 3, 1, 2), (338, 3, 1, 2)], &rgba),
             tiff((4, 2), 4, &[(262, 3, 1, 5)], &[43, 43, 43, 193].repeat(8)),
+            tiff((4, 2), 1, &[(258, 3, 1, 16), (262, 3, 1, 0)], &[0; 16]),
         ] {
             for decode in [decode_rgb, decode_rgb_smart, decode_rgb_on_white] {
                 let refused = decode(&data, &DecodeLimits::default());
