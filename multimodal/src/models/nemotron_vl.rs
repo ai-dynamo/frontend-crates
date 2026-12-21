@@ -1346,9 +1346,13 @@ fn hf_video_patches(video: &NemotronVlVideoSpec, aspect: f64) -> (u64, u64) {
 }
 
 fn feature_buffer(len: Option<usize>) -> Result<Vec<u16>> {
+    let failed = || MmError::limit_exceeded("nemotron_vl: feature allocation failed");
+    let len = len.ok_or_else(failed)?;
     let mut feature = Vec::new();
-    len.and_then(|len| feature.try_reserve_exact(len).ok())
-        .ok_or_else(|| MmError::limit_exceeded("nemotron_vl: feature allocation failed"))?;
+    if feature.try_reserve_exact(len).is_err() {
+        crate::buffers::release();
+        feature.try_reserve_exact(len).map_err(|_| failed())?;
+    }
     Ok(feature)
 }
 

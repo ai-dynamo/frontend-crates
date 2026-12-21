@@ -11,7 +11,7 @@
 use super::image::pad_to_canvas;
 use super::{Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoSpec, plan_video_grid};
 use crate::buffers;
-use crate::image::resize::{Resample, resize_rgb};
+use crate::image::resize::{Resample, try_resize_rgb};
 use crate::models::qwen_vl::Normalize;
 use crate::processor::{
     ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder,
@@ -74,12 +74,11 @@ pub(super) fn process(
         Glm5NextVideoFit::Stretch => (rgb.chunks_exact(h * w * 3))
             .map(|frame| {
                 if (th, tw) == (h, w) {
-                    frame.into()
-                } else {
-                    resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic).into()
+                    return Ok(frame.into());
                 }
+                try_resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic).map(Into::into)
             })
-            .collect(),
+            .collect::<Result<_>>()?,
         Glm5NextVideoFit::Pad => {
             // `Glm5NextVideoProcessor.resize`: a clip above the token minimum is never upscaled.
             let pixels_per_token = u128::from(geometry.temporal_patch_size)
