@@ -89,7 +89,6 @@ fn rgb8(image: image::DynamicImage) -> Result<Vec<u8>> {
     }
 }
 
-/// RGB of `samples` with `STEP` bytes per pixel: the first 3 bytes of 4, else the gray byte.
 fn rgb_bytewise<const STEP: usize>(out: &mut [u8], samples: &[u8]) {
     let (g, b) = if STEP == 4 { (1, 2) } else { (0, 0) };
     for (to, from) in out.chunks_exact_mut(3).zip(samples.chunks_exact(STEP)) {
