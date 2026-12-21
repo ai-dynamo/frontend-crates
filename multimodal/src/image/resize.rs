@@ -292,10 +292,7 @@ impl Drop for KeptCoeffs {
 }
 
 pub(crate) fn forget_kept_coeffs() {
-    KEPT_COEFFS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clear();
+    *KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner) = Vec::new();
 }
 
 fn kept_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<KeptCoeffs> {
