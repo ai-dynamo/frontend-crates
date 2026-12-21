@@ -14,7 +14,7 @@
 use std::borrow::Cow;
 
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
-use crate::image::resize::{Filter, Resample, resize_rgb};
+use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, ProcessedItem, Segment, Tensor,
@@ -278,14 +278,14 @@ impl MmFamilyProcessor for Phi3VProcessor {
         let resized = if (plan.height, plan.width) == (sh, sw) {
             src
         } else {
-            Cow::Owned(resize_rgb(
+            Cow::Owned(try_resize_rgb(
                 &src,
                 sh,
                 sw,
                 plan.height,
                 plan.width,
                 Resample::Pil(Filter::Bilinear),
-            ))
+            )?)
         };
         let row = plan.width * 3;
         let top = (plan.padded_height - plan.height) / 2;
