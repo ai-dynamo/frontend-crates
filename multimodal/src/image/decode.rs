@@ -143,7 +143,10 @@ fn decode_8bit(
     };
     if wide {
         let image = png16_to_8(data, color, (w, h), &pixels);
-        buffers::give_back(pixels);
+        match image {
+            Ok(_) => buffers::give_back(pixels),
+            Err(_) => buffers::discard(pixels),
+        }
         return image;
     }
     let image = match color {
@@ -595,17 +598,24 @@ impl<'a> GifImage<'a> {
         // Pillow fills the first canvas with the transparent index or zero,
         // ignoring the declared background. RGB conversion preserves its color.
         let background = color(self.frame.transparent.unwrap_or(0))?;
-        let mut pixels = buffers::try_dirty(h * w * CHANNELS)
-            .map_err(|_| MmError::limit_exceeded("gif: pixel buffer allocation failed"))?;
         let covers = (self.frame.left, self.frame.top) == (0, 0)
             && (
                 usize::from(self.frame.height),
                 usize::from(self.frame.width),
             ) == (h, w);
+        let len = h * w * CHANNELS;
+        let failed = |_| MmError::limit_exceeded("gif: pixel buffer allocation failed");
         // A frame that covers the canvas writes every pixel below.
-        if !covers {
-            repeat_into(&mut pixels, &background[..CHANNELS]);
-        }
+        let mut pixels = if covers {
+            buffers::try_dirty(len).map_err(failed)?
+        } else {
+            let mut pixels = buffers::try_empty(len).map_err(failed)?;
+            pixels.extend_from_slice(&background[..CHANNELS]);
+            while pixels.len() < len {
+                pixels.extend_from_within(..pixels.len().min(len - pixels.len()));
+            }
+            pixels
+        };
         // `fold` vectorizes here; `Iterator::max` took 0.6 ms per 1M indices.
         color(indices.iter().fold(0, |top, &index| top.max(index)))?;
         let mut lut = [[0; CHANNELS]; 256];
@@ -624,19 +634,6 @@ impl<'a> GifImage<'a> {
             }
         }
         Ok(pixels)
-    }
-}
-
-fn repeat_into(out: &mut [u8], pattern: &[u8]) {
-    let Some(first) = out.get_mut(..pattern.len()) else {
-        return;
-    };
-    first.copy_from_slice(pattern);
-    let mut filled = pattern.len();
-    while filled < out.len() {
-        let n = filled.min(out.len() - filled);
-        out.copy_within(..n, filled);
-        filled += n;
     }
 }
 

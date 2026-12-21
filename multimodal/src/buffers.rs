@@ -40,13 +40,18 @@ pub(crate) struct Pool<T> {
 }
 
 /// An element type with a pool of its own.
-pub(crate) trait Pooled: Copy + Default + Send + 'static {
+///
+/// # Safety
+///
+/// All-zero bytes must be a valid value, equal to `Default::default()`.
+pub(crate) unsafe trait Pooled: Copy + Default + Send + 'static {
     fn pool() -> &'static Mutex<Pool<Self>>;
 }
 
 macro_rules! pooled {
     ($($t:ty),*) => {$(
-        impl Pooled for $t {
+        // SAFETY: all-zero bytes are 0 or 0.0, the type's default.
+        unsafe impl Pooled for $t {
             fn pool() -> &'static Mutex<Pool<$t>> {
                 static POOL: Mutex<Pool<$t>> = Mutex::new(Pool {
                     idle: Vec::new(),
@@ -147,20 +152,52 @@ fn kept<T>(pool: &mut Pool<T>, len: usize) -> Option<Vec<T>> {
     Some(buf)
 }
 
-fn kept_or_reserved<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+fn reserved<T>(len: usize) -> Result<Vec<T>, TryReserveError> {
     let mut buf = Vec::new();
-    if len.saturating_mul(size_of::<T>()) < SMALLEST {
-        buf.try_reserve_exact(len)?;
-        return Ok(buf);
-    }
-    let mut pool = pool::<T>();
-    let buf = match kept(&mut pool, len) {
-        Some(buf) => buf,
-        None => {
-            buf.try_reserve_exact(len)?;
-            buf
+    buf.try_reserve_exact(len)?;
+    Ok(buf)
+}
+
+/// `len` zeros. Fresh pages from the allocator are zero already, so a large
+/// buffer costs no write here.
+fn zeroed<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+    if let Ok(layout) = std::alloc::Layout::array::<T>(len)
+        && layout.size() > 0
+    {
+        // SAFETY: the layout is not zero-sized.
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
+        if !ptr.is_null() {
+            // SAFETY: the global allocator gave `ptr` this layout, and `Pooled`
+            // makes all-zero bytes a valid `T`.
+            return Ok(unsafe { Vec::from_raw_parts(ptr.cast(), len, len) });
         }
+    }
+    let mut buf = reserved(len)?;
+    buf.resize(len, T::default());
+    Ok(buf)
+}
+
+fn kept_or_fresh<T: Pooled>(
+    len: usize,
+    fresh: fn(usize) -> Result<Vec<T>, TryReserveError>,
+) -> Result<Vec<T>, TryReserveError> {
+    if len.saturating_mul(size_of::<T>()) < SMALLEST {
+        return fresh(len);
+    }
+    let kept = kept(&mut pool::<T>(), len);
+    let buf = match kept {
+        Some(buf) => buf,
+        // Idle buffers must not fail an allocation that succeeds without them.
+        None => match fresh(len) {
+            Ok(buf) => buf,
+            Err(error) if std::alloc::Layout::array::<T>(len).is_err() => return Err(error),
+            Err(_) => {
+                release();
+                fresh(len)?
+            }
+        },
     };
+    let mut pool = pool::<T>();
     if pool.out.len() == OUT {
         pool.out.pop_front();
     }
@@ -174,7 +211,7 @@ fn kept_or_reserved<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
 /// An empty buffer with room for `len` values, for a producer that appends
 /// them or writes its spare capacity.
 pub(crate) fn try_empty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
-    let mut buf = kept_or_reserved(len)?;
+    let mut buf = kept_or_fresh(len, reserved)?;
     buf.clear();
     Ok(buf)
 }
@@ -182,7 +219,7 @@ pub(crate) fn try_empty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError
 /// `len` values for a producer that writes every one: zeros in a fresh
 /// buffer, a previous call's values in a kept one.
 pub(crate) fn try_dirty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
-    let mut buf = kept_or_reserved(len)?;
+    let mut buf = kept_or_fresh(len, zeroed)?;
     buf.truncate(len);
     buf.resize(len, T::default());
     Ok(buf)

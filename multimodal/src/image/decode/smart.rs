@@ -64,7 +64,10 @@ fn decode_composited(
     let rgb = if image.color().has_alpha() {
         let rgba = image.into_rgba8().into_raw();
         let rgb = over(&rgba, h, w);
-        buffers::give_back(rgba);
+        match rgb {
+            Ok(_) => buffers::give_back(rgba),
+            Err(_) => buffers::discard(rgba),
+        }
         rgb?
     } else {
         super::rgb8(image)?
