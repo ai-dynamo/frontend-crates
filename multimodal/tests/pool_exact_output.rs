@@ -12,6 +12,8 @@ use dynamo_multimodal::processor::{DecodedMedia, ProcessedItem};
 use dynamo_multimodal::{MmError, buffers, registry};
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
+/// The tests share the heap counters, so they run one at a time.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// The most live heap bytes; an allocation past it fails.
 static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
 
@@ -88,6 +90,9 @@ fn under_cap(
 
 #[test]
 fn a_lent_buffer_leaves_room_for_the_next_allocation() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let [qwen, kimi_k25, kimi_k3, llava] = [QWEN2_VL, KIMI_K25, KIMI_K3, LLAVA]
         .map(|spec| registry::processor_from_spec(spec).unwrap());
     let (large, pair) = (rgb(1400, 1400), [rgb(1008, 1008), rgb(1008, 1008)]);
@@ -156,4 +161,70 @@ fn a_lent_buffer_leaves_room_for_the_next_allocation() {
         })
         .collect();
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+fn glm5_next_video() -> Box<dyn dynamo_multimodal::processor::MmFamilyProcessor> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/glm5_next_video/odd_fill/case.json"
+    );
+    let case: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    registry::processor_from_spec(&case["spec"].to_string()).unwrap()
+}
+
+/// Six frames at 10 fps after two recycled GLM images leave their buffers idle.
+fn glm5_next_video_after_recycled_images(
+    height: usize,
+    width: usize,
+) -> Result<Vec<ProcessedItem>, MmError> {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let glm = glm5_next_video();
+    let (small, large) = (rgb(112, 112), rgb(1008, 1232));
+    let video = DecodedMedia::Video {
+        rgb: vec![77; 6 * height * width * 3],
+        height,
+        width,
+        frame_indices: vec![0, 3, 7, 11, 15, 15],
+        fps: 10.0,
+    };
+    under_cap(
+        32 << 20,
+        || {
+            buffers::recycle_processed_items([glm.process_item(&small).unwrap()]);
+            buffers::recycle_processed_items([glm.process_item(&large).unwrap()]);
+        },
+        || glm.process_items(&[], std::slice::from_ref(&video)),
+    )
+}
+
+#[test]
+fn glm5_next_video_360x640_after_recycled_images() {
+    let result = glm5_next_video_after_recycled_images(360, 640);
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+#[test]
+fn glm5_next_video_256x1024_after_recycled_images() {
+    let result = glm5_next_video_after_recycled_images(256, 1024);
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+/// The resize coefficients are the first allocation, and they sit outside the pool.
+#[test]
+fn a_resize_after_a_recycled_tensor_reclaims_the_idle_buffer() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let qwen = registry::processor_from_spec(QWEN2_VL).unwrap();
+    let (large, odd) = (rgb(1400, 1400), rgb(1000, 1000));
+    buffers::set_idle_limit(0);
+    buffers::set_idle_limit(640 << 20);
+    buffers::recycle_processed_items([qwen.process_item(&large).unwrap()]);
+    // Room for the 1008x1008 request only once the idle 1400x1400 tensor is freed.
+    CAP.store(LIVE.load(Ordering::Relaxed) + 4096, Ordering::Relaxed);
+    let result = qwen.process_items(&[], std::slice::from_ref(&odd));
+    CAP.store(usize::MAX, Ordering::Relaxed);
+    assert!(result.is_ok(), "{:?}", result.err());
 }
