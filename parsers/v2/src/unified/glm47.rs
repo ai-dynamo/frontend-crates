@@ -5,7 +5,7 @@
 
 use crate::tool_calling::glm47::{
     ARG_KEY_END, ARG_KEY_START, ARG_VALUE_END, ARG_VALUE_START, BLOCK_END, BLOCK_START,
-    glm47_scanner,
+    glm47_scanner_for_input,
 };
 use crate::tool_calling::scan::ReasoningSpec;
 use crate::tool_calling::traits::Tool;
@@ -36,12 +36,7 @@ pub(crate) fn glm47_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
 }
 
 fn build(tools: &[Tool], controls: &'static [(u32, &'static str)]) -> Box<dyn UnifiedParser> {
-    let scanner = glm47_scanner(tools);
-    let scanner = if controls.is_empty() {
-        scanner
-    } else {
-        scanner.with_special_token_markers()
-    };
+    let scanner = glm47_scanner_for_input(tools, !controls.is_empty());
     let mut parser =
         GuidedRouted::new(ScannerUnified::new(scanner.with_reasoning(ReasoningSpec {
             start: REASONING_START,
@@ -121,6 +116,21 @@ mod tests {
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": { "cmd": { "type": "string" } }
+                }),
+                strict: None,
+            },
+            Tool {
+                name: "compare".into(),
+                description: None,
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "cond": {"anyOf": [
+                            {"type": "string"},
+                            {"type": "object", "enum": [{"op": "<"}, {"op": ">"}]}
+                        ]},
+                        "map": {"type": "object"}
+                    }
                 }),
                 strict: None,
             },
@@ -496,6 +506,92 @@ mod tests {
                     arguments: serde_json::json!({"city": "Paris </arg_value>"}),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn decoded_literal_lt_keeps_argument_types() {
+        use DecodedPiece::Text;
+        for (key, value, want) in [
+            ("cond", r#"{"op":"<"}"#, serde_json::json!({"op": "<"})),
+            (
+                "map",
+                r#"{"<":"a","\ue001":"b"}"#,
+                serde_json::json!({"<": "a", "\u{e001}": "b"}),
+            ),
+        ] {
+            for at in value.char_indices().map(|(at, _)| at).chain([value.len()]) {
+                let (head, tail) = value.split_at(at);
+                assert_eq!(
+                    parse_pieces(
+                        in_reasoning(),
+                        &[
+                            &[
+                                control(REASONING_END),
+                                control(BLOCK_START),
+                                Text("compare"),
+                                control(ARG_KEY_START),
+                                Text(key),
+                                control(ARG_KEY_END),
+                                control(ARG_VALUE_START),
+                                Text(head)
+                            ],
+                            &[Text(tail), control(ARG_VALUE_END)],
+                            &[control(BLOCK_END)],
+                        ]
+                    ),
+                    [UnifiedEvent::ToolCall {
+                        name: "compare".into(),
+                        arguments: serde_json::json!({ key: want }),
+                    }],
+                    "{key} split at {at}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn decoded_literal_lt_in_a_tool_name_stays_literal() {
+        assert_eq!(
+            parse_pieces(
+                UnifiedParserInit::default(),
+                &[&[
+                    control(BLOCK_START),
+                    DecodedPiece::Text("a<b"),
+                    control(BLOCK_END)
+                ]]
+            ),
+            [UnifiedEvent::ToolCall {
+                name: "a<b".into(),
+                arguments: serde_json::json!({}),
+            }]
+        );
+    }
+
+    #[test]
+    fn decoded_control_inside_a_streamed_value_keeps_the_call() {
+        use DecodedPiece::Text;
+        assert_eq!(
+            parse_pieces(
+                UnifiedParserInit::default(),
+                &[
+                    &[
+                        control(BLOCK_START),
+                        Text("get_weather"),
+                        control(ARG_KEY_START),
+                        Text("city"),
+                        control(ARG_KEY_END),
+                        control(ARG_VALUE_START),
+                        Text("Par")
+                    ],
+                    &[control(ARG_KEY_START), Text("is")],
+                    &[control(ARG_VALUE_END), control(BLOCK_END)],
+                ]
+            ),
+            [UnifiedEvent::ToolCall {
+                name: "get_weather".into(),
+                arguments: serde_json::json!({"city": "Par<arg_key>is"}),
+            }]
         );
     }
 

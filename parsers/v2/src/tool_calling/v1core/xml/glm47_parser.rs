@@ -7,6 +7,7 @@
 
 use regex::Regex;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use tracing::warn;
 use uuid::Uuid;
@@ -518,6 +519,16 @@ pub fn parse_glm47_invoke(
     config: &Glm47ParserConfig,
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<ToolCallResponse> {
+    parse_glm47_invoke_with(invoke, config, tools, |text| Cow::Borrowed(text))
+}
+
+/// `literal` maps each captured key and value to the model's text before typing.
+pub(crate) fn parse_glm47_invoke_with(
+    invoke: &str,
+    config: &Glm47ParserConfig,
+    tools: Option<&[ToolDefinition]>,
+    literal: impl Fn(&str) -> Cow<'_, str>,
+) -> anyhow::Result<ToolCallResponse> {
     let content = invoke
         .strip_suffix(config.tool_call_end.as_str())
         .unwrap_or(invoke);
@@ -569,15 +580,15 @@ pub fn parse_glm47_invoke(
     let regex = Regex::new(&pattern)?;
 
     for cap in regex.captures_iter(args_section) {
-        let key = cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
-        let raw_value = cap.get(2).map(|m| m.as_str()).unwrap_or("");
+        let key = literal(cap.get(1).map(|m| m.as_str().trim()).unwrap_or(""));
+        let raw_value = literal(cap.get(2).map(|m| m.as_str()).unwrap_or(""));
 
         if !key.is_empty() {
             // Look up the expected type from the tool's parameter schema
-            let schema_type = get_param_schema_type(tools, &function_name, key, raw_value);
-            let json_value = coerce_value(raw_value, schema_type);
+            let schema_type = get_param_schema_type(tools, &function_name, &key, &raw_value);
+            let json_value = coerce_value(&raw_value, schema_type);
 
-            arguments.insert(key.to_string(), json_value);
+            arguments.insert(key.into_owned(), json_value);
         }
     }
 

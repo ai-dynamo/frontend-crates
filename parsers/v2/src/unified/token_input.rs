@@ -15,7 +15,7 @@ pub(super) const GUIDED_LITERAL_LT: char = '\u{e001}';
 
 // One character per '<': a parser holdback cannot split it, and a grammar
 // cannot read part of it as an identifier.
-pub(super) fn shield_guided_literals(text: &str) -> String {
+pub(crate) fn shield_guided_literals(text: &str) -> String {
     let mut shielded = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -30,7 +30,7 @@ pub(super) fn shield_guided_literals(text: &str) -> String {
     shielded
 }
 
-pub(super) fn restore_guided_literals(text: &str) -> String {
+pub(crate) fn restore_guided_literals(text: &str) -> String {
     let mut restored = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -56,11 +56,10 @@ pub(super) fn restore_events(output: &mut UnifiedParserOutput) {
                 }
             }
             UnifiedParserEvent::ToolCall(call) => {
-                if call
-                    .arguments
-                    .contains([GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT])
-                {
-                    call.arguments = restore_guided_literals(&call.arguments);
+                for text in call.name.iter_mut().chain([&mut call.arguments]) {
+                    if text.contains([GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT]) {
+                        *text = restore_guided_literals(text);
+                    }
                 }
             }
             UnifiedParserEvent::MessageStart(_)

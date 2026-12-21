@@ -73,6 +73,7 @@ mod streaming_checkpoints;
 pub mod thinking;
 mod token_input;
 pub use token_input::DecodedPiece;
+pub(crate) use token_input::{restore_guided_literals, shield_guided_literals};
 
 use crate::tool_calling::json_prefix::JsonPrefixState;
 
