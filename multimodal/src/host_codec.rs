@@ -66,19 +66,16 @@ pub(crate) fn run(
         // SAFETY: close_range with CLOEXEC neither allocates nor closes the
         // stdlib's exec-status pipe before exec. The command's stdio (0..=2)
         // stays open while unrelated parent descriptors cannot reach codecs.
+        // Best effort: Linux before 5.11 and some seccomp filters refuse it.
         unsafe {
             command.pre_exec(|| {
-                if libc::syscall(
+                libc::syscall(
                     libc::SYS_close_range,
                     3_u32,
                     u32::MAX,
                     libc::CLOSE_RANGE_CLOEXEC,
-                ) < 0
-                {
-                    Err(std::io::Error::last_os_error())
-                } else {
-                    Ok(())
-                }
+                );
+                Ok(())
             });
         }
     }
