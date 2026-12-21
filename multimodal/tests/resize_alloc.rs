@@ -93,11 +93,11 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
             25_120_000,
         ),
     ];
+    // The pool would serve the resize buffers of a previous call.
+    buffers::set_idle_limit(0);
     for (spec, media, refused) in cases {
         let family = registry::processor_from_spec(spec).unwrap();
         assert!(family.process_item(&media).is_ok(), "{spec}");
-        // The pool would serve the resize buffers of the call above.
-        buffers::release();
         REFUSED.store(refused, Ordering::Relaxed);
         let result = family.process_item(&media);
         REFUSED.store(0, Ordering::Relaxed);
