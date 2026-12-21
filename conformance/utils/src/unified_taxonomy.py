@@ -437,6 +437,7 @@ UNIFIED_TAX = {
         "dsml_separator_two_lf", "dsml_separator_four_lf", "dsml_no_separator",
         "dsml_empty_content_separator", "dsml_bare_invoke_two_lf", "dsml_bare_invoke_four_lf",
         "dsml_whitespace_content_separator", "dsml_reasoning_then_separator",
+        "dsml_narrated_header_then_call",
     ], 1)},
 }
 

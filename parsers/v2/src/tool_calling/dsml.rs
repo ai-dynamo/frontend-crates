@@ -82,6 +82,45 @@ pub(crate) fn deepseek_v4_scanner(both_dialects: bool) -> WrappedBlockScanner<Ds
 
 pub(crate) struct DsmlEmitter;
 
+/// A bare header in reasoning may be an unfinished example. Check the first
+/// thought closer once, even when a value contains many literal closers.
+#[derive(Default)]
+pub(crate) struct DsmlReasoningHeader {
+    scanned: usize,
+    checked: bool,
+}
+
+impl DsmlReasoningHeader {
+    pub(crate) fn interrupted(&mut self, candidate: &str, closer: &str) -> Option<usize> {
+        if self.checked {
+            return None;
+        }
+        let start = candidate.floor_char_boundary(self.scanned.saturating_sub(closer.len() - 1));
+        self.scanned = candidate.len();
+        let at = start + candidate[start..].find(closer)?;
+        self.checked = true;
+
+        let before = &candidate[..at];
+        let Some((header, body)) = before.split_once("\">") else {
+            return Some(at);
+        };
+        // A parameter, JSON body or complete bare call belongs to the normal
+        // invoke grammar. Never split its argument at a literal </think>.
+        let (parameter, end) = if candidate.starts_with(deepseek_v41::INVOKE_START) {
+            (deepseek_v41::PARAMETER_START, deepseek_v41::INVOKE_END)
+        } else {
+            (PARAMETER_PREFIX, INVOKE_END)
+        };
+        if body.trim_start().starts_with(['{', '['])
+            || body.contains(parameter)
+            || body.contains(end)
+        {
+            return None;
+        }
+        Some(header.len() + 2)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DsmlInvokeFollower {
     close_at: Option<usize>,
@@ -141,6 +180,7 @@ pub(crate) fn boundary_examined_bytes() -> usize {
 
 #[derive(Default)]
 struct DsmlInvokeBoundary {
+    reasoning_header: DsmlReasoningHeader,
     // Delegate spaced invocations to the existing V4.1 grammar. Selection is
     // per invocation, so parallel calls can use either dialect without rewriting data.
     v41: Option<Box<dyn InvokeBoundary>>,
@@ -181,6 +221,10 @@ fn dsml_invoke_boundary() -> Box<dyn InvokeBoundary> {
 }
 
 impl InvokeBoundary for DsmlInvokeBoundary {
+    fn narrated_header_len(&mut self, candidate: &str, closer: &str) -> Option<usize> {
+        self.reasoning_header.interrupted(candidate, closer)
+    }
+
     fn owns_guided_prefix(&self) -> bool {
         true
     }

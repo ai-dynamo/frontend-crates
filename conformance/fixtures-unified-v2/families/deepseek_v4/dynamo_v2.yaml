@@ -8458,3 +8458,26 @@ records:
         - kind: text
           text: '{"note":"</think>"}'
       - expected: []
+  dsml_narrated_header_then_call:
+    case_key: UNIFIED.dsml-narrated_header_then_call
+    request: 914d90e45701de1bfbd30bc406874a65139920e1bcbf52535a8ac4af2c26d560
+    output:
+      assembled:
+      - kind: reasoning
+        text: Check weather.
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"location":"NYC"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Check weather.
+        - kind: tool_call
+          name: get_weather
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"location":"NYC"}'
+          complete: true
+      - expected: []

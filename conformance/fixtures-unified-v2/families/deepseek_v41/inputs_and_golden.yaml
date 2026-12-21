@@ -4372,6 +4372,24 @@ requests:
     - 15
     - 57
     finish_step: true
+  8e9f8335f5feeb408d0066b72b678e605a9019289c7a83a3b4eec6d4760e3d8f:
+    input: '<｜DSML｜ invoke name="turn_left">Check weather.</think>
+
+
+      <｜DSML｜ calls>
+
+      <｜DSML｜ invoke name="get_weather">
+
+      <｜DSML｜ parameter name="location" string="true">NYC</｜DSML｜ parameter>
+
+      </｜DSML｜ invoke>
+
+      </｜DSML｜ calls>'
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_cbf47ccf5fd2ef00
   8ec0fc62d4f0aed90c0573c4826e5970671355dd3a8be2b49f076ab0b1ece4d4:
     init:
       starting_state: Reasoning
@@ -11082,3 +11100,17 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  dsml_narrated_header_then_call:
+    description: An unfinished invoke in reasoning cannot take the name or arguments of the wrapped call after the separator.
+    policy:
+    - I3
+    - I7
+    display_id: UNIFIED.dsml-narrated_header_then_call
+    request: 8e9f8335f5feeb408d0066b72b678e605a9019289c7a83a3b4eec6d4760e3d8f
+    golden:
+    - kind: reasoning
+      text: Check weather.
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        location: NYC
