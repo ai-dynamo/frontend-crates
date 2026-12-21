@@ -4554,7 +4554,7 @@ mod tests {
                 "The syntax example follows.",
                 "To show syntax, print `<|open|>call` as written.".to_string(),
                 "The syntax example follows.",
-                "To show syntax, print `<|open|>call` as written.",
+                "To show syntax, print `",
                 vec![],
             ),
         ];

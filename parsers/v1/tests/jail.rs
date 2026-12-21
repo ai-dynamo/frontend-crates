@@ -3697,6 +3697,9 @@ mod tests {
             .char_indices()
             .skip(1)
             .map(|(split, _)| vec![&input[..split], &input[split..]]);
+        let mut mismatches = Vec::new();
+        let mut markup_leaks = 0;
+        let mut chunking_count = 0;
         for (index, chunks) in [vec![input], one_char_chunks]
             .into_iter()
             .chain(split_chunks)
@@ -3726,29 +3729,72 @@ mod tests {
                     ))
                 })
                 .collect();
-            assert_eq!(calls, expected_calls, "chunking {index}");
-            assert_eq!(
-                reconstruct_content(&results),
-                expected_text,
-                "chunking {index}"
-            );
+            let output_text = reconstruct_content(&results);
+            markup_leaks += usize::from(output_text.contains("<|open|>"));
+            let calls_match = calls == expected_calls;
+            let text_matches = output_text == expected_text;
             let finish_reason = if expected_calls.is_empty() {
                 FinishReason::Stop
             } else {
                 FinishReason::ToolCalls
             };
-            assert_eq!(
-                finish_reasons(&results),
-                [finish_reason],
-                "chunking {index}"
-            );
+            let finish_matches = finish_reasons(&results) == [finish_reason];
+            if !calls_match || !text_matches || !finish_matches {
+                mismatches.push(format!(
+                    "chunking {index}: calls={calls:?}, text={output_text:?}, finish={:?}",
+                    finish_reasons(&results)
+                ));
+            }
+            chunking_count += 1;
         }
+        assert!(
+            mismatches.is_empty(),
+            "{markup_leaks} markup leaks and {} mismatches in {chunking_count} Kimi K3 jail chunkings; first: {}",
+            mismatches.len(),
+            mismatches.first().map(String::as_str).unwrap_or("none")
+        );
     }
 
     #[tokio::test]
-    async fn test_kimi_k3_regression_literal_call_opener_is_prose() {
-        let input = "To show syntax, print `<|open|>call` as written.";
-        assert_kimi_k3_regression_chunks(input, input, &[]).await;
+    async fn test_kimi_k3_quoted_bare_call_opener_is_structural() {
+        let input = "The literal \"<|open|>call\" marker is part of the explanation.";
+        let (calls, text) =
+            dynamo_parsers::tool_calling::parsers::detect_and_parse_tool_call_with_recovery(
+                input,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(calls.is_empty());
+        assert_eq!(text.as_deref(), Some("The literal \""));
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_quoted_bare_call_opener_is_structural_in_jail() {
+        let input = "The literal \"<|open|>call\" marker is part of the explanation.";
+        assert_kimi_k3_regression_chunks(input, "The literal \"", &[]).await;
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_incomplete_bare_call_header_is_structural() {
+        let input = "Sure.<|open|>call tool=\"get_weather\"";
+        let (calls, text) =
+            dynamo_parsers::tool_calling::parsers::detect_and_parse_tool_call_with_recovery(
+                input,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(calls.is_empty());
+        assert_eq!(text.as_deref(), Some("Sure."));
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_incomplete_bare_call_header_is_structural_in_jail() {
+        let input = "Sure.<|open|>call tool=\"get_weather\"";
+        assert_kimi_k3_regression_chunks(input, "Sure.", &[]).await;
     }
 
     #[tokio::test]
@@ -3792,6 +3838,21 @@ mod tests {
             "<|open|>response<|sep|>The answer is 42."
         );
         assert_kimi_k3_regression_chunks(input, "The answer is 42.", &[]).await;
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_incomplete_retry_after_response() {
+        let input = concat!(
+            r#"<|open|>tools<|sep|>"#,
+            r#"<|open|>call tool="a" index="1"<|sep|>"#,
+            r#"<|open|>argument key="x" type="number"<|sep|>1<|close|>argument<|sep|>"#,
+            r#"<|open|>response<|sep|>Let me answer directly.<|close|>response<|sep|>"#,
+            r#"<|open|>tools<|sep|>"#,
+            r#"<|open|>call tool="a" index="1"<|sep|>"#,
+            r#"<|open|>argument key="x" type="number"<|sep|>2<|close|>argument<|sep|>"#,
+            r#"<|open|>argument key="y" type="string"<|sep|>hel"#,
+        );
+        assert_kimi_k3_regression_chunks(input, "Let me answer directly.", &[]).await;
     }
 
     #[tokio::test]

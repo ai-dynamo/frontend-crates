@@ -319,10 +319,7 @@ fn extract_response_text(message: &str) -> String {
             .unwrap_or_default();
     }
 
-    let bare_call = logical
-        .match_indices(CALL_OPEN_PREFIX)
-        .find_map(|(at, _)| parse_call_header(&logical[at..]).map(|_| at));
-    if let Some(tools) = logical.find(TOOLS_OPEN).into_iter().chain(bare_call).min() {
+    if let Some(tools) = earliest_position(logical, &[TOOLS_OPEN, CALL_OPEN_PREFIX]) {
         return strip_leading_message_open(&logical[..tools]).to_string();
     }
 
@@ -368,7 +365,13 @@ pub(crate) fn preserve_unparsed_argument_suffix(
     let Some(argument_close) = suffix.find(ARGUMENT_CLOSE) else {
         return Some(normal_text);
     };
-    normal_text.push_str(&suffix[..argument_close]);
+    let argument_text = &suffix[..argument_close];
+    let boundary = earliest_position(argument_text, &JAIL_BOUNDARIES)
+        .into_iter()
+        .chain(earliest_position(argument_text, &SPACED_JAIL_BOUNDARIES))
+        .min()
+        .unwrap_or(argument_close);
+    normal_text.push_str(&suffix[..boundary]);
     Some(normal_text)
 }
 
@@ -692,14 +695,6 @@ mod tests {
         let (calls, normal) =
             try_tool_call_parse_kimi_k3(input, &KimiK3ParserConfig::default(), None).unwrap();
         (calls, normal.unwrap())
-    }
-
-    #[test]
-    fn regression_literal_call_opener_is_prose() {
-        let input = "To show syntax, print `<|open|>call` as written.";
-        let (calls, text) = parse(input);
-        assert!(calls.is_empty());
-        assert_eq!(text, input);
     }
 
     #[test]
