@@ -905,7 +905,9 @@ fn resolve_local_refs_inner(
                         && let Some(Value::Object(merged_defs)) = merged.get_mut(&key)
                     {
                         for (name, def) in sibling_defs {
-                            merged_defs.entry(name.clone()).or_insert_with(|| def.clone());
+                            merged_defs
+                                .entry(name.clone())
+                                .or_insert_with(|| def.clone());
                         }
                         continue;
                     }
