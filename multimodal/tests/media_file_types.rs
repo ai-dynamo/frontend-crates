@@ -326,8 +326,18 @@ fn a9_sizes_come_from_the_header_without_a_decoder() {
     let jp2 = |colour_space: u8| {
         let colr = jp2_box(b"colr", &[1, 0, 0, 0, 0, 0, colour_space]);
         let header = jp2_box(b"jp2h", &[ihdr.as_slice(), &colr].concat());
-        [b"\0\0\0\x0cjP  \r\n\x87\n".as_slice(), &header].concat()
+        // SOC, SIZ: Lsiz, Rsiz, Xsiz 64, Ysiz 32, XOsiz 0, YOsiz 0.
+        let siz = [
+            0xff, 0x4f, 0xff, 0x51, 0, 41, 0, 0, 0, 0, 0, 64, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let codestream = jp2_box(b"jp2c", &siz);
+        [b"\0\0\0\x0cjP  \r\n\x87\n".as_slice(), &header, &codestream].concat()
     };
+    let mut pcx = fixture("pcx.pcx");
+    pcx[1] = 4;
+    let e = dimensions(&pcx).unwrap_err();
+    assert!(matches!(e, MmError::InvalidInput { .. }), "{e}");
+
     assert_eq!(dimensions(&jp2(16)).unwrap(), (32, 64));
     let cmyk = dimensions(&jp2(12)).unwrap_err();
     assert!(matches!(cmyk, MmError::Unsupported { .. }), "{cmyk}");
@@ -347,6 +357,15 @@ fn a9_sizes_come_from_the_header_without_a_decoder() {
             "Jpeg2000: the header and codestream sizes differ"
         );
     }
+    // An empty jp2c box hides the codestream's size.
+    let mut empty = fixture("jp2.jp2");
+    let at = empty.windows(4).position(|w| w == b"jp2c").unwrap() - 4;
+    empty[at..at + 4].copy_from_slice(&8u32.to_be_bytes());
+    let e = dimensions(&empty).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "Jpeg2000: the header and codestream sizes differ"
+    );
 }
 
 #[test]

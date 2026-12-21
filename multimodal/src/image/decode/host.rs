@@ -25,7 +25,7 @@ impl Format {
             Some(Self::Jpeg2000)
         } else if let Some(h) = data.first_chunk::<128>()
             && h[0] == 0x0a
-            && matches!(h[1], 0 | 2..=5)
+            && matches!(h[1], 0 | 2 | 3 | 5)
             && h[2] <= 1
             && matches!(h[3], 1 | 2 | 4 | 8)
             && matches!(h[65], 1..=4)
@@ -131,10 +131,11 @@ fn jp2_size(data: &[u8]) -> Result<Option<(usize, usize)>> {
         .and_then(|ihdr| Some((be32(ihdr, 0)? as usize, be32(ihdr, 4)? as usize)));
     // FFmpeg decodes the size of the codestream, so the two must agree.
     match (size, jp2_box(data, b"jp2c").and_then(siz_size)) {
-        (Some(size), Some(coded)) if size != coded => Err(MmError::invalid_input(
+        (None, _) => Ok(None),
+        (size, coded) if size == coded => Ok(size),
+        _ => Err(MmError::invalid_input(
             "Jpeg2000: the header and codestream sizes differ",
         )),
-        (size, _) => Ok(size),
     }
 }
 
