@@ -333,6 +333,20 @@ fn a9_sizes_come_from_the_header_without_a_decoder() {
     assert!(matches!(cmyk, MmError::Unsupported { .. }), "{cmyk}");
     let cmyk = decode_rgb(&jp2(12), &DecodeLimits::default()).unwrap_err();
     assert_eq!(cmyk.to_string(), "Jpeg2000: CMYK images are not supported");
+
+    // FFmpeg decodes the codestream's size: a header that differs from it
+    // on either axis is refused.
+    let mut swapped = fixture("jp2.jp2");
+    let at = swapped.windows(4).position(|w| w == b"ihdr").unwrap() + 4;
+    let (height, width) = dimensions(&swapped).unwrap();
+    for (h, w) in [(1, 1), (width as u32, height as u32)] {
+        swapped[at..at + 8].copy_from_slice(&[h.to_be_bytes(), w.to_be_bytes()].concat());
+        let e = dimensions(&swapped).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "Jpeg2000: the header and codestream sizes differ"
+        );
+    }
 }
 
 #[test]

@@ -113,14 +113,8 @@ impl Format {
 /// SIZ marker of a raw codestream. A JP2 file that declares CMYK is refused:
 /// FFmpeg would read its four channels as RGBA.
 fn jp2_size(data: &[u8]) -> Result<Option<(usize, usize)>> {
-    if let Some(siz) = data.strip_prefix(b"\xff\x4f\xff\x51") {
-        // Lsiz, Rsiz, then Xsiz, Ysiz, XOsiz and YOsiz.
-        let size = (|| {
-            let width = be32(siz, 4)?.checked_sub(be32(siz, 12)?)?;
-            let height = be32(siz, 8)?.checked_sub(be32(siz, 16)?)?;
-            Some((height as usize, width as usize))
-        })();
-        return Ok(size);
+    if data.starts_with(b"\xff\x4f\xff\x51") {
+        return Ok(siz_size(data));
     }
     let Some(header) = jp2_box(data, b"jp2h") else {
         return Ok(None);
@@ -133,8 +127,24 @@ fn jp2_size(data: &[u8]) -> Result<Option<(usize, usize)>> {
             "Jpeg2000: CMYK images are not supported",
         ));
     }
-    Ok(jp2_box(header, b"ihdr")
-        .and_then(|ihdr| Some((be32(ihdr, 0)? as usize, be32(ihdr, 4)? as usize))))
+    let size = jp2_box(header, b"ihdr")
+        .and_then(|ihdr| Some((be32(ihdr, 0)? as usize, be32(ihdr, 4)? as usize)));
+    // FFmpeg decodes the size of the codestream, so the two must agree.
+    match (size, jp2_box(data, b"jp2c").and_then(siz_size)) {
+        (Some(size), Some(coded)) if size != coded => Err(MmError::invalid_input(
+            "Jpeg2000: the header and codestream sizes differ",
+        )),
+        (size, _) => Ok(size),
+    }
+}
+
+/// `(height, width)` from the SIZ marker at the start of a codestream:
+/// SOC, SIZ, Lsiz, Rsiz, then Xsiz, Ysiz, XOsiz and YOsiz.
+fn siz_size(codestream: &[u8]) -> Option<(usize, usize)> {
+    let siz = codestream.strip_prefix(b"\xff\x4f\xff\x51")?;
+    let width = be32(siz, 4)?.checked_sub(be32(siz, 12)?)?;
+    let height = be32(siz, 8)?.checked_sub(be32(siz, 16)?)?;
+    Some((height as usize, width as usize))
 }
 
 /// The contents of the first box of type `kind` in `data`.
