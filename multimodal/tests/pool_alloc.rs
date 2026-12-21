@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::image::decode::{DecodeLimits, decode_rgb};
 
+const WEBP: &[u8] = include_bytes!("fixtures/mm_parity/images/lossy_90x70.webp");
+
 /// The size of the next allocation to refuse, once; 0 refuses none.
 static REFUSE: AtomicUsize = AtomicUsize::new(0);
 
@@ -37,19 +39,14 @@ static ALLOCATOR: OneShot = OneShot;
 
 #[test]
 fn a_failed_small_webp_pixel_allocation_is_an_error_and_a_retry_succeeds() {
-    let data = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/mm_parity/images/lossy_90x70.webp"
-    ))
-    .unwrap();
     let limits = DecodeLimits::default();
-    let expected = decode_rgb(&data, &limits).unwrap();
+    let expected = decode_rgb(WEBP, &limits).unwrap();
     REFUSE.store(90 * 70 * 3, Ordering::Relaxed);
-    let refused = decode_rgb(&data, &limits);
+    let refused = decode_rgb(WEBP, &limits);
     let armed = REFUSE.swap(0, Ordering::Relaxed);
     assert_eq!(armed, 0, "the decode never asked for the pixel buffer");
     let error = refused.unwrap_err();
     assert!(matches!(error, MmError::Internal { .. }), "{error:?}");
     assert_eq!(error.to_string(), "webp: cannot allocate the pixel buffer");
-    assert_eq!(decode_rgb(&data, &limits).unwrap(), expected);
+    assert_eq!(decode_rgb(WEBP, &limits).unwrap(), expected);
 }
