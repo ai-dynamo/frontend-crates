@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-tokenizers-v5.0.0...dynamo-tokenizers-v5.1.0) - 2026-12-21
+
+### Features
+
+- *(parsers)* Align Unified token input for Gemma 4 and Kimi K3 ([#826](https://github.com/ai-dynamo/frontend-crates/pull/826))
+
 ## [5.0.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-tokenizers-v4.6.0...dynamo-tokenizers-v5.0.0) - 2026-12-15
 
 ### Breaking changes
