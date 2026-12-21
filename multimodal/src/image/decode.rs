@@ -93,8 +93,13 @@ fn decode_8bit(
             });
             Ok(image::DynamicImage::ImageLuma8(narrowed))
         }
+        // Pillow keeps the high byte of 16-bit TIFF samples; into_rgba8 rounds.
         ColorType::Rgb16 | ColorType::Rgba16 if format == Some(ImageFormat::Tiff) => {
-            Ok(image::DynamicImage::ImageRgba8(image.into_rgba8()))
+            let rgba = image.into_rgba16();
+            let narrowed = image::ImageBuffer::from_fn(rgba.width(), rgba.height(), |x, y| {
+                image::Rgba(rgba.get_pixel(x, y).0.map(|v| (v >> 8) as u8))
+            });
+            Ok(image::DynamicImage::ImageRgba8(narrowed))
         }
         color => Err(MmError::invalid_input(format!(
             "image decode: unsupported color {color:?}"
@@ -1206,6 +1211,36 @@ mod tests {
             assert_eq!(
                 decode_rgb(&data, &DecodeLimits::default()).unwrap(),
                 (vec![value; size * size * 3], size, size)
+            );
+            for decode in [decode_rgb_smart, decode_rgb_on_white] {
+                assert!(matches!(
+                    decode(&data, &DecodeLimits::default()),
+                    Err(MmError::Unsupported { .. })
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn sixteen_bit_tiff_keeps_the_high_byte() {
+        let rgb = image::ImageBuffer::from_pixel(4, 2, image::Rgb([936u16, 65535, 255]));
+        for img in [
+            image::DynamicImage::ImageRgb16(rgb.clone()),
+            image::DynamicImage::ImageRgba16(image::DynamicImage::ImageRgb16(rgb).into_rgba16()),
+        ] {
+            let data = encode(&img, ImageFormat::Tiff);
+            let expected = ([3, 255, 0].repeat(8), 2, 4);
+            assert_eq!(
+                decode_rgb(&data, &DecodeLimits::default()).unwrap(),
+                expected
+            );
+            assert_eq!(
+                decode_rgb_smart(&data, &DecodeLimits::default()).unwrap(),
+                expected
+            );
+            assert_eq!(
+                decode_rgb_on_white(&data, &DecodeLimits::default()).unwrap(),
+                expected
             );
         }
     }

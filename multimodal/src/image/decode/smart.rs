@@ -36,6 +36,8 @@ fn decode_composited(
     match format {
         // Keep Pillow's JPEG backend, including its CMYK conversion.
         ImageFormat::Jpeg => return decode_rgb_exif_transposed(data, limits),
+        // dimensions() reads one ICO entry, but the image crate decodes another.
+        ImageFormat::Ico => return Err(MmError::unsupported("image: ICO is not supported here")),
         ImageFormat::Gif => {
             let gif = GifImage::new(data)?;
             let (h, w) = gif.dimensions();
