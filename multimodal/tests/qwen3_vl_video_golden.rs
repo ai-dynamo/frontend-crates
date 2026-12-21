@@ -204,6 +204,21 @@ fn video_pipeline_matches_golden_fixtures() {
             .unwrap()
             .video_layout(&case.prompt_ids, &metadata, &text)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let planned = token_layout::media_token_counts(
+            &case.prompt_ids,
+            &pixel_free,
+            metadata.len(),
+            usize::MAX,
+        )
+        .unwrap();
+        for ((count, item), &(start, end)) in planned.iter().zip(&items).zip(&expanded.offsets) {
+            assert_eq!(count.feature_tokens, item.feature_token_count, "{name}");
+            assert_eq!(
+                count.feature_tokens + count.literal_tokens,
+                (end - start + 1) as usize,
+                "{name}"
+            );
+        }
         let from_metadata =
             token_layout::apply_layout(&case.prompt_ids, &pixel_free, &counts, usize::MAX)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));

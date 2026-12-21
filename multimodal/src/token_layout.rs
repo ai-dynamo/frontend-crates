@@ -24,6 +24,39 @@ pub struct ExpandedPrompt {
     pub feature_ranges: Vec<Vec<std::ops::Range<u32>>>,
 }
 
+/// Positions contributed by one media item in a planned prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MediaTokenCounts {
+    /// Positions filled with feature embeddings, across all runs of this item.
+    pub feature_tokens: usize,
+    /// Fixed positions such as image delimiters and video timestamps.
+    pub literal_tokens: usize,
+}
+
+/// Inspect an existing request layout without expanding IDs or reading pixels.
+/// Returns one entry per media item in prompt order. The caller knows each
+/// item's modality. The layout already reflects any shared request budget.
+///
+/// Checks source coverage, item order, item count and the expanded prompt limit.
+/// Callers using this as a hint can keep their item counts on error. A successful
+/// plan describes prompt positions only. It cannot verify an encoder's output
+/// or predict a cache hit. Pass the independently produced feature counts to
+/// [`apply_layout`] when applying the layout.
+pub fn media_token_counts(
+    src: &[i32],
+    layout: &TokenLayout,
+    num_items: usize,
+    max_tokens: usize,
+) -> Result<Vec<MediaTokenCounts>> {
+    let mut counts = Vec::new();
+    validate_layout(src, layout, num_items, max_tokens, |_, item| {
+        counts.push(item);
+        Ok(())
+    })?;
+    Ok(counts)
+}
+
 /// Apply a family's [`TokenLayout`] to the original prompt. The i-th entry in
 /// `feature_token_counts` is the number of embeddings produced by media item
 /// i. The layout is validated in full before anything is allocated:
@@ -40,7 +73,23 @@ pub fn apply_layout(
     feature_token_counts: &[usize],
     max_tokens: usize,
 ) -> Result<ExpandedPrompt> {
-    let output_len = validate_layout(src, layout, feature_token_counts, max_tokens)?;
+    let output_len = validate_layout(
+        src,
+        layout,
+        feature_token_counts.len(),
+        max_tokens,
+        |item, counts| {
+            let expected = feature_token_counts[item];
+            let features = counts.feature_tokens;
+            if features != expected {
+                return Err(MmError::internal(format!(
+                    "layout: media item {item} expands to {features} feature token(s), \
+                     expected {expected}"
+                )));
+            }
+            Ok(())
+        },
+    )?;
     let mut out = Vec::new();
     out.try_reserve_exact(output_len).map_err(|error| {
         MmError::internal(format!("layout: cannot allocate expanded prompt: {error}"))
@@ -77,14 +126,14 @@ pub fn apply_layout(
     })
 }
 
-/// Check every [`apply_layout`] invariant without allocating and return the
-/// expanded length. A hostile or buggy layout is rejected here, before a
-/// `Feature { n: u32::MAX }` could reserve gigabytes.
+/// Validate the layout and report each item's counts in the same pass.
+/// The engine checks its tensors here before allocating the expanded prompt.
 fn validate_layout(
     src: &[i32],
     layout: &TokenLayout,
-    feature_token_counts: &[usize],
+    num_items: usize,
     max_tokens: usize,
+    mut visit: impl FnMut(usize, MediaTokenCounts) -> Result<()>,
 ) -> Result<usize> {
     let length_error = || MmError::internal("layout: expanded prompt exceeds u32 token limit");
     let mut output_len = 0usize;
@@ -118,9 +167,11 @@ fn validate_layout(
                         "layout: media item {item} out of prompt order, expected {placed}"
                     )));
                 }
-                let expected = *feature_token_counts.get(*item).ok_or_else(|| {
-                    MmError::internal(format!("layout: media item {item} out of range"))
-                })?;
+                if *item >= num_items {
+                    return Err(MmError::internal(format!(
+                        "layout: media item {item} out of range"
+                    )));
+                }
                 if replaced.start != consumed || replaced.end < replaced.start {
                     return Err(MmError::internal(format!(
                         "layout: media item {item} src range {replaced:?} does not resume at \
@@ -152,12 +203,13 @@ fn validate_layout(
                         "layout: media item {item} expands to zero tokens"
                     )));
                 }
-                if features != expected {
-                    return Err(MmError::internal(format!(
-                        "layout: media item {item} expands to {features} feature token(s), \
-                         expected {expected}"
-                    )));
-                }
+                visit(
+                    *item,
+                    MediaTokenCounts {
+                        feature_tokens: features,
+                        literal_tokens: tokens - features,
+                    },
+                )?;
                 add_tokens(tokens)?;
             }
         }
@@ -168,10 +220,9 @@ fn validate_layout(
             src.len()
         )));
     }
-    if placed != feature_token_counts.len() {
+    if placed != num_items {
         return Err(MmError::internal(format!(
-            "layout: places {placed} of {} media item(s)",
-            feature_token_counts.len()
+            "layout: places {placed} of {num_items} media item(s)"
         )));
     }
     if output_len > max_tokens {
@@ -344,6 +395,7 @@ mod tests {
                 ],
             }],
         };
+        assert!(media_token_counts(&[1], &layout, 1, usize::MAX).is_err());
         assert!(matches!(
             apply_layout(&[1], &layout, &[u32::MAX as usize], usize::MAX),
             Err(MmError::Internal { .. })
@@ -379,7 +431,21 @@ mod tests {
                 Segment::Text(2..3),
             ],
         };
-        let e = apply_layout(&[7, 1, 9], &layout, &[2], usize::MAX).unwrap();
+        let ids = [7, 1, 9];
+        assert_eq!(
+            media_token_counts(&ids, &layout, 1, 6).unwrap(),
+            [MediaTokenCounts {
+                feature_tokens: 2,
+                literal_tokens: 2
+            }]
+        );
+        assert!(matches!(
+            media_token_counts(&ids, &layout, 1, 5),
+            Err(MmError::LimitExceeded { .. })
+        ));
+        assert!(media_token_counts(&ids, &layout, 0, 6).is_err());
+        assert!(media_token_counts(&ids, &layout, 2, 6).is_err());
+        let e = apply_layout(&ids, &layout, &[2], usize::MAX).unwrap();
         assert_eq!(e.input_ids, vec![7, 90, 5, 5, 91, 9]);
         assert_eq!(e.offsets, vec![(1, 4)]);
         assert_eq!(e.feature_ranges, vec![vec![2..4]]);
@@ -450,6 +516,7 @@ mod tests {
         let swapped = TokenLayout {
             segments: vec![media(1, 0..1), Segment::Text(1..2), media(0, 2..3)],
         };
+        assert!(media_token_counts(&[1, 7, 1], &swapped, 2, usize::MAX).is_err());
         assert!(apply_layout(&[1, 7, 1], &swapped, &[1, 1], usize::MAX).is_err());
     }
 
