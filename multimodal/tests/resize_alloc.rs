@@ -10,14 +10,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use dynamo_multimodal::processor::DecodedMedia;
 use dynamo_multimodal::{MmError, buffers, registry};
 
-/// The largest allocation that succeeds.
-static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// The size of the one allocation that fails; 0 refuses none.
+static REFUSED: AtomicUsize = AtomicUsize::new(0);
 
 struct Capped;
 
 unsafe impl GlobalAlloc for Capped {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.size() > LIMIT.load(Ordering::Relaxed) {
+        if layout.size() == REFUSED.load(Ordering::Relaxed) {
             return std::ptr::null_mut();
         }
         unsafe { System.alloc(layout) }
@@ -37,26 +37,26 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
         height,
         width,
     };
-    // Each cap admits the features and refuses a buffer of the resize.
+    // Each case refuses the resized image, which every resize path allocates.
     let cases = [
-        // 1,935,360 feature bytes, and 2,880,000 between the passes.
+        // 483,840 bytes of resized RGB.
         (
             r#"{"family": "gemma4", "image_token_id": 258880, "boi_token_id": 255999,
                 "eoi_token_id": 258882, "patch_size": 16, "pooling_kernel_size": 3,
                 "max_soft_tokens": 70}"#,
             rgb(20_000, 100),
-            2 << 20,
+            483_840,
         ),
-        // 517,440 feature bytes, and 1,680,000 between the passes.
+        // 129,360 bytes of resized RGB.
         (
             r#"{"family": "pixtral", "image_token_id": 10, "image_break_token_id": 12,
                 "image_end_token_id": 13, "patch_size": 14, "spatial_merge_size": 2,
                 "longest_edge": 1540, "image_mean": [0.5, 0.5, 0.5],
                 "image_std": [0.5, 0.5, 0.5]}"#,
             rgb(20_000, 100),
-            1 << 20,
+            129_360,
         ),
-        // 5,419,008 feature bytes, and 20,160,000 between the passes of the base tile.
+        // 338,688 bytes of resized RGB in the base tile.
         (
             r#"{"family": "llava_next", "image_token_id": 32000, "patch_size": 14,
                 "num_additional_image_tokens": 1, "vision_feature_select_strategy": "default",
@@ -65,19 +65,18 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
                     [336, 1008]],
                 "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
                 "resample": "aten_u8"}"#,
-            // Past the 2.5M pixels that llava_next resizes on its caller.
-            rgb(20_000, 126),
-            8 << 20,
+            rgb(20_000, 100),
+            338_688,
         ),
-        // 2,408,448 feature bytes, and 3,376,128 between the passes.
+        // 602,112 bytes of resized RGB.
         (
             r#"{"family": "kimi_k25", "image_token_id": 163605, "patch_size": 14,
                 "merge_kernel_size": 2, "in_patch_limit": 16384, "patch_limit_on_one_side": 512,
                 "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]}"#,
             rgb(40_000, 157),
-            3 << 20,
+            602_112,
         ),
-        // 2,408,448 feature bytes, and 25,120,000 in the copy of the RGBA source.
+        // 25,120,000 bytes in the copy of the RGBA source.
         (
             r#"{"family": "kimi_k3", "image_token_id": 163605, "patch_size": 14,
                 "merge_kernel_size": 2, "in_patch_limit": 65536, "patch_limit_on_one_side": 512,
@@ -91,21 +90,17 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
                 height: 40_000,
                 width: 157,
             },
-            16 << 20,
+            25_120_000,
         ),
     ];
-    // A one-thread resize takes the banded kernels where the CPU has them,
-    // and they hold no whole image between the passes.
-    #[cfg(feature = "parallel")]
-    dynamo_multimodal::execution::init_pool(2).unwrap();
-    for (spec, media, cap) in cases {
+    for (spec, media, refused) in cases {
         let family = registry::processor_from_spec(spec).unwrap();
         assert!(family.process_item(&media).is_ok(), "{spec}");
         // The pool would serve the resize buffers of the call above.
         buffers::release();
-        LIMIT.store(cap, Ordering::Relaxed);
+        REFUSED.store(refused, Ordering::Relaxed);
         let result = family.process_item(&media);
-        LIMIT.store(usize::MAX, Ordering::Relaxed);
+        REFUSED.store(0, Ordering::Relaxed);
         assert!(
             matches!(
                 result,

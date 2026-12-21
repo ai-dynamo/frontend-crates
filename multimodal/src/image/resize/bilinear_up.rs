@@ -6,7 +6,7 @@
 
 use std::arch::x86_64::*;
 
-use super::{ALLOCATION_FAILED, F32Filter, f32_taps, try_filled, weighted_sum};
+use super::{ALLOCATION_FAILED, F32Filter, f32_taps, try_filled, try_with_capacity, weighted_sum};
 use crate::Result;
 
 const LANES: usize = 8;
@@ -83,7 +83,7 @@ pub(super) fn resize(
     let xs = f32_taps(w, out_w, F32Filter::Bilinear)?;
     let ys = f32_taps(h, out_h, F32Filter::Bilinear)?;
     let (full, tail) = xs.as_chunks::<LANES>();
-    let mut packs = Vec::with_capacity(full.len());
+    let mut packs = try_with_capacity(full.len())?;
     for t in full {
         let Some(p) = Pack::new(t, w) else {
             return Ok(false);

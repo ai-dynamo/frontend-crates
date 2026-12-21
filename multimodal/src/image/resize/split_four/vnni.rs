@@ -44,11 +44,12 @@ impl<'a, const D: usize> Width<'a, D> {
         if !(1..=max_groups).contains(&groups) {
             return None;
         }
-        let starts = pack_starts(c, row_in, (groups - 1) * 12 + 16);
+        let starts = pack_starts(c, row_in, (groups - 1) * 12 + 16)?;
         if starts.is_empty() {
             return None;
         }
-        let mut coeff = Vec::with_capacity(starts.len() * 4 * groups);
+        let mut coeff = Vec::new();
+        coeff.try_reserve_exact(starts.len() * 4 * groups).ok()?;
         for x in 0..starts.len() * 4 {
             for g in 0..groups {
                 coeff.push(taps(c, x, g)?);
@@ -146,7 +147,8 @@ struct Height<'a, const D: usize> {
 impl<'a, const D: usize> Height<'a, D> {
     fn new(c: &'a Coeffs) -> Option<Self> {
         let stride = c.bounds.iter().map(|b| b.1).max()?.div_ceil(4);
-        let mut coeff = Vec::with_capacity(c.bounds.len() * stride);
+        let mut coeff = Vec::new();
+        coeff.try_reserve_exact(c.bounds.len() * stride).ok()?;
         for y in 0..c.bounds.len() {
             for g in 0..stride {
                 coeff.push(taps(c, y, g)?);

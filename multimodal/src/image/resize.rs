@@ -8,6 +8,7 @@
 
 use std::mem::MaybeUninit;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::try_filled;
@@ -158,13 +159,17 @@ struct Coeffs {
 
 impl Coeffs {
     /// The coefficients of outputs `at` alone.
-    fn window(&self, at: Range<usize>) -> Coeffs {
-        Coeffs {
-            kk: self.kk[at.start * self.ksize..at.end * self.ksize].to_vec(),
-            bounds: self.bounds[at].to_vec(),
+    fn window(&self, at: Range<usize>) -> Result<Coeffs> {
+        let kk = &self.kk[at.start * self.ksize..at.end * self.ksize];
+        let mut window = Coeffs {
+            kk: try_with_capacity(kk.len())?,
+            bounds: try_with_capacity(at.len())?,
             ksize: self.ksize,
             prec: self.prec,
-        }
+        };
+        window.kk.extend_from_slice(kk);
+        window.bounds.extend_from_slice(&self.bounds[at]);
+        Ok(window)
     }
 }
 
@@ -172,6 +177,13 @@ const ALLOCATION_FAILED: &str = "resize: buffer allocation failed";
 
 fn allocation_failed() -> MmError {
     MmError::limit_exceeded(ALLOCATION_FAILED)
+}
+
+fn try_with_capacity<T>(len: usize) -> Result<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| allocation_failed())?;
+    Ok(out)
 }
 
 fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<Coeffs> {
@@ -235,7 +247,7 @@ static KEPT_COEFFS: Mutex<KeptCoeffs> = Mutex::new(Vec::new());
 
 fn kept_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<Arc<Coeffs>> {
     const KEPT: usize = 8;
-    const MAX_TAPS: usize = 1 << 18;
+    const MAX_BYTES: usize = 1 << 20;
     let key = (in_size, out_size, resample);
     let lock = || KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner);
     let mut kept = lock();
@@ -247,7 +259,7 @@ fn kept_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<
     }
     drop(kept);
     let coeffs = Arc::new(precompute_coeffs(in_size, out_size, resample)?);
-    if coeffs.kk.len() <= MAX_TAPS {
+    if size_of_val(&*coeffs.kk) + size_of_val(&*coeffs.bounds) <= MAX_BYTES {
         let mut kept = lock();
         kept.truncate(KEPT - 1);
         kept.insert(0, (key, Arc::clone(&coeffs)));
@@ -343,7 +355,7 @@ fn resample_vertical<const C: usize>(
     let len = out_h.checked_mul(w).and_then(|n| n.checked_mul(C));
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") {
-        let pairs = VerticalPairs::new(c);
+        let pairs = VerticalPairs::new(c)?;
         return try_rows(len, w * C, |yy, row| {
             // SAFETY: this CPU has AVX2.
             unsafe { fixed_vertical_row_avx2(row, src, yy, c, &pairs) }
@@ -372,14 +384,14 @@ struct VerticalPairs {
 
 #[cfg(target_arch = "x86_64")]
 impl VerticalPairs {
-    fn new(c: &Coeffs) -> Self {
+    fn new(c: &Coeffs) -> Result<Self> {
         let wide = c.kk.iter().any(|&v| i16::try_from(v).is_err());
         let split = |v: i32| match wide {
             true => ((v & 0x7fff) as u32, (v >> 15) as u16 as u32),
             false => (v as u16 as u32, 0),
         };
         let stride = c.ksize.div_ceil(2);
-        let mut pairs = Vec::with_capacity(c.bounds.len() * stride);
+        let mut pairs = try_with_capacity(c.bounds.len() * stride)?;
         for (yy, &(_, count)) in c.bounds.iter().enumerate() {
             let tap = |t: usize| match t < count {
                 true => split(c.kk[yy * c.ksize + t]),
@@ -390,11 +402,11 @@ impl VerticalPairs {
                 pairs.push(((l0 | l1 << 16) as i32, (h0 | h1 << 16) as i32));
             }
         }
-        VerticalPairs {
+        Ok(VerticalPairs {
             pairs,
             stride,
             wide,
-        }
+        })
     }
 }
 
@@ -402,15 +414,20 @@ impl VerticalPairs {
 fn fixed_vertical_row(row: &mut [u8], src: &[u8], yy: usize, c: &Coeffs) {
     let (ymin, count) = c.bounds[yy];
     let k = &c.kk[yy * c.ksize..yy * c.ksize + count];
-    let mut s = vec![1i32 << (c.prec - 1); row.len()];
-    for (y, &coef) in k.iter().enumerate() {
-        let src_row = &src[(ymin + y) * row.len()..(ymin + y + 1) * row.len()];
-        for (s, &v) in s.iter_mut().zip(src_row) {
-            *s += v as i32 * coef;
+    let n = row.len();
+    let mut sums = [0i32; 256];
+    for (at, out) in (0..).step_by(sums.len()).zip(row.chunks_mut(sums.len())) {
+        let s = &mut sums[..out.len()];
+        s.fill(1 << (c.prec - 1));
+        for (y, &coef) in k.iter().enumerate() {
+            let src_row = &src[(ymin + y) * n + at..][..out.len()];
+            for (s, &v) in s.iter_mut().zip(src_row) {
+                *s += v as i32 * coef;
+            }
         }
-    }
-    for (v, &s) in row.iter_mut().zip(&s) {
-        *v = clip8(s, c.prec);
+        for (v, &s) in out.iter_mut().zip(&*s) {
+            *v = clip8(s, c.prec);
+        }
     }
 }
 
@@ -573,7 +590,7 @@ fn vertical_pairs_avx2<const P: usize, const WIDE: bool>(
 /// lanes, so every byte is equal.
 #[cfg(target_arch = "x86_64")]
 mod avx2 {
-    use super::{Coeffs, horizontal_pixel, try_rows};
+    use super::{Coeffs, horizontal_pixel, try_rows, try_with_capacity};
     use std::arch::x86_64::*;
 
     /// PIL's 22-bit taps split as `hi << 15 | lo` into two sums that may wrap;
@@ -585,7 +602,7 @@ mod avx2 {
     }
 
     impl Pairs {
-        fn new(c: &Coeffs, groups: &[(usize, Option<usize>)]) -> Self {
+        fn new(c: &Coeffs, groups: &[(usize, Option<usize>)]) -> crate::Result<Self> {
             let wide = c.kk.iter().any(|&v| i16::try_from(v).is_err());
             let split = |v: i32| -> (u16, u16) {
                 if wide {
@@ -594,8 +611,9 @@ mod avx2 {
                     (v as u16, 0)
                 }
             };
-            let mut lo = Vec::with_capacity(c.bounds.len() * groups.len());
-            let mut hi = Vec::new();
+            let len = c.bounds.len() * groups.len();
+            let mut lo = try_with_capacity(len)?;
+            let mut hi = try_with_capacity(if wide { len } else { 0 })?;
             for (i, &(_, count)) in c.bounds.iter().enumerate() {
                 let tap = |t: Option<usize>| match t {
                     Some(t) if t < count => split(c.kk[i * c.ksize + t]),
@@ -609,11 +627,11 @@ mod avx2 {
                     }
                 }
             }
-            Pairs {
+            Ok(Pairs {
                 lo,
                 hi,
                 stride: groups.len(),
-            }
+            })
         }
 
         fn wide(&self) -> bool {
@@ -650,7 +668,7 @@ mod avx2 {
     }
 
     impl<'a> Horizontal<'a> {
-        fn new(c: &'a Coeffs, w: usize) -> Self {
+        fn new(c: &'a Coeffs, w: usize) -> crate::Result<Self> {
             let taps = c.bounds.iter().map(|b| b.1).max().unwrap_or(0);
             let (full, rest) = (taps / 5, (taps % 5).div_ceil(2));
             let mut groups = Vec::new();
@@ -666,13 +684,13 @@ mod avx2 {
                 .iter()
                 .take_while(|&&(xmin, _)| (xmin + 5 * loads) * 3 < w * 3)
                 .count();
-            Horizontal {
+            Ok(Horizontal {
                 c,
-                pairs: Pairs::new(c, &groups),
+                pairs: Pairs::new(c, &groups)?,
                 full,
                 rest,
                 simd_end,
-            }
+            })
         }
 
         fn rows(&self, src: &[u8], row_in: usize, out: &mut [u8]) {
@@ -682,14 +700,11 @@ mod avx2 {
                 // SAFETY: the dispatcher checked that the CPU has AVX2.
                 return unsafe { self.rows4(&src[..4 * row_in], out) };
             }
-            let mut src4 = Vec::with_capacity(4 * row_in);
-            for r in 0..4 {
-                src4.extend_from_slice(&src[r.min(n - 1) * row_in..][..row_in]);
+            for (src_row, out_row) in src.chunks(row_in).zip(out.chunks_exact_mut(row_out)) {
+                for (xx, pixel) in out_row.chunks_exact_mut(3).enumerate() {
+                    pixel.copy_from_slice(&horizontal_pixel::<3>(src_row, xx, self.c));
+                }
             }
-            let mut out4 = vec![0u8; 4 * row_out];
-            // SAFETY: as above.
-            unsafe { self.rows4(&src4, &mut out4) };
-            out.copy_from_slice(&out4[..out.len()]);
         }
 
         #[target_feature(enable = "avx2")]
@@ -921,7 +936,7 @@ mod avx2 {
         out_w: usize,
         c: &Coeffs,
     ) -> crate::Result<Vec<u8>> {
-        let pass = Horizontal::new(c, w);
+        let pass = Horizontal::new(c, w)?;
         let (row_in, row_out) = (w * 3, out_w * 3);
         try_rows(h.checked_mul(row_out), 4 * row_out, |i, rows| {
             pass.rows(&src[4 * i * row_in..], row_in, rows);
@@ -1127,8 +1142,8 @@ pub(crate) fn try_resize_rgb_window(
         && execution::threads() == 1
         && split_four::dot::available();
     execution::in_pool(move || {
-        let mut cv = kept_coeffs(h, out_h, fixed)?.window(rows);
-        let ch = kept_coeffs(w, out_w, fixed)?.window(cols);
+        let mut cv = kept_coeffs(h, out_h, fixed)?.window(rows)?;
+        let ch = kept_coeffs(w, out_w, fixed)?.window(cols)?;
         let (rows, cols) = (cv.bounds.len(), ch.bounds.len());
         let (tmp, out) = if fixed.vertical_first(h, w, out_h) {
             let tmp = resample_vertical::<3>(src, w, rows, &cv)?;
@@ -1352,9 +1367,8 @@ pub(crate) fn resize_rgb_planes_f32_bilinear(
         let (r, rest) = out.split_at_mut(out_h * out_w);
         let (g, b) = rest.split_at_mut(out_h * out_w);
         let band = out_w * BAND;
-        let mut bands: Vec<_> = (r.chunks_mut(band).zip(g.chunks_mut(band)))
-            .zip(b.chunks_mut(band))
-            .collect();
+        let mut bands = try_with_capacity(out_h.div_ceil(BAND))?;
+        bands.extend((r.chunks_mut(band).zip(g.chunks_mut(band))).zip(b.chunks_mut(band)));
         let per_part = bands.len().div_ceil(parts);
         let needs = |i: usize| {
             let ys = i * BAND..((i + 1) * BAND).min(out_h);
@@ -1376,14 +1390,16 @@ pub(crate) fn resize_rgb_planes_f32_bilinear(
         // Each part keeps only the width-pass rows its next bands read, computed
         // BAND source rows at a time, instead of the whole intermediate image.
         let mut parts = (bands.chunks_mut(per_part).enumerate())
-            .map(|(part, bands)| Ok((buffers::try_dirty::<f32>(rows * stride)?, part, bands)))
+            .map(|(part, bands)| {
+                let window = buffers::try_dirty::<f32>(rows * stride)?;
+                Ok((window, buffers::try_dirty::<f32>(stride)?, part, bands))
+            })
             .collect::<std::result::Result<Vec<_>, std::collections::TryReserveError>>()
             .map_err(|_| allocation_failed())?;
         execution::for_chunks_mut(&mut parts, 1, |_, part| {
-            let (window, part, bands) = &mut part[0];
+            let (window, row, part, bands) = &mut part[0];
             // Rows [lo, hi) of the width pass sit in `window` from row `base` on.
             let (mut base, mut lo, mut hi) = (0, 0, 0);
-            let mut row = vec![0.0; stride];
             for (i, ((r, g), b)) in (*part * per_part..).zip(bands.iter_mut()) {
                 let ys = i * BAND..((i + 1) * BAND).min(out_h);
                 let (need_lo, need_hi) = needs(i);
@@ -1410,8 +1426,8 @@ pub(crate) fn resize_rgb_planes_f32_bilinear(
                     let row: &[f32] = match &vtaps {
                         Some(taps) => {
                             let (ymin, weights) = &taps[yy];
-                            vertical_row_any(&mut row, window, out_w, (ymin - base, weights));
-                            &row
+                            vertical_row_any(row, window, out_w, (ymin - base, weights));
+                            row
                         }
                         None => &window[(yy - base) * stride..][..stride],
                     };
@@ -1426,8 +1442,9 @@ pub(crate) fn resize_rgb_planes_f32_bilinear(
                 }
             }
         });
-        for (window, _, _) in parts {
+        for (window, row, _, _) in parts {
             buffers::give_back(window);
+            buffers::give_back(row);
         }
         Ok(())
     })
@@ -1487,12 +1504,15 @@ fn planes_f32_bilinear_whole(
         let (r, rest) = out.split_at_mut(out_h * out_w);
         let (g, b) = rest.split_at_mut(out_h * out_w);
         let band = out_w * BAND;
-        let mut bands: Vec<_> = (r.chunks_mut(band).zip(g.chunks_mut(band)))
-            .zip(b.chunks_mut(band))
-            .collect();
+        let mut bands = try_with_capacity(out_h.div_ceil(BAND))?;
+        bands.extend((r.chunks_mut(band).zip(g.chunks_mut(band))).zip(b.chunks_mut(band)));
+        let failed = AtomicBool::new(false);
         execution::for_chunks_mut(&mut bands, 1, |i, part| {
             let ((r, g), b) = &mut part[0];
-            let mut row = vec![0.0; out_w * 3];
+            let Ok(mut row) = try_filled(Some(out_w * 3), 0.0, ALLOCATION_FAILED) else {
+                failed.store(true, Ordering::Relaxed);
+                return;
+            };
             let planes = (r.chunks_exact_mut(out_w).zip(g.chunks_exact_mut(out_w)))
                 .zip(b.chunks_exact_mut(out_w));
             for (((r, g), b), yy) in planes.zip(i * BAND..) {
@@ -1514,6 +1534,9 @@ fn planes_f32_bilinear_whole(
             }
         });
         buffers::give_back(rows);
+        if failed.load(Ordering::Relaxed) {
+            return Err(allocation_failed());
+        }
         Ok(())
     })
 }
@@ -1540,7 +1563,11 @@ fn f32_passes<S: Copy + Into<f32> + Sync>(
             f32_horizontal(src, (h, w, out_w), taps, fused, |_, s| s.into())
         }
         (false, true) => f32_vertical(src, (out_w, out_h), &f32_taps(h, out_h, filter)?, fused),
-        (false, false) => Ok(src.iter().map(|&v| v.into()).collect()),
+        (false, false) => {
+            let mut out = try_with_capacity(src.len())?;
+            out.extend(src.iter().map(|&v| v.into()));
+            Ok(out)
+        }
     }
 }
 
@@ -1662,7 +1689,16 @@ fn horizontal_rows_fma<S: Copy>(
         return;
     }
     let in_w = src_len / 3;
-    let mut band = Vec::with_capacity(in_w * ROWS * 4);
+    let mut band = Vec::new();
+    if band.try_reserve_exact(in_w * ROWS * 4).is_err() {
+        for (row, src_row) in rows
+            .chunks_exact_mut(out_len)
+            .zip(src.chunks_exact(src_len))
+        {
+            horizontal_row_fma(row, src_row, taps, sample);
+        }
+        return;
+    }
     for px in 0..in_w {
         for r in 0..ROWS {
             let pixel = &src[r * src_len + px * 3..][..3];
@@ -1904,7 +1940,13 @@ mod tests {
                 let (mut simd, mut scalar) = (vec![0u8; n], vec![0u8; n]);
                 // SAFETY: this CPU has AVX2.
                 unsafe {
-                    fixed_vertical_row_avx2(&mut simd, &src, yy, &c, &VerticalPairs::new(&c))
+                    fixed_vertical_row_avx2(
+                        &mut simd,
+                        &src,
+                        yy,
+                        &c,
+                        &VerticalPairs::new(&c).unwrap(),
+                    )
                 };
                 fixed_vertical_row(&mut scalar, &src, yy, &c);
                 assert_eq!(simd, scalar, "case {case}: {h} -> {out_h}, row {yy} of {n}");

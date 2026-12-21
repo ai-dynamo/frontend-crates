@@ -142,14 +142,11 @@ impl<'a> Horizontal<'a> {
             // SAFETY: the dispatcher checked that the CPU has NEON.
             return unsafe { self.rows4(&src[..4 * row_in], row_in, out) };
         }
-        let mut src4 = Vec::with_capacity(4 * row_in);
-        for r in 0..4 {
-            src4.extend_from_slice(&src[r.min(n - 1) * row_in..][..row_in]);
+        for (src_row, out_row) in src.chunks(row_in).zip(out.chunks_exact_mut(row_out)) {
+            for (xx, pixel) in out_row.chunks_exact_mut(3).enumerate() {
+                pixel.copy_from_slice(&horizontal_pixel::<3>(src_row, xx, self.c));
+            }
         }
-        let mut out4 = vec![0u8; 4 * row_out];
-        // SAFETY: as above.
-        unsafe { self.rows4(&src4, row_in, &mut out4) };
-        out.copy_from_slice(&out4[..out.len()]);
     }
 
     #[target_feature(enable = "neon")]
