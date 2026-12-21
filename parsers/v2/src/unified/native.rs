@@ -11,10 +11,12 @@ use super::guided_payload::{GuidedGrammar, GuidedPrefixFactory, GuidedPrefixPoli
 use super::output::UnifiedParserOutput;
 use super::parser::{UnifiedParser, UnifiedParserContinuation};
 use super::token_input::{
-    DecodedPiece, GUIDED_LITERAL_ESCAPE, restore_events, restore_guided_literals,
-    shield_guided_literals,
+    DecodedPiece, GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT, restore_events,
+    restore_guided_literals, shield_guided_literals,
 };
-use crate::tool_calling::scan::{InvokeBoundaryFactory, InvokeEmitter, WrappedBlockScanner};
+use crate::tool_calling::scan::{
+    InvokeBoundaryFactory, InvokeEmitter, ProseControlState, WrappedBlockScanner,
+};
 use crate::tool_calling::traits::Result;
 
 /// A [`UnifiedParser`] backed by the shared marker scanner.
@@ -455,13 +457,16 @@ impl<N: NativeUnified> GuidedRouted<N> {
                         Some(GuidedPrefilledHeader::Pending) | None => None,
                     };
                     let named_tool = named_tool.or(prefilled_tool.clone());
-                    let guided = GuidedState::new(
+                    let mut guided = GuidedState::new(
                         reasoning,
                         self.native.guided_grammar(),
                         named_tool,
                         starting_state,
                         invalid_guided_payload,
                     );
+                    if !self.controls.is_empty() {
+                        guided.prose = ProseControlState::quote_blind();
+                    }
                     (Some(Box::new(guided)), prefill, prefilled_tool.is_some())
                 }
                 (UnifiedToolOutputMode::GuidedJson { .. }, None) => {
@@ -681,7 +686,9 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
                         .ok_or_else(|| anyhow::anyhow!("unknown control ID {id}"))?;
                     projected.push_str(marker);
                 }
-                DecodedPiece::Text(text) if text.contains(['<', GUIDED_LITERAL_ESCAPE]) => {
+                DecodedPiece::Text(text)
+                    if text.contains(['<', GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT]) =>
+                {
                     projected.push_str(&shield_guided_literals(text));
                 }
                 DecodedPiece::Text(text) => projected.push_str(text),

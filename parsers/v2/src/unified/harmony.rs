@@ -2803,7 +2803,7 @@ mod tests {
 
     #[test]
     fn guided_literal_shielding_is_reversible_for_adjacent_escape_characters() {
-        let alphabet = ['<', GUIDED_LITERAL_ESCAPE, 'e', 'l'];
+        let alphabet = ['<', GUIDED_LITERAL_ESCAPE, '\u{e001}', 'l'];
         for length in 0..=4 {
             for mut pattern in 0..4usize.pow(length) {
                 let input: String = (0..length)
@@ -2819,6 +2819,9 @@ mod tests {
                 );
             }
         }
+        // JSON decoding of a model's escape sequence can yield an escape that opens no pair.
+        let decoded = format!("{GUIDED_LITERAL_ESCAPE}\"");
+        assert_eq!(restore_guided_literals(&decoded), decoded);
     }
 
     #[test]

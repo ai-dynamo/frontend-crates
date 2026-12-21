@@ -25,10 +25,10 @@ use std::collections::HashSet;
 
 pub(crate) const BLOCK_START: &str = "<tool_call>";
 pub(crate) const BLOCK_END: &str = "</tool_call>";
-const ARG_KEY_START: &str = "<arg_key>";
-const ARG_KEY_END: &str = "</arg_key>";
-const ARG_VALUE_START: &str = "<arg_value>";
-const ARG_VALUE_END: &str = "</arg_value>";
+pub(crate) const ARG_KEY_START: &str = "<arg_key>";
+pub(crate) const ARG_KEY_END: &str = "</arg_key>";
+pub(crate) const ARG_VALUE_START: &str = "<arg_value>";
+pub(crate) const ARG_VALUE_END: &str = "</arg_value>";
 
 const ORPHAN_ANCHORS: [&str; 4] = [BLOCK_END, ARG_KEY_START, ARG_KEY_END, ARG_VALUE_START];
 
