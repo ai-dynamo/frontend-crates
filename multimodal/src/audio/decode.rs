@@ -135,24 +135,30 @@ fn host_demuxer(data: &[u8]) -> Option<&'static str> {
 
 /// An MP4 can open with top-level padding boxes (`free`, `skip`) before `ftyp`.
 fn is_mp4(data: &[u8]) -> bool {
-    let mut at = 0usize;
-    for _ in 0..4 {
-        let Some(size) = data.get(at..at + 4) else {
-            return false;
-        };
-        match data.get(at + 4..at + 8) {
+    let mut rest = data;
+    loop {
+        match rest.get(4..8) {
             Some(b"ftyp") => return true,
-            Some(b"free" | b"skip") => {
-                let size = u32::from_be_bytes(size.try_into().unwrap()) as usize;
-                if size < 8 {
-                    return false;
-                }
-                at = at.saturating_add(size);
-            }
+            Some(b"free" | b"skip") => {}
             _ => return false,
         }
+        // Size 1 puts a 64-bit size after the type; size 0 runs to the end.
+        let (size, header) = match u32::from_be_bytes(rest[..4].try_into().unwrap()) {
+            1 => match rest.get(8..16) {
+                Some(large) => (u64::from_be_bytes(large.try_into().unwrap()), 16),
+                None => return false,
+            },
+            size => (u64::from(size), 8),
+        };
+        let next = usize::try_from(size)
+            .ok()
+            .filter(|&size| size >= header)
+            .and_then(|size| rest.get(size..));
+        let Some(next) = next else {
+            return false;
+        };
+        rest = next;
     }
-    false
 }
 
 fn decode_host(data: &[u8], limits: &DecodeLimits, demuxer: &str) -> Result<DecodedMedia> {
@@ -539,6 +545,35 @@ mod tests {
         assert!(decode(&[], &DecodeLimits::default()).is_err());
         let nan = wav(&f32::NAN.to_le_bytes(), 1, 3, 32);
         assert!(decode(&nan, &DecodeLimits::default()).is_err());
+    }
+
+    #[test]
+    fn mp4_is_found_after_any_padding_boxes() {
+        let box_of = |size: u32, kind: &[u8]| [&size.to_be_bytes(), kind].concat();
+        let ftyp = box_of(16, b"ftypM4A \0\0\0\0");
+        let large_free = [
+            &1u32.to_be_bytes(),
+            b"free".as_slice(),
+            &16u64.to_be_bytes(),
+        ]
+        .concat();
+        for (data, expected) in [
+            ([box_of(8, b"free").repeat(4), ftyp.clone()].concat(), true),
+            (
+                [box_of(8, b"skip"), large_free.clone(), ftyp.clone()].concat(),
+                true,
+            ),
+            ([box_of(8, b"moov"), ftyp.clone()].concat(), false),
+            ([box_of(0, b"free"), ftyp.clone()].concat(), false),
+            ([box_of(4, b"free"), ftyp.clone()].concat(), false),
+            (
+                [&1u32.to_be_bytes(), b"free".as_slice(), &8u64.to_be_bytes()].concat(),
+                false,
+            ),
+            (b"\xff\xff\xff\xfffree".to_vec(), false),
+        ] {
+            assert_eq!(is_mp4(&data), expected, "{data:?}");
+        }
     }
 
     #[test]
