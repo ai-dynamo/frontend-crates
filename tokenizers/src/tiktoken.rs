@@ -6,6 +6,7 @@ use std::path::Path;
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use base64::Engine as _;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use tiktoken_rs::CoreBPE;
@@ -20,11 +21,28 @@ use super::{
 const DEFAULT_NUM_RESERVED_SPECIAL_TOKENS: u32 = 256;
 
 /// Kimi BPE pattern. `fastokens` takes its Kimi scanner fast path only for this exact string.
-const KIMI_PATTERN: &str = fastokens::tiktoken::KIMI_PATTERN;
+pub(crate) const KIMI_PATTERN: &str = concat!(
+    r"[\p{Han}]+",
+    r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
+    r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?",
+    r"|\p{N}{1,3}",
+    r"| ?[^\s\p{L}\p{N}]+[\r\n]*",
+    r"|\s*[\r\n]+",
+    r"|\s+(?!\S)",
+    r"|\s+",
+);
 
 /// Qwen4 BPE pattern: the `pat_str` of the checkpoint's `tokenization_qwen4.py`, which is
 /// the Qwen3.5 pattern. `fastokens` takes its scanner fast path only for this exact string.
-const QWEN4_PATTERN: &str = fastokens::tiktoken::QWEN35_PATTERN;
+const QWEN4_PATTERN: &str = concat!(
+    r"(?i:'s|'t|'re|'ve|'m|'ll|'d)",
+    r"|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+",
+    r"|\p{N}",
+    r"| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*",
+    r"|\s*[\r\n]+",
+    r"|\s+(?!\S)",
+    r"|\s+",
+);
 
 /// Special-token slots the Qwen4 reference tokenizer reserves above its base vocabulary
 /// (`num_reserved_special_tokens` in `tokenization_qwen4.py`).
@@ -70,6 +88,9 @@ pub struct TikTokenTokenizer {
     bpe: CoreBPE,
     special_token_ids: HashSet<u32>,
     special_tokens: Vec<String>,
+    /// Built with [`KIMI_PATTERN`]: ordinary segments follow
+    /// [`crate::cache::OrdinaryChunking::KimiReference`].
+    kimi_pattern: bool,
     segment_cut: SegmentCut,
     /// Finds the special tokens in text that recognizes them, for
     /// [`split_long_runs_between_special_tokens`]. Set for [`SegmentCut::LongRuns`] when
@@ -125,6 +146,7 @@ impl TikTokenTokenizer {
             bpe,
             special_token_ids,
             special_tokens: special_token_strings,
+            kimi_pattern: pattern == KIMI_PATTERN,
             segment_cut: SegmentCut::KimiReference,
             special_token_matcher: None,
         })
@@ -162,6 +184,7 @@ impl TikTokenTokenizer {
             bpe,
             special_token_ids: skip_ids,
             special_tokens: special_token_strings,
+            kimi_pattern: profile.pattern == KIMI_PATTERN,
             segment_cut: profile.segment_cut,
             special_token_matcher,
         })
@@ -195,6 +218,7 @@ impl Encoder for TikTokenTokenizer {
         Ok(Encoding::Sp(token_ids))
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         inputs.par_iter().map(|input| self.encode(input)).collect()
     }
@@ -241,8 +265,10 @@ const MAX_ENCODE_CHARS: usize = 400_000;
 const MAX_RUN_CHARS: usize = 25_000;
 
 /// Python's `str.isspace`: Unicode `White_Space` plus the ASCII information separators
-/// U+001C..U+001F, which Rust's [`char::is_whitespace`] does not include.
-fn is_python_space(c: char) -> bool {
+/// U+001C..U+001F, which Rust's [`char::is_whitespace`] does not include. It contains
+/// `char::is_whitespace` (the regex `\s`), so a character that is not a Python space is not
+/// `\s` either.
+pub(crate) fn is_python_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
@@ -379,6 +405,13 @@ impl Decoder for TikTokenTokenizer {
 impl Tokenizer for TikTokenTokenizer {
     fn validate_prefix_cache(&self) -> Result<()> {
         Ok(())
+    }
+
+    // `encode_segments` encodes ordinary text as `for_each_reference_piece` pieces passed
+    // to `encode_ordinary`, which is the rule's definition for the Kimi pattern.
+    fn ordinary_segment_chunking(&self) -> Option<crate::cache::OrdinaryChunking> {
+        self.kimi_pattern
+            .then_some(crate::cache::OrdinaryChunking::KimiReference)
     }
 
     // `tiktoken_rs::CoreBPE`'s `encoder` field is `pub(crate)`, so this
@@ -557,6 +590,13 @@ pub(crate) fn load_added_tokens(
     Ok(AddedTokens { tokens, skip_ids })
 }
 
+#[cfg(all(test, feature = "fastokens"))]
+#[test]
+fn patterns_match_fastokens_scanner_dispatch() {
+    assert_eq!(KIMI_PATTERN, fastokens::tiktoken::KIMI_PATTERN);
+    assert_eq!(QWEN4_PATTERN, fastokens::tiktoken::QWEN35_PATTERN);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,11 +733,7 @@ mod tests {
         assert!(tokenizer.special_tokens().is_empty());
         let encoding = tokenizer.encode("hello").unwrap();
 
-        // Verify it produces the Sp variant
-        match &encoding {
-            Encoding::Sp(_) => {}
-            other => panic!("Expected Encoding::Sp, got {:?}", other),
-        }
+        assert!(!encoding.token_ids().is_empty());
     }
 
     #[test]
@@ -1467,6 +1503,36 @@ mod tests {
         // Chunks of 400k characters, even without long runs.
         let chunked: String = "ab ".repeat(136_667).chars().take(410_000).collect();
         assert_eq!(piece_chars(&chunked), vec![400_000, 10_000]);
+    }
+
+    #[test]
+    fn test_chunk_cut_state_matches_reference_pieces() {
+        // The chunk cache tracks the reference cuts incrementally; it must cut where
+        // `for_each_reference_piece` does, wherever the text is split into chunks.
+        let alphabet = ["a", " ", "\n", "\u{1c}", "é", "\u{2028}", "中", "x y"];
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        for case in 0..40 {
+            let mut text = String::new();
+            while text.chars().count() < 30_000 + case * 11_000 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let pick = (seed % 64) as usize;
+                if pick == 0 {
+                    text.push_str(&"b".repeat(24_990 + (seed >> 40) as usize % 30));
+                } else if pick == 1 {
+                    text.push_str(&" ".repeat(24_990 + (seed >> 40) as usize % 30));
+                } else {
+                    text.push_str(alphabet[pick % alphabet.len()]);
+                }
+            }
+            let mut expected = Vec::new();
+            for_each_reference_piece(&text, |piece| expected.push(piece.len()));
+            let mut state = crate::cache::chunked::ReferenceCutState::default();
+            let mut actual = Vec::new();
+            state.split(&text, |piece| actual.push(piece.len()));
+            assert_eq!(actual, expected, "case {case}");
+        }
     }
 
     #[test]

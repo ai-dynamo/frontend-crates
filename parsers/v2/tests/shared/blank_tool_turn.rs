@@ -265,6 +265,7 @@ fn dsml_families_keep_their_whitespace_contract() {
 
 /// GPT-OSS ingests token ids; its framing text is unchanged on both input paths.
 #[test]
+#[cfg(feature = "harmony")]
 fn gpt_oss_output_is_unchanged() {
     let native_call = "<|start|>assistant<|channel|>commentary to=functions.enter_digit <|constrain|>json<|message|>{\"digit\": \"1\"}<|call|>";
     let blank = "<|start|>assistant<|channel|>final<|message|>\n<|return|>";

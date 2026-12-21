@@ -7,6 +7,9 @@ mod encoding;
 mod reader;
 
 use super::shared_input::SharedInput;
+#[cfg(test)]
+use super::token_input::{GUIDED_LITERAL_ESCAPE, restore_guided_literals};
+use super::token_input::{restore_events, shield_guided_literals};
 use reader::DeltaReader;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -19,8 +22,8 @@ use openai_harmony::chat::Role;
 use crate::tool_calling::arguments::{parsed_json_literal, raw_json_literal, valid_json_reader};
 use crate::tool_calling::traits::{Result, Tool, ToolCallDelta};
 use crate::unified::{
-    GuidedChannel, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified, UnifiedParser,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
+    GuidedChannel, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified, ResponseFraming,
+    UnifiedParser, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
     UnifiedParserStartingState, UnifiedToolOutputMode,
 };
 
@@ -40,47 +43,6 @@ const CONTROL_MARKERS: &[&str] = &[
     TURN_END,
     HANDOFF,
 ];
-const GUIDED_LITERAL_ESCAPE: char = '\u{e000}';
-
-// Distinct suffixes keep adjacent '<' and literal escape characters reversible.
-fn shield_guided_literals(text: &str) -> String {
-    let mut shielded = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if ch == GUIDED_LITERAL_ESCAPE {
-            shielded.push(GUIDED_LITERAL_ESCAPE);
-            shielded.push('e');
-        } else if ch == '<' {
-            shielded.push(GUIDED_LITERAL_ESCAPE);
-            shielded.push('l');
-        } else {
-            shielded.push(ch);
-        }
-    }
-    shielded
-}
-
-fn restore_guided_literals(text: &str) -> String {
-    let mut restored = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == GUIDED_LITERAL_ESCAPE {
-            match chars.peek() {
-                Some('e') => {
-                    chars.next();
-                    restored.push(GUIDED_LITERAL_ESCAPE);
-                }
-                Some('l') => {
-                    chars.next();
-                    restored.push('<');
-                }
-                _ => restored.push(ch),
-            }
-        } else {
-            restored.push(ch);
-        }
-    }
-    restored
-}
 
 fn harmony_encoding() -> Result<&'static HarmonyEncoding> {
     harmony_gpt_oss_encoding()
@@ -1296,6 +1258,10 @@ impl NativeUnified for HarmonyNative {
         true
     }
 
+    /// Accepted without a change: a Harmony message body that is a JSON document
+    /// already keeps the control markers inside its strings, whatever the request.
+    fn set_response_framing(&mut self, _framing: ResponseFraming) {}
+
     fn input_capabilities(&self) -> UnifiedParserInputCapabilities {
         UnifiedParserInputCapabilities {
             text: true,
@@ -1413,20 +1379,7 @@ impl NativeUnified for HarmonyNative {
     }
 
     fn restore_guided_token_literals(&self, output: &mut UnifiedParserOutput) {
-        for event in &mut output.events {
-            match event {
-                crate::unified::UnifiedParserEvent::Text(text)
-                | crate::unified::UnifiedParserEvent::Reasoning(text) => {
-                    *text = restore_guided_literals(text);
-                }
-                crate::unified::UnifiedParserEvent::ToolCall(call) => {
-                    call.arguments = restore_guided_literals(&call.arguments);
-                }
-                crate::unified::UnifiedParserEvent::MessageStart(_)
-                | crate::unified::UnifiedParserEvent::MessageEnd
-                | crate::unified::UnifiedParserEvent::ToolCallAbandoned { .. } => {}
-            }
-        }
+        restore_events(output);
     }
 
     fn finish_native(&mut self, output: &mut UnifiedParserOutput) -> Result<()> {

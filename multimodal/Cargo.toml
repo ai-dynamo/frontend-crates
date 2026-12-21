@@ -4,7 +4,7 @@
 [package]
 name = "dynamo-multimodal"
 readme = "README.md"
-version = "0.2.50"
+version = "0.2.51"
 edition.workspace = true
 description = "Shared multimodal input processing, prompt geometry, token accounting, and content identity for LLM inference serving."
 authors.workspace = true
@@ -63,7 +63,9 @@ symphonia = { version = "0.6", default-features = false, features = [
     "wav", "pcm", "flac", "mp3", "ogg", "vorbis",
 ], optional = true }
 serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
+# A spec or settings number must read back as the f64 that was written: the
+# default parser can land one ULP off, which can change a token count.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 tokio = { workspace = true, optional = true, features = ["net", "time"] }
 turbojpeg.workspace = true
 url = { workspace = true, optional = true }

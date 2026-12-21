@@ -10056,3 +10056,19 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 145a9eeba38c00b3f11c24f8c66a927fbbae271eabf9eadeeee5b7ea1b4d6a38
+    output:
+      assembled:
+      - kind: reasoning
+        text: Plan.
+      - kind: text
+        text: '{"note":"<|end|>"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Plan.
+        - kind: text
+          text: '{"note":"<|end|>"}'
+      - expected: []

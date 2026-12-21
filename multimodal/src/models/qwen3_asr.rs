@@ -42,7 +42,7 @@ const FEATURE_LIMITS: FeatureLimits = FeatureLimits {
     max_values: MELS * (MAX_SAMPLES / HOP),
 };
 
-#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Qwen3AsrSpec {
     pub audio_token_id: i32,

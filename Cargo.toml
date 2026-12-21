@@ -43,12 +43,12 @@ chrono = { version = "0.4", default-features = false, features = [
 clap = "4"
 derive_builder = "0.20"
 dynamo-parsers = { path = "parsers/v1", version = "13.1.1" }
-dynamo-parsers-v2 = { path = "parsers/v2", version = "0.11.2" }
+dynamo-parsers-v2 = { path = "parsers/v2", version = "0.11.5" }
 dynamo-protocols = { path = "protocols", version = "12.0.0" }
 dynamo-decisions = { path = "decisions", version = "0.1.2" }
-dynamo-renderer = { path = "renderer", version = "11.4.0" }
+dynamo-renderer = { path = "renderer", version = "12.0.2" }
 dynamo-server = { path = "server", version = "0.1.0" }
-dynamo-tokenizers = { path = "tokenizers", version = "4.5.1" }
+dynamo-tokenizers = { path = "tokenizers", version = "5.0.0" }
 either = { version = "1.13", features = ["serde"] }
 fastokens = "0.3.4"
 futures = "0.3"
@@ -84,7 +84,8 @@ prost-types = "0.14.4"
 pyo3 = { version = "0.22", features = ["extension-module"] }
 rayon = "1"
 regex = "1"
-rstest = "0.25"
+# The dependency name is fixed as `rstest`; avoid crate-name's manifest read in Bazel tests.
+rstest = { version = "0.25", default-features = false, features = ["async-timeout"] }
 rustc-hash = "1.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
@@ -102,7 +103,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tokio-stream = "0.1"
 tokio-test = "0.4.4"
 tokio-util = "0.7"
-tokenizers = { version = "0.23.2", default-features = false }
+tokenizers = { version = "=1.0.0", features = ["regex"] }
 tonic = "0.14.6"
 tonic-health = "0.14.6"
 tower = "0.5"

@@ -27,7 +27,7 @@ use crate::{MmError, Result};
 
 /// Resolved processor params: the ids from `config.json`, the knobs from the
 /// image processor.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct HyV4VlSpec {
     /// `<｜hy_image▁pad:opensource｜>`: the prompt's placeholder and every
     /// feature position, newline positions included.
