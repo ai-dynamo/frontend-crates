@@ -7,38 +7,13 @@
 
 use std::arch::x86_64::*;
 
-use super::{Coeffs, banded, horizontal_pixel, pack_starts};
+use super::{Coeffs, banded, horizontal_pixel, pack_starts, taps};
 use crate::Result;
 
 pub(in crate::image::resize) fn available() -> bool {
     std::arch::is_x86_feature_detected!("avx512f")
         && std::arch::is_x86_feature_detected!("avx512bw")
         && std::arch::is_x86_feature_detected!("avx512vnni")
-}
-
-fn digits(v: i32) -> Option<[i8; 3]> {
-    let lo = v as i8;
-    let rest = (i64::from(v) - i64::from(lo)) >> 8;
-    let mid = rest as i8;
-    let hi = i8::try_from((rest - i64::from(mid)) >> 8).ok()?;
-    Some([lo, mid, hi])
-}
-
-/// Four signed digits in the order that VPDPBUSD reads the four pixels.
-fn taps<const D: usize>(c: &Coeffs, x: usize, g: usize) -> Option<[i32; D]> {
-    let count = c.bounds[x].1;
-    let k = &c.kk[x * c.ksize..][..count];
-    let mut packed = [0i32; D];
-    for j in 0..4 {
-        let weight = digits(k.get(4 * g + j).copied().unwrap_or(0))?;
-        if D == 2 && weight[2] != 0 {
-            return None;
-        }
-        for (p, v) in packed.iter_mut().zip(weight) {
-            *p |= i32::from(v as u8) << (8 * j);
-        }
-    }
-    Some(packed)
 }
 
 #[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
@@ -256,39 +231,4 @@ pub(in crate::image::resize) fn resize<const D: usize>(
         |out, src, yy| height.row(out, src, yy),
     )
     .map(Some)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn two_digits_never_truncate_a_tap() {
-        let mut c = Coeffs {
-            bounds: vec![(0, 4)],
-            kk: vec![-32768, -1, 256, 32639],
-            ksize: 4,
-            prec: 16,
-        };
-        let [lo, hi] = taps::<2>(&c, 0, 0).unwrap().map(i32::to_le_bytes);
-        for (i, v) in c.kk.iter().enumerate() {
-            assert_eq!(i32::from(lo[i] as i8) + (i32::from(hi[i] as i8) << 8), *v);
-        }
-        c.kk[3] = 32640;
-        assert!(taps::<2>(&c, 0, 0).is_none());
-        assert!(taps::<3>(&c, 0, 0).is_some());
-    }
-
-    #[test]
-    fn signed_byte_digit_sums_equal_full_i32_sums() {
-        for v in (-1 << 22..=1 << 22).step_by(107) {
-            let [a, b, c] = digits(v).unwrap().map(i32::from);
-            for u in [0, 1, 17, 128, 254, 255] {
-                assert_eq!(u * v, u * a + ((u * b) << 8) + ((u * c) << 16));
-            }
-        }
-        for boundary in [i32::MIN, i32::MAX] {
-            assert_eq!(digits(boundary), None);
-        }
-    }
 }
