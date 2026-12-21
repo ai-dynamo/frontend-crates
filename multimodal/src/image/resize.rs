@@ -179,6 +179,17 @@ fn allocation_failed() -> MmError {
     MmError::limit_exceeded(ALLOCATION_FAILED)
 }
 
+/// A short source would leave output rows unwritten, and a reused buffer keeps
+/// a previous image there.
+fn check_rgb_len(src: &[u8], h: usize, w: usize) -> Result<()> {
+    match h.checked_mul(w).and_then(|n| n.checked_mul(3)) == Some(src.len()) {
+        true => Ok(()),
+        false => Err(MmError::invalid_input(
+            "resize: the RGB buffer does not match its size",
+        )),
+    }
+}
+
 fn try_with_capacity<T>(len: usize) -> Result<Vec<T>> {
     let mut out = Vec::new();
     out.try_reserve_exact(len)
@@ -262,7 +273,9 @@ fn kept_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> Result<
     if size_of_val(&*coeffs.kk) + size_of_val(&*coeffs.bounds) <= MAX_BYTES {
         let mut kept = lock();
         kept.truncate(KEPT - 1);
-        kept.insert(0, (key, Arc::clone(&coeffs)));
+        if kept.try_reserve(1).is_ok() {
+            kept.insert(0, (key, Arc::clone(&coeffs)));
+        }
     }
     Ok(coeffs)
 }
@@ -671,7 +684,7 @@ mod avx2 {
         fn new(c: &'a Coeffs, w: usize) -> crate::Result<Self> {
             let taps = c.bounds.iter().map(|b| b.1).max().unwrap_or(0);
             let (full, rest) = (taps / 5, (taps % 5).div_ceil(2));
-            let mut groups = Vec::new();
+            let mut groups = try_with_capacity(3 * full + rest)?;
             for t in (0..full).map(|load| load * 5) {
                 groups.extend([(t, Some(t + 1)), (t + 2, Some(t + 3)), (t + 4, None)]);
             }
@@ -999,6 +1012,7 @@ pub(crate) fn try_resize_rgb(
     out_w: usize,
     resample: Resample,
 ) -> Result<Vec<u8>> {
+    check_rgb_len(src, h, w)?;
     // Decide before entering the pool: inside a worker, `threads()` is 1
     // even when the usual two passes would fan out over multiple cores.
     #[cfg(target_arch = "x86_64")]
@@ -1119,6 +1133,7 @@ pub(crate) fn try_resize_rgb_window(
     rows: Range<usize>,
     cols: Range<usize>,
 ) -> Result<Vec<u8>> {
+    check_rgb_len(src, h, w)?;
     let fixed = match resample {
         Resample::Pil(filter) => Some(FixedPoint::Pil(filter)),
         Resample::AtenU8 => Some(FixedPoint::AtenU8(Filter::Bicubic)),
@@ -1389,13 +1404,13 @@ pub(crate) fn resize_rgb_planes_f32_bilinear(
         let rows = (span + 2 * BAND + 128).min(h);
         // Each part keeps only the width-pass rows its next bands read, computed
         // BAND source rows at a time, instead of the whole intermediate image.
-        let mut parts = (bands.chunks_mut(per_part).enumerate())
-            .map(|(part, bands)| {
-                let window = buffers::try_dirty::<f32>(rows * stride)?;
-                Ok((window, buffers::try_dirty::<f32>(stride)?, part, bands))
-            })
-            .collect::<std::result::Result<Vec<_>, std::collections::TryReserveError>>()
-            .map_err(|_| allocation_failed())?;
+        let mut parts = try_with_capacity(bands.len().div_ceil(per_part))?;
+        for (part, bands) in bands.chunks_mut(per_part).enumerate() {
+            let window =
+                buffers::try_dirty::<f32>(rows * stride).map_err(|_| allocation_failed())?;
+            let row = buffers::try_dirty::<f32>(stride).map_err(|_| allocation_failed())?;
+            parts.push((window, row, part, bands));
+        }
         execution::for_chunks_mut(&mut parts, 1, |_, part| {
             let (window, row, part, bands) = &mut part[0];
             // Rows [lo, hi) of the width pass sit in `window` from row `base` on.
@@ -2360,6 +2375,13 @@ mod tests {
                 "{h}x{w} to {out_h}x{out_w}"
             );
         }
+    }
+
+    #[test]
+    fn a_short_rgb_buffer_is_invalid_input() {
+        let src = vec![0x11; 512 * 175 * 3];
+        let result = try_resize_rgb(&src, 513, 175, 513, 176, Resample::AtenU8);
+        assert!(matches!(result, Err(MmError::InvalidInput { .. })));
     }
 
     #[test]
