@@ -32,6 +32,20 @@ unsafe impl GlobalAlloc for Capped {
         LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
         unsafe { System.dealloc(pointer, layout) }
     }
+    /// Counts only the growth, as an in-place or remapped reallocation does.
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let grow = size.saturating_sub(layout.size());
+        if LIVE.fetch_add(grow, Ordering::Relaxed) + grow > CAP.load(Ordering::Relaxed) {
+            LIVE.fetch_sub(grow, Ordering::Relaxed);
+            return std::ptr::null_mut();
+        }
+        let moved = unsafe { System.realloc(pointer, layout, size) };
+        match moved.is_null() {
+            true => LIVE.fetch_sub(grow, Ordering::Relaxed),
+            false => LIVE.fetch_sub(layout.size().saturating_sub(size), Ordering::Relaxed),
+        };
+        moved
+    }
 }
 
 #[global_allocator]
@@ -229,12 +243,17 @@ fn a_resize_after_a_recycled_tensor_reclaims_the_idle_buffer() {
     assert!(result.is_ok(), "{:?}", result.err());
 }
 
-/// A WAV file of `samples` mono PCM16 samples at `rate`.
+/// A WAV file of `samples` mono PCM16 samples at `rate`; a streamed one
+/// declares no length, as a WAV written to a pipe.
 #[cfg(feature = "audio-decode")]
-fn wav(samples: usize, rate: u32) -> Vec<u8> {
-    let data = (samples * 2) as u32;
+fn wav(samples: usize, rate: u32, streamed: bool) -> Vec<u8> {
+    let data = if streamed {
+        u32::MAX
+    } else {
+        (samples * 2) as u32
+    };
     let mut out = b"RIFF".to_vec();
-    out.extend((36 + data).to_le_bytes());
+    out.extend(data.saturating_add(36).to_le_bytes());
     out.extend(b"WAVEfmt ");
     out.extend(16u32.to_le_bytes());
     out.extend(1u16.to_le_bytes());
@@ -266,7 +285,11 @@ fn a_resample_after_recycled_pcm_reclaims_the_idle_buffer() {
     };
     buffers::set_idle_limit(0);
     buffers::set_idle_limit(640 << 20);
-    let pcm = decode::decode(&wav(4 << 20, 16000), &decode::DecodeLimits::default()).unwrap();
+    let pcm = decode::decode(
+        &wav(4 << 20, 16000, false),
+        &decode::DecodeLimits::default(),
+    )
+    .unwrap();
     buffers::recycle_decoded_media([pcm]);
     // The 4 MiB copy of `mono` and the resampler fit; its 8 MiB output fits only
     // once the idle 16 MiB PCM is freed.
@@ -280,4 +303,102 @@ fn a_resample_after_recycled_pcm_reclaims_the_idle_buffer() {
     );
     CAP.store(usize::MAX, Ordering::Relaxed);
     assert!(result.is_ok(), "{:?}", result.err());
+}
+
+/// The resampler returns its own buffer, so no copy of the output is live at the end.
+#[cfg(feature = "audio-decode")]
+#[test]
+fn a_resample_returns_its_buffer_without_a_copy() {
+    use dynamo_multimodal::audio::{decode, waveform};
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mono = vec![0.25f32; 1 << 20];
+    let config = waveform::WaveformConfig {
+        sample_rate: 16000,
+        resample: waveform::ResamplePolicy::RubatoFft,
+        max_samples: None,
+        pad_to_samples: None,
+    };
+    buffers::set_idle_limit(0);
+    buffers::set_idle_limit(640 << 20);
+    let pcm = decode::decode(
+        &wav(4 << 20, 16000, false),
+        &decode::DecodeLimits::default(),
+    )
+    .unwrap();
+    buffers::recycle_decoded_media([pcm]);
+    // The 4 MiB copy of `mono` and the 8 MiB output fit next to the idle 16 MiB
+    // PCM; a second 8 MiB copy of the output does not.
+    CAP.store(LIVE.load(Ordering::Relaxed) + (16 << 20), Ordering::Relaxed);
+    let result = waveform::prepare(
+        &mono,
+        8000,
+        1,
+        &config,
+        &waveform::WaveformLimits::default(),
+    );
+    CAP.store(usize::MAX, Ordering::Relaxed);
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+/// A streamed WAV grows its PCM in place: the old and the new buffer are never both live.
+#[cfg(feature = "audio-decode")]
+#[test]
+fn a_streamed_wav_grows_its_pcm_in_place() {
+    use dynamo_multimodal::audio::decode;
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let wav = wav(480_000, 16000, true);
+    buffers::set_idle_limit(0);
+    CAP.store(LIVE.load(Ordering::Relaxed) + 3_100_000, Ordering::Relaxed);
+    let result = decode::decode(&wav, &decode::DecodeLimits::default());
+    CAP.store(usize::MAX, Ordering::Relaxed);
+    buffers::set_idle_limit(640 << 20);
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+/// A log-mel scratch allocation that fails returns `LimitExceeded` and does not abort.
+#[cfg(feature = "audio")]
+#[test]
+fn a_log_mel_scratch_failure_returns_an_error() {
+    use dynamo_multimodal::audio::features::{
+        CenterPadding, FeatureLimits, FftOutputPrecision, LogMelConfig, LogMelExtractor, MelScale,
+        WindowFunction,
+    };
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let extractor = LogMelExtractor::new(LogMelConfig {
+        sample_rate: 16000,
+        n_fft: 8192,
+        hop_length: 160,
+        n_mels: 128,
+        min_frequency: 0.0,
+        max_frequency: 8000.0,
+        mel_scale: MelScale::Slaney,
+        slaney_normalize: true,
+        window: WindowFunction::HannPeriodic,
+        center: CenterPadding::Reflect,
+        fft_output: FftOutputPrecision::F32,
+        drop_last_frame: true,
+        log_floor: 1e-10,
+        dynamic_range: Some(8.0),
+        output_offset: 4.0,
+        output_scale: 0.25,
+    })
+    .unwrap();
+    let mono = vec![0.25f32; 16000];
+    buffers::set_idle_limit(0);
+    // Room for the 64 KiB frame buffer, not for the 512 KiB 16-frame power array.
+    CAP.store(LIVE.load(Ordering::Relaxed) + 400_000, Ordering::Relaxed);
+    let result = extractor.extract(&mono, 16000, mono.len(), &FeatureLimits::default());
+    CAP.store(usize::MAX, Ordering::Relaxed);
+    buffers::set_idle_limit(640 << 20);
+    assert!(
+        matches!(result, Err(MmError::LimitExceeded { .. })),
+        "{:?}",
+        result.map(|features| features.data.len())
+    );
 }

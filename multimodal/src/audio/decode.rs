@@ -246,14 +246,12 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
             total - start
         };
         if additional > samples.capacity() - start {
-            // Grow through the pool, so that `recycle_decoded_media` can keep the final buffer.
-            let mut grown = buffers::try_kept((start + additional).max(2 * samples.capacity()))
-                .map_err(|e| MmError::internal_with_source("audio: cannot allocate PCM", e))?;
-            if grown.len() < start {
-                grown.resize(start, 0.0);
-            }
-            grown[..start].copy_from_slice(&samples[..start]);
-            samples = grown;
+            // Take the first buffer from the pool, so that `recycle_decoded_media` can keep it.
+            let grown = match samples.capacity() {
+                0 => buffers::try_kept(additional).map(|kept| samples = kept),
+                _ => buffers::try_grow(&mut samples, start + additional),
+            };
+            grown.map_err(|e| MmError::internal_with_source("audio: cannot allocate PCM", e))?;
         }
         if samples.len() < total {
             samples.resize(total, 0.0);

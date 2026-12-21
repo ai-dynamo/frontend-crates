@@ -178,19 +178,20 @@ impl PowerSpectrum {
         }
     }
 
-    fn scratch(&self) -> SpectrumScratch {
-        match self {
+    fn scratch(&self) -> Result<SpectrumScratch> {
+        let zeros = |len| filled(len, Complex::default());
+        Ok(match self {
             Self::Even { fft, .. } => SpectrumScratch {
-                packed: vec![Complex::default(); fft.len()],
-                spectrum: vec![Complex::default(); fft.len()],
-                fft: vec![Complex::default(); fft.get_outofplace_scratch_len()],
+                packed: zeros(fft.len())?,
+                spectrum: zeros(fft.len())?,
+                fft: zeros(fft.get_outofplace_scratch_len())?,
             },
             Self::Odd(fft) => SpectrumScratch {
                 packed: Vec::new(),
                 spectrum: fft.make_output_vec(),
                 fft: fft.make_scratch_vec(),
             },
-        }
+        })
     }
 
     /// The power of each bin of the transform of `signal` into lane `lane` of `power`,
@@ -369,6 +370,11 @@ impl LogMelConfig {
             num_mels: self.n_mels,
         })
     }
+}
+
+/// `len` copies of `value` for the extractor's scratch; `LimitExceeded` when the allocation fails.
+fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
+    crate::image::try_filled(Some(len), value, "audio: cannot allocate log-mel scratch")
 }
 
 fn hz_to_mel(hz: f64, scale: MelScale) -> f64 {
@@ -686,15 +692,15 @@ impl LogMelExtractor {
             ));
         }
         super::validate_pcm(mono, sample_rate, 1)?;
-        let mut buffer = vec![0.0; cfg.n_fft];
-        let mut scratch = self.fft.scratch();
-        let mut power = vec![[0.0; LANES]; cfg.n_fft / 2 + 1];
+        let mut buffer = filled(cfg.n_fft, 0.0)?;
+        let mut scratch = self.fft.scratch()?;
+        let mut power = filled(cfg.n_fft / 2 + 1, [0.0; LANES])?;
         let floor = cfg.log_floor.log10() as f32;
         // Every value is written below: computed frames here, skipped ones in the padding fill.
         let mut features = crate::buffers::try_dirty(cfg.n_mels * plan.num_frames)
             .map_err(|e| MmError::internal_with_source("audio: cannot allocate features", e))?;
-        let mut energies = vec![[0.0f64; LANES]; self.validated.filters.len()];
-        let mut logs = vec![0.0f32; energies.len() * LANES];
+        let mut energies = filled(self.validated.filters.len(), [0.0f64; LANES])?;
+        let mut logs = filled(energies.len() * LANES, 0.0f32)?;
         let mut lanes = [0; LANES];
         let mut filled = 0;
         let mut max = f32::NEG_INFINITY;
@@ -1022,7 +1028,7 @@ mod tests {
         for n_fft in [2, 4, 6, 14, 16, 30, 400, 402, 512] {
             let realfft = RealFftPlanner::<f64>::new().plan_fft_forward(n_fft);
             let spectrum = PowerSpectrum::new(n_fft);
-            let mut scratch = spectrum.scratch();
+            let mut scratch = spectrum.scratch().unwrap();
             for round in [false, true] {
                 let signal: Vec<f64> = (0..n_fft)
                     .map(|_| {
