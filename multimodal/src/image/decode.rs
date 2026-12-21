@@ -69,8 +69,13 @@ fn rgb8(image: image::DynamicImage) -> Result<Vec<u8>> {
         let (pixels, _) = samples.as_chunks::<STEP>();
         let mut out = buffers::try_dirty(pixels.len() * 3)
             .map_err(|_| MmError::limit_exceeded("image decode: RGB allocation failed"))?;
-        for (to, from) in out.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
-            *to = rgb(from);
+        if cfg!(target_arch = "aarch64") {
+            // aarch64 writes `rgb`'s array to the stack and reads it back by byte: 14x slower on Graviton4.
+            rgb_bytewise::<STEP>(&mut out, &samples);
+        } else {
+            for (to, from) in out.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+                *to = rgb(from);
+            }
         }
         buffers::give_back(samples);
         Ok(out)
@@ -81,6 +86,16 @@ fn rgb8(image: image::DynamicImage) -> Result<Vec<u8>> {
         DynamicImage::ImageLumaA8(image) => expand::<2>(image.into_raw(), |&[l, _]| [l; 3]),
         DynamicImage::ImageRgba8(image) => expand::<4>(image.into_raw(), |&[r, g, b, _]| [r, g, b]),
         image => Ok(image.into_rgb8().into_raw()),
+    }
+}
+
+/// RGB of `samples` with `STEP` bytes per pixel: the first 3 bytes of 4, else the gray byte.
+fn rgb_bytewise<const STEP: usize>(out: &mut [u8], samples: &[u8]) {
+    let (g, b) = if STEP == 4 { (1, 2) } else { (0, 0) };
+    for (to, from) in out.chunks_exact_mut(3).zip(samples.chunks_exact(STEP)) {
+        to[0] = from[0];
+        to[1] = from[g];
+        to[2] = from[b];
     }
 }
 
@@ -696,6 +711,35 @@ mod tests {
         let mut buf = std::io::Cursor::new(Vec::new());
         img.write_to(&mut buf, fmt).unwrap();
         buf.into_inner()
+    }
+
+    #[test]
+    fn the_bytewise_rgb_loop_matches_into_rgb8() {
+        use image::{DynamicImage, ImageBuffer};
+        let samples: Vec<u8> = (0..4 * 7 * 5).map(|i| (i * 37 % 251) as u8).collect();
+        let rgb = |image: DynamicImage| image.into_rgb8().into_raw();
+        let mut out = vec![0; 3 * 7 * 5];
+        rgb_bytewise::<1>(&mut out, &samples[..35]);
+        assert_eq!(
+            out,
+            rgb(DynamicImage::ImageLuma8(
+                ImageBuffer::from_raw(7, 5, samples[..35].to_vec()).unwrap()
+            ))
+        );
+        rgb_bytewise::<2>(&mut out, &samples[..70]);
+        assert_eq!(
+            out,
+            rgb(DynamicImage::ImageLumaA8(
+                ImageBuffer::from_raw(7, 5, samples[..70].to_vec()).unwrap()
+            ))
+        );
+        rgb_bytewise::<4>(&mut out, &samples);
+        assert_eq!(
+            out,
+            rgb(DynamicImage::ImageRgba8(
+                ImageBuffer::from_raw(7, 5, samples.clone()).unwrap()
+            ))
+        );
     }
 
     #[test]
