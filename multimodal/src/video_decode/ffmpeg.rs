@@ -68,6 +68,8 @@ struct Probe {
     time_base: (u64, u64),
     /// Each packet's time (pts, else dts), in time units, in file order.
     times: Vec<i64>,
+    /// Whether a packet had no pts, so that its time is a decode time.
+    dts: bool,
     /// The latest packet end, in time units.
     end: i64,
 }
@@ -76,7 +78,7 @@ struct Probe {
 pub(super) fn demux(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'_>> {
     let format = format(source)?;
     let input = load(source, max_input_bytes)?;
-    let args = [
+    let mut args = vec![
         "-select_streams",
         "v:0",
         "-show_entries",
@@ -87,6 +89,11 @@ pub(super) fn demux(source: &dyn ByteSource, max_input_bytes: usize) -> Result<T
         "-max_pixels",
         "67108864",
     ];
+    // find_stream_info decodes a frame before the caller's limits apply.
+    // Matroska keeps the frame size in its track header, so it needs none.
+    if format == "matroska" {
+        args.push("-nofind_stream_info");
+    }
     let out = host_codec::run(true, format, &input, MAX_PROBE_BYTES, &args)?;
     let mut track = track(parse_probe(out.as_slice())?, source)?;
     track.probed = Some(input);
@@ -132,6 +139,7 @@ fn track(probe: Probe, source: &dyn ByteSource) -> Result<Track<'_>> {
         track_id: None,
         ffmpeg_shift: 0.0,
         cut_at: None,
+        decode_times: probe.dts,
         probed: None,
         source,
     })
@@ -147,6 +155,7 @@ fn parse_probe(out: impl BufRead) -> Result<Probe> {
         height: 0,
         time_base: (0, 0),
         times: Vec::new(),
+        dts: false,
         end: i64::MIN,
     };
     let mut rotation = 0i64;
@@ -176,9 +185,12 @@ fn parse_probe(out: impl BufRead) -> Result<Probe> {
                         "video has more than {MAX_PACKETS} packets"
                     )));
                 }
-                let time = match int("pts").or_else(|| int("dts")) {
+                let time = match int("pts") {
                     Some(time) => time?,
-                    None => return Err(bad("a packet without a time")),
+                    None => {
+                        probe.dts = true;
+                        int("dts").ok_or_else(|| bad("a packet without a time"))??
+                    }
                 };
                 let duration = int("duration").transpose()?.unwrap_or(0);
                 probe.times.push(time);
@@ -265,7 +277,11 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
         .collect();
     wanted.dedup();
     let times: Vec<f64> = frames.iter().map(|p| p.pts + track.ffmpeg_shift).collect();
+    // A time that repeats, or a decode time, does not pick one frame: take
+    // every frame in output order, and fail on a frame too few or too many.
+    let in_order = track.decode_times || times.windows(2).any(|w| w[0] == w[1]);
     let (returned, terms): (Vec<u64>, Vec<String>) = match wanted.last() {
+        Some(_) if in_order => ((0..frames.len() as u64).collect(), Vec::new()),
         Some(&last) if wanted.len() > MAX_SELECT => (
             (0..=last).collect(),
             vec![near(&times, last as usize, true)],
@@ -279,7 +295,8 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
         Some(id) => format!("0:i:{id}"),
         None => "0:v:0".into(),
     };
-    let args = frame_args(&stream, &terms.join("+"), returned.len());
+    let extra = usize::from(in_order);
+    let args = frame_args(&stream, &terms.join("+"), returned.len() + extra);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let info = track.info();
     let header = format!("P6\n{} {}\n255\n", info.width, info.height);
@@ -294,13 +311,13 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
         input: &input_options,
     };
     let asked = returned.len();
-    let max_output = asked * len;
+    let max_output = (asked + extra) * len;
     let mut returned = returned.into_iter();
     host_codec::run_with(false, format, input, max_output, &args, &options, |frame| {
         let rgb = pixels(&frame, &header, len)?;
-        let at = returned
-            .next()
-            .ok_or_else(|| MmError::internal("ffmpeg returned more frames than asked"))?;
+        let at = returned.next().ok_or_else(|| {
+            MmError::invalid_input("ffmpeg returned more frames than the file has")
+        })?;
         if let Ok(index) = shown.binary_search(&at) {
             sampler.push_turned_rgb(rgb, frames[at as usize].pts, index as u64);
         }
@@ -387,6 +404,7 @@ stream|codec_name=h264|width=256|height=256|time_base=1/10240
                 height: 256,
                 time_base: (1, 10240),
                 times: vec![0, 2048, 1024, 3072, 5120, 4096, 6144, 8192, 7168, 9216],
+                dts: false,
                 end: 10240,
             }
         );
@@ -451,7 +469,10 @@ packet|pts=N/A|dts=60|duration=N/A
 stream|codec_name=mpeg4|width=64|height=48|time_base=1/10
 ";
         let probe = parse_probe(text.as_bytes()).unwrap();
-        assert_eq!((probe.times, probe.end), (vec![59, 60], 60));
+        assert_eq!(
+            (probe.times, probe.dts, probe.end),
+            (vec![59, 60], true, 60)
+        );
         let source: &[u8] = &[];
         let text = text.replace("pts=N/A|", "");
         let info = track(parse_probe(text.as_bytes()).unwrap(), &source)

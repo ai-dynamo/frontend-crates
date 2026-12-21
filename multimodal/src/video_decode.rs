@@ -305,6 +305,9 @@ struct Track<'a> {
     ffmpeg_shift: f64,
     /// Where the last complete sample of a cut MP4 file ends.
     cut_at: Option<u64>,
+    /// Whether some packet times are decode times, which reordered frames do
+    /// not display at.
+    decode_times: bool,
     /// The file ffprobe read, when the crate's demuxers do not read the
     /// container: then the packets carry only their times, and only the host
     /// FFmpeg decodes the track.
@@ -1245,6 +1248,7 @@ fn demux_mp4(source: &dyn ByteSource) -> Result<Track<'_>> {
         track_id: Some(video.track_id),
         ffmpeg_shift: raw_end as f64 / timescale - (video.start_time + end as f64 / timescale),
         cut_at,
+        decode_times: false,
         probed: None,
         source,
     })
@@ -1410,6 +1414,7 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         track_id: None,
         ffmpeg_shift: 0.0,
         cut_at: None,
+        decode_times: false,
         probed: None,
         source,
     })
@@ -4337,6 +4342,59 @@ mod tests {
                 decode_frames_with(&cut, &[6, 20, 31], None, &limits, ffmpeg::decode).unwrap();
             assert_eq!(frames.timestamps(), [2.4, 3.8, 4.9]);
             assert_frames_present_in(&frames, &full, 3);
+        }
+
+        #[test]
+        fn frames_with_a_repeated_or_decode_time_keep_their_display_index() {
+            if !ffmpeg_here("frames_with_a_repeated_or_decode_time_keep_their_display_index") {
+                return;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let clip = |name: &str, args: &[&str]| {
+                let out = dir.path().join(name);
+                let status = std::process::Command::new("/usr/bin/ffmpeg")
+                    .args(["-v", "error", "-i"])
+                    .arg(
+                        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("tests/fixtures/video_decode/h264_444.mp4"),
+                    )
+                    .args(args)
+                    .arg(&out)
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                std::fs::read(out).unwrap()
+            };
+            // Frame 1 takes frame 0's time; then B-frames in AVI, whose
+            // packets have no pts.
+            let repeated = clip(
+                "repeated.mkv",
+                &[
+                    "-vf",
+                    "setpts='if(eq(N,1),0,PTS)'",
+                    "-fps_mode",
+                    "passthrough",
+                    "-g",
+                    "1",
+                    "-c:v",
+                    "ffv1",
+                ],
+            );
+            let reordered = clip("reordered.avi", &["-bf", "2", "-c:v", "mpeg4"]);
+            let limits = VideoDecodeLimits::default();
+            for clip in [repeated, reordered] {
+                let frames = decode_frames_with(
+                    &clip.as_slice(),
+                    &[0, 3, 6, 9],
+                    None,
+                    &limits,
+                    ffmpeg::decode,
+                )
+                .unwrap();
+                for (at, index) in [0, 3, 6, 9].into_iter().enumerate() {
+                    assert_frame_color(&frames, at, color(index));
+                }
+            }
         }
 
         #[test]
