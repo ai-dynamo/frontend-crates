@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
+/// The default cap on the pixels of a frame the decoder allocates.
+pub(crate) const MAX_PIXELS: u64 = 67_108_864;
+
 /// How a run differs from the image and audio default.
 pub(crate) struct Options<'a> {
     /// Wall-clock limit of the run.
@@ -20,6 +23,8 @@ pub(crate) struct Options<'a> {
     pub piece: Option<usize>,
     /// Options for the input, given before it.
     pub input: &'a [&'a str],
+    /// The decoder's `-max_pixels`.
+    pub max_pixels: u64,
 }
 
 impl Default for Options<'_> {
@@ -28,6 +33,7 @@ impl Default for Options<'_> {
             timeout: TIMEOUT,
             piece: None,
             input: &[],
+            max_pixels: MAX_PIXELS,
         }
     }
 }
@@ -95,7 +101,8 @@ pub(crate) fn run_with(
     ]);
     command.args(options.input);
     if !probe {
-        command.args(["-threads", "1", "-max_pixels", "67108864", "-i", "fd:"]);
+        let max_pixels = options.max_pixels.to_string();
+        command.args(["-threads", "1", "-max_pixels", &max_pixels, "-i", "fd:"]);
     }
     command.args(args);
     if probe {

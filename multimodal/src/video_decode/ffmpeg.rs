@@ -48,15 +48,12 @@ use super::{
     ByteSource, MAX_PACKETS, Packet, Payload, Sampler, Track, VideoCodec, VideoDecodeLimits,
     read_error,
 };
-use crate::host_codec::{self, Options};
+use crate::host_codec::{self, MAX_PIXELS, Options};
 use crate::{MmError, Result};
 
 /// Wall-clock limit of one ffmpeg run, which decodes every frame up to the
 /// last one sampled.
 const TIMEOUT: Duration = Duration::from_secs(60);
-
-/// The decoder pixel cap that [`host_codec`] gives ffmpeg.
-const MAX_PIXELS: u64 = 67_108_864;
 
 /// Cap on ffprobe's output: a packet line takes about 45 bytes.
 const MAX_PROBE_BYTES: usize = MAX_PACKETS * 64;
@@ -92,7 +89,7 @@ pub(super) fn demux<'a>(
 ) -> Result<Track<'a>> {
     let format = format(source)?;
     let input = load(source, limits.max_input_bytes)?;
-    let pixels = u64::from(limits.max_width) * u64::from(limits.max_height);
+    let pixels = padded(limits.max_width, limits.max_height);
     let run_probe = |max_pixels: u64, find_stream_info: bool| {
         let max_pixels = max_pixels.min(MAX_PIXELS).to_string();
         let mut args = vec![
@@ -362,6 +359,7 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
         timeout: TIMEOUT,
         piece: Some(len),
         input: &input_options,
+        max_pixels: padded(track.width, track.height).min(MAX_PIXELS),
     };
     let asked = returned.len();
     let max_output = (asked + extra) * len;
@@ -385,6 +383,14 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
     }
 }
 
+/// The `-max_pixels` a decoder needs for a `width` x `height` frame: it pads
+/// the frame to its alignment, and mpegvideo checks a scratch buffer of
+/// (stride + 64) x 280 pixels.
+fn padded(width: u32, height: u32) -> u64 {
+    let width = u64::from(width).next_multiple_of(128) + 128;
+    width * u64::from(height).next_multiple_of(64).max(280)
+}
+
 /// A `select` term for the frame whose time is nearer to `times[j]` than to
 /// the times next to it, or with `up_to` for every frame until that one.
 fn near(times: &[f64], j: usize, up_to: bool) -> String {
@@ -404,9 +410,9 @@ fn near(times: &[f64], j: usize, up_to: bool) -> String {
 /// turned `turns` clockwise quarter turns with autorotate's filters.
 /// FFmpeg scales a frame of another size to the size of the first, so a
 /// frame that is not `width` x `height` fails the scale expression. The
-/// check comes before the turn, which reads a frame of another size
-/// unchecked; the last scaler converts to RGB after the turn, as after
-/// autorotate.
+/// check comes before `select`, which drops frames unchecked, and before the
+/// turn, which reads a frame of another size unchecked; the last scaler
+/// converts to RGB after the turn, as after autorotate.
 fn frame_args(
     stream: &str,
     select: &str,
@@ -425,7 +431,7 @@ fn frame_args(
     };
     let filters = match select {
         "" => format!("{same_size}{turn}"),
-        select => format!("select={select},{same_size}{turn}"),
+        select => format!("{same_size},select={select}{turn}"),
     };
     args.extend(["-vf".into(), filters]);
     args.extend(["-fps_mode".into(), "passthrough".into()]);
@@ -596,8 +602,8 @@ stream|codec_name=mpeg4|width=64|height=48|time_base=1/10
         assert_eq!(near(&[7.0], 0, false), "1");
         assert_eq!(
             frame_args("0:i:2", &terms[..2].join("+"), 2, (64, 48), 0).join(" "),
-            "-copyts -map 0:i:2 -vf select=lte(t\\,0.25)+between(t\\,0.25\\,0.75),\
-             scale=w=if(eq(iw\\,64)*eq(ih\\,48)\\,iw\\,0/0):h=ih:eval=frame \
+            "-copyts -map 0:i:2 -vf scale=w=if(eq(iw\\,64)*eq(ih\\,48)\\,iw\\,0/0):h=ih:eval=frame,\
+             select=lte(t\\,0.25)+between(t\\,0.25\\,0.75) \
              -fps_mode passthrough -frames:v 2 -pix_fmt rgb24 -c:v ppm -f image2pipe -"
         );
         let args = frame_args("0:v:0", "", 2, (64, 48), 3);

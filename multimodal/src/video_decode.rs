@@ -4411,7 +4411,7 @@ mod tests {
                     .unwrap();
                 assert!(status.success());
             };
-            // Five 128x96 frames, then five 256x192 frames, in one MP4.
+            // Five 128x96 frames, five 256x192 frames, then five 128x96 frames, in one MP4.
             for size in ["128x96", "256x192"] {
                 let source = format!("testsrc2=size={size}:rate=10:duration=0.5");
                 let out = format!("{size}.mp4");
@@ -4421,7 +4421,7 @@ mod tests {
             }
             std::fs::write(
                 dir.path().join("list.txt"),
-                "file '128x96.mp4'\nfile '256x192.mp4'\n",
+                "file '128x96.mp4'\nfile '256x192.mp4'\nfile '128x96.mp4'\n",
             )
             .unwrap();
             ffmpeg(&[
@@ -4445,7 +4445,7 @@ mod tests {
                 };
                 let frames = decode(&[0, 4]).unwrap();
                 assert_eq!((frames.width(), frames.height()), size, "{name}");
-                for indices in [&[9][..], &[0, 9]] {
+                for indices in [&[9][..], &[0, 9], &[0, 12]] {
                     let e = decode(indices).unwrap_err();
                     assert!(
                         matches!(e, MmError::InvalidInput { .. }),
@@ -4453,6 +4453,44 @@ mod tests {
                     );
                 }
             }
+            // Two 3072x3072 frames between: the decoder refuses to allocate them.
+            ffmpeg(&[
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:size=3072x3072:rate=10:duration=0.2",
+                "-c:v",
+                "libx264",
+                "-g",
+                "1",
+                "big.mp4",
+            ]);
+            std::fs::write(
+                dir.path().join("list.txt"),
+                "file '128x96.mp4'\nfile 'big.mp4'\nfile '128x96.mp4'\n",
+            )
+            .unwrap();
+            ffmpeg(&[
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                "list.txt",
+                "-c",
+                "copy",
+                "big_join.mp4",
+            ]);
+            let clip = std::fs::read(dir.path().join("big_join.mp4")).unwrap();
+            let e = decode_frames_with(
+                &clip.as_slice(),
+                &[0, 3, 8, 11],
+                None,
+                &limits,
+                ffmpeg::decode,
+            )
+            .unwrap_err();
+            assert_eq!(e.to_string(), "ffmpeg returned 2 of the 4 frames asked");
         }
 
         #[test]
@@ -4635,10 +4673,13 @@ mod tests {
             let frames = decode_sampled(&mpeg4, 3, &limits(64, 48)).unwrap();
             assert_eq!((frames.width(), frames.height()), (64, 48));
             let e = decode_sampled(&mpeg4, 3, &limits(63, 48)).unwrap_err();
+            assert_eq!(e.to_string(), "64x48 video exceeds the 63x48 decode limit");
+            let big = clip("big.mov", "3072x3072", "mpeg4");
+            let e = decode_sampled(&big, 1, &limits(64, 48)).unwrap_err();
             assert!(matches!(e, MmError::LimitExceeded { .. }), "{e:?}");
             assert_eq!(
                 e.to_string(),
-                "ffprobe finds no frame size in the headers or in frames within the 63x48 decode limit"
+                "ffprobe finds no frame size in the headers or in frames within the 64x48 decode limit"
             );
         }
     }
