@@ -350,12 +350,14 @@ fn resample_vertical<const C: usize>(
 
 /// Each output row's taps as `[lo0, lo1]` and `[hi0, hi1]` i16 lane pairs
 /// (see `avx2::Pairs`), made once per pass.
+#[cfg(target_arch = "x86_64")]
 struct VerticalPairs {
     pairs: Vec<(i32, i32)>,
     stride: usize,
     wide: bool,
 }
 
+#[cfg(target_arch = "x86_64")]
 impl VerticalPairs {
     fn new(c: &Coeffs) -> Self {
         let wide = c.kk.iter().any(|&v| i16::try_from(v).is_err());
@@ -1584,6 +1586,7 @@ fn horizontal_row_fma<S: Copy>(
 }
 
 /// The rows that [`horizontal_rows_fma`] sums at once, one per f32 lane.
+#[cfg(target_arch = "x86_64")]
 const ROWS: usize = 8;
 
 /// [`horizontal_row_fma`] of [`ROWS`] rows at once: the rows' values of each
