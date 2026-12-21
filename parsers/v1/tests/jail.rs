@@ -251,6 +251,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn kimi_k3_jail_preserves_text_after_literal_response_frame_in_argument() {
+        let input_chunks = [
+            "<|open|>tools<|sep|><|open|>call tool=\"lookup\" index=\"1\"<|sep|><",
+            "|open|>argument key=\"q\" type=\"string\"<|sep|><|close|>argument<|s",
+            "ep|><|open|>response<|sep|>literal<|close|>response<|sep|>after<",
+            "|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>",
+        ];
+        let input = input_chunks.concat();
+        let (direct_calls, direct_text) =
+            dynamo_parsers::tool_calling::parsers::detect_and_parse_tool_call_with_recovery(
+                &input,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(direct_calls.is_empty());
+        assert_eq!(direct_text.as_deref(), Some("literal"));
+
+        let mut chunks: Vec<_> = input_chunks
+            .into_iter()
+            .map(|text| test_utils::create_mock_response_chunk(text.to_string(), 0))
+            .collect();
+        chunks.last_mut().unwrap().data.as_mut().unwrap().choices[0].finish_reason =
+            Some(FinishReason::Stop);
+
+        let results: Vec<_> = JailedStream::builder()
+            .tool_call_parser("kimi_k3")
+            .build()
+            .apply_with_finish_reason(stream::iter(chunks))
+            .collect()
+            .await;
+        let choices: Vec<_> = results
+            .iter()
+            .flat_map(|chunk| &chunk.data.as_ref().unwrap().choices)
+            .collect();
+
+        assert_eq!(test_utils::reconstruct_content(&results), "literalafter");
+        assert!(
+            choices
+                .iter()
+                .all(|choice| choice.delta.tool_calls.is_none())
+        );
+        assert_eq!(
+            choices.last().unwrap().finish_reason,
+            Some(FinishReason::Stop)
+        );
+    }
+
+    #[tokio::test]
     async fn test_reserved_partial_marker_defers_contentless_metadata() {
         let marker = "<|close|>mes";
         for finish in [FinishReason::Length, FinishReason::Stop] {

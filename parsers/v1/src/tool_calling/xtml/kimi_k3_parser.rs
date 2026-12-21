@@ -273,8 +273,8 @@ fn earliest_position(text: &str, markers: &[&str]) -> Option<usize> {
     markers.iter().filter_map(|marker| text.find(marker)).min()
 }
 
-/// Extract only the model's response channel, or pass plain unwrapped text
-/// through. Text after the response closes is XTML epilogue, not user content.
+/// Extract the model's response channel or pass plain unwrapped text through.
+/// Text after the response close is XTML epilogue, not user content.
 fn extract_response_text(message: &str) -> String {
     let logical_end =
         earliest_position(message, &[MESSAGE_CLOSE, END_OF_MSG]).unwrap_or(message.len());
@@ -327,6 +327,49 @@ fn extract_response_text(message: &str) -> String {
     }
 
     strip_leading_message_open(logical).to_string()
+}
+
+/// Preserve text after a framed response when it is part of an argument in a
+/// Kimi K3 call the parser rejected. The jail owns this recovery because batch
+/// parsing keeps the response close as its user-visible boundary.
+pub(crate) fn preserve_unparsed_argument_suffix(
+    message: &str,
+    normal_text: Option<String>,
+) -> Option<String> {
+    let mut normal_text = normal_text?;
+    let logical_end =
+        earliest_position(message, &[MESSAGE_CLOSE, END_OF_MSG]).unwrap_or(message.len());
+    let logical = &message[..logical_end];
+    let Some(open) = logical.find(RESPONSE_OPEN) else {
+        return Some(normal_text);
+    };
+    let body = &logical[open + RESPONSE_OPEN.len()..];
+    let Some(response_close) = body.find(RESPONSE_CLOSE) else {
+        return Some(normal_text);
+    };
+    let Some(call_start) =
+        logical[..open]
+            .rmatch_indices(CALL_OPEN_PREFIX)
+            .find_map(|(call_start, _)| {
+                let (attrs, _) = parse_call_header(&logical[call_start..])?;
+                (attr_value(&attrs, "tool").is_some() && attr_value(&attrs, "index").is_some())
+                    .then_some(call_start)
+            })
+    else {
+        return Some(normal_text);
+    };
+    let Some(argument_start) = logical[..open].rfind(ARGUMENT_OPEN_PREFIX) else {
+        return Some(normal_text);
+    };
+    if argument_start <= call_start || !logical[argument_start..open].contains(ARGUMENT_CLOSE) {
+        return Some(normal_text);
+    }
+    let suffix = &body[response_close + RESPONSE_CLOSE.len()..];
+    let Some(argument_close) = suffix.find(ARGUMENT_CLOSE) else {
+        return Some(normal_text);
+    };
+    normal_text.push_str(&suffix[..argument_close]);
+    Some(normal_text)
 }
 
 fn strip_leading_message_open(text: &str) -> &str {

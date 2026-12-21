@@ -51,7 +51,9 @@ use crate::tool_calling::harmony::payload::{HarmonyPayload, HarmonyVisible};
 use crate::tool_calling::json::base_json_parser::parse_indexed_calls;
 use crate::tool_calling::json::{JsonParserType, try_tool_call_parse_basic_json};
 use crate::tool_calling::parsers::get_tool_parser_map;
-use crate::tool_calling::xtml::{RESPONSE_CLOSE, SPACED_RESPONSE_CLOSE};
+use crate::tool_calling::xtml::{
+    RESPONSE_CLOSE, SPACED_RESPONSE_CLOSE, preserve_unparsed_argument_suffix,
+};
 use crate::tool_calling::{
     ToolCallResponse, detect_tool_call_start, find_tool_call_end_position,
     try_tool_call_parse_aggregate, try_tool_call_parse_aggregate_finalize,
@@ -3217,6 +3219,13 @@ impl JailedStream {
                     .await
                 };
                 let parse_result = parse_result.map(|(calls, normal_text)| {
+                    let normal_text = if calls.is_empty()
+                        && is_kimi_k3_parser(self.tool_call_parser.as_deref())
+                    {
+                        preserve_unparsed_argument_suffix(accumulated_content, normal_text)
+                    } else {
+                        normal_text
+                    };
                     if options.kimi_k3_call_opener_handoff
                         && is_kimi_k3_parser(self.tool_call_parser.as_deref())
                     {
