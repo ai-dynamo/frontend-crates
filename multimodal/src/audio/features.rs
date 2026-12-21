@@ -552,7 +552,6 @@ mod avx2 {
         blocks * 4
     }
 
-    /// The leading multiple of four values; returns how many it wrote.
     #[target_feature(enable = "avx2,fma")]
     pub(super) fn log10_f32_all(xs: &[f64], out: &mut [f32]) -> usize {
         let blocks = xs.len().min(out.len()) / 4;
