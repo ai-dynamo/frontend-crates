@@ -245,7 +245,7 @@ jobs:
         uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ runner.temp }}/native-publication
-          key: ${{ runner.os }}-native-publication-v5-${{ steps.identity.outputs.key }}
+          key: ${{ runner.os }}-native-publication-v4-${{ github.ref }}-${{ steps.identity.outputs.key }}
       - name: Admit cached publication or fall back to cold generation
         id: cache
         run: python3 conformance/utils/src/ci_publication.py restore --identity '${{ steps.identity.outputs.key }}'
