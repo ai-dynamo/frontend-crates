@@ -190,12 +190,6 @@ fn resample(
             })?;
     let chunk = resampler.input_frames_next();
     let delay = resampler.output_delay();
-    let needed = expected
-        .checked_add(delay)
-        .ok_or_else(|| MmError::limit_exceeded("audio: resampler length overflow"))?;
-    let capacity = needed
-        .checked_add(resampler.output_frames_next())
-        .ok_or_else(|| MmError::limit_exceeded("audio: resampler capacity overflow"))?;
     // The small blocks come first, so that the large reservation is the last allocation.
     let (mut input, mut output) = (Vec::new(), Vec::new());
     reserve(&mut input, chunk)?;
@@ -204,9 +198,9 @@ fn resample(
     output.resize(resampler.output_frames_max(), 0.0);
     let mut block = [output];
     let mut collected = Vec::new();
-    reserve(&mut collected, capacity.max(padded))?;
-    let mut consumed = 0;
-    while collected.len() < needed {
+    reserve(&mut collected, expected.max(padded))?;
+    let (mut consumed, mut skip) = (0, delay);
+    while collected.len() < expected {
         input.fill(0.0);
         let count = chunk.min(mono.len() - consumed);
         input[..count].copy_from_slice(&mono[consumed..consumed + count]);
@@ -214,10 +208,11 @@ fn resample(
         let (_, written) = resampler
             .process_into_buffer(&[&input], &mut block, None)
             .map_err(|e| MmError::internal_with_source("audio: FFT resampling failed", e))?;
-        collected.extend_from_slice(&block[0][..written]);
+        let start = skip.min(written);
+        skip -= start;
+        let end = written.min(start + expected - collected.len());
+        collected.extend_from_slice(&block[0][start..end]);
     }
-    collected.copy_within(delay..needed, 0);
-    collected.truncate(needed - delay);
     if collected.iter().any(|sample| !sample.is_finite()) {
         // The error message needs heap; `collected` alone can hold fewer bytes.
         drop((input, block, collected));
@@ -256,6 +251,7 @@ mod tests {
                     (n as u64 * u64::from(dst)).div_ceil(u64::from(src)) as usize
                 );
                 assert!(output.samples.iter().all(|&x| x == 0.0));
+                assert_eq!(output.samples.capacity(), output.samples.len());
             }
         }
         let cfg = WaveformConfig {
