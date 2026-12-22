@@ -1097,10 +1097,13 @@ def test_bazel_explicit_tests_match_cargo_test_targets():
         path = re.search(r'path = "([^"]+)"', call).group(1)
         literal = re.search(r"explicit_tests = \{(.*?)\}", call, flags=re.S)
         reference = re.search(r"explicit_tests = (\w+),", call)
-        body = literal.group(1) if literal else named[reference.group(1)] if reference else ""
-        bazel = dict(re.findall(r'"([^"]+)": "([^"]+)"', body))
         manifest = tomllib.loads((root / path / "Cargo.toml").read_text())
         cargo = {test["name"]: test["path"] for test in manifest.get("test", [])}
+        if literal is None and reference is None:
+            assert not cargo or re.search(r"main_only = True", call), path
+            continue
+        body = literal.group(1) if literal else named[reference.group(1)] if reference else ""
+        bazel = dict(re.findall(r'"([^"]+)": "([^"]+)"', body))
         assert bazel == cargo, path
 
 
