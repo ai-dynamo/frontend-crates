@@ -545,6 +545,8 @@ filegroup(
 filegroup(
     name = "conformance_test_inputs",
     srcs = [
+        "BUILD.bazel",
+        "tokenizers/Cargo.toml",
         ".github/actions/conformance-publication/action.yml",
         ".github/workflows/ci.yml",
         ".github/workflows/cleanup-bazel-pr-cache.yml",
