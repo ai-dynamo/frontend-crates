@@ -11,7 +11,8 @@
 //! [`recycle_decoded_media`], lets the next call write into pages that are
 //! already mapped. The default limit is 0 and the pool keeps nothing before the
 //! first give-back, so a caller that does not do both gets the allocations it
-//! had without the pool.
+//! had without the pool. The first give-back also turns on a cache of resize
+//! coefficients (at most 8 MiB), which only an explicit limit of 0 turns off.
 //!
 //! The pool keeps only the buffers it handed out. A buffer that another
 //! producer allocated goes back to the allocator, which reuses it for that
@@ -88,7 +89,7 @@ fn bytes<T>(buf: &Vec<T>) -> usize {
 }
 
 /// Give the tensor buffers of `items` to the next calls of any processor, up to
-/// the limit of [`set_idle_limit`].
+/// the limit of [`set_idle_limit`], and turn on its cache of resize coefficients.
 pub fn recycle_processed_items(items: impl IntoIterator<Item = ProcessedItem>) {
     keep();
     for item in items {
@@ -104,7 +105,7 @@ pub fn recycle_processed_items(items: impl IntoIterator<Item = ProcessedItem>) {
 }
 
 /// Give the pixel buffers of decoded `media` to the next decodes, up to the
-/// limit of [`set_idle_limit`].
+/// limit of [`set_idle_limit`], and turn on its cache of resize coefficients.
 pub fn recycle_decoded_media(media: impl IntoIterator<Item = DecodedMedia>) {
     keep();
     for media in media {
