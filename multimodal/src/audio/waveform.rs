@@ -219,8 +219,8 @@ fn resample(
     collected.copy_within(delay..needed, 0);
     collected.truncate(needed - delay);
     if collected.iter().any(|sample| !sample.is_finite()) {
-        // The error message needs heap that the padding reservation may hold.
-        drop(collected);
+        // The error message needs heap; `collected` alone can hold fewer bytes.
+        drop((input, block, collected));
         return Err(MmError::invalid_input("audio: non-finite resampler output"));
     }
     Ok(collected)

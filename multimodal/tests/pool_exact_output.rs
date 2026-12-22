@@ -399,13 +399,13 @@ fn a_streamed_wav_grows_its_pcm_in_place() {
 }
 
 #[cfg(feature = "audio")]
-fn log_mel(n_fft: usize) -> dynamo_multimodal::audio::features::LogMelExtractor {
+fn log_mel(n_fft: usize, n_mels: usize) -> dynamo_multimodal::audio::features::LogMelExtractor {
     use dynamo_multimodal::audio::features::*;
     LogMelExtractor::new(LogMelConfig {
         sample_rate: 16000,
         n_fft,
         hop_length: 160,
-        n_mels: 128,
+        n_mels,
         min_frequency: 0.0,
         max_frequency: 8000.0,
         mel_scale: MelScale::Slaney,
@@ -430,7 +430,7 @@ fn a_log_mel_scratch_failure_returns_an_error() {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let extractor = log_mel(8192);
+    let extractor = log_mel(8192, 128);
     let mono = vec![0.25f32; 16000];
     buffers::set_idle_limit(0);
     // Room for the 64 KiB frame buffer, not for the 512 KiB 16-frame power array.
@@ -473,7 +473,7 @@ fn log_mel_errors_need_no_allocation() {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let extractor = log_mel(400);
+    let extractor = log_mel(400, 128);
     let mono = vec![0.25f32; 29_920];
     buffers::set_idle_limit(0);
     COUNTED.with(|counted| counted.set(true));
@@ -548,15 +548,15 @@ fn a_non_finite_output_needs_no_more_heap_than_a_finite_one() {
         let result = run().map(drop);
         (result, OWN.with(|own| own.get().1) - base)
     }
-    let extractor = log_mel(400);
     let config = waveform::WaveformConfig {
         sample_rate: 16000,
         resample: waveform::ResamplePolicy::RubatoFft,
         max_samples: None,
         pad_to_samples: Some(128_000),
     };
-    let extract = |level: f32| {
-        let mono = vec![level; 16000];
+    let extract = |n_mels: usize, samples: usize, level: f32| {
+        let extractor = log_mel(400, n_mels);
+        let mono = vec![level; samples];
         peak(|| extractor.extract(&mono, 16000, mono.len(), &FeatureLimits::default()))
     };
     let resample = |level: f32| {
@@ -573,7 +573,17 @@ fn a_non_finite_output_needs_no_more_heap_than_a_finite_one() {
     };
     buffers::set_idle_limit(0);
     let cases = [
-        ("log-mel", extract(0.25), extract(f32::MAX)),
+        (
+            "log-mel",
+            extract(128, 16000, 0.25),
+            extract(128, 16000, f32::MAX),
+        ),
+        // The features are 4 bytes, less than the error message.
+        (
+            "one log-mel value",
+            extract(1, 160, 0.25),
+            extract(1, 160, f32::MAX),
+        ),
         ("resample", resample(0.25), resample(4e35)),
     ];
     buffers::set_idle_limit(640 << 20);
