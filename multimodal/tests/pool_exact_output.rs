@@ -7,7 +7,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::processor::{DecodedMedia, ProcessedItem};
 use dynamo_multimodal::{MmError, buffers, registry};
@@ -19,15 +19,17 @@ static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// The most live heap bytes since the last reset.
 static PEAK: AtomicUsize = AtomicUsize::new(0);
-/// When set, the cap fails only the allocations of the threads that set `CAPPED`.
-static SCOPED: AtomicBool = AtomicBool::new(false);
+/// On a thread that sets `COUNTED`, the allocations from this index on fail.
+static FAIL_FROM: AtomicUsize = AtomicUsize::new(usize::MAX);
+static COUNT: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
-    static CAPPED: Cell<bool> = const { Cell::new(false) };
+    static COUNTED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn over_cap(live: usize) -> bool {
-    live > CAP.load(Ordering::Relaxed)
-        && (!SCOPED.load(Ordering::Relaxed) || CAPPED.with(Cell::get))
+    let counted = COUNTED.with(Cell::get)
+        && COUNT.fetch_add(1, Ordering::Relaxed) >= FAIL_FROM.load(Ordering::Relaxed);
+    counted || live > CAP.load(Ordering::Relaxed)
 }
 
 struct Capped;
@@ -426,12 +428,12 @@ fn a_log_mel_scratch_failure_returns_an_error() {
     );
 }
 
-/// The extractor's error path allocates nothing: under every heap cap up to its
-/// need, `extract` returns features or `LimitExceeded` and does not abort.
+/// The extractor's error path allocates nothing: when every allocation from the
+/// n-th on fails, `extract` returns features or `LimitExceeded` and does not abort.
 #[cfg(feature = "audio")]
 #[test]
 fn log_mel_errors_need_no_allocation() {
-    // The sweep runs alone in a child process, and its cap fails only its own thread.
+    // The cases run alone in a child process, and fail only their own thread's allocations.
     if std::env::var_os("POOL_EXACT_OUTPUT_CHILD").is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -478,20 +480,19 @@ fn log_mel_errors_need_no_allocation() {
     .unwrap();
     let mono = vec![0.25f32; 29_920];
     buffers::set_idle_limit(0);
-    CAPPED.with(|capped| capped.set(true));
-    SCOPED.store(true, Ordering::Relaxed);
-    let base = LIVE.load(Ordering::Relaxed);
-    let need = (0..4 << 20).find(|extra| {
-        CAP.store(base + extra, Ordering::Relaxed);
+    COUNTED.with(|counted| counted.set(true));
+    let need = (0..1000).find(|&first| {
+        COUNT.store(0, Ordering::Relaxed);
+        FAIL_FROM.store(first, Ordering::Relaxed);
         let result = extractor.extract(&mono, 16000, mono.len(), &FeatureLimits::default());
-        CAP.store(usize::MAX, Ordering::Relaxed);
+        FAIL_FROM.store(usize::MAX, Ordering::Relaxed);
         match result {
             Ok(_) => true,
             Err(MmError::LimitExceeded { .. }) => false,
-            Err(error) => panic!("{extra}: {error:?}"),
+            Err(error) => panic!("{first}: {error:?}"),
         }
     });
-    SCOPED.store(false, Ordering::Relaxed);
+    COUNTED.with(|counted| counted.set(false));
     buffers::set_idle_limit(640 << 20);
     assert!(need.is_some());
 }
