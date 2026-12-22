@@ -119,25 +119,24 @@ pub fn recycle_decoded_media(media: impl IntoIterator<Item = DecodedMedia>) {
 
 /// Keep at most `bytes` of idle buffers, and free them all when more are idle.
 /// The last call wins over `DYN_MM_BUFFER_POOL_MB` (MiB) and the default of 0,
-/// which keeps none.
+/// which keeps none. An explicit 0, from this call or the variable, also turns
+/// off the cache of resize coefficients (at most 8 MiB), which the first
+/// give-back turns on.
 pub fn set_idle_limit(bytes: usize) {
     let held = {
         let _admit = ADMIT.lock().unwrap_or_else(PoisonError::into_inner);
         LIMIT.store(bytes.min(usize::MAX - 1), Ordering::Relaxed);
         HELD.load(Ordering::Relaxed)
     };
-    if bytes == 0 {
-        crate::image::resize::forget_kept_coeffs();
-    }
-    if held > bytes {
+    if held > bytes || bytes == 0 {
         release();
     }
 }
 
-/// Whether given-back buffers can stay idle: [`recycle`] ran and the limit is
-/// positive.
-pub(crate) fn keeps_idle() -> bool {
-    KEEP.load(Ordering::Acquire) && limit() > 0
+/// Whether small tables can stay between calls: a give-back ran, and the caller
+/// did not set the limit to 0.
+pub(crate) fn keeps_tables() -> bool {
+    KEEP.load(Ordering::Acquire) && explicit_limit() != Some(0)
 }
 
 fn keep() {
@@ -147,23 +146,26 @@ fn keep() {
 }
 
 fn limit() -> usize {
-    static ENV: OnceLock<usize> = OnceLock::new();
+    explicit_limit().unwrap_or(DEFAULT_LIMIT)
+}
+
+/// The limit that the caller or the environment sets.
+fn explicit_limit() -> Option<usize> {
+    static ENV: OnceLock<Option<usize>> = OnceLock::new();
     match LIMIT.load(Ordering::Relaxed) {
         usize::MAX => *ENV.get_or_init(|| env_limit(std::env::var("DYN_MM_BUFFER_POOL_MB").ok())),
-        set => set,
+        set => Some(set),
     }
 }
 
-/// The limit for a `DYN_MM_BUFFER_POOL_MB` value; the default when it is unset
-/// or not a whole number.
-fn env_limit(mib: Option<String>) -> usize {
-    mib.and_then(|mib| mib.trim().parse::<usize>().ok())
-        .map_or(DEFAULT_LIMIT, |mib| {
-            mib.saturating_mul(1 << 20).min(usize::MAX - 1)
-        })
+/// The limit for a `DYN_MM_BUFFER_POOL_MB` value; `None` when it is unset or
+/// not a whole number.
+fn env_limit(mib: Option<String>) -> Option<usize> {
+    let mib = mib?.trim().parse::<usize>().ok()?;
+    Some(mib.saturating_mul(1 << 20).min(usize::MAX - 1))
 }
 
-/// Free every idle buffer.
+/// Free every idle buffer and kept coefficient table.
 pub(crate) fn release() {
     fn drain<T: Pooled>() {
         let idle = std::mem::take(&mut pool::<T>().idle);
@@ -172,6 +174,7 @@ pub(crate) fn release() {
     drain::<u8>();
     drain::<u16>();
     drain::<f32>();
+    crate::image::resize::forget_kept_coeffs();
 }
 
 /// Keep `buf` for a later take when the pool handed it out.
@@ -402,11 +405,27 @@ mod tests {
     }
 
     #[test]
-    fn the_env_limit_is_whole_mib_or_zero() {
-        assert_eq!(env_limit(None), 0);
-        assert_eq!(env_limit(Some(" 512 ".into())), 512 << 20);
-        assert_eq!(env_limit(Some("0".into())), 0);
-        assert_eq!(env_limit(Some("1.5".into())), 0);
-        assert_eq!(env_limit(Some("-1".into())), 0);
+    fn tables_stay_by_default_after_a_give_back_until_the_limit_is_set_to_zero() {
+        let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        if std::env::var_os("DYN_MM_BUFFER_POOL_MB").is_some() {
+            return;
+        }
+        KEEP.store(false, Ordering::Relaxed);
+        LIMIT.store(usize::MAX, Ordering::Relaxed);
+        assert!(!keeps_tables());
+        recycle_processed_items(Vec::new());
+        assert_eq!((limit(), keeps_tables()), (0, true));
+        set_idle_limit(0);
+        assert!(!keeps_tables());
+        LIMIT.store(usize::MAX, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_env_limit_is_whole_mib_or_none() {
+        assert_eq!(env_limit(None), None);
+        assert_eq!(env_limit(Some(" 512 ".into())), Some(512 << 20));
+        assert_eq!(env_limit(Some("0".into())), Some(0));
+        assert_eq!(env_limit(Some("1.5".into())), None);
+        assert_eq!(env_limit(Some("-1".into())), None);
     }
 }
