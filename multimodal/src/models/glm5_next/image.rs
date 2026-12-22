@@ -8,7 +8,7 @@
 //! `Glm4vImageProcessor` over transformers' `Glm5NextImageProcessor`.
 
 use crate::MmError;
-use crate::{buffers, execution};
+use crate::buffers;
 use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_smart};
 use crate::image::resize::{Resample, try_resize_rgb};
@@ -122,7 +122,7 @@ impl Glm5NextImageProcessor {
         if len == 0 {
             return Ok(out);
         }
-        execution::for_chunks_mut(&mut out, block_row, |bh, part| {
+        for (bh, part) in out.chunks_exact_mut(block_row).enumerate() {
             for (i, patch) in part.chunks_exact_mut(patch).enumerate() {
                 let (bw, mh, mw) = (i / (m * m), i / m % m, i % m);
                 let (y0, x0) = ((bh * m + mh) * ps, (bw * m + mw) * ps);
@@ -140,7 +140,7 @@ impl Glm5NextImageProcessor {
                     }
                 }
             }
-        });
+        }
         Ok(out)
     }
 }
@@ -396,9 +396,7 @@ impl Glm5NextImageProcessor {
             self.spec.resample.into(),
         )?;
 
-        let features = execution::on_caller_below(canvas_h * canvas_w, || {
-            self.patchify(&canvas, canvas_h, canvas_w)
-        })?;
+        let features = self.patchify(&canvas, canvas_h, canvas_w)?;
         buffers::give_back(canvas);
         let grid = [1, plan.grid_h, plan.grid_w];
         let patch_dim = (geometry.patch_size as usize)
