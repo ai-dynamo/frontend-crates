@@ -24,6 +24,15 @@ static FAIL_FROM: AtomicUsize = AtomicUsize::new(usize::MAX);
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
     static COUNTED: Cell<bool> = const { Cell::new(false) };
+    /// The live heap bytes of this thread, and the most since the last reset.
+    static OWN: Cell<(isize, isize)> = const { Cell::new((0, 0)) };
+}
+
+fn own(change: isize) {
+    OWN.with(|own| {
+        let (live, peak) = own.get();
+        own.set((live + change, peak.max(live + change)));
+    });
 }
 
 fn over_cap(live: usize) -> bool {
@@ -42,10 +51,12 @@ unsafe impl GlobalAlloc for Capped {
             return std::ptr::null_mut();
         }
         PEAK.fetch_max(live, Ordering::Relaxed);
+        own(layout.size() as isize);
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        own(-(layout.size() as isize));
         unsafe { System.dealloc(pointer, layout) }
     }
     /// Counts only the growth, as an in-place or remapped reallocation does.
@@ -60,7 +71,10 @@ unsafe impl GlobalAlloc for Capped {
         let moved = unsafe { System.realloc(pointer, layout, size) };
         match moved.is_null() {
             true => LIVE.fetch_sub(grow, Ordering::Relaxed),
-            false => LIVE.fetch_sub(layout.size().saturating_sub(size), Ordering::Relaxed),
+            false => {
+                own(size as isize - layout.size() as isize);
+                LIVE.fetch_sub(layout.size().saturating_sub(size), Ordering::Relaxed)
+            }
         };
         moved
     }
@@ -384,20 +398,12 @@ fn a_streamed_wav_grows_its_pcm_in_place() {
     assert!(peak < 480_000 * 4 * 3 / 2, "{peak}");
 }
 
-/// A log-mel scratch allocation that fails returns `LimitExceeded` and does not abort.
 #[cfg(feature = "audio")]
-#[test]
-fn a_log_mel_scratch_failure_returns_an_error() {
-    use dynamo_multimodal::audio::features::{
-        CenterPadding, FeatureLimits, FftOutputPrecision, LogMelConfig, LogMelExtractor, MelScale,
-        WindowFunction,
-    };
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let extractor = LogMelExtractor::new(LogMelConfig {
+fn log_mel(n_fft: usize) -> dynamo_multimodal::audio::features::LogMelExtractor {
+    use dynamo_multimodal::audio::features::*;
+    LogMelExtractor::new(LogMelConfig {
         sample_rate: 16000,
-        n_fft: 8192,
+        n_fft,
         hop_length: 160,
         n_mels: 128,
         min_frequency: 0.0,
@@ -413,7 +419,18 @@ fn a_log_mel_scratch_failure_returns_an_error() {
         output_offset: 4.0,
         output_scale: 0.25,
     })
-    .unwrap();
+    .unwrap()
+}
+
+/// A log-mel scratch allocation that fails returns `LimitExceeded` and does not abort.
+#[cfg(feature = "audio")]
+#[test]
+fn a_log_mel_scratch_failure_returns_an_error() {
+    use dynamo_multimodal::audio::features::FeatureLimits;
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let extractor = log_mel(8192);
     let mono = vec![0.25f32; 16000];
     buffers::set_idle_limit(0);
     // Room for the 64 KiB frame buffer, not for the 512 KiB 16-frame power array.
@@ -452,32 +469,11 @@ fn log_mel_errors_need_no_allocation() {
         assert!(status.status.success(), "{out}{err}");
         return;
     }
-    use dynamo_multimodal::audio::features::{
-        CenterPadding, FeatureLimits, FftOutputPrecision, LogMelConfig, LogMelExtractor, MelScale,
-        WindowFunction,
-    };
+    use dynamo_multimodal::audio::features::FeatureLimits;
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let extractor = LogMelExtractor::new(LogMelConfig {
-        sample_rate: 16000,
-        n_fft: 400,
-        hop_length: 160,
-        n_mels: 128,
-        min_frequency: 0.0,
-        max_frequency: 8000.0,
-        mel_scale: MelScale::Slaney,
-        slaney_normalize: true,
-        window: WindowFunction::HannPeriodic,
-        center: CenterPadding::Reflect,
-        fft_output: FftOutputPrecision::F32,
-        drop_last_frame: true,
-        log_floor: 1e-10,
-        dynamic_range: Some(8.0),
-        output_offset: 4.0,
-        output_scale: 0.25,
-    })
-    .unwrap();
+    let extractor = log_mel(400);
     let mono = vec![0.25f32; 29_920];
     buffers::set_idle_limit(0);
     COUNTED.with(|counted| counted.set(true));
@@ -532,4 +528,61 @@ fn a_padded_resample_reserves_its_padding() {
     );
     CAP.store(usize::MAX, Ordering::Relaxed);
     assert!(result.is_ok(), "{:?}", result.err());
+}
+
+/// A rejected output frees its buffers before the error is built, so it needs
+/// no more heap than an accepted one.
+#[cfg(feature = "audio")]
+#[test]
+fn a_non_finite_output_needs_no_more_heap_than_a_finite_one() {
+    use dynamo_multimodal::audio::{features::FeatureLimits, waveform};
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn peak<T>(run: impl FnOnce() -> Result<T, MmError>) -> (Result<(), MmError>, isize) {
+        let base = OWN.with(|own| {
+            let (live, _) = own.get();
+            own.set((live, live));
+            live
+        });
+        let result = run().map(drop);
+        (result, OWN.with(|own| own.get().1) - base)
+    }
+    let extractor = log_mel(400);
+    let config = waveform::WaveformConfig {
+        sample_rate: 16000,
+        resample: waveform::ResamplePolicy::RubatoFft,
+        max_samples: None,
+        pad_to_samples: Some(128_000),
+    };
+    let extract = |level: f32| {
+        let mono = vec![level; 16000];
+        peak(|| extractor.extract(&mono, 16000, mono.len(), &FeatureLimits::default()))
+    };
+    let resample = |level: f32| {
+        let mono: Vec<f32> = [level, -level].repeat(8000);
+        peak(|| {
+            waveform::prepare(
+                &mono,
+                8000,
+                1,
+                &config,
+                &waveform::WaveformLimits::default(),
+            )
+        })
+    };
+    buffers::set_idle_limit(0);
+    let cases = [
+        ("log-mel", extract(0.25), extract(f32::MAX)),
+        ("resample", resample(0.25), resample(4e35)),
+    ];
+    buffers::set_idle_limit(640 << 20);
+    for (name, (accepted, accepted_peak), (rejected, rejected_peak)) in cases {
+        assert!(accepted.is_ok(), "{name}: {accepted:?}");
+        assert!(
+            matches!(rejected, Err(MmError::InvalidInput { .. })),
+            "{name}: {rejected:?}"
+        );
+        assert_eq!(rejected_peak, accepted_peak, "{name}");
+    }
 }
