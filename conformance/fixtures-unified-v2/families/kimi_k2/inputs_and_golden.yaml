@@ -1512,6 +1512,25 @@ tools:
           type: string
       required:
       - cmd
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_592bf92c162ae226:
   - name: schema_probe
     parameters:
@@ -6120,6 +6139,9 @@ requests:
     - 17
     - 26
     finish_step: true
+  bb2be337f40b212cf11e6d9905dbb4f1fba127f963313951462b6d918c82e107:
+    input: '<|tool_calls_section_begin|><|tool_call_begin|>functions.capture_payload:0<|tool_call_argument_begin|>{"batch_size": 2, "label": "2"}<|tool_call_end|><|tool_calls_section_end|>'
+    tools: tools_18e2e35c71b504b2
   bb5459951c6e27b33a4a2d68dfc5c391082ee655302911535249f007c831d130:
     input: <|tool_calls_section_begin|><|tool_call_begin|>functions.echo:0<|tool_call_argument_begin|>{"city":"Paris","value":-1E+400}<|tool_call_end|><|tool_calls_section_end|>
     tools: tools_81ef407beab6fe3e
@@ -12130,3 +12152,15 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: bb2be337f40b212cf11e6d9905dbb4f1fba127f963313951462b6d918c82e107
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

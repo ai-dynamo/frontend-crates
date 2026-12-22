@@ -36,6 +36,7 @@ def test_every_active_display_identity_matches_its_taxonomy_and_history() -> Non
         "muse_spark", "nemotron_v3", "qwen3",
     }
     direct_descriptive_scenarios = {
+        "local_anchor_parameter_types",
         "schema_enum_inferred_integer",
         "schema_const_numeric_bare",
         "schema_enum_const_narrowing",

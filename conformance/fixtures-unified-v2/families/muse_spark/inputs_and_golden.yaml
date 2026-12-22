@@ -150,6 +150,25 @@ tools:
       properties:
         payload:
           $ref: '#/$defs/Payload'
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_354f5c938f5eb5c2:
   - name: schema_probe
     parameters:
@@ -2344,6 +2363,19 @@ requests:
     - 22
     - 7
     finish_step: true
+  0c1a81aeb312f3fb1abb39cf4f4e6b54e6a71bf5a4334c7345bc9f82935a482f:
+    input: '<|start|>assistant to=capture_payload<|message|><atem:function_calls>
+
+      <atem:invoke name="capture_payload">
+
+      <atem:parameter name="batch_size">2</atem:parameter>
+
+      <atem:parameter name="label">"2"</atem:parameter>
+
+      </atem:invoke>
+
+      </atem:function_calls><|eom|>'
+    tools: tools_18e2e35c71b504b2
   0cb676db8150f3b8d800726a3b05a24efca8701530b53c45c107b40e7da6d3e5:
     init:
       starting_state: None
@@ -15056,3 +15088,15 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|eom|>"}'
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 0c1a81aeb312f3fb1abb39cf4f4e6b54e6a71bf5a4334c7345bc9f82935a482f
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

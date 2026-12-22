@@ -9465,3 +9465,18 @@ records:
         - kind: text
           text: '{"note":"</think>"}'
       - expected: []
+  local_anchor_parameter_types:
+    case_key: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: d86f6157e2a02067c9fe114f93c780736cca6051a9dd9922bd7150990bc59d10
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"batch_size":2,"label":"2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"batch_size":2,"label":"2"}'
+          complete: true
+      - expected: []

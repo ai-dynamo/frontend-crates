@@ -1465,6 +1465,25 @@ tools:
           anyOf:
           - type: string
           - type: 'null'
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_70f2b5e9ad67ba1e:
   - name: schema_probe
     parameters:
@@ -3380,6 +3399,9 @@ requests:
       named_tool: null
     input: '{"unexpected": "shape"}'
     tools: tools_cbf47ccf5fd2ef00
+  b9004df00a9f64698b8bc7738e1b3b5186225f6e35ddaadba732cecf253a8c65:
+    input: <minimax:tool_call><invoke name="capture_payload"><parameter name="batch_size">2</parameter><parameter name="label">2</parameter></invoke></minimax:tool_call>
+    tools: tools_18e2e35c71b504b2
   b9d56428bde9c20f2cefa77898ab8609cb252bda9a1df874cd70a4dca4b9fc6d:
     input: <minimax:tool_call><invoke name="schema_probe"><parameter name="value">true</parameter></invoke></minimax:tool_call>
     tools: tools_70f2b5e9ad67ba1e
@@ -7900,3 +7922,15 @@ cases:
       arguments:
         cmd: Paris
     display_id: UNIFIED.8-native_quoted_control_then_call_progress
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: b9004df00a9f64698b8bc7738e1b3b5186225f6e35ddaadba732cecf253a8c65
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

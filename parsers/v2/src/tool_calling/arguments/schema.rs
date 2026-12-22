@@ -73,6 +73,7 @@ impl<'a> SchemaFacts<'a> {
                     !matches!(
                         key.as_str(),
                         "$ref"
+                            | "$anchor"
                             | "$defs"
                             | "definitions"
                             | "title"

@@ -12114,3 +12114,74 @@ records:
         - kind: text
           text: '{"note":"<|end|>"}'
       - expected: []
+  local_anchor_parameter_types:
+    case_key: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 2001078962d7b7bda71a8f2f78d889f31c536c750e5d7774cdd4d857bd56e119
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"batch_size": 2, "label": "2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: batch
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: _size
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '":'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' '
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '2'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ','
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' "'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: label
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '":'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ' "'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '2'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '"}'
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: ''
+          complete: true
+      - expected: []

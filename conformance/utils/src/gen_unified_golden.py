@@ -3760,6 +3760,18 @@ _REFERENCE_CASES = (
         {"payload": {"x": 1}},
     ),
     (
+        "local_anchor_parameter_types",
+        "The batch size references a local integer anchor. The label references a string anchor with the same raw digits.",
+        {"type": "object", "$defs": {
+            "count": {"$anchor": "batchSize", "type": "integer"},
+            "label": {"$anchor": "batchLabel", "type": "string"},
+        }, "properties": {
+            "batch_size": {"$ref": "#batchSize"}, "label": {"$ref": "#batchLabel"},
+        }, "required": ["batch_size", "label"]},
+        {"batch_size": "2", "label": "2"},
+        {"batch_size": 2, "label": "2"},
+    ),
+    (
         "glm_ref_encoded_targets",
         'PR #271: URI percent decoding precedes JSON Pointer unescaping. Spaces, UTF-8, literal plus, slash, and tilde in definition names resolve to integer types.',
         {"type": "object", "$defs": {

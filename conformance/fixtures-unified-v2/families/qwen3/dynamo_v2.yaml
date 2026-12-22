@@ -9017,3 +9017,18 @@ records:
 
             {"note":"</think>"}'
       - expected: []
+  local_anchor_parameter_types:
+    case_key: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 5ac31f9abb6c34ba3d6a23e4d12347f9a420265da235a279219d5951ccc3c4bc
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"batch_size":2,"label":"2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"batch_size":2,"label":"2"}'
+          complete: true
+      - expected: []

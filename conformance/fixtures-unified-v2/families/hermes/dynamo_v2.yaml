@@ -7079,3 +7079,24 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  local_anchor_parameter_types:
+    case_key: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 0453d731386ba72fd14d4e49100552b01fc992cc1312e3b25964b8c4a441c1d7
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"batch_size":2,"label":"2"}'
+      chunks:
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"batch_size":2,"label":"2"}'
+          complete: false
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: ''
+          complete: true
+      - expected: []
