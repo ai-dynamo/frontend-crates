@@ -15,7 +15,7 @@ use crate::processor::{
     try_vec,
 };
 use crate::token_layout::layout_by_placeholder;
-use crate::{MmError, Result, error_text, execution};
+use crate::{MmError, Result, error_text};
 
 /// Resolved processor params: the ids and the vision tower from `config.json`,
 /// the knobs from `preprocessor_config.json`.
@@ -146,9 +146,7 @@ impl MmFamilyProcessor for LlavaProcessor {
                 "llava: expects an RGB image"
             ))));
         };
-        let pixel_values = execution::on_caller_below(height * width, || {
-            self.clip.pixel_values(rgb, *height, *width)
-        })?;
+        let pixel_values = self.clip.pixel_values(rgb, *height, *width)?;
         let [crop_h, crop_w] = self.clip.crop_size();
         Ok(ProcessedItem {
             modality: media.modality(),

@@ -925,19 +925,11 @@ impl MuseSparkProcessor {
         };
         if let [rgb] = frames {
             // One job per channel keeps a lone image parallel.
-            let mut run = || {
-                let resized = resize(rgb)?;
-                let rgb = resized.as_deref().unwrap_or(rgb);
-                execution::for_chunks_mut(&mut pixel_values, plane, |c, channel| {
-                    normalize(rgb, c, channel)
-                });
-                Ok::<_, MmError>(())
-            };
-            // On a small image the pool's hand-off costs more than the split saves.
-            match h * w < 500_000 {
-                true => execution::on_caller(run),
-                false => run(),
-            }?;
+            let resized = resize(rgb)?;
+            let rgb = resized.as_deref().unwrap_or(rgb);
+            execution::for_chunks_mut(&mut pixel_values, plane, |c, channel| {
+                normalize(rgb, c, channel)
+            });
         } else {
             // One frame per thread at a time bounds the resized frames held at once.
             let batch = execution::threads().min(frames.len());
