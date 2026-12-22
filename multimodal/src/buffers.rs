@@ -242,7 +242,8 @@ fn kept_or_fresh<T: Pooled>(
             fresh(len)
         })
     };
-    if len.saturating_mul(size_of::<T>()) < SMALLEST {
+    // At a limit of 0 no give-back keeps a buffer, so there is nothing to track.
+    if len.saturating_mul(size_of::<T>()) < SMALLEST || limit() == 0 {
         return Ok((alloc()?, false));
     }
     // Track every checkout, so that the first give-back can keep it.
@@ -343,6 +344,8 @@ mod tests {
         assert!(pool::<f32>().idle.is_empty());
         give_back(try_dirty::<f32>(len).unwrap());
         assert!(pool::<f32>().idle.is_empty());
+        let untracked = try_dirty::<f32>(len - 1).unwrap();
+        assert!(!pool::<f32>().out.contains(&id(&untracked)));
         LIMIT.store(usize::MAX, Ordering::Relaxed);
     }
 
