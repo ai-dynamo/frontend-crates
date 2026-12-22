@@ -1406,6 +1406,19 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_141694f76bec2b1b:
   - name: schema_probe
     parameters:
@@ -1864,6 +1877,16 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_f3cbb76569c2b8fd:
   - name: get_weather
     parameters:
@@ -4918,6 +4941,9 @@ requests:
   b226f1554c998256ed2f36b3476f871663cec690dfe134e79da7b1cf1662651f:
     input: "<｜DSML｜ calls><｜DSML｜ invoke name=\"get_weather\"> \n\t{\"city\": \"Paris\"}\t \n</｜DSML｜ invoke></｜DSML｜ calls>"
     tools: tools_bc4305bb8be412b3
+  b29f23410ed2a99dbedd91178af1e2a0d2f49050b0cc104a522a5ffc422c6255:
+    input: <｜DSML｜ calls><｜DSML｜ invoke name="capture_payload"><｜DSML｜ parameter name="label" string="true">front</｜DSML｜ parameter><｜DSML｜ parameter name="label " string="true">back</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+    tools: tools_2151e916385832b2
   b311e4b188604c5a69f1dbcca9a9ef8008d8ae58105ef86e458a246fa45ac697:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="schema_probe"><｜DSML｜ parameter name="value" string="true">true</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     tools: tools_141694f76bec2b1b
@@ -6269,6 +6295,9 @@ requests:
     chunk_sizes:
     - 43
     finish_step: true
+  fe47da337e34d08ae468dd7f7c87950cc47e0d4cfd0bc45d9dd53348919be18d:
+    input: <｜DSML｜ calls><｜DSML｜ invoke name="capture_payload"><｜DSML｜ parameter name="" string="true">ochre</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+    tools: tools_567a58b5dbe083c5
   ff0675bbcfc65fbbb117459cca000599783882a3a5f5399da68b4e33bd9f39be:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="get_weather"><｜DSML｜ parameter name="city" string="true">null</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     tools: tools_f3cbb76569c2b8fd
@@ -11082,3 +11111,27 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: fe47da337e34d08ae468dd7f7c87950cc47e0d4cfd0bc45d9dd53348919be18d
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: b29f23410ed2a99dbedd91178af1e2a0d2f49050b0cc104a522a5ffc422c6255
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

@@ -5770,3 +5770,33 @@ records:
           arguments: '{"symbol":"NVDA","count":"3","live":"true"}'
           complete: true
       - expected: []
+  arg_key_empty:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: 53d84114b352c5667c32d70bb15fe8fd8343219fef063ac0f331d79160107275
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"":"ochre"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"":"ochre"}'
+          complete: true
+      - expected: []
+  arg_key_trailing_space:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: ed53fa0c2416485804a316ae48cafda436fd9b7a6c0182e85eb4af7244b96767
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"label":"front","label ":"back"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"label":"front","label ":"back"}'
+          complete: true
+      - expected: []

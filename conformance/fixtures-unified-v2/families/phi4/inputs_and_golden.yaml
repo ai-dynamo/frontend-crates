@@ -209,6 +209,19 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_59e18ecefd82da75:
   - name: schema_probe
     parameters:
@@ -394,6 +407,16 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_d3a7035c9b3abb76:
   - name: schema_probe
     parameters:
@@ -1869,6 +1892,9 @@ requests:
   0966d9e75a8c9ef09e885128396f916acf77d386dfe53e94103e4e8c4fc17e6b:
     input: functools[{"name":"schema_probe","arguments":{"value":"auto"}}]
     tools: tools_6943558dd8046b7b
+  09c5d5ee4a6f2b9d9fb8baf1bd16d823e063e0064d5347750c7aa561631e5956:
+    input: functools[{"name":"capture_payload","arguments":{"label":"front","label ":"back"}}]
+    tools: tools_2151e916385832b2
   0a15467705c95678171146e3f64d9763f4b630477d5bcd352079e765a53a1acd:
     input: functools[{"name":"schema_probe","arguments":{"value":42}}]
     tools: tools_59e18ecefd82da75
@@ -1978,6 +2004,9 @@ requests:
   2551106755621490b885da19a3dc4f9da9accd7a1611a35a78ef92a346cb097c:
     input: functools[{"name":"schema_probe","arguments":{"value":42}}]
     tools: tools_1ceb5fd473b8ba0a
+  25c26e7a7f33e0c228f7346374d46c8521fac5d74af9e4d8576cd7ef75f72abd:
+    input: functools[{"name":"capture_payload","arguments":{"":"ochre"}}]
+    tools: tools_567a58b5dbe083c5
   262226a6afd7c21f725b7fac513a37c32b405f8ad90a0fca4d4caa49bf048b93:
     input: functools[{"name":"schema_probe","arguments":{"value":"café"}}]
     tools: tools_d3a7035c9b3abb76
@@ -5428,3 +5457,27 @@ cases:
       arguments:
         cmd: Paris
     display_id: UNIFIED.8-native_quoted_control_then_call_progress
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: 25c26e7a7f33e0c228f7346374d46c8521fac5d74af9e4d8576cd7ef75f72abd
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: 09c5d5ee4a6f2b9d9fb8baf1bd16d823e063e0064d5347750c7aa561631e5956
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

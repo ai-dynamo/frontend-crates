@@ -715,6 +715,16 @@ tools:
         enum_text:
           $ref: '#/$defs/EnumAlias'
           nullable: true
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_84aaff47dfbac1c3:
   - name: get_weather
     parameters:
@@ -1697,6 +1707,19 @@ tools:
       required:
       - path
       - content
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_68095193d4321478:
   - name: schema_probe
     parameters:
@@ -2889,6 +2912,13 @@ requests:
 
       '
     tools: tools_cbf47ccf5fd2ef00
+  53d84114b352c5667c32d70bb15fe8fd8343219fef063ac0f331d79160107275:
+    input: '<|tool_call:start|>capture_payload
+
+      <|tool_arg:start|><|tool_arg:value|>ochre<|tool_arg:end|>
+
+      <|tool_call:end|>'
+    tools: tools_567a58b5dbe083c5
   558bee86eeb24d1758b733816f1b2fd920a3ffbd752916a2dca8c085b0d1d938:
     input: '<|tool_call:start|>get_weather
 
@@ -4628,6 +4658,15 @@ requests:
   ebf74a9bbc6e03be68501450ba28057ef1820a3033e7e597b5ee4a97049d0be8:
     input: The answer is 42, no tools needed.
     tools: tools_cbf47ccf5fd2ef00
+  ed53fa0c2416485804a316ae48cafda436fd9b7a6c0182e85eb4af7244b96767:
+    input: '<|tool_call:start|>capture_payload
+
+      <|tool_arg:start|>label<|tool_arg:value|>front<|tool_arg:end|>
+
+      <|tool_arg:start|>label <|tool_arg:value|>back<|tool_arg:end|>
+
+      <|tool_call:end|>'
+    tools: tools_2151e916385832b2
   ee1f03be6e9d3b73c8de1a768f90d8d44618d525d1af2f1badcfeb52f9d083dc:
     input: '<|tool_call:start|>schema_probe
 
@@ -8866,3 +8905,27 @@ cases:
         symbol: NVDA
         count: '3'
         live: 'true'
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: 53d84114b352c5667c32d70bb15fe8fd8343219fef063ac0f331d79160107275
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: ed53fa0c2416485804a316ae48cafda436fd9b7a6c0182e85eb4af7244b96767
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

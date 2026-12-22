@@ -525,6 +525,16 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_944c6af93200d6d4:
   - name: schema_probe
     parameters:
@@ -1825,6 +1835,19 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
 requests:
   037673a07c9c62d17275930a61d1dc9871443174775ff0ea535de862144a3beb:
     init:
@@ -2136,6 +2159,9 @@ requests:
 
       '
     tools: tools_cbf47ccf5fd2ef00
+  3c251e86e164bcb962f71c3aa38b1a4636cfc98779ec347120a0ef27b76e6263:
+    input: <｜tool▁calls▁begin｜><｜tool▁call▁begin｜>capture_payload<｜tool▁sep｜>{"":"ochre"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>
+    tools: tools_567a58b5dbe083c5
   3d3965b9044fc394b55aaf82496ba3504ba3b56df8ab71eeeeb95f1acdd4b159:
     input: <｜tool▁calls▁begin｜><｜tool▁call▁begin｜>schema_probe<｜tool▁sep｜>{"value":"  spaced  "}<｜tool▁call▁end｜><｜tool▁calls▁end｜>
     tools: tools_944c6af93200d6d4
@@ -3150,6 +3176,9 @@ requests:
   ff328d87123c10305d5dd23497b97f46463cd32dfa39f3fcb0fc60996399781a:
     input: <｜tool▁calls▁begin｜><｜tool▁call▁begin｜>schema_probe<｜tool▁sep｜>{"value":null}<｜tool▁call▁end｜><｜tool▁calls▁end｜>
     tools: tools_dc2ae18fede7bc39
+  ffd72798d777981e93f15658d40a000ef63963c49d77266eb66d4fde94e6474f:
+    input: <｜tool▁calls▁begin｜><｜tool▁call▁begin｜>capture_payload<｜tool▁sep｜>{"label":"front","label ":"back"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>
+    tools: tools_2151e916385832b2
 cases:
   tool_only:
     description: Single tool call, no reasoning. Must stay green everywhere (the existing tool suite's world).
@@ -6591,3 +6620,27 @@ cases:
       arguments:
         cmd: Paris
     display_id: UNIFIED.8-native_quoted_control_then_call_progress
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: 3c251e86e164bcb962f71c3aa38b1a4636cfc98779ec347120a0ef27b76e6263
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: ffd72798d777981e93f15658d40a000ef63963c49d77266eb66d4fde94e6474f
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

@@ -107,6 +107,36 @@ struct PartialArgument {
     streamable: bool,
 }
 
+// A new opener supersedes an unfinished header.
+fn invoke_name(header: &str) -> &str {
+    header.rsplit(BLOCK_START).next().unwrap_or_default().trim()
+}
+
+pub(super) fn properties<'a>(
+    tools: &'a [ToolDefinition],
+    name: &str,
+) -> Option<&'a serde_json::Value> {
+    tools
+        .iter()
+        .find(|tool| tool.name == name)?
+        .parameters
+        .as_ref()?
+        .get("properties")
+}
+
+// The GLM template writes keys verbatim. Prefer a declared literal name, but
+// retain recovery for padded headers and malformed, undeclared empty keys.
+pub(super) fn argument_key<'a>(
+    raw: &'a str,
+    properties: Option<&serde_json::Value>,
+) -> Option<&'a str> {
+    if properties.is_some_and(|p| p.get(raw).is_some()) {
+        return Some(raw);
+    }
+    let key = raw.trim();
+    (!key.is_empty()).then_some(key)
+}
+
 fn is_unambiguous_string(schema: &serde_json::Value) -> bool {
     schema.get("type").and_then(serde_json::Value::as_str) == Some("string")
         && [
@@ -160,12 +190,7 @@ impl InvokeEmitter for Glm47Emitter {
                 return Ok(None);
             };
             let header_end = header.search_cursor + relative;
-            // Match complete parsing when a new opener supersedes an unfinished header.
-            let name = invoke[..header_end]
-                .rsplit(BLOCK_START)
-                .next()
-                .unwrap_or_default()
-                .trim();
+            let name = invoke_name(&invoke[..header_end]);
             self.partial = Some(PartialArguments {
                 tool_index,
                 name: name.to_string(),
@@ -281,11 +306,12 @@ impl InvokeEmitter for Glm47Emitter {
                 };
                 let key_end = header.cursor + relative;
                 let raw_key = &invoke[header.key_start..key_end];
-                let key = raw_key.trim();
-                if key.is_empty() || raw_key.contains('<') {
+                let Some(key) = argument_key(raw_key, properties(&self.tools, &partial.name))
+                    .filter(|key| !key.contains('<'))
+                else {
                     partial.blocked = true;
                     break;
-                }
+                };
                 header.key = Some(key.to_string());
                 header.cursor = key_end + ARG_KEY_END.len();
             }
@@ -316,12 +342,7 @@ impl InvokeEmitter for Glm47Emitter {
                 .key
                 .as_deref()
                 .expect("key parsed before value header");
-            let streamable = self
-                .tools
-                .iter()
-                .find(|tool| tool.name == partial.name)
-                .and_then(|tool| tool.parameters.as_ref())
-                .and_then(|schema| schema.get("properties"))
+            let streamable = properties(&self.tools, &partial.name)
                 .and_then(|properties| properties.get(key))
                 .is_some_and(is_unambiguous_string);
             if !partial.seen_keys.insert(key.to_string()) {
@@ -372,7 +393,10 @@ impl InvokeEmitter for Glm47Emitter {
             arguments: String::new(),
             complete: false,
         };
-        let key_order = source_arg_key_order(invoke);
+        let header = invoke
+            .split_once(ARG_KEY_START)
+            .map_or(invoke, |(header, _)| header);
+        let key_order = source_arg_key_order(invoke, properties(&self.tools, invoke_name(header)));
         let mut seen_keys = HashSet::new();
         if key_order.iter().any(|key| !seen_keys.insert(key)) {
             tracing::warn!(
@@ -771,7 +795,7 @@ fn trailing_holdback_len(text: &str) -> usize {
     text.len() - name_start
 }
 
-fn source_arg_key_order(block: &str) -> Vec<String> {
+fn source_arg_key_order(block: &str, properties: Option<&serde_json::Value>) -> Vec<String> {
     let mut names = Vec::new();
     let mut cursor = 0;
     while let Some(relative) = block[cursor..].find(ARG_KEY_START) {
@@ -785,9 +809,9 @@ fn source_arg_key_order(block: &str) -> Vec<String> {
             cursor = start + nested;
             continue;
         }
-        let name = raw_key.trim();
+        let name = argument_key(raw_key, properties);
         cursor = start + end + ARG_KEY_END.len();
-        if raw_key.is_empty() || raw_key.contains('<') {
+        if (raw_key.is_empty() && name.is_none()) || raw_key.contains('<') {
             // Invalid keys cannot hide valid pairs inside their apparent value.
             continue;
         }
@@ -795,7 +819,7 @@ fn source_arg_key_order(block: &str) -> Vec<String> {
         if !value_header.starts_with(ARG_VALUE_START) {
             continue;
         }
-        if !name.is_empty() {
+        if let Some(name) = name {
             names.push(name.to_string());
         }
         let value_start = block.len() - value_header.len() + ARG_VALUE_START.len();
@@ -996,7 +1020,10 @@ mod tests {
         let invoke = input.strip_prefix(BLOCK_START).unwrap_or(input);
         let call = parse_glm47_invoke(invoke, &Glm47ParserConfig::default(), Some(&definitions))
             .expect("batch parse");
-        reorder_arguments(&call.function.arguments, &source_arg_key_order(invoke))
+        reorder_arguments(
+            &call.function.arguments,
+            &source_arg_key_order(invoke, properties(&definitions, &call.function.name)),
+        )
     }
 
     fn assert_append_only(output: ToolParseResult, expected: &str) {
@@ -1306,6 +1333,34 @@ mod tests {
                 assert!(output.coalesce_calls().calls.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn declared_literal_keys_match_batch_at_every_split() {
+        let mut tools = file_tools();
+        tools[0].parameters["properties"][""] = serde_json::json!({"type": "integer"});
+        tools[0].parameters["properties"]["path "] = serde_json::json!({"type": "string"});
+        let input = concat!(
+            "<tool_call>write_file<arg_key>path</arg_key><arg_value>front</arg_value>",
+            "<arg_key></arg_key><arg_value>2</arg_value>",
+            "<arg_key>path </arg_key><arg_value>back</arg_value></tool_call>"
+        );
+        let expected = r#"{"path":"front","":2,"path ":"back"}"#;
+        assert_eq!(batch_arguments(&tools, input), expected);
+        assert_append_only(legacy(&tools, &char_chunks(input)), expected);
+        for split in 0..=input.len() {
+            assert_append_only(
+                legacy(&tools, &[&input[..split], &input[split..]]),
+                expected,
+            );
+        }
+        let repeated = input.replace("<arg_key>path </arg_key>", "<arg_key></arg_key>");
+        assert!(
+            legacy(&tools, &[&repeated])
+                .coalesce_calls()
+                .calls
+                .is_empty()
+        );
     }
 
     #[test]

@@ -571,6 +571,19 @@ tools:
         Literal:
           const: '&lt;'
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_7097557402b15d50:
   - name: schema_probe
     parameters:
@@ -1675,6 +1688,16 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_f7439c846ab88b86:
   - name: get_weather
     parameters:
@@ -3004,6 +3027,9 @@ requests:
     - 12
     - 12
     finish_step: true
+  3e09391a1b6b788f952b9fd4673681703ad600ba46897e5bb2b259500f883b41:
+    input: <tool_call>capture_payload<arg_key>label</arg_key><arg_value>front</arg_value><arg_key>label </arg_key><arg_value>back</arg_value></tool_call>
+    tools: tools_2151e916385832b2
   3f6fce42adffc1d95389b1a329d01b101cd06069e6101acf67f1a46b461e220c:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
     tools: tools_7097557402b15d50
@@ -6033,6 +6059,9 @@ requests:
     - 12
     - 12
     finish_step: true
+  dd4338be718cd87a5868dc279f45a88279e358b3fdb2c9ce9296bbb39dace648:
+    input: <tool_call>capture_payload<arg_key></arg_key><arg_value>ochre</arg_value></tool_call>
+    tools: tools_567a58b5dbe083c5
   de9175d4c218fac146315e8e841066cb84f9dd8a108432816021aed21143a6f5:
     init:
       starting_state: Response
@@ -11325,3 +11354,27 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: dd4338be718cd87a5868dc279f45a88279e358b3fdb2c9ce9296bbb39dace648
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: 3e09391a1b6b788f952b9fd4673681703ad600ba46897e5bb2b259500f883b41
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

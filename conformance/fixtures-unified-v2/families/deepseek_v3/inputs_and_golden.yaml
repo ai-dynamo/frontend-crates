@@ -942,6 +942,16 @@ tools:
           type: string
       required:
       - x
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_0e6c259d2e90182a:
   - name: schema_probe
     parameters:
@@ -1793,6 +1803,19 @@ tools:
         Literal:
           const: auto
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_89d6d7dc387a8930:
   - name: my-tool.v2
     parameters:
@@ -3006,6 +3029,15 @@ requests:
       named_tool: null
     input: The literal 'doesn't <｜tool▁calls▁begin｜> marker' stays quoted.
     tools: tools_cbf47ccf5fd2ef00
+  6974871fd8555935e810dee0233e88bc50e10b0d89517826bc30e8e6da741518:
+    input: '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>capture_payload
+
+      ```json
+
+      {"":"ochre"}
+
+      ```<｜tool▁call▁end｜><｜tool▁calls▁end｜>'
+    tools: tools_567a58b5dbe083c5
   6b818baa15f9d6246989d9ee9aabd9b3f87a229c90fd4a32504b6cb659406609:
     input: '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>f
 
@@ -4543,6 +4575,15 @@ requests:
 
       ```<｜tool▁call▁end｜><｜tool▁calls▁end｜>'
     tools: tools_68095193d4321478
+  fadc52c56857f6dcc62c01bb1bf528b347f263ba469c677274b343aeccc2692c:
+    input: '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>capture_payload
+
+      ```json
+
+      {"label":"front","label ":"back"}
+
+      ```<｜tool▁call▁end｜><｜tool▁calls▁end｜>'
+    tools: tools_2151e916385832b2
   fb023e2bb81d8d32eefc20b239ab9d748c4d034fb57d0a640a833cdccefe5598:
     input: '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>my-tool.v2
 
@@ -8035,3 +8076,27 @@ cases:
       arguments:
         cmd: Paris
     display_id: UNIFIED.8-native_quoted_control_then_call_progress
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: 6974871fd8555935e810dee0233e88bc50e10b0d89517826bc30e8e6da741518
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: fadc52c56857f6dcc62c01bb1bf528b347f263ba469c677274b343aeccc2692c
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

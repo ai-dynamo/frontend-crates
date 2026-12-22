@@ -1752,6 +1752,16 @@ tools:
           type: string
       required:
       - cmd
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_ff570fb64b58ec7e:
   - name: get_weather
     parameters:
@@ -1800,6 +1810,19 @@ tools:
           type:
           - string
           - 'null'
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_d7d32f10737ac6cd:
   - name: schema_probe
     parameters:
@@ -4558,6 +4581,13 @@ requests:
   cbb5fea5497cf86d2e611c90023fec3030c95b313fb7dea150355965360549a5:
     input: <tool_call>{"name":"schema_probe","arguments":{"value":"42"}}</tool_call>
     tools: tools_5215bd16730305ea
+  cc5735ebdc10cb814c4460215d0b2b4acb874e1413a3b57cbca2f4f5b2a9fc76:
+    input: <tool_call>{"name":"capture_payload","arguments":{"":"ochre"}}</tool_call>
+    tools: tools_567a58b5dbe083c5
+    chunk_sizes:
+    - 11
+    - 51
+    - 12
   cc8b98bd7170fa1a733b61ce5e34a20122b9cdf065febe2e0fc12cca0b37207d:
     input: <tool_call>{"name":"schema_probe","arguments":{"value":"{\"a\":1}"}}</tool_call>
     tools: tools_0227aaa772b4b3da
@@ -4950,6 +4980,13 @@ requests:
     - 13
     - 11
     - 79
+  eeaae93d02980fcdcf45745cc8de9f511c87eab60f0c480d8ffec00ac30cd9bb:
+    input: <tool_call>{"name":"capture_payload","arguments":{"label":"front","label ":"back"}}</tool_call>
+    tools: tools_2151e916385832b2
+    chunk_sizes:
+    - 11
+    - 72
+    - 12
   eeacee928bb07d01c2a9f5280d3806973f1626d166b79e74cbe9d66bd55102a4:
     input: <tool_call>{"name":"schema_probe","arguments":{"value":"  spaced  "}}</tool_call>
     tools: tools_0e6c259d2e90182a
@@ -9235,3 +9272,27 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: cc5735ebdc10cb814c4460215d0b2b4acb874e1413a3b57cbca2f4f5b2a9fc76
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: eeaae93d02980fcdcf45745cc8de9f511c87eab60f0c480d8ffec00ac30cd9bb
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

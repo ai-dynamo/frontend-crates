@@ -92,6 +92,7 @@ def argument_section(scenario: str) -> str:
     if scenario.startswith("schema_"):
         return _SCHEMA_SECTION[schema_group(scenario.removeprefix("schema_"))]
     if scenario in {"arg_unicode", "arg_marker_in_string", "deepseek_v41_mixed_control_text_in_string",
+                    "arg_key_trailing_space", "arg_key_empty",
                     "arg_object_quoted_parameter_close", "arg_array_quoted_parameter_close"}:
         return "text"
     if scenario.startswith("arg_"):

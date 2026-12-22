@@ -225,6 +225,27 @@ fn quoted_literal_and_unmatched_quote_resolve_separator_ownership() {
 }
 
 #[test]
+fn quoted_parameter_names_preserve_spaces_at_every_split() {
+    for family in FAMILIES {
+        let gap = if family == "deepseek_v41" { " " } else { "" };
+        let body = format!(
+            "<｜DSML｜{gap}parameter name=\"value \" string=\"true\">back</｜DSML｜{gap}parameter>"
+        );
+        let end = format!("</｜DSML｜{gap}invoke>");
+        let input = native_call(family, true, "front").replace(&end, &format!("{body}{end}"));
+        assert_every_split(
+            family,
+            &input,
+            UnifiedParserStartingState::Response,
+            &[UnifiedEvent::ToolCall {
+                name: "run".into(),
+                arguments: serde_json::json!({"value": "front", "value ": "back"}),
+            }],
+        );
+    }
+}
+
+#[test]
 fn framing_leaves_reasoning_and_argument_whitespace_intact() {
     for family in FAMILIES {
         let value = " \t\n\n<｜DSML｜tool_calls> café\n\n";

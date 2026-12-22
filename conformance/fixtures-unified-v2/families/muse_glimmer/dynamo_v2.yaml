@@ -9684,3 +9684,18 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  arg_key_trailing_space:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: 1971e0a40f6b1a74ef26701dec2dba274bb8a0d6f56ffb7c7f8e93762b8699ca
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"label":"front","label ":"back"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"label":"front","label ":"back"}'
+          complete: true
+      - expected: []
