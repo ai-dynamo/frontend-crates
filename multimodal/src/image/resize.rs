@@ -253,7 +253,7 @@ fn precompute_coeffs(in_size: usize, out_size: usize, resample: FixedPoint) -> R
 
 /// [`precompute_coeffs`] of the axes resized last, most recent first: a
 /// stream of same-sized images plans each axis once. Kept only while
-/// [`buffers::keeps_idle`], so a caller that never recycles holds no tables.
+/// [`buffers::keeps_tables`], so a caller that never recycles holds no tables.
 type CoeffsKey = (usize, usize, FixedPoint);
 static KEPT_COEFFS: Mutex<Vec<(CoeffsKey, Coeffs)>> = Mutex::new(Vec::new());
 
@@ -281,7 +281,7 @@ impl Drop for KeptCoeffs {
         }
         // Under the lock, so set_idle_limit(0) cannot run between the check and the insert.
         let mut kept = KEPT_COEFFS.lock().unwrap_or_else(PoisonError::into_inner);
-        if !buffers::keeps_idle() || kept.iter().any(|(k, _)| *k == self.0) {
+        if !buffers::keeps_tables() || kept.iter().any(|(k, _)| *k == self.0) {
             return;
         }
         kept.truncate(KEPT - 1);
