@@ -44,7 +44,7 @@ const STD: [f32; 3] = [0.268_629_54, 0.261_302_6, 0.275_777_1];
 const FAILED: &str = "step3_vl: cannot allocate the pixels";
 
 fn failed() -> MmError {
-    MmError::limit_exceeded(FAILED)
+    MmError::allocation_failed(FAILED)
 }
 
 /// The token ids of the expansion, from the checkpoint's tokenizer.

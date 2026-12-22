@@ -343,7 +343,7 @@ impl MmFamilyProcessor for Llama4Processor {
         let tiles = self.tiles(rows as u32, cols as u32);
         let size = 3 * tile * tile;
         let mut pixel_values = buffers::try_dirty::<u16>(tiles * size)
-            .map_err(|_| MmError::limit_exceeded("llama4: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("llama4: feature allocation failed"))?;
         for (t, out) in pixel_values
             .chunks_exact_mut(size)
             .take(rows * cols)

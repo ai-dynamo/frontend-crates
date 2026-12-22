@@ -2,22 +2,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! An allocation that fails in an image resize gives `LimitExceeded`, not an
-//! abort. Lives in its own test binary because it replaces the global allocator.
+//! abort, also when the heap has no byte left for the error. Lives in its own
+//! test binary because it replaces the global allocator.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use dynamo_multimodal::processor::DecodedMedia;
 use dynamo_multimodal::{MmError, buffers, registry};
 
 /// The size of the one allocation that fails; 0 refuses none.
 static REFUSED: AtomicUsize = AtomicUsize::new(0);
+/// Whether a refusal also refuses every later allocation.
+static EXHAUST: AtomicBool = AtomicBool::new(false);
+static EXHAUSTED: AtomicBool = AtomicBool::new(false);
 
 struct Capped;
 
 unsafe impl GlobalAlloc for Capped {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.size() == REFUSED.load(Ordering::Relaxed) {
+        if EXHAUSTED.load(Ordering::Relaxed) || layout.size() == REFUSED.load(Ordering::Relaxed) {
+            EXHAUSTED.store(EXHAUST.load(Ordering::Relaxed), Ordering::Relaxed);
             return std::ptr::null_mut();
         }
         unsafe { System.alloc(layout) }
@@ -37,7 +42,7 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
         height,
         width,
     };
-    // Each case refuses the resized image, which every resize path allocates.
+    // Each case but the last refuses the resized image, which every resize path allocates.
     let cases = [
         // 483,840 bytes of resized RGB.
         (
@@ -92,22 +97,32 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
             },
             25_120_000,
         ),
+        // 260,820 bytes in the width pass's coefficient table.
+        (
+            r#"{"family": "llava", "image_token_id": 32000, "patch_size": 14,
+                "num_additional_image_tokens": 1, "vision_feature_select_strategy": "default",
+                "shortest_edge": 336, "crop_size": [336, 336],
+                "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+                "resample": "aten_u8"}"#,
+            rgb(16, 621),
+            260_820,
+        ),
     ];
     // The pool would serve the resize buffers of a previous call.
     buffers::set_idle_limit(0);
     for (spec, media, refused) in cases {
         let family = registry::processor_from_spec(spec).unwrap();
         assert!(family.process_item(&media).is_ok(), "{spec}");
-        REFUSED.store(refused, Ordering::Relaxed);
-        let result = family.process_item(&media);
-        REFUSED.store(0, Ordering::Relaxed);
-        assert!(
-            matches!(
-                result,
-                Err(MmError::LimitExceeded { message, .. })
-                    if message == "resize: buffer allocation failed"
-            ),
-            "{spec}"
-        );
+        for (exhaust, expected) in [(false, "resize: buffer allocation failed"), (true, "")] {
+            EXHAUST.store(exhaust, Ordering::Relaxed);
+            REFUSED.store(refused, Ordering::Relaxed);
+            let error = family.process_item(&media).err();
+            REFUSED.store(0, Ordering::Relaxed);
+            EXHAUSTED.store(false, Ordering::Relaxed);
+            assert!(
+                matches!(&error, Some(MmError::LimitExceeded { message, .. }) if message == expected),
+                "{spec}, exhaust {exhaust}: {error:?}"
+            );
+        }
     }
 }

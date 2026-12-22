@@ -176,7 +176,7 @@ impl Coeffs {
 const ALLOCATION_FAILED: &str = "resize: buffer allocation failed";
 
 fn allocation_failed() -> MmError {
-    MmError::limit_exceeded(ALLOCATION_FAILED)
+    MmError::allocation_failed(ALLOCATION_FAILED)
 }
 
 /// A short source would leave output rows unwritten, and a reused buffer keeps
