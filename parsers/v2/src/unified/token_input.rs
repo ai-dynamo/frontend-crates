@@ -56,10 +56,11 @@ pub(super) fn restore_events(output: &mut UnifiedParserOutput) {
                 }
             }
             UnifiedParserEvent::ToolCall(call) => {
-                for text in call.name.iter_mut().chain([&mut call.arguments]) {
-                    if text.contains([GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT]) {
-                        *text = restore_guided_literals(text);
-                    }
+                if call
+                    .arguments
+                    .contains([GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT])
+                {
+                    call.arguments = restore_guided_literals(&call.arguments);
                 }
             }
             UnifiedParserEvent::MessageStart(_)

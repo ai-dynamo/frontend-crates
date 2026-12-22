@@ -392,7 +392,7 @@ impl InvokeEmitter for Glm47Emitter {
         partial.emitted_json.push_str(&arguments);
         Ok(Some(ToolCallDelta {
             tool_index,
-            name: first.then(|| partial.name.clone()),
+            name: first.then(|| literal_text(&partial.name, self.token_input).into_owned()),
             arguments,
             complete: false,
         }))
@@ -466,7 +466,9 @@ impl InvokeEmitter for Glm47Emitter {
         };
         Ok(Some(ToolCallDelta {
             tool_index,
-            name: streamed.is_none().then_some(call.function.name),
+            name: streamed
+                .is_none()
+                .then(|| literal_text(&call.function.name, self.token_input).into_owned()),
             arguments,
             complete: true,
         }))

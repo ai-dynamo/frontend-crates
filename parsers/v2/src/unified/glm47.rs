@@ -572,6 +572,25 @@ mod tests {
     }
 
     #[test]
+    fn decoded_guided_name_keeps_an_escaped_private_use_char() {
+        assert_eq!(
+            parse_pieces(
+                UnifiedParserInit {
+                    tool_output_mode: UnifiedToolOutputMode::GuidedJson { named_tool: None },
+                    ..UnifiedParserInit::default()
+                },
+                &[&[DecodedPiece::Text(
+                    r#"{"name":"a\ue001b","arguments":{"x":12}}"#
+                )]]
+            ),
+            [UnifiedEvent::ToolCall {
+                name: "a\u{e001}b".into(),
+                arguments: serde_json::json!({"x": 12}),
+            }]
+        );
+    }
+
+    #[test]
     fn decoded_literal_lt_in_a_tool_name_finds_its_schema() {
         use DecodedPiece::Text;
         let tools = [Tool {
