@@ -20,6 +20,7 @@ use crate::tool_calling::arguments::{
     NativeText, ParsedValue, SchemaFacts, coerce_integral_number, normalize_decimal_spelling,
     parsed_json_literal, raw_number_literal, schema_has_type, schema_permits_null,
 };
+use crate::tool_calling::glm47::{argument_key, properties};
 
 /// Render a tool_call block snippet for logs. Bounded so a huge truncated
 /// argument body doesn't blow up the log line; control chars are escaped
@@ -543,6 +544,15 @@ pub fn parse_glm47_invoke(
     let mut arguments = HashMap::new();
     let args_section = &content[args_start..];
 
+    let properties = properties(tools.unwrap_or_default(), &function_name);
+    // Without an empty property, skip a malformed opener so the regex can
+    // still recover a nested, valid pair.
+    let key_pattern = if argument_key("", properties).is_some() {
+        "[^<]*"
+    } else {
+        "[^<]+"
+    };
+
     // Build regex patterns
     let arg_key_start_escaped = regex::escape(&config.arg_key_start);
     let arg_key_end_escaped = regex::escape(&config.arg_key_end);
@@ -562,17 +572,15 @@ pub fn parse_glm47_invoke(
     // (?s) enables dotall mode so (.*?) matches across newlines — required
     // because models often emit multi-line content in arg values.
     let pattern = format!(
-        r"(?s){}([^<]+){}\s*{}(.*?)(?:{}|\z)",
+        r"(?s){}({key_pattern}){}\s*{}(.*?)(?:{}|\z)",
         arg_key_start_escaped, arg_key_end_escaped, arg_value_start_escaped, arg_value_end_escaped
     );
 
     let regex = Regex::new(&pattern)?;
 
     for cap in regex.captures_iter(args_section) {
-        let key = cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
-        let raw_value = cap.get(2).map(|m| m.as_str()).unwrap_or("");
-
-        if !key.is_empty() {
+        if let Some(key) = argument_key(&cap[1], properties) {
+            let raw_value = &cap[2];
             // Look up the expected type from the tool's parameter schema
             let schema_type = get_param_schema_type(tools, &function_name, key, raw_value);
             let json_value = coerce_value(raw_value, schema_type);

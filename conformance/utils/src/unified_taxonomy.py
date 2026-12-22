@@ -105,6 +105,8 @@ UNIFIED_TAX = {
     "not_keyword_type_complement": (7, "29"),
     "conditional_schema_number_types": (7, "30"),
     "reference_object_recursive_and_composed_types": (7, "31"),
+    "arg_key_trailing_space": (7, "28.space"),
+    "arg_key_empty": (7, "28.empty"),
     "arg_array_quoted_parameter_close": (7, "28"),
     "enum_contradicting_declared_type": (7, "32"),
     "deepseek_v41_mixed_control_text_in_string": (7, "3"),

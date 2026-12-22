@@ -7,6 +7,16 @@ request_defaults:
     named_tool: null
   finish_reason: stop
 tools:
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_d634a43e2a693178:
   - name: schema_probe
     parameters:
@@ -530,6 +540,19 @@ tools:
           type:
           - integer
           - string
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_19a5070486dcbf53:
   - name: schema_probe
     parameters:
@@ -1870,6 +1893,9 @@ tools:
       additionalProperties: false
     strict: true
 requests:
+  00dd41539310f2dae2540b907b2a91f78ae09ab2ce780e1c4875ef9d07abfc2c:
+    input: '<|tool_calls_section_begin|><|tool_call_begin|>functions.capture_payload:0<|tool_call_argument_begin|>{"": "ochre"}<|tool_call_end|><|tool_calls_section_end|>'
+    tools: tools_567a58b5dbe083c5
   019bee249353d0a6240893617c7dc8dacb82f461ef122d8305c8beaefafe96b8:
     input: '<|tool_calls_section_begin|><|tool_call_begin|>functions.schema_probe:0<|tool_call_argument_begin|>{"value": -7}<|tool_call_end|><|tool_calls_section_end|>'
     tools: tools_d634a43e2a693178
@@ -3347,6 +3373,9 @@ requests:
     - 17
     - 26
     finish_step: true
+  2dac4664b9ce9cc63afe93649734845291c3e604f507c479e14ce601c01968f1:
+    input: '<|tool_calls_section_begin|><|tool_call_begin|>functions.capture_payload:0<|tool_call_argument_begin|>{"label": "front", "label ": "back"}<|tool_call_end|><|tool_calls_section_end|>'
+    tools: tools_2151e916385832b2
   2dbcf34d3ee6aabd1fcbe729e846e6f1830fbb95d447758ffb5d490e8fc0ff39:
     input: '<|tool_calls_section_begin|><|tool_call_begin|>functions.schema_probe:0<|tool_call_argument_begin|>{"value": 3}<|tool_call_end|><|tool_calls_section_end|>'
     tools: tools_19a5070486dcbf53
@@ -12130,3 +12159,27 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: 00dd41539310f2dae2540b907b2a91f78ae09ab2ce780e1c4875ef9d07abfc2c
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: 2dac4664b9ce9cc63afe93649734845291c3e604f507c479e14ce601c01968f1
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

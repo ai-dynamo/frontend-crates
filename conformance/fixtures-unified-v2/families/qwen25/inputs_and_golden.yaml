@@ -470,6 +470,19 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_711e03afbe37c425:
   - name: get_weather
     parameters:
@@ -1288,6 +1301,16 @@ tools:
           type: string
       required:
       - location
+      additionalProperties: false
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
       additionalProperties: false
   tools_fb2820fd626f73c0:
   - name: capture_payload
@@ -2180,6 +2203,9 @@ requests:
   37560c66b58d804ba44b4e3751277ae579f3990c86971229f3c7ca15666d25e3:
     input: <tool_call>{"name":"schema_probe","arguments":{"value":1}}</tool_call>
     tools: tools_15d8cf86faa75ec3
+  37973b2a1c16ec339cafbbbf0fab5d76b4bf0caa7fdff2186fd6ffc5fe33c0f8:
+    input: <tool_call>{"name":"capture_payload","arguments":{"label":"front","label ":"back"}}</tool_call>
+    tools: tools_2151e916385832b2
   37ab5fac40810633af51fa769fe1b6a539a9607ba9f54f27a08353b4c83f1b40:
     input: <tool_call>{"name":"get_weather","arguments":{"city":null}}</tool_call>
     tools: tools_711e03afbe37c425
@@ -2816,6 +2842,9 @@ requests:
     chunk_sizes:
     - 89
     finish_step: true
+  954acbdf30e14447bc691f161e9f279555f14b20e6865663e42926911471ef4a:
+    input: <tool_call>{"name":"capture_payload","arguments":{"":"ochre"}}</tool_call>
+    tools: tools_567a58b5dbe083c5
   959a93001516fb1977f9d892150ceae9b20655fbe939aa326f7beac55ed171e0:
     input: <tool_call>{"name":"get_weather","arguments":{"value":9007199254740992.5}}</tool_call>
     tools: tools_be922244cdee705c
@@ -7179,3 +7208,27 @@ cases:
     - kind: text
       text: '".'
     display_id: UNIFIED.8-native_quoted_complete_call_default
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: 954acbdf30e14447bc691f161e9f279555f14b20e6865663e42926911471ef4a
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: 37973b2a1c16ec339cafbbbf0fab5d76b4bf0caa7fdff2186fd6ffc5fe33c0f8
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

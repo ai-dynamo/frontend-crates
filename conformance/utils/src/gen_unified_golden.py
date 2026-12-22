@@ -3709,6 +3709,44 @@ EDGE.append((
      for family in sorted(_TEXT_MANIFEST)},
 ))
 
+# Keys in JSON, quoted attributes and delimited text are data. Bare
+# identifiers, unquoted headers and XML tag names cannot carry these keys.
+_LITERAL_KEYS = set(_MANIFEST) - {
+    "gemma4", "pythonic", "minimax_m3", "minimax_m2", "qwen3", "qwen3_coder",
+    "nemotron_nano", "nemotron_v3",
+}
+_KEY_CASES = (
+    ("arg_key_trailing_space", "Two required keys differ only by one trailing space.",
+     {"label": "front", "label ": "back"}, _LITERAL_KEYS),
+    ("arg_key_empty", "An empty property name still has a required value.",
+     {"": "ochre"}, _LITERAL_KEYS - {"beam", "muse_glimmer", "muse_spark"}),
+)
+
+
+def _key_parameters(arguments):
+    return {"type": "object", "properties": {key: {"type": "string"} for key in arguments},
+            "required": list(arguments), "additionalProperties": False}
+
+
+def _key_cases(family):
+    for scenario, description, arguments, families in _KEY_CASES:
+        if family in families:
+            yield scenario, description, _key_parameters(arguments), arguments, arguments
+
+
+for scenario, description, arguments, key_families in _KEY_CASES:
+    families = key_families.intersection(TEMPLATE_FAMILIES)
+    parameters = _key_parameters(arguments)
+    EDGE.append((
+        scenario, description, ["I7"],
+        [{"kind": "tool_call", "name": "capture_payload", "arguments": arguments}],
+        {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+        {"finish_reason": "stop"},
+        OnlyFamilies({family: (r_tool_arguments(family, "capture_payload", arguments, 0), M, M)
+                      for family in sorted(families)}),
+        {family: [{"name": "capture_payload", "parameters": parameters}] for family in families},
+    ))
+
 # Keep historical scenario IDs and raw spellings; applicability is shared.
 # GLM/Qwen consult schemas; explicitly typed grammars test value preservation.
 _REFERENCE_CASES = (
@@ -5761,7 +5799,7 @@ def _registered_native_cases(fam):
             "init": native, "finish_reason": "stop", "expect": {"vllm": M, "dynamo": M},
             "tools": [{"name": "get_weather", "parameters": {"type": "object", "properties": {"city": schema}}}],
         }
-    for scenario, description, parameters, raw_arguments, arguments in _REFERENCE_CASES:
+    for scenario, description, parameters, raw_arguments, arguments in (*_REFERENCE_CASES, *_key_cases(fam)):
         cases[f"UNIFIED.{scenario}.{fam}"] = {
             "description": description, "policy": ["I7"],
             "input": r_tool_arguments(fam, "capture_payload", arguments, 0, raw_arguments),
@@ -6460,7 +6498,7 @@ def _ergo_cases():
                 "type": "object", "properties": {
                     "city": {"type": "string"}, "value": {"type": "number"}},
                 "required": ["city", "value"]}}])
-    for name, description, parameters, _raw_arguments, arguments in _REFERENCE_CASES:
+    for name, description, parameters, _raw_arguments, arguments in (*_REFERENCE_CASES, *_key_cases("ergo")):
         add(name, description, call("capture_payload", arguments) + [(248, None)],
             [_call("capture_payload", arguments)], policy=("I7",),
             case_tools=[{"name": "capture_payload", "parameters": parameters}])

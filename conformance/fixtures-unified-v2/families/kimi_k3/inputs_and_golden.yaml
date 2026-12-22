@@ -1267,6 +1267,19 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_c74338ba0ea3bd75:
   - name: schema_probe
     parameters:
@@ -1318,6 +1331,16 @@ tools:
           anyOf:
           - type: string
           - type: 'null'
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_d4c7d176f7825f77:
   - name: get_weather
     parameters:
@@ -6335,6 +6358,9 @@ requests:
     - 7
     - 17
     finish_step: true
+  83fcd179a3fb34f6badafd82e68281ec2afecf73234f9df185c91fdeeed5017f:
+    input: <|open|>tools<|sep|><|open|>call tool="capture_payload" index="1"<|sep|><|open|>argument key="label" type="string"<|sep|>front<|close|>argument<|sep|><|open|>argument key="label " type="string"<|sep|>back<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
+    tools: tools_2151e916385832b2
   8423f3e28a670e8a4742a0fc7fdf6f188d7e9919ad4962e3bf1505d377b06fce:
     input: <|open|>tools<|sep|><|open|>call tool="schema_probe" index="1"<|sep|><|open|>argument key="value" type="string"<|sep|>auto<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
     tools: tools_c74338ba0ea3bd75
@@ -6559,6 +6585,9 @@ requests:
     - 5
     - 7
     finish_step: true
+  92a197643f046b92df36d628a79fa636c35ab867965d5f0c09ff9715a48646d7:
+    input: <|open|>tools<|sep|><|open|>call tool="capture_payload" index="1"<|sep|><|open|>argument key="" type="string"<|sep|>ochre<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
+    tools: tools_567a58b5dbe083c5
   93228e52821651cf76a8b63f705aee2f51ac0afa42677cdde19a1ab9bb4b251d:
     input: <|open|>tools<|sep|><|open|>call tool="get_weather" index="1"<|sep|><|open|>argument key="city" type="null"<|sep|>null<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
     tools: tools_d4c7d176f7825f77
@@ -17930,3 +17959,27 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|close|>think<|sep|>"}'
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: 92a197643f046b92df36d628a79fa636c35ab867965d5f0c09ff9715a48646d7
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: 83fcd179a3fb34f6badafd82e68281ec2afecf73234f9df185c91fdeeed5017f
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

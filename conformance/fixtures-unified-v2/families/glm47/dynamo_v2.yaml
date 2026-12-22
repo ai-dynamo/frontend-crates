@@ -9465,3 +9465,33 @@ records:
         - kind: text
           text: '{"note":"</think>"}'
       - expected: []
+  arg_key_empty:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: dd4338be718cd87a5868dc279f45a88279e358b3fdb2c9ce9296bbb39dace648
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"":"ochre"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"":"ochre"}'
+          complete: true
+      - expected: []
+  arg_key_trailing_space:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: 3e09391a1b6b788f952b9fd4673681703ad600ba46897e5bb2b259500f883b41
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"label":"front","label ":"back"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"label":"front","label ":"back"}'
+          complete: true
+      - expected: []

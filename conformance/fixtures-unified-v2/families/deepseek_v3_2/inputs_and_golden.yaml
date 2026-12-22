@@ -210,6 +210,19 @@ tools:
           type: integer
           enum:
           - auto
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_3632e66e77144cef:
   - name: schema_probe
     parameters:
@@ -1551,6 +1564,16 @@ tools:
           $ref: '#/$defs/caf%c3%a9+'
         pointer:
           $ref: '#/$defs/a%7E1b%7E0c'
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_94a229d519146b8d:
   - name: schema_probe
     parameters:
@@ -2110,6 +2133,9 @@ requests:
       named_tool: null
     input: The literal "<｜DSML｜function_calls>" marker is part of the explanation.
     tools: tools_cbf47ccf5fd2ef00
+  1331483fab6440cf60955923f88438eb7d19adadc1f94011cb6a3e12d7f2fd03:
+    input: <｜DSML｜function_calls><｜DSML｜invoke name="capture_payload"><｜DSML｜parameter name="label" string="true">front</｜DSML｜parameter><｜DSML｜parameter name="label " string="true">back</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
+    tools: tools_2151e916385832b2
   137921903c910a28b6e91ec8cae1c36a82b89168e0ed5916fdc588e88c784679:
     input: <｜DSML｜function_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">café</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
     tools: tools_3632e66e77144cef
@@ -3499,6 +3525,9 @@ requests:
   cba304d1827592e5259cb55e08d64cc86ad681b38d2c83f88cc9f27f0086663e:
     input: <｜DSML｜function_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="false">3.5</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
     tools: tools_c98829c1934a2d66
+  cbbbf8535763aaaf491c90d75fd596350fa4558d933fda65e694dc9bff469e3b:
+    input: <｜DSML｜function_calls><｜DSML｜invoke name="capture_payload"><｜DSML｜parameter name="" string="true">ochre</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
+    tools: tools_567a58b5dbe083c5
   cbff0bd83ffd66e8805bd7743baf7e9ae138da40c05d806bd3c7645ddeda0892:
     input: <｜DSML｜function_calls><｜DSML｜invoke name="schema_probe"><｜DSML｜parameter name="value" string="true">café</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
     tools: tools_94a229d519146b8d
@@ -7784,3 +7813,27 @@ cases:
     - kind: text
       text: '".'
     display_id: UNIFIED.8-native_quoted_complete_call_default
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: cbbbf8535763aaaf491c90d75fd596350fa4558d933fda65e694dc9bff469e3b
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: 1331483fab6440cf60955923f88438eb7d19adadc1f94011cb6a3e12d7f2fd03
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

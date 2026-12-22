@@ -1394,6 +1394,16 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_141694f76bec2b1b:
   - name: schema_probe
     parameters:
@@ -1504,6 +1514,19 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_9f0d61d69494be95:
   - name: capture_payload
     parameters:
@@ -4294,6 +4317,21 @@ requests:
       - '{"name":"schema_probe","arguments":{"value":null}}'
       - null
       - null
+  b501ea7bbec0471aefadb469afb9d82956f46c4d7b2280208922cf9f6f5b0ede:
+    input: '{"name":"capture_payload","arguments":{"":"ochre"}}'
+    tools: tools_567a58b5dbe083c5
+    chunks:
+    - delta_text: '{"name":"capture_payload","arguments":{"":"ochre"}}'
+      token_ids:
+      - 10
+      - 1000
+      - 11
+      - 248
+      admitted_pieces:
+      - null
+      - '{"name":"capture_payload","arguments":{"":"ochre"}}'
+      - null
+      - null
   b59bdfe245267eba30c3398b59b354ff47479f29dc55793cc7924d59fedf25c8:
     input: '{"name":"schema_probe","arguments":{"value":"true"}}'
     tools: tools_141694f76bec2b1b
@@ -4619,6 +4657,21 @@ requests:
       admitted_pieces:
       - null
       - '{"name":"schema_probe","arguments":{"value":"auto"}}'
+      - null
+      - null
+  c4ad643aee7acee51d5883f3df2c414996e333e609595f4cf13d362b367bb395:
+    input: '{"name":"capture_payload","arguments":{"label":"front","label ":"back"}}'
+    tools: tools_2151e916385832b2
+    chunks:
+    - delta_text: '{"name":"capture_payload","arguments":{"label":"front","label ":"back"}}'
+      token_ids:
+      - 10
+      - 1000
+      - 11
+      - 248
+      admitted_pieces:
+      - null
+      - '{"name":"capture_payload","arguments":{"label":"front","label ":"back"}}'
       - null
       - null
   c6278d02383228b4ad9e6fbb30bc1deb0ab44db1bf1d186cf02f8c29bda9a0eb:
@@ -7729,3 +7782,27 @@ cases:
       name: echo
       arguments:
         value: Café
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: b501ea7bbec0471aefadb469afb9d82956f46c4d7b2280208922cf9f6f5b0ede
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: c4ad643aee7acee51d5883f3df2c414996e333e609595f4cf13d362b367bb395
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

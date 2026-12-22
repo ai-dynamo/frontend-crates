@@ -581,7 +581,7 @@ fn parse_parameters(body: &str) -> anyhow::Result<ParsedValue> {
         let Some(name_end) = after_name_quote.find('"') else {
             break;
         };
-        let name = after_name_quote[..name_end].trim();
+        let name = &after_name_quote[..name_end];
         let attrs_start = start + 1 + name_end + 1;
         let Some(header_end_rel) = body[attrs_start..].find('>') else {
             break;

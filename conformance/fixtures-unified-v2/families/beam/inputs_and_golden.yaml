@@ -1439,6 +1439,19 @@ tools:
           - integer
           - 'null'
           const: 42
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_2931a9ad742a4419:
   - name: capture_payload
     parameters:
@@ -6455,6 +6468,17 @@ requests:
     chunk_sizes:
     - 138
     finish_step: true
+  b63027fbb28df1cdae12c145dfcaee7aa17e605ca9defe34e82107adbdc0235f:
+    input: '<|start|>assistant to=capture_payload<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="label">
+
+      front
+
+      </rfl:parameter><rfl:parameter name="label ">
+
+      back
+
+      </rfl:parameter><|call|>'
+    tools: tools_2151e916385832b2
   b6a4811421ec17e0f93f7c3bad034e4f4397678512a7786b97747aba3d3ae59d:
     input: '<|start|>assistant to=schema_probe<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="value">
 
@@ -12527,3 +12551,15 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|end|>"}'
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: b63027fbb28df1cdae12c145dfcaee7aa17e605ca9defe34e82107adbdc0235f
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

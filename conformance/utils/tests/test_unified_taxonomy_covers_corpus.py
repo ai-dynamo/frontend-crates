@@ -897,6 +897,8 @@ def test_scenario_families_matches_declared_scope():
         "gemma4_guided_json_malformed_call_prefix_before_reasoning": {"gemma4"},
         "arg_json_null_ref": set(FAMILIES) - {"gpt_oss"},
         "arg_string_null_ref": set(FAMILIES) - {"gpt_oss"},
+        "arg_key_trailing_space": G._LITERAL_KEYS,
+        "arg_key_empty": G._LITERAL_KEYS - {"beam", "muse_glimmer", "muse_spark"},
         "arg_null_mixed_labels": set(FAMILIES),
         "glm_ref_object": set(FAMILIES),
         "glm_ref_encoded_targets": set(FAMILIES),
@@ -1994,7 +1996,7 @@ def _native_input_calls(family, raw, tools=(), *, exact_numbers=False):
         gap = " " if family == "deepseek_v41" else ""
         invocation_end = f"</｜DSML｜{gap}invoke>"
         parameter_pattern = re.compile(
-            rf'<｜DSML｜{gap}parameter name="([^"]+)" string="(true|false)">(.*?)</｜DSML｜{gap}parameter>',
+            rf'<｜DSML｜{gap}parameter name="([^"]*)" string="(true|false)">(.*?)</｜DSML｜{gap}parameter>',
             re.S,
         )
         decoder = json.JSONDecoder(parse_float=Decimal if exact_numbers else float)
@@ -2086,15 +2088,15 @@ def _native_input_calls(family, raw, tools=(), *, exact_numbers=False):
                 # Kimi K2 preserves a named malformed JSON call as empty arguments.
                 arguments = {}
         else:
-            pattern = (r'<\|open\|>\s*argument key="([^"]+)" type="([^"]+)"\s*<\|sep\|>(.*?)'
+            pattern = (r'<\|open\|>\s*argument key="([^"]*)" type="([^"]+)"\s*<\|sep\|>(.*?)'
                        r'<\|close\|>\s*argument\s*<\|sep\|>'
-                       r'(?=\s*(?:<\|open\|>\s*argument key="[^"]+" type="[^"]+"\s*<\|sep\|>|<\|close\|>\s*(?:call|tools)\s*<\|sep\|>|$))')
+                       r'(?=\s*(?:<\|open\|>\s*argument key="[^"]*" type="[^"]+"\s*<\|sep\|>|<\|close\|>\s*(?:call|tools)\s*<\|sep\|>|$))')
             for key, kind, value in re.findall(pattern, body, re.S):
                 arguments[key] = value if kind == "string" else json.loads(
                     value, parse_float=Decimal if exact_numbers else float
                 )
             if not arguments and not re.search(r'<\|close\|>\s*call\s*<\|sep\|>', body):
-                response_terminated = (r'<\|open\|>\s*argument key="([^"]+)" type="([^"]+)"\s*<\|sep\|>(.*?)'
+                response_terminated = (r'<\|open\|>\s*argument key="([^"]*)" type="([^"]+)"\s*<\|sep\|>(.*?)'
                                        r'<\|close\|>\s*argument\s*<\|sep\|>(?=\s*<\|open\|>\s*response\s*<\|sep\|>)')
                 for key, kind, value in re.findall(response_terminated, body, re.S):
                     arguments[key] = value if kind == "string" else json.loads(value)

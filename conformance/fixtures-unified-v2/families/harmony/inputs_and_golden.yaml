@@ -1240,6 +1240,19 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_4878f82e06d1ba60:
   - name: python
     parameters:
@@ -1509,6 +1522,16 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_5215bd16730305ea:
   - name: schema_probe
     parameters:
@@ -3371,6 +3394,9 @@ requests:
       named_tool: null
     input: '[{"name": "get_weather", "arguments": {"city": "Paris"}}, {"arguments": {}}]<|call|>'
     tools: tools_cbf47ccf5fd2ef00
+  91ba91da09719f602e53223bc3ad6dc0e52cd77072cf12cd43b4432d4c9a95e0:
+    input: <|channel|>commentary to=functions.capture_payload <|constrain|>json<|message|>{"label":"front","label ":"back"}<|call|>
+    tools: tools_2151e916385832b2
   9219ddbef46839d70e61c00f1f7d98565b383a1c16b29aa6d8ecca675e2dd118:
     init:
       starting_state: None
@@ -3684,6 +3710,9 @@ requests:
   b74b30bf2703c69ec3a7afad4238f0e7a84984328238aacb1926a239e60a7fdf:
     input: <|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value":"null"}<|call|>
     tools: tools_a6445198800af10f
+  b74dacb942ab72518b2f37870c0f98c1836a710652d541d53d3d4bc486799b02:
+    input: <|channel|>commentary to=functions.capture_payload <|constrain|>json<|message|>{"":"ochre"}<|call|>
+    tools: tools_567a58b5dbe083c5
   b7551d79e3a803ace873c1edf266368ed8913c13312e6443470b070351e477c1:
     input: <|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value":"42"}<|call|>
     tools: tools_5215bd16730305ea
@@ -9045,3 +9074,27 @@ cases:
     - kind: text
       text: '".'
     display_id: UNIFIED.8-native_quoted_complete_call_default
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: b74dacb942ab72518b2f37870c0f98c1836a710652d541d53d3d4bc486799b02
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: 91ba91da09719f602e53223bc3ad6dc0e52cd77072cf12cd43b4432d4c9a95e0
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back

@@ -1251,6 +1251,16 @@ tools:
         text:
           not:
             type: integer
+  tools_567a58b5dbe083c5:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        ? ''
+        : type: string
+      required:
+      - ''
+      additionalProperties: false
   tools_5c985640d00d3a91:
   - name: schema_probe
     parameters:
@@ -1705,6 +1715,19 @@ tools:
         Literal:
           const: '"hello"'
     strict: true
+  tools_2151e916385832b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
+      additionalProperties: false
   tools_def252fc833e1bdc:
   - name: schema_probe
     parameters:
@@ -4162,6 +4185,9 @@ requests:
     - 30
     - 8
     finish_step: true
+  a6e3c480d4c567b6be08da0aba149cbd7199d0ad8f861c6c0178897e1f4afae2:
+    input: '<|start|>assistant<|channel|>commentary to=functions.capture_payload <|constrain|>json<|message|>{"": "ochre"}<|call|>'
+    tools: tools_567a58b5dbe083c5
   a6e7d83f5d2f69103bdd6aea370128f100629cfabdfd4024c1ca1de073f5b04d:
     input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": 42}<|call|>'
     tools: tools_5c985640d00d3a91
@@ -4694,6 +4720,9 @@ requests:
   ce26a8b3d5dae30a5ed280a100d2f13f9b569f9801bd92cd2846f563424052ea:
     input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": "\"hello\""}<|call|>'
     tools: tools_51bb61b12cbf4d8a
+  ce36e8a3494cacd5c2c20c4d6e13154c94542dec6014f04ff93776be39146f2a:
+    input: '<|start|>assistant<|channel|>commentary to=functions.capture_payload <|constrain|>json<|message|>{"label": "front", "label ": "back"}<|call|>'
+    tools: tools_2151e916385832b2
   ceece8d16b886eb39450aad1ebdde4d2a42e6bf6a5fef4f3ded28918f8d9ca1c:
     input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": null}<|call|>'
     tools: tools_1ceb5fd473b8ba0a
@@ -10961,3 +10990,27 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|end|>"}'
+  arg_key_empty:
+    description: An empty property name still has a required value.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_empty
+    request: a6e3c480d4c567b6be08da0aba149cbd7199d0ad8f861c6c0178897e1f4afae2
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        ? ''
+        : ochre
+  arg_key_trailing_space:
+    description: Two required keys differ only by one trailing space.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_key_trailing_space
+    request: ce36e8a3494cacd5c2c20c4d6e13154c94542dec6014f04ff93776be39146f2a
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        label: front
+        'label ': back
