@@ -48,7 +48,7 @@ video-decode = ["dep:matroska-demuxer"]
 base64 = { workspace = true, optional = true }
 blake3.workspace = true
 gif.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["tiff", "ico", "pnm"] }
 ipnet = { workspace = true, optional = true }
 # `std` defines WEBP_USE_THREAD, which locks libwebp's one-time DSP setup when
 # threads decode at once.
@@ -60,16 +60,20 @@ reqwest = { workspace = true, optional = true }
 realfft = { version = "3.5", optional = true }
 rubato = { version = "0.16.2", optional = true }
 symphonia = { version = "0.6", default-features = false, features = [
-    "wav", "pcm", "flac", "mp3", "ogg", "vorbis",
+    "wav", "pcm", "flac", "mp3", "ogg", "vorbis", "isomp4", "aac", "alac", "mkv", "aiff",
 ], optional = true }
 serde = { workspace = true, features = ["derive"] }
 # A spec or settings number must read back as the f64 that was written: the
 # default parser can land one ULP off, which can change a token count.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+tempfile.workspace = true
 tokio = { workspace = true, optional = true, features = ["net", "time"] }
 turbojpeg.workspace = true
 url = { workspace = true, optional = true }
 xxhash-rust.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 rcgen = "0.14"

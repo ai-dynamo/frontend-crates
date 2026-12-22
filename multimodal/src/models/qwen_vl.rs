@@ -478,6 +478,15 @@ pub(crate) fn patchify(
 }
 
 impl MmFamilyProcessor for QwenVlProcessor {
+    fn decode_image(
+        &self,
+        data: &[u8],
+        limits: &crate::image::decode::DecodeLimits,
+    ) -> Result<DecodedMedia> {
+        let (rgb, height, width) = crate::image::decode::decode_rgb_exif_transposed(data, limits)?;
+        Ok(DecodedMedia::Image { rgb, height, width })
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {

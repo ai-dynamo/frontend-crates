@@ -6,10 +6,10 @@
 
 | framework | same as HF | differs | cannot run |
 | --- | ---: | ---: | ---: |
-| dynamo-multimodal | 13 | 2 | 0 |
+| dynamo-multimodal | 14 | 1 | 0 |
 | llm-multimodal | 0 | 0 | 15 |
 
-The crate gives the same result as HF in 13 of 15 cases; 2 cases are known gaps.
+The crate gives the same result as HF in 14 of 15 cases; 1 case is a known gap.
 
 ## Why each framework differs from HF
 
@@ -29,7 +29,6 @@ framework runs the case, and HF or the framework gives a value for the field).
 
 | cases | why |
 | --- | --- |
-| `exif_orientation6_64x48.jpg` | Dynamo's Qwen-VL decode is decode_rgb, which keeps the stored orientation, as SGLang does; transformers' load_image and vLLM apply the EXIF orientation |
 | `bmp16_565_50x40.bmp` | Dynamo's decode rounds the 5-bit and 6-bit fields; Pillow truncates them |
 
 <details><summary>Case by case</summary>
@@ -41,7 +40,7 @@ framework runs the case, and HF or the framework gives a value for the field).
 | large_800x600.jpg | = |
 | rgba_80x60.png | = |
 | palette_transparency_70x50.png | = |
-| exif_orientation6_64x48.jpg | gap |
+| exif_orientation6_64x48.jpg | = |
 | tall_10x1100.png | = |
 | wide_300x24.png | = |
 | gray_64x64.png | = |

@@ -20,10 +20,6 @@ FILE = "qwen3-omni.json"
 TARGET = "hf"
 ID_MAP = {}
 CRATE = {
-    "exif_orientation6_64x48.jpg": {
-        "known_gap": "Dynamo's Qwen-VL decode is decode_rgb, which keeps the stored orientation, "
-        "as SGLang does; transformers' load_image and vLLM apply the EXIF orientation"
-    },
     "bmp16_565_50x40.bmp": {
         "known_gap": "Dynamo's decode rounds the 5-bit and 6-bit fields; Pillow truncates them"
     },

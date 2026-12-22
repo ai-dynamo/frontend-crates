@@ -37,30 +37,39 @@ impl DecodeLimits {
     }
 }
 
-/// Decode encoded image bytes (jpeg/png/webp/gif/bmp — the formats the Python
-/// PIL path commonly accepts) to `(HWC u8 RGB, height, width)`, refusing
+/// Decode encoded image bytes (JPEG, PNG, WebP, GIF, BMP, TIFF, ICO and
+/// PNM) to `(HWC u8 RGB, height, width)`, refusing
 /// anything the header says is over `limits`.
 ///
 /// JPEG goes through libjpeg-turbo, Pillow's own backend, with its default
 /// accurate IDCT and fancy upsampling, and WebP through libwebp, Pillow's
 /// own decoder. A 16-bit PNG gives the pixels of Pillow's `convert("RGB")`:
 /// gray clips at 255 and the other color types keep the high byte. Other
-/// samples deeper than 8 bits are refused.
+/// samples deeper than 8 bits are refused except for TIFF. A TIFF is
+/// oriented, as Pillow applies its orientation tag when it loads the pixels.
 pub fn decode_rgb(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8>, usize, usize)> {
-    let (h, w) = dimensions(data)?;
+    if format(data)? == ImageFormat::Tiff {
+        return decode_rgb_exif_transposed(data, limits);
+    }
+    let (h, w) = stored_dimensions(data)?;
     limits.check(h, w)?;
-    let rgb = match format(data)? {
+    let rgb = decode_rgb_pixels(data, h, w)?;
+    Ok((rgb, h, w))
+}
+
+fn decode_rgb_pixels(data: &[u8], h: usize, w: usize) -> Result<Vec<u8>> {
+    let inner = &*ico_entry(data)?;
+    Ok(match format(inner)? {
         ImageFormat::Jpeg => decode_jpeg(data)?,
         ImageFormat::Gif => GifImage::new(data)?.decode_rgb()?,
         ImageFormat::WebP => webp::decode(data, h, w, false)?.into_rgb8().into_raw(),
         fmt => decode_8bit(
-            data,
-            image::ImageReader::with_format(std::io::Cursor::new(data), fmt),
+            inner,
+            image::ImageReader::with_format(std::io::Cursor::new(inner), fmt),
         )?
         .into_rgb8()
         .into_raw(),
-    };
-    Ok((rgb, h, w))
+    })
 }
 
 /// `reader` reads `data`, which a 16-bit PNG reads again for its header.
@@ -79,6 +88,21 @@ fn decode_8bit(
             if format == Some(ImageFormat::Png) =>
         {
             png16_to_8(data, &image)
+        }
+        ColorType::L16 if format == Some(ImageFormat::Tiff) => {
+            let gray = image.into_luma16();
+            let narrowed = image::ImageBuffer::from_fn(gray.width(), gray.height(), |x, y| {
+                image::Luma([gray.get_pixel(x, y).0[0].min(255) as u8])
+            });
+            Ok(image::DynamicImage::ImageLuma8(narrowed))
+        }
+        // Pillow keeps the high byte of 16-bit TIFF samples; into_rgba8 rounds.
+        ColorType::Rgb16 | ColorType::Rgba16 if format == Some(ImageFormat::Tiff) => {
+            let rgba = image.into_rgba16();
+            let narrowed = image::ImageBuffer::from_fn(rgba.width(), rgba.height(), |x, y| {
+                image::Rgba(rgba.get_pixel(x, y).0.map(|v| (v >> 8) as u8))
+            });
+            Ok(image::DynamicImage::ImageRgba8(narrowed))
         }
         color => Err(MmError::invalid_input(format!(
             "image decode: unsupported color {color:?}"
@@ -131,11 +155,11 @@ pub fn decode_rgb_exif_transposed(
     data: &[u8],
     limits: &DecodeLimits,
 ) -> Result<(Vec<u8>, usize, usize)> {
-    let (h, w) = dimensions(data)?;
+    let (h, w) = stored_dimensions(data)?;
     let orientation = exif_orientation(data)?;
     let (out_h, out_w) = oriented_dimensions(h, w, orientation);
     limits.check(out_h, out_w)?;
-    let (rgb, _, _) = decode_rgb(data, &DecodeLimits::default())?;
+    let rgb = decode_rgb_pixels(data, h, w)?;
     if orientation == Orientation::NoTransforms {
         return Ok((rgb, h, w));
     }
@@ -154,7 +178,7 @@ pub fn decode_rgb_exif_transposed(
 /// container errors propagate. XMP-only orientation is not supported.
 /// Encoded bytes remain unchanged.
 pub fn dimensions_exif_transposed(data: &[u8]) -> Result<(usize, usize)> {
-    let (h, w) = dimensions(data)?;
+    let (h, w) = stored_dimensions(data)?;
     Ok(oriented_dimensions(h, w, exif_orientation(data)?))
 }
 
@@ -185,6 +209,15 @@ fn exif_orientation(data: &[u8]) -> Result<Orientation> {
                 .map_err(invalid("image metadata probe failed"))?
                 .exif_metadata()
                 .map_err(invalid("image EXIF probe failed"))?
+        }
+        ImageFormat::Tiff => {
+            let reader =
+                image::ImageReader::with_format(std::io::Cursor::new(data), ImageFormat::Tiff);
+            return reader
+                .into_decoder()
+                .map_err(invalid("TIFF metadata probe failed"))?
+                .orientation()
+                .map_err(invalid("TIFF orientation probe failed"));
         }
         // GIF uses its first-frame canvas dimensions and has no EXIF.
         _ => None,
@@ -418,12 +451,173 @@ impl<'a> GifImage<'a> {
     }
 }
 
+/// Refuse the TIFF forms whose pixels Pillow converts other than the image
+/// crate does: premultiplied alpha (`ExtraSamples` 1), `FillOrder` 2, planar
+/// layout, JPEG compression, CMYK and 16-bit `WhiteIsZero`. The image crate's
+/// TIFF decoder also panics on some planar tiles.
+fn refuse_tiff_forms(data: &[u8]) -> Result<()> {
+    if tiff_shorts(data, 338)?.is_some_and(|extra| extra.contains(&1)) {
+        return Err(MmError::unsupported(
+            "image: TIFF with premultiplied alpha is not supported",
+        ));
+    }
+    if tiff_shorts(data, 266)?.is_some_and(|order| order != [1]) {
+        return Err(MmError::unsupported(
+            "image: TIFF with reversed bit fill order is not supported",
+        ));
+    }
+    if tiff_shorts(data, 284)?.is_some_and(|planar| planar != [1]) {
+        return Err(MmError::unsupported("image: planar TIFF is not supported"));
+    }
+    if tiff_shorts(data, 259)?.is_some_and(|c| c == [6] || c == [7]) {
+        return Err(MmError::unsupported(
+            "image: JPEG-compressed TIFF is not supported",
+        ));
+    }
+    let photometric = tiff_shorts(data, 262)?;
+    if photometric.as_deref() == Some(&[5]) {
+        return Err(MmError::unsupported("image: CMYK TIFF is not supported"));
+    }
+    if photometric.as_deref() == Some(&[0])
+        && tiff_shorts(data, 258)?.is_some_and(|b| b.contains(&16))
+    {
+        return Err(MmError::unsupported(
+            "image: 16-bit WhiteIsZero TIFF is not supported",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse PAM (P7) and a P2, P3, P5 or P6 maxval other than 255: the image
+/// crate scales other maxvals with other rounding than Pillow. PBM stays.
+fn refuse_pnm_forms(data: &[u8]) -> Result<()> {
+    use image::codecs::pnm::{PnmDecoder, PnmSubtype};
+    let decoder =
+        PnmDecoder::new(std::io::Cursor::new(data)).map_err(invalid("PNM header probe failed"))?;
+    let header = decoder.header();
+    match header.subtype() {
+        PnmSubtype::Bitmap(_) => Ok(()),
+        PnmSubtype::ArbitraryMap => Err(MmError::unsupported("image: PAM is not supported")),
+        _ if header.maximal_sample() != 255 => Err(MmError::unsupported(
+            "image: PNM with a maxval other than 255 is not supported",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The SHORT values of `tag` in the first IFD, `None` when it is absent.
+/// A duplicate tag, another field type or values past the input are refused.
+fn tiff_shorts(data: &[u8], tag: u16) -> Result<Option<Vec<u16>>> {
+    let le = data.starts_with(b"II");
+    let u16_from = |b: &[u8]| {
+        let b = [b[0], b[1]];
+        if le {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        }
+    };
+    let u16_at = |at: usize| data.get(at..at.checked_add(2)?).map(u16_from);
+    let u32_at = |at: usize| {
+        let b = data.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(if le {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        } as usize)
+    };
+    let malformed = || MmError::unsupported(format!("image: malformed TIFF tag {tag}"));
+    let Some(ifd) = u32_at(4) else {
+        return Ok(None);
+    };
+    let mut values = None;
+    for i in 0..usize::from(u16_at(ifd).unwrap_or(0)) {
+        let entry = ifd + 2 + 12 * i;
+        match u16_at(entry) {
+            None => break,
+            Some(t) if t != tag => continue,
+            Some(_) if values.is_some() || u16_at(entry + 2) != Some(3) => {
+                return Err(malformed());
+            }
+            Some(_) => {}
+        }
+        let count = u32_at(entry + 4).ok_or_else(malformed)?;
+        let at = if count <= 2 {
+            entry + 8
+        } else {
+            u32_at(entry + 8).ok_or_else(malformed)?
+        };
+        let bytes = (count.checked_mul(2))
+            .and_then(|len| data.get(at..at.checked_add(len)?))
+            .ok_or_else(malformed)?;
+        values = Some(bytes.chunks_exact(2).map(u16_from).collect());
+    }
+    Ok(values)
+}
+
+/// Pillow opens the largest ICO entry, then the one with the lowest color
+/// depth. Give the decoder that entry alone: its PNG, or a one-entry ICO.
+fn ico_entry(data: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
+    if format(data)? != ImageFormat::Ico {
+        return Ok(std::borrow::Cow::Borrowed(data));
+    }
+    let invalid = || MmError::invalid_input("ICO: truncated icon directory or payload");
+    let entries = usize::from(u16::from_le_bytes(
+        data.get(4..6).ok_or_else(invalid)?.try_into().unwrap(),
+    ));
+    let entries = data.get(6..6 + 16 * entries).ok_or_else(invalid)?;
+    let size = |n: u8| if n == 0 { 256 } else { usize::from(n) };
+    let entry = entries
+        .chunks_exact(16)
+        .min_by_key(|e| {
+            let bpp = u32::from(u16::from_le_bytes(e[6..8].try_into().unwrap()));
+            let colors = u32::from(e[2]).next_power_of_two().trailing_zeros();
+            let depth = [bpp, colors].into_iter().find(|&d| d != 0).unwrap_or(256);
+            (std::cmp::Reverse(size(e[0]) * size(e[1])), depth)
+        })
+        .ok_or_else(invalid)?;
+    let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+    let start = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+    let payload = data
+        .get(start..start.checked_add(len).ok_or_else(invalid)?)
+        .ok_or_else(invalid)?;
+    if payload.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Ok(std::borrow::Cow::Borrowed(payload));
+    }
+    Ok(std::borrow::Cow::Owned(
+        [
+            &data[..4],
+            &[1, 0],
+            &entry[..12],
+            &22u32.to_le_bytes(),
+            payload,
+        ]
+        .concat(),
+    ))
+}
+
 /// `(height, width)` from the encoded header alone — no pixel decode (PIL's
 /// lazy `Image.open(...).size`). Supplies
 /// [`MediaMetadata::Image`](crate::processor::MediaMetadata::Image)
-/// for pixel-free token accounting.
+/// for pixel-free token accounting. A TIFF gives its oriented size, because
+/// Pillow applies the TIFF orientation when it loads the pixels.
 pub fn dimensions(data: &[u8]) -> Result<(usize, usize)> {
-    let (w, h) = match format(data)? {
+    if format(data)? == ImageFormat::Tiff {
+        return dimensions_exif_transposed(data);
+    }
+    stored_dimensions(data)
+}
+
+fn stored_dimensions(data: &[u8]) -> Result<(usize, usize)> {
+    let entry = ico_entry(data)?;
+    let data = &*entry;
+    let format = format(data)?;
+    match format {
+        ImageFormat::Tiff => refuse_tiff_forms(data)?,
+        ImageFormat::Pnm => refuse_pnm_forms(data)?,
+        _ => {}
+    }
+    let (w, h) = match format {
         ImageFormat::Jpeg => {
             let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
             (header.width, header.height)
@@ -1021,6 +1215,218 @@ mod tests {
                 decode_rgb_exif_transposed(&bytes, &limits),
                 Err(MmError::LimitExceeded { .. })
             ));
+        }
+    }
+    #[test]
+    fn ico_opens_the_entry_pillow_opens() {
+        fn ico(entries: &[(u8, u16, Vec<u8>)]) -> Vec<u8> {
+            let mut out = vec![0, 0, 1, 0, entries.len() as u8, 0];
+            let mut offset = 6 + 16 * entries.len();
+            for (size, bpp, payload) in entries {
+                out.extend_from_slice(&[*size, *size, 0, 0, 1, 0]);
+                out.extend_from_slice(&bpp.to_le_bytes());
+                out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                out.extend_from_slice(&(offset as u32).to_le_bytes());
+                offset += payload.len();
+            }
+            entries.iter().for_each(|e| out.extend_from_slice(&e.2));
+            out
+        }
+        // A BMP entry is a DIB of twice the height, the AND mask after the pixels.
+        fn bmp(img: image::DynamicImage) -> Vec<u8> {
+            let mut dib = encode(&img, ImageFormat::Bmp).split_off(14);
+            dib[8..12].copy_from_slice(&(2 * img.height()).to_le_bytes());
+            dib.resize(
+                dib.len() + (img.width().div_ceil(32) * 4 * img.height()) as usize,
+                0,
+            );
+            dib
+        }
+        let gray =
+            |s, v| image::DynamicImage::from(image::GrayImage::from_pixel(s, s, image::Luma([v])));
+        let rgb =
+            |s, v| image::DynamicImage::from(image::RgbImage::from_pixel(s, s, image::Rgb([v; 3])));
+        for (entries, size, value) in [
+            (
+                vec![(32, 8, bmp(gray(32, 200))), (16, 24, bmp(rgb(16, 10)))],
+                32,
+                200,
+            ),
+            (
+                vec![
+                    (64, 8, bmp(gray(64, 90))),
+                    (32, 32, encode(&rgb(32, 1), ImageFormat::Png)),
+                ],
+                64,
+                90,
+            ),
+        ] {
+            let data = ico(&entries);
+            assert_eq!(dimensions(&data).unwrap(), (size, size));
+            assert_eq!(
+                decode_rgb(&data, &DecodeLimits::default()).unwrap(),
+                (vec![value; size * size * 3], size, size)
+            );
+            for decode in [decode_rgb_smart, decode_rgb_on_white] {
+                assert!(matches!(
+                    decode(&data, &DecodeLimits::default()),
+                    Err(MmError::Unsupported { .. })
+                ));
+            }
+        }
+    }
+
+    /// An uncompressed 8-bit TIFF with `samples` per pixel and the extra
+    /// IFD0 `tags` as (tag, type, count, value).
+    fn tiff(
+        size: (u32, u32),
+        samples: u16,
+        tags: &[(u16, u16, u32, u32)],
+        pixels: &[u8],
+    ) -> Vec<u8> {
+        let (w, h) = size;
+        let mut fields = vec![
+            (256, 3, 1, w),
+            (257, 3, 1, h),
+            (258, 3, u32::from(samples), 8),
+            (259, 3, 1, 1),
+            (262, 3, 1, 2),
+            (273, 4, 1, 0),
+            (277, 3, 1, u32::from(samples)),
+            (278, 3, 1, h),
+            (279, 4, 1, pixels.len() as u32),
+        ];
+        fields.retain(|field| !tags.iter().any(|tag| tag.0 == field.0));
+        fields.extend_from_slice(tags);
+        fields.sort_by_key(|field| field.0);
+        let bits_at = 8 + 2 + 12 * fields.len() as u32 + 4;
+        let pixels_at = bits_at + 2 * u32::from(samples);
+        let mut out = b"II\x2a\x00\x08\x00\x00\x00".to_vec();
+        out.extend_from_slice(&(fields.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in fields {
+            let value = match tag {
+                258 if count > 2 => bits_at,
+                273 => pixels_at,
+                _ => value,
+            };
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&kind.to_le_bytes());
+            out.extend_from_slice(&count.to_le_bytes());
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&[8, 0].repeat(usize::from(samples)));
+        out.extend_from_slice(pixels);
+        out
+    }
+
+    #[test]
+    fn unsupported_tiff_forms_are_refused() {
+        let rgba = [100, 32, 64, 128].repeat(8);
+        let straight = tiff(
+            (4, 2),
+            4,
+            &[(266, 3, 1, 1), (284, 3, 1, 1), (338, 3, 1, 2)],
+            &rgba,
+        );
+        assert_eq!(
+            decode_rgb(&straight, &DecodeLimits::default()).unwrap(),
+            ([100, 32, 64].repeat(8), 2, 4)
+        );
+        let white_is_zero = tiff((4, 2), 1, &[(262, 3, 1, 0)], &[0; 8]);
+        assert_eq!(
+            decode_rgb(&white_is_zero, &DecodeLimits::default()).unwrap(),
+            (vec![255; 24], 2, 4)
+        );
+        for data in [
+            tiff((4, 2), 4, &[(338, 3, 1, 1)], &rgba),
+            tiff((4, 2), 4, &[(266, 3, 1, 2), (338, 3, 1, 2)], &rgba),
+            tiff((4, 2), 4, &[(284, 3, 1, 2), (338, 3, 1, 2)], &rgba),
+            tiff((4, 2), 4, &[(259, 3, 1, 7), (338, 3, 1, 2)], &rgba),
+            tiff((4, 2), 4, &[(338, 3, 16_000_000, 2)], &rgba),
+            tiff((4, 2), 4, &[(338, 4, 1, 2)], &rgba),
+            tiff((4, 2), 4, &[(338, 3, 1, 2), (338, 3, 1, 2)], &rgba),
+            tiff((4, 2), 4, &[(262, 3, 1, 5)], &[43, 43, 43, 193].repeat(8)),
+            tiff((4, 2), 1, &[(258, 3, 1, 16), (262, 3, 1, 0)], &[0; 16]),
+        ] {
+            for decode in [decode_rgb, decode_rgb_smart, decode_rgb_on_white] {
+                let refused = decode(&data, &DecodeLimits::default());
+                assert!(
+                    matches!(refused, Err(MmError::Unsupported { .. })),
+                    "{refused:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pnm_with_another_maxval_or_pam_is_refused() {
+        let ppm = |maxval: &str| [format!("P6\n4 2\n{maxval}\n").as_bytes(), &[1; 24]].concat();
+        assert_eq!(
+            decode_rgb(&ppm("255"), &DecodeLimits::default()).unwrap(),
+            (vec![1; 24], 2, 4)
+        );
+        assert_eq!(
+            decode_rgb(b"P4\n8 1\n\xf0", &DecodeLimits::default()).unwrap(),
+            ([[0; 12], [255; 12]].concat(), 1, 8)
+        );
+        let repro = [b"P6\n64 32\n6\n".as_slice(), &[1; 6144]].concat();
+        let pam = b"P7\nWIDTH 4\nHEIGHT 2\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n";
+        for data in [
+            repro,
+            [b"P5\n4 2\n65535\n".as_slice(), &[1; 16]].concat(),
+            [pam.as_slice(), &[1; 24]].concat(),
+        ] {
+            assert!(matches!(
+                dimensions(&data),
+                Err(MmError::Unsupported { .. })
+            ));
+            for decode in [decode_rgb, decode_rgb_smart, decode_rgb_on_white] {
+                let refused = decode(&data, &DecodeLimits::default());
+                assert!(
+                    matches!(refused, Err(MmError::Unsupported { .. })),
+                    "{refused:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tiff_orientation_applies_on_the_plain_path() {
+        let mut pixels = [255, 0, 0].repeat(8);
+        pixels[..3].copy_from_slice(&[0, 0, 255]);
+        let data = tiff((4, 2), 3, &[(274, 3, 1, 6)], &pixels);
+        assert_eq!(dimensions(&data).unwrap(), (4, 2));
+        let mut rotated = [255, 0, 0].repeat(8);
+        rotated[3..6].copy_from_slice(&[0, 0, 255]);
+        assert_eq!(
+            decode_rgb(&data, &DecodeLimits::default()).unwrap(),
+            (rotated, 4, 2)
+        );
+        assert_eq!(dimensions_exif_transposed(&data).unwrap(), (4, 2));
+    }
+
+    #[test]
+    fn sixteen_bit_tiff_keeps_the_high_byte() {
+        let rgb = image::ImageBuffer::from_pixel(4, 2, image::Rgb([936u16, 65535, 255]));
+        for img in [
+            image::DynamicImage::ImageRgb16(rgb.clone()),
+            image::DynamicImage::ImageRgba16(image::DynamicImage::ImageRgb16(rgb).into_rgba16()),
+        ] {
+            let data = encode(&img, ImageFormat::Tiff);
+            let expected = ([3, 255, 0].repeat(8), 2, 4);
+            assert_eq!(
+                decode_rgb(&data, &DecodeLimits::default()).unwrap(),
+                expected
+            );
+            assert_eq!(
+                decode_rgb_smart(&data, &DecodeLimits::default()).unwrap(),
+                expected
+            );
+            assert_eq!(
+                decode_rgb_on_white(&data, &DecodeLimits::default()).unwrap(),
+                expected
+            );
         }
     }
 }

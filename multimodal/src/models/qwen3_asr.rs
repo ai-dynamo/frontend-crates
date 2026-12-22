@@ -1,14 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Experimental Qwen3-ASR profile for mono 16 kHz PCM. This profile rejects
-//! clips longer than 30 seconds. For accepted clips, it pads to 30 seconds and
-//! counts `ceil(samples / 160)` valid frames. For a single clip, Hugging Face
-//! `AutoProcessor` with `padding=True` can use `floor(samples / 160)` and
-//! produce one fewer audio token at a chunk or stride boundary. Parity
-//! reference: SGLang's Python Whisper feature extraction.
-//! The caller provides resolved special token IDs and selects this profile
-//! explicitly.
+//! Experimental Qwen3-ASR CPU audio profile. Converts mono/stereo to 16 kHz,
+//! pads short clips to at least 30 seconds, and keeps longer clips within a
+//! bounded waveform/feature budget. The checkpoint counts complete 10 ms
+//! hops; keep one valid frame for an otherwise sub-hop nonempty clip.
 
 use crate::audio::features::{
     CenterPadding, FeatureLimits, FftOutputPrecision, LogMelConfig, LogMelExtractor,
@@ -28,18 +24,19 @@ const MELS: usize = 128;
 pub const MAX_SAMPLES: usize = 30 * SAMPLE_RATE as usize;
 const WAVEFORM: WaveformConfig = WaveformConfig {
     sample_rate: SAMPLE_RATE,
-    resample: ResamplePolicy::Reject,
+    resample: ResamplePolicy::RubatoFft,
     max_samples: None,
     pad_to_samples: Some(MAX_SAMPLES),
 };
+const MAX_DECODED_SAMPLES: usize = 192_000 * 60;
 const WAVEFORM_LIMITS: WaveformLimits = WaveformLimits {
-    max_source_frames: MAX_SAMPLES,
-    max_output_samples: MAX_SAMPLES,
+    max_source_frames: MAX_DECODED_SAMPLES,
+    max_output_samples: MAX_DECODED_SAMPLES,
 };
 const FEATURE_LIMITS: FeatureLimits = FeatureLimits {
-    max_samples: MAX_SAMPLES,
-    max_frames: MAX_SAMPLES / HOP,
-    max_values: MELS * (MAX_SAMPLES / HOP),
+    max_samples: MAX_DECODED_SAMPLES,
+    max_frames: MAX_DECODED_SAMPLES / HOP,
+    max_values: MELS * (MAX_DECODED_SAMPLES / HOP),
 };
 
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
@@ -114,8 +111,12 @@ impl Qwen3AsrProcessor {
 /// Each full 100-frame encoder chunk contributes 13 tokens. Three stride-2
 /// convolutions reduce the last partial chunk using ceil division.
 fn encoder_tokens(valid_samples: usize) -> usize {
-    let frames = valid_samples.div_ceil(HOP);
+    let frames = token_frames(valid_samples);
     (frames / 100) * 13 + (frames % 100).div_ceil(8)
+}
+
+fn token_frames(samples: usize) -> usize {
+    (samples / HOP).max(1)
 }
 
 impl MmFamilyProcessor for Qwen3AsrProcessor {
@@ -148,20 +149,33 @@ impl MmFamilyProcessor for Qwen3AsrProcessor {
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
         let DecodedMedia::Audio {
             samples,
-            sample_rate: SAMPLE_RATE,
-            channels: 1,
+            sample_rate,
+            channels,
         } = media
         else {
-            return Err(MmError::invalid_input(
-                "qwen3_asr: expected mono 16 kHz PCM",
-            ));
+            return Err(MmError::invalid_input("qwen3_asr: expected decoded audio"));
         };
-        let plan = waveform::plan(samples.len(), SAMPLE_RATE, &WAVEFORM, &WAVEFORM_LIMITS)?;
-        let features = self.extract_features(samples, &plan)?;
+        let (mut features, valid_samples) = if (*sample_rate, *channels) == (SAMPLE_RATE, 1) {
+            let plan = waveform::plan(samples.len(), SAMPLE_RATE, &WAVEFORM, &WAVEFORM_LIMITS)?;
+            (self.extract_features(samples, &plan)?, plan.valid_samples)
+        } else {
+            let prepared = waveform::prepare(
+                samples,
+                *sample_rate,
+                *channels,
+                &WAVEFORM,
+                &WAVEFORM_LIMITS,
+            )?;
+            (
+                self.extract_features(&prepared.samples, &prepared.plan)?,
+                prepared.plan.valid_samples,
+            )
+        };
         let frames = features.plan.num_frames;
+        features.plan.valid_frames = token_frames(valid_samples);
         Ok(ProcessedItem {
             modality: Modality::Audio,
-            feature_token_count: encoder_tokens(plan.valid_samples),
+            feature_token_count: encoder_tokens(valid_samples),
             feature: Tensor {
                 shape: vec![1, MELS, frames],
                 data: TensorData::F32(features.data),
@@ -216,9 +230,10 @@ mod tests {
             (1, 1),
             (HOP * 99, 13),
             (HOP * 100, 13),
-            (HOP * 100 + 1, 14),
-            (160_096, 131),
+            (HOP * 100 + 1, 13),
+            (160_096, 130),
             (MAX_SAMPLES, 390),
+            (MAX_SAMPLES * 10, 3900),
         ] {
             assert_eq!(
                 processor
@@ -230,7 +245,7 @@ mod tests {
         assert!(processor.num_media_tokens(&metadata(0)).is_err());
         assert!(
             processor
-                .num_media_tokens(&metadata(MAX_SAMPLES as u64 + 1))
+                .num_media_tokens(&metadata(MAX_DECODED_SAMPLES as u64 + 1))
                 .is_err()
         );
         let samples = HOP * 100 + 1;
@@ -241,7 +256,7 @@ mod tests {
                 channels: 1,
             })
             .unwrap();
-        assert_eq!(item.feature_token_count, 14);
+        assert_eq!(item.feature_token_count, 13);
         assert_eq!(item.feature.shape, [1, 128, 3000]);
         let (name, mask) = &item.aux[0];
         assert_eq!(name, "feature_attention_mask");
@@ -249,15 +264,15 @@ mod tests {
         let TensorData::I64(mask) = &mask.data else {
             panic!("expected an I64 mask")
         };
-        assert!(mask[..101].iter().all(|&value| value == 1));
-        assert!(mask[101..].iter().all(|&value| value == 0));
+        assert!(mask[..100].iter().all(|&value| value == 1));
+        assert!(mask[100..].iter().all(|&value| value == 0));
         let items = [item];
         assert!(processor.layout(&[7, 2, 9], &items).is_err());
         let ids = [7, 1, 2, 3, 9];
         let layout = processor.layout(&ids, &items).unwrap();
-        let expanded = crate::token_layout::apply_layout(&ids, &layout, &[14], 32).unwrap();
-        assert_eq!(expanded.offsets, [(2, 15)]);
-        assert_eq!(expanded.input_ids[16..], [3, 9]);
+        let expanded = crate::token_layout::apply_layout(&ids, &layout, &[13], 32).unwrap();
+        assert_eq!(expanded.offsets, [(2, 14)]);
+        assert_eq!(expanded.input_ids[15..], [3, 9]);
         let metadata = [metadata(samples as u64)];
         assert!(
             processor
@@ -265,7 +280,7 @@ mod tests {
                 .is_err()
         );
         let plan = processor.layout_from_metadata(&ids, &metadata).unwrap();
-        let planned = crate::token_layout::apply_layout(&ids, &plan, &[14], 32).unwrap();
+        let planned = crate::token_layout::apply_layout(&ids, &plan, &[13], 32).unwrap();
         assert_eq!(planned.input_ids, expanded.input_ids);
         assert_eq!(planned.offsets, expanded.offsets);
         assert_eq!(planned.feature_ranges, expanded.feature_ranges);
@@ -276,7 +291,7 @@ mod tests {
             panic!("expected audio M-RoPE positions");
         };
         assert_eq!(delta, 0);
-        assert_eq!(positions, (0..18).cycle().take(54).collect::<Vec<_>>());
+        assert_eq!(positions, (0..17).cycle().take(51).collect::<Vec<_>>());
     }
 
     #[test]

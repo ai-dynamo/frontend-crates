@@ -64,7 +64,7 @@ crate.spec(
     package = "symphonia",
     version = "=0.6.1",
     default_features = False,
-    features = ["wav", "pcm", "flac", "mp3", "ogg", "vorbis"],
+    features = ["wav", "pcm", "flac", "mp3", "ogg", "vorbis", "isomp4", "aac", "alac", "mkv", "aiff"],
     repositories = ["multimodal_feature_deps"],
 )
 crate.from_specs(

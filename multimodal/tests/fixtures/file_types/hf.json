@@ -1,0 +1,153 @@
+{
+  "target": "hf",
+  "transformers": "5.25.1",
+  "pillow": "13.0.0",
+  "image_spec": {
+    "family": "qwen_vl",
+    "image_token_id": 151655,
+    "patch_size": 16,
+    "merge_size": 2,
+    "temporal_patch_size": 2,
+    "min_pixels": 65536,
+    "max_pixels": 16777216,
+    "image_mean": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "image_std": [
+      0.5,
+      0.5,
+      0.5
+    ]
+  },
+  "images": [
+    {
+      "files": [
+        "tiff_lzw_32x32.tif"
+      ],
+      "sizes": [
+        [
+          32,
+          32
+        ]
+      ],
+      "grids": [
+        [
+          1,
+          16,
+          16
+        ]
+      ],
+      "num_input_ids": 64,
+      "input_ids_sha256": "b3cf82c94966db266e6e09cfa564949eceff54c5362efc6e7810df9ac7b83abf"
+    },
+    {
+      "files": [
+        "ico.ico"
+      ],
+      "sizes": [
+        [
+          64,
+          48
+        ]
+      ],
+      "grids": [
+        [
+          1,
+          14,
+          20
+        ]
+      ],
+      "num_input_ids": 70,
+      "input_ids_sha256": "78f6f4a5e53b9694a895920a50a58da1a023107c1b6b812d57f29152b7bcfbec"
+    },
+    {
+      "files": [
+        "jpeg_exif_orient6.jpg"
+      ],
+      "sizes": [
+        [
+          480,
+          640
+        ]
+      ],
+      "grids": [
+        [
+          1,
+          40,
+          30
+        ]
+      ],
+      "num_input_ids": 300,
+      "input_ids_sha256": "8fe81824624b6f7c5d7868323ebb8f9c6f470c360f271470a1a85aa27ce52035"
+    },
+    {
+      "files": [
+        "png_palette_trns.png"
+      ],
+      "sizes": [
+        [
+          640,
+          480
+        ]
+      ],
+      "grids": [
+        [
+          1,
+          30,
+          40
+        ]
+      ],
+      "num_input_ids": 300,
+      "input_ids_sha256": "8fe81824624b6f7c5d7868323ebb8f9c6f470c360f271470a1a85aa27ce52035"
+    },
+    {
+      "files": [
+        "jpeg_exif_orient6.jpg",
+        "tiff_lzw_32x32.tif"
+      ],
+      "sizes": [
+        [
+          480,
+          640
+        ],
+        [
+          32,
+          32
+        ]
+      ],
+      "grids": [
+        [
+          1,
+          40,
+          30
+        ],
+        [
+          1,
+          16,
+          16
+        ]
+      ],
+      "num_input_ids": 364,
+      "input_ids_sha256": "14aa7f0cc56925e820da77f4d343f4bc53d368c70518be785571232b94b4aae3"
+    }
+  ],
+  "audio": [
+    {
+      "file": "m4a_aac.m4a",
+      "frames_16khz": 80896,
+      "tokens": 66
+    },
+    {
+      "file": "ogg_opus.opus",
+      "frames_16khz": 80000,
+      "tokens": 65
+    },
+    {
+      "file": "webm_vorbis.webm",
+      "frames_16khz": 80256,
+      "tokens": 66
+    }
+  ]
+}
