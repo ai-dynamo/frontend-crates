@@ -5,11 +5,13 @@
 //!
 //! The feature tensor is the largest buffer of a call: a 3840x2160 Qwen image
 //! writes 196 MB. Decoded pixels and resize planes come next. Each fresh
-//! buffer costs one page fault per page on its first write. A caller that
-//! gives its outputs back with [`recycle`], and its decoded media with
-//! [`recycle_media`], lets the next call write into pages that are already
-//! mapped. The pool keeps nothing until the first such call, so a caller that
-//! does neither gets the allocations it had without the pool.
+//! buffer costs one page fault per page on its first write. A caller that sets
+//! an idle limit with [`set_idle_limit`] or `DYN_MM_BUFFER_POOL_MB`, and gives
+//! its outputs back with [`recycle_processed_items`] and its decoded media with
+//! [`recycle_decoded_media`], lets the next call write into pages that are
+//! already mapped. The default limit is 0 and the pool keeps nothing before the
+//! first give-back, so a caller that does not do both gets the allocations it
+//! had without the pool.
 //!
 //! The pool keeps only the buffers it handed out. A buffer that another
 //! producer allocated goes back to the allocator, which reuses it for that
@@ -24,7 +26,7 @@ use crate::processor::{DecodedMedia, ProcessedItem, TensorData};
 /// The idle bytes the pools keep together unless [`set_idle_limit`] or
 /// `DYN_MM_BUFFER_POOL_MB` sets another limit. A buffer given back past the
 /// limit is freed.
-const DEFAULT_LIMIT: usize = 640 << 20;
+const DEFAULT_LIMIT: usize = 0;
 /// The limit from [`set_idle_limit`]; `usize::MAX` until its first call.
 static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// A buffer under this many bytes stays with the allocator, which reuses it
@@ -35,7 +37,7 @@ const OUT: usize = 256;
 
 /// The idle bytes of every pool.
 static HELD: AtomicUsize = AtomicUsize::new(0);
-/// Set by the first [`recycle`] or [`recycle_media`].
+/// Set by the first [`recycle_processed_items`] or [`recycle_decoded_media`].
 static KEEP: AtomicBool = AtomicBool::new(false);
 /// Held while a buffer is admitted and while [`set_idle_limit`] swaps the
 /// limit, so the setter sees the admitted bytes or the giver sees the new limit.
@@ -85,8 +87,9 @@ fn bytes<T>(buf: &Vec<T>) -> usize {
     buf.capacity() * size_of::<T>()
 }
 
-/// Give the tensor buffers of `items` to the next calls of any processor.
-pub fn recycle(items: impl IntoIterator<Item = ProcessedItem>) {
+/// Give the tensor buffers of `items` to the next calls of any processor, up to
+/// the limit of [`set_idle_limit`].
+pub fn recycle_processed_items(items: impl IntoIterator<Item = ProcessedItem>) {
     keep();
     for item in items {
         let tensors = std::iter::once(item.feature).chain(item.aux.into_iter().map(|(_, t)| t));
@@ -100,8 +103,9 @@ pub fn recycle(items: impl IntoIterator<Item = ProcessedItem>) {
     }
 }
 
-/// Give the pixel buffers of decoded `media` to the next decodes.
-pub fn recycle_media(media: impl IntoIterator<Item = DecodedMedia>) {
+/// Give the pixel buffers of decoded `media` to the next decodes, up to the
+/// limit of [`set_idle_limit`].
+pub fn recycle_decoded_media(media: impl IntoIterator<Item = DecodedMedia>) {
     keep();
     for media in media {
         match media {
@@ -114,8 +118,8 @@ pub fn recycle_media(media: impl IntoIterator<Item = DecodedMedia>) {
 }
 
 /// Keep at most `bytes` of idle buffers, and free them all when more are idle.
-/// The last call wins over `DYN_MM_BUFFER_POOL_MB` (MiB) and the 640 MiB
-/// default; 0 keeps none.
+/// The last call wins over `DYN_MM_BUFFER_POOL_MB` (MiB) and the default of 0,
+/// which keeps none.
 pub fn set_idle_limit(bytes: usize) {
     let held = {
         let _admit = ADMIT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -241,7 +245,7 @@ fn kept_or_fresh<T: Pooled>(
     if len.saturating_mul(size_of::<T>()) < SMALLEST {
         return Ok((alloc()?, false));
     }
-    // Track every checkout, so that the first recycle keeps what it gives back.
+    // Track every checkout, so that the first give-back can keep it.
     let kept = KEEP
         .load(Ordering::Relaxed)
         .then(|| kept(&mut pool::<T>(), len))
@@ -298,6 +302,8 @@ mod tests {
 
     /// Serializes the tests that change `KEEP` or the limit.
     static SERIAL: Mutex<()> = Mutex::new(());
+    /// An idle limit above every buffer that the tests give back.
+    const ROOM: usize = 640 << 20;
 
     fn all_idle_empty() -> bool {
         pool::<u8>().idle.is_empty()
@@ -309,7 +315,7 @@ mod tests {
     fn the_pool_keeps_nothing_before_a_recycle_then_serves_the_next_take() {
         let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         KEEP.store(false, Ordering::Relaxed);
-        set_idle_limit(DEFAULT_LIMIT);
+        set_idle_limit(ROOM);
         let len = 9_999_991;
         give_back(try_dirty::<f32>(len).unwrap());
         assert!(pool::<f32>().idle.is_empty());
@@ -317,7 +323,7 @@ mod tests {
         let mut buf = try_dirty::<f32>(len).unwrap();
         buf[len - 1] = 7.0;
         let at = buf.as_ptr();
-        recycle(Vec::new());
+        recycle_processed_items(Vec::new());
         give_back(buf);
         let again = try_dirty::<f32>(len).unwrap();
         assert_eq!((again.as_ptr(), again[len - 1]), (at, 7.0));
@@ -343,9 +349,9 @@ mod tests {
     #[test]
     fn no_buffer_is_idle_after_set_idle_limit_zero_returns_during_give_backs() {
         let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-        recycle(Vec::new());
+        recycle_processed_items(Vec::new());
         for _ in 0..500 {
-            set_idle_limit(DEFAULT_LIMIT);
+            set_idle_limit(ROOM);
             let bufs: Vec<Vec<u8>> = (0..8).map(|_| try_dirty::<u8>(SMALLEST).unwrap()).collect();
             let start = Barrier::new(bufs.len() + 1);
             std::thread::scope(|s| {
@@ -366,11 +372,11 @@ mod tests {
     }
 
     #[test]
-    fn the_env_limit_is_whole_mib_or_the_default() {
-        assert_eq!(env_limit(None), DEFAULT_LIMIT);
+    fn the_env_limit_is_whole_mib_or_zero() {
+        assert_eq!(env_limit(None), 0);
         assert_eq!(env_limit(Some(" 512 ".into())), 512 << 20);
         assert_eq!(env_limit(Some("0".into())), 0);
-        assert_eq!(env_limit(Some("1.5".into())), DEFAULT_LIMIT);
-        assert_eq!(env_limit(Some("-1".into())), DEFAULT_LIMIT);
+        assert_eq!(env_limit(Some("1.5".into())), 0);
+        assert_eq!(env_limit(Some("-1".into())), 0);
     }
 }
