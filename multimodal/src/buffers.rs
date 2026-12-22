@@ -193,10 +193,10 @@ pub(crate) fn discard<T: Pooled>(buf: Vec<T>) {
     pool::<T>().out.retain(|&out| out != id(&buf));
 }
 
+/// An idle buffer of exactly `len` values: a larger one would hold memory that
+/// the caller's next allocation may need.
 fn kept<T>(pool: &mut Pool<T>, len: usize) -> Option<Vec<T>> {
-    let (at, _) = (pool.idle.iter().enumerate())
-        .filter(|(_, b)| (len..=len.saturating_mul(2)).contains(&b.capacity()))
-        .min_by_key(|(_, b)| b.capacity())?;
+    let at = (pool.idle.iter()).position(|b| b.capacity() == len)?;
     let buf = pool.idle.swap_remove(at);
     HELD.fetch_sub(bytes(&buf), Ordering::Relaxed);
     Some(buf)
@@ -343,6 +343,18 @@ mod tests {
         assert!(pool::<f32>().idle.is_empty());
         give_back(try_dirty::<f32>(len).unwrap());
         assert!(pool::<f32>().idle.is_empty());
+        LIMIT.store(usize::MAX, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_smaller_take_gets_no_spare_capacity_from_a_kept_buffer() {
+        let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        set_idle_limit(ROOM);
+        recycle_processed_items(Vec::new());
+        let len = 1024 * 256 * 3;
+        give_back(try_dirty::<u8>(len).unwrap());
+        let smaller = 513 * 256 * 3;
+        assert_eq!(try_empty::<u8>(smaller).unwrap().capacity(), smaller);
         LIMIT.store(usize::MAX, Ordering::Relaxed);
     }
 
