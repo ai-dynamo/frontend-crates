@@ -129,7 +129,9 @@ mod tests {
                             {"type": "string"},
                             {"type": "object", "enum": [{"op": "<"}, {"op": ">"}]}
                         ]},
-                        "map": {"type": "object"}
+                        "map": {"type": "object"},
+                        "<": {"type": "integer"},
+                        "\u{e001}": {"type": "string"}
                     }
                 }),
                 strict: None,
@@ -514,6 +516,7 @@ mod tests {
         use DecodedPiece::Text;
         for (key, value, want) in [
             ("cond", r#"{"op":"<"}"#, serde_json::json!({"op": "<"})),
+            ("<", "12", serde_json::json!(12)),
             (
                 "map",
                 r#"{"<":"a","\ue001":"b"}"#,

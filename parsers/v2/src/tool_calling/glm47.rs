@@ -352,7 +352,13 @@ impl InvokeEmitter for Glm47Emitter {
                 .find(|tool| tool.name == partial.name)
                 .and_then(|tool| tool.parameters.as_ref())
                 .and_then(|schema| schema.get("properties"))
-                .and_then(|properties| properties.get(key))
+                .and_then(|properties| {
+                    if self.token_input {
+                        properties.get(restore_guided_literals(key).as_str())
+                    } else {
+                        properties.get(key)
+                    }
+                })
                 .is_some_and(is_unambiguous_string);
             if !partial.seen_keys.insert(key.to_string()) {
                 partial.blocked = true;
