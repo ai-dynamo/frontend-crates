@@ -23,7 +23,7 @@ use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
 };
 use crate::token_layout::layout_by_placeholder;
-use crate::{MmError, Result, buffers, execution};
+use crate::{MmError, Result, buffers};
 
 /// Resolved processor params: the ids, the vision tower and the pinpoints from
 /// `config.json`, the knobs from `preprocessor_config.json`.
@@ -261,9 +261,14 @@ impl MmFamilyProcessor for LlavaNextProcessor {
             Ok(if (out_h, out_w) == (height, width) {
                 Cow::Borrowed(&rgb[..])
             } else {
-                Cow::Owned(execution::on_caller_below(height * width, || {
-                    try_resize_rgb(rgb, height, width, out_h, out_w, self.spec.resample.into())
-                })?)
+                Cow::Owned(try_resize_rgb(
+                    rgb,
+                    height,
+                    width,
+                    out_h,
+                    out_w,
+                    self.spec.resample.into(),
+                )?)
             })
         };
         let [best_h, best_w] = self.best_resolution(height, width);

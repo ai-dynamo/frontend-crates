@@ -196,7 +196,6 @@ impl Normalize {
     }
 }
 
-/// Whether the CPU has the AVX2 that the `avx2` patch writers need.
 pub(crate) fn has_avx2() -> bool {
     #[cfg(target_arch = "x86_64")]
     return std::arch::is_x86_feature_detected!("avx2");
