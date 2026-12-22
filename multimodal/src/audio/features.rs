@@ -802,6 +802,8 @@ impl LogMelExtractor {
             }
         }
         if !finite {
+            // The error message needs heap that the features may hold.
+            crate::buffers::discard(features);
             return Err(MmError::invalid_input("audio: non-finite log-mel output"));
         }
         Ok(LogMelFeatures {
