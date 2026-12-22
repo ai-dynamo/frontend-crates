@@ -61,7 +61,40 @@ jobs:
       - name: Reject generated major versions
         run: .github/scripts/check-major-bumps.sh
 
+  validate-release:
+    # Skip the run triggered by our own "chore: release" push. A manual
+    # dispatch can retry validation and publication after a partial release.
+    if: "${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore: release')) }}"
+    runs-on:
+      group: Fastchecker
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          lfs: true
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Load Cargo tool versions
+        run: cat tools/cargo-tools.env >> "$GITHUB_ENV"
+
+      - name: Install cargo tools
+        uses: taiki-e/install-action@9114bf4d891761788c546334fd37538eae1bf8b3 # v2.87.16
+        with:
+          tool: cargo-deny@${{ env.CARGO_DENY_VERSION }},cargo-machete@${{ env.CARGO_MACHETE_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
+
+      - name: Full Cargo tests before publishing (no cache)
+        run: tools/rust.sh full
+
   release:
+    needs: validate-release
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Scope OIDC + secrets to a protected environment. crates.io trusted
@@ -73,10 +106,6 @@ jobs:
       contents: write       # push the release commit + tags
       pull-requests: write  # release-plz may interact with PRs
       id-token: write       # OIDC for crates.io trusted publishing
-    # Recursion guard: skip the run triggered by our own "chore: release" push.
-    # workflow_dispatch bypasses the guard so a partial publish can be re-run.
-    # Mirror branches never publish.
-    if: "${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore: release')) }}"
     steps:
       - name: Generate release app token
         id: release-token
@@ -105,17 +134,6 @@ jobs:
 
       - name: Install Bazelisk
         run: tools/bazel/ci.sh install
-
-      - name: Load Cargo tool versions
-        run: cat tools/cargo-tools.env >> "$GITHUB_ENV"
-
-      - name: Install cargo tools
-        uses: taiki-e/install-action@9114bf4d891761788c546334fd37538eae1bf8b3 # v2.87.16
-        with:
-          tool: cargo-deny@${{ env.CARGO_DENY_VERSION }},cargo-machete@${{ env.CARGO_MACHETE_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }}
-
-      - name: Full Cargo tests before publishing (no cache)
-        run: tools/rust.sh full
 
       # Path-scoped auto-bump; see the script header. Generated major
       # versions are rejected by the preview job before merge, so this step

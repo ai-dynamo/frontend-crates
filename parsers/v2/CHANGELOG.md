@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.6](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.5...dynamo-parsers-v2-v0.11.6) - 2026-12-21
+
+### Features
+
+- *(parsers)* Align Unified token input for Gemma 4 and Kimi K3 ([#826](https://github.com/ai-dynamo/frontend-crates/pull/826))
+
 ## [0.11.5](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.4...dynamo-parsers-v2-v0.11.5) - 2026-12-16
 
 ### Features

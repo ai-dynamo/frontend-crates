@@ -51,6 +51,9 @@ use crate::tool_calling::harmony::payload::{HarmonyPayload, HarmonyVisible};
 use crate::tool_calling::json::base_json_parser::parse_indexed_calls;
 use crate::tool_calling::json::{JsonParserType, try_tool_call_parse_basic_json};
 use crate::tool_calling::parsers::get_tool_parser_map;
+use crate::tool_calling::xtml::{
+    RESPONSE_CLOSE, SPACED_RESPONSE_CLOSE, preserve_unparsed_argument_suffix,
+};
 use crate::tool_calling::{
     ToolCallResponse, detect_tool_call_start, find_tool_call_end_position,
     try_tool_call_parse_aggregate, try_tool_call_parse_aggregate_finalize,
@@ -117,7 +120,9 @@ fn contains_harmony_protocol(text: &str) -> bool {
 /// Keep the text before the K3 marker as reasoning and move the marker and
 /// everything after it to content, where the K3 jail can parse it normally.
 /// If there is no K3 marker, return `None` without allocating.
-fn recover_kimi_k3_reasoning_handoff(choice: &ChatChoiceStream) -> Option<ChatChoiceStream> {
+fn recover_kimi_k3_reasoning_handoff(
+    choice: &ChatChoiceStream,
+) -> Option<(ChatChoiceStream, bool)> {
     let reasoning = choice.delta.reasoning_content.as_deref()?;
     let (reasoning_prefix, protocol_suffix) =
         crate::tool_calling::xtml::split_reasoning_handoff(reasoning)?;
@@ -129,6 +134,7 @@ fn recover_kimi_k3_reasoning_handoff(choice: &ChatChoiceStream) -> Option<ChatCh
         Some(dynamo_protocols::types::ChatCompletionMessageContent::Parts(_)) => return None,
         None => "",
     };
+    let is_call_opener_handoff = protocol_suffix.starts_with("<|open|>call");
 
     let mut recovered = choice.clone();
     recovered.delta.reasoning_content =
@@ -140,7 +146,7 @@ fn recover_kimi_k3_reasoning_handoff(choice: &ChatChoiceStream) -> Option<ChatCh
     recovered.delta.content = Some(dynamo_protocols::types::ChatCompletionMessageContent::Text(
         content,
     ));
-    Some(recovered)
+    Some((recovered, is_call_opener_handoff))
 }
 
 /// Represents what a choice wants to emit after processing content
@@ -419,6 +425,17 @@ fn is_reserved_partial_marker(text: &str, policy: TerminalMarkerPolicy) -> bool 
         .any(|(marker, prefix)| text.starts_with(prefix) && marker.starts_with(text))
 }
 
+fn joined_text_starts_with_marker(prefix: &str, text: &str, marker: &str) -> bool {
+    prefix.starts_with(marker)
+        || (marker.starts_with(prefix) && text.starts_with(&marker[prefix.len()..]))
+}
+
+fn joined_text_is_partial_marker(prefix: &str, text: &str, marker: &str) -> bool {
+    marker.starts_with(prefix)
+        && prefix.len() + text.len() < marker.len()
+        && marker[prefix.len()..].starts_with(text)
+}
+
 /// State tracking for an individual choice during jail processing
 #[derive(Debug, Clone)]
 struct ChoiceJailState {
@@ -428,6 +445,11 @@ struct ChoiceJailState {
     is_jailed: bool,
     /// Accumulated content for this choice while jailed
     accumulated_content: String,
+    /// A call opener following reasoning is structural; cut its quoted tail
+    /// from parser normal_text while still parsing any later complete call.
+    kimi_k3_call_opener_handoff: bool,
+    /// K3 may split the reasoning handoff from its content opener across chunks.
+    kimi_k3_saw_reasoning: bool,
     /// Accumulated logprobs for this choice while jailed.
     /// Logprobs from each jailed chunk are appended so the full token-level
     /// log-probability information is preserved when the jail emits.
@@ -736,6 +758,15 @@ impl JsonCompletionProgress {
 type ParsedToolCalls = (Vec<ToolCallResponse>, Option<String>);
 type MarkerParseResult = anyhow::Result<ParsedToolCalls>;
 
+fn truncate_kimi_k3_call_opener_tail(normal_text: Option<String>) -> Option<String> {
+    normal_text.map(|mut text| {
+        if let Some(opener) = text.find("<|open|>call") {
+            text.truncate(opener);
+        }
+        text
+    })
+}
+
 #[derive(Debug, Clone)]
 enum CompletionStrategy {
     EndMarker,
@@ -752,6 +783,13 @@ enum ParsedCompletion {
 struct CompletedJail {
     split_pos: usize,
     marker_parse_result: Option<MarkerParseResult>,
+}
+
+struct ToolCallChoiceOptions {
+    tool_call_offset: usize,
+    is_finalize: bool,
+    marker_parse_result: Option<MarkerParseResult>,
+    kimi_k3_call_opener_handoff: bool,
 }
 
 enum JailCompletion {
@@ -900,6 +938,8 @@ impl ChoiceJailState {
             index,
             is_jailed: starts_jailed,
             accumulated_content: String::new(),
+            kimi_k3_call_opener_handoff: false,
+            kimi_k3_saw_reasoning: false,
             accumulated_logprobs: None,
             partial_match_buffer: String::new(),
             prose_line_indent: 0,
@@ -1557,9 +1597,12 @@ impl ChoiceJailState {
                 choice.index,
                 &jailed_owned,
                 choice,
-                self.emitted_tool_calls_count,
-                false,
-                completed.marker_parse_result,
+                ToolCallChoiceOptions {
+                    tool_call_offset: self.emitted_tool_calls_count,
+                    is_finalize: false,
+                    marker_parse_result: completed.marker_parse_result,
+                    kimi_k3_call_opener_handoff: self.kimi_k3_call_opener_handoff,
+                },
             )
             .await;
         unjailed_choice.logprobs = jail_logprobs;
@@ -1723,6 +1766,7 @@ impl ChoiceJailState {
                         .check_jail_completion(
                             &self.accumulated_content,
                             &mut self.completion_progress,
+                            self.kimi_k3_call_opener_handoff,
                         )
                         .await;
                     self.partial_match_buffer.clear();
@@ -1835,7 +1879,11 @@ impl ChoiceJailState {
             self.emit_guided_progress(choice, &mut emissions);
 
             let completion = jail_stream
-                .check_jail_completion(&self.accumulated_content, &mut self.completion_progress)
+                .check_jail_completion(
+                    &self.accumulated_content,
+                    &mut self.completion_progress,
+                    self.kimi_k3_call_opener_handoff,
+                )
                 .await;
 
             if let JailCompletion::Complete(completed) = completion {
@@ -2016,9 +2064,12 @@ impl ChoiceJailState {
                     self.index,
                     &self.accumulated_content,
                     &dummy_choice,
-                    self.emitted_tool_calls_count,
-                    true, // finalize: enable EOF recovery for missing-end-token / truncated-JSON
-                    None,
+                    ToolCallChoiceOptions {
+                        tool_call_offset: self.emitted_tool_calls_count,
+                        is_finalize: true,
+                        marker_parse_result: None,
+                        kimi_k3_call_opener_handoff: self.kimi_k3_call_opener_handoff,
+                    },
                 )
                 .await;
             // Attach the full accumulated logprobs to the final choice
@@ -2318,7 +2369,12 @@ impl JailedStream {
                         let recovered_choice = separates_k3_reasoning
                             .then(|| recover_kimi_k3_reasoning_handoff(choice))
                             .flatten();
-                        let choice = recovered_choice.as_ref().unwrap_or(choice);
+                        let reasoning_call_handoff = recovered_choice
+                            .as_ref()
+                            .is_some_and(|(_, is_call_handoff)| *is_call_handoff);
+                        let choice = recovered_choice
+                            .as_ref()
+                            .map_or(choice, |(recovered, _)| recovered);
 
                         if literal_choices.contains(&choice.index) && !self.is_immediate()
                             && matches!(&choice.delta.content, Some(ChatCompletionMessageContent::Text(text)) if !text.is_empty())
@@ -2365,6 +2421,24 @@ impl JailedStream {
                                         self.is_immediate(),
                                         self.guided_format(),
                                     );
+                                let has_reasoning_context = choice_state.kimi_k3_saw_reasoning
+                                    || choice.delta.reasoning_content.is_some();
+                                let starts_with_call_opener = joined_text_starts_with_marker(
+                                    &choice_state.partial_match_buffer,
+                                    text,
+                                    "<|open|>call",
+                                );
+                                let partial_call_opener = joined_text_is_partial_marker(
+                                    &choice_state.partial_match_buffer,
+                                    text,
+                                    "<|open|>call",
+                                );
+                                choice_state.kimi_k3_call_opener_handoff |=
+                                    reasoning_call_handoff
+                                        || (has_reasoning_context && starts_with_call_opener);
+                                choice_state.kimi_k3_saw_reasoning =
+                                    choice.delta.reasoning_content.is_some()
+                                        || (has_reasoning_context && partial_call_opener);
 
                                 if let Some(reasoning_content) = &choice.delta.reasoning_content {
                                     let pending = choice_state
@@ -2454,6 +2528,9 @@ impl JailedStream {
                                     self.is_immediate(),
                                     self.guided_format(),
                                 );
+                            choice_state.kimi_k3_call_opener_handoff |= reasoning_call_handoff;
+                            choice_state.kimi_k3_saw_reasoning |=
+                                choice.delta.reasoning_content.is_some();
                             // Also track stream finish reason from content-less final chunks
                             // (e.g. finish_reason=Stop arriving in a chunk with content=None) so
                             // the Immediate-mode finalize path can emit the correct finish_reason.
@@ -2830,19 +2907,28 @@ impl JailedStream {
         found
     }
 
-    async fn parse_marker_tool_calls(&self, accumulated_content: &str) -> MarkerParseResult {
-        try_tool_call_parse_aggregate(
+    async fn parse_marker_tool_calls(
+        &self,
+        accumulated_content: &str,
+        kimi_k3_call_opener_handoff: bool,
+    ) -> MarkerParseResult {
+        let mut parsed = try_tool_call_parse_aggregate(
             accumulated_content,
             self.tool_call_parser.as_deref(),
             self.tool_definitions.as_deref(),
         )
-        .await
+        .await?;
+        if kimi_k3_call_opener_handoff && is_kimi_k3_parser(self.tool_call_parser.as_deref()) {
+            parsed.1 = truncate_kimi_k3_call_opener_tail(parsed.1);
+        }
+        Ok(parsed)
     }
 
     async fn completion_from_parsed_tool_calls(
         &self,
         accumulated_content: &str,
         parsed: ParsedToolCalls,
+        kimi_k3_call_opener_handoff: bool,
     ) -> ParsedCompletion {
         let Some(parser) = self.tool_call_parser.as_deref() else {
             return ParsedCompletion::Invalid;
@@ -2863,7 +2949,10 @@ impl JailedStream {
         };
         let marker_parse_result = if split_pos < accumulated_content.len() {
             match self
-                .parse_marker_tool_calls(&accumulated_content[..split_pos])
+                .parse_marker_tool_calls(
+                    &accumulated_content[..split_pos],
+                    kimi_k3_call_opener_handoff,
+                )
                 .await
             {
                 Ok(reparsed) if !reparsed.0.is_empty() => Some(Ok(reparsed)),
@@ -2885,6 +2974,7 @@ impl JailedStream {
         &self,
         accumulated_content: &str,
         progress: &mut JailCompletionProgress,
+        kimi_k3_call_opener_handoff: bool,
     ) -> JailCompletion {
         let harmony_encoding = if is_harmony_parser(self.tool_call_parser.as_deref()) {
             get_harmony_encoding().await.as_ref().ok()
@@ -2906,7 +2996,10 @@ impl JailedStream {
                         return JailCompletion::Incomplete;
                     };
                     let marker_parse_result = match self
-                        .parse_marker_tool_calls(&accumulated_content[..split_pos])
+                        .parse_marker_tool_calls(
+                            &accumulated_content[..split_pos],
+                            kimi_k3_call_opener_handoff,
+                        )
                         .await
                     {
                         Ok(parsed) if !parsed.0.is_empty() => Some(Ok(parsed)),
@@ -2920,7 +3013,11 @@ impl JailedStream {
 
                 if let Some(parsed) = progress.pending_parse.take() {
                     match self
-                        .completion_from_parsed_tool_calls(accumulated_content, parsed)
+                        .completion_from_parsed_tool_calls(
+                            accumulated_content,
+                            parsed,
+                            kimi_k3_call_opener_handoff,
+                        )
                         .await
                     {
                         ParsedCompletion::Complete(completed) => {
@@ -2945,10 +3042,17 @@ impl JailedStream {
                         });
                     }
 
-                    match self.parse_marker_tool_calls(accumulated_content).await {
+                    match self
+                        .parse_marker_tool_calls(accumulated_content, kimi_k3_call_opener_handoff)
+                        .await
+                    {
                         Ok(parsed) if !parsed.0.is_empty() => {
                             match self
-                                .completion_from_parsed_tool_calls(accumulated_content, parsed)
+                                .completion_from_parsed_tool_calls(
+                                    accumulated_content,
+                                    parsed,
+                                    kimi_k3_call_opener_handoff,
+                                )
                                 .await
                             {
                                 ParsedCompletion::Complete(completed) => {
@@ -2989,6 +3093,25 @@ impl JailedStream {
                                 };
                                 stop.end()
                             } else {
+                                // A response close can be inside an open K3 argument.
+                                if is_kimi_k3_parser(self.tool_call_parser.as_deref())
+                                    && matches!(
+                                        self.completion_strategy,
+                                        CompletionStrategy::ParserDriven
+                                    )
+                                    && [RESPONSE_CLOSE, SPACED_RESPONSE_CLOSE].iter().any(
+                                        |marker| accumulated_content[..end_pos].ends_with(marker),
+                                    )
+                                    && find_tool_call_end_position(
+                                        accumulated_content,
+                                        self.tool_call_parser.as_deref(),
+                                    )
+                                    .is_none()
+                                {
+                                    progress.pending_end_marker = None;
+                                    progress.next_end_search_start = accumulated_content.len();
+                                    return JailCompletion::Incomplete;
+                                }
                                 end_pos
                             };
                             return JailCompletion::Complete(CompletedJail {
@@ -3009,11 +3132,17 @@ impl JailedStream {
                 };
 
                 if should_parse
-                    && let Ok(parsed) = self.parse_marker_tool_calls(accumulated_content).await
+                    && let Ok(parsed) = self
+                        .parse_marker_tool_calls(accumulated_content, kimi_k3_call_opener_handoff)
+                        .await
                     && !parsed.0.is_empty()
                 {
                     match self
-                        .completion_from_parsed_tool_calls(accumulated_content, parsed)
+                        .completion_from_parsed_tool_calls(
+                            accumulated_content,
+                            parsed,
+                            kimi_k3_call_opener_handoff,
+                        )
                         .await
                     {
                         ParsedCompletion::Complete(completed) => {
@@ -3068,16 +3197,14 @@ impl JailedStream {
         choice_index: u32,
         accumulated_content: &str,
         base_choice: &ChatChoiceStream,
-        tool_call_offset: usize,
-        is_finalize: bool,
-        marker_parse_result: Option<MarkerParseResult>,
+        options: ToolCallChoiceOptions,
     ) -> ChatChoiceStream {
         match &self.jail_mode {
             JailMode::MarkerBased => {
                 // Traditional marker-based tool call parsing
-                let parse_result = if let Some(parse_result) = marker_parse_result {
+                let parse_result = if let Some(parse_result) = options.marker_parse_result {
                     parse_result
-                } else if is_finalize {
+                } else if options.is_finalize {
                     try_tool_call_parse_aggregate_finalize(
                         accumulated_content,
                         self.tool_call_parser.as_deref(),
@@ -3085,8 +3212,28 @@ impl JailedStream {
                     )
                     .await
                 } else {
-                    self.parse_marker_tool_calls(accumulated_content).await
+                    self.parse_marker_tool_calls(
+                        accumulated_content,
+                        options.kimi_k3_call_opener_handoff,
+                    )
+                    .await
                 };
+                let parse_result = parse_result.map(|(calls, normal_text)| {
+                    let normal_text = if calls.is_empty()
+                        && is_kimi_k3_parser(self.tool_call_parser.as_deref())
+                    {
+                        preserve_unparsed_argument_suffix(accumulated_content, normal_text)
+                    } else {
+                        normal_text
+                    };
+                    if options.kimi_k3_call_opener_handoff
+                        && is_kimi_k3_parser(self.tool_call_parser.as_deref())
+                    {
+                        (calls, truncate_kimi_k3_call_opener_tail(normal_text))
+                    } else {
+                        (calls, normal_text)
+                    }
+                });
                 match parse_result {
                     Ok((tool_calls, normal_text)) if !tool_calls.is_empty() => {
                         // If a named tool filter is set (tool_choice=named + parser path), reject
@@ -3127,7 +3274,7 @@ impl JailedStream {
                             .enumerate()
                             .map(|(idx, tool_call)| ChatCompletionMessageToolCallChunk {
                                 custom: None,
-                                index: (tool_call_offset + idx) as u32,
+                                index: (options.tool_call_offset + idx) as u32,
                                 id: Some(tool_call.id),
                                 r#type: Some(FunctionType::Function),
                                 function: Some(FunctionCallStream {
@@ -3163,7 +3310,7 @@ impl JailedStream {
                         // stripping Harmony envelopes when no reasoning parser is configured.
                         // In zero-call Harmony marker cases, emit the stripped normal_text rather
                         // than accumulated_content, which still contains raw protocol markers.
-                        let content: String = if is_finalize
+                        let content: String = if options.is_finalize
                             && self.tool_call_parser.as_deref() == Some("minimax_m2")
                             && self
                                 .prefix_before_first_tool_call_marker(accumulated_content)
@@ -3364,13 +3511,13 @@ impl JailedStream {
                     // The guided required cursor uses source array positions, including
                     // gaps for malformed elements, so completion must keep that space.
                     for chunk in &mut tool_call_chunks {
-                        chunk.index += tool_call_offset as u32;
+                        chunk.index += options.tool_call_offset as u32;
                     }
                 } else {
                     // Fallback parsers have no streamed source indices to reconcile.
                     // Compact after named filtering to keep the public index contract.
                     for (index, chunk) in tool_call_chunks.iter_mut().enumerate() {
-                        chunk.index = (tool_call_offset + index) as u32;
+                        chunk.index = (options.tool_call_offset + index) as u32;
                     }
                 }
 
@@ -4381,6 +4528,81 @@ mod tests {
                 .as_deref()
                 .is_none_or(|reasoning| !reasoning.contains("<|"))
         }));
+    }
+
+    #[tokio::test]
+    async fn kimi_k3_reasoning_handoff_keeps_quoted_call_opener_structural() {
+        let cases = [
+            (
+                "The literal \"<|open|>call",
+                format!(
+                    "\" marker is part of the explanation.{}",
+                    kimi_k3_tool_call("echo")
+                ),
+                "The literal \"",
+                "",
+                vec![("echo".to_string(), r#"{"city":"Berlin"}"#.to_string())],
+            ),
+            (
+                "The literal 'doesn't ",
+                "<|open|>call marker' stays quoted.".to_string(),
+                "The literal 'doesn't ",
+                "",
+                vec![],
+            ),
+            (
+                "The syntax example follows.",
+                "To show syntax, print `<|open|>call` as written.".to_string(),
+                "The syntax example follows.",
+                "To show syntax, print `",
+                vec![],
+            ),
+        ];
+        for (reasoning, continuation, expected_reasoning, expected_content, expected_calls) in cases
+        {
+            let one_char_chunks = continuation
+                .char_indices()
+                .map(|(start, ch)| &continuation[start..start + ch.len_utf8()])
+                .collect();
+            let split_chunks = continuation
+                .char_indices()
+                .skip(1)
+                .map(|(split, _)| vec![&continuation[..split], &continuation[split..]]);
+            for (index, chunks) in [vec![continuation.as_str()], one_char_chunks]
+                .into_iter()
+                .chain(split_chunks)
+                .enumerate()
+            {
+                let chunks = std::iter::once(reasoning_chunk(reasoning))
+                    .chain(chunks.into_iter().map(text_chunk))
+                    .collect();
+                let responses = apply_kimi_k3(chunks).await;
+                let choices: Vec<_> = responses
+                    .iter()
+                    .flat_map(|response| response.data.iter())
+                    .flat_map(|response| response.choices.iter())
+                    .collect();
+
+                assert_eq!(
+                    collect_text_content(&responses),
+                    expected_content,
+                    "chunking {index}"
+                );
+                assert_eq!(
+                    collect_tool_calls(&responses),
+                    expected_calls,
+                    "chunking {index}"
+                );
+                assert_eq!(
+                    choices
+                        .iter()
+                        .filter_map(|choice| choice.delta.reasoning_content.as_deref())
+                        .collect::<String>(),
+                    expected_reasoning,
+                    "chunking {index}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -5447,13 +5669,13 @@ mod tests {
                 );
                 for text in [&partial, &format!("{partial}\"}}")] {
                     assert!(matches!(
-                        jail.check_jail_completion(text, &mut progress).await,
+                        jail.check_jail_completion(text, &mut progress, false).await,
                         JailCompletion::Incomplete
                     ));
                 }
                 let complete = format!("{partial}\"}}{ending}");
                 assert!(matches!(
-                    jail.check_jail_completion(&complete, &mut progress).await,
+                    jail.check_jail_completion(&complete, &mut progress, false).await,
                     JailCompletion::Complete(completed) if completed.split_pos == complete.len()
                 ));
             }
