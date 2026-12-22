@@ -432,7 +432,7 @@ mod tests {
     fn split_four_bands_match_main_scalar_passes() {
         let dot = vnni::available();
         if std::env::var_os("DMM_REQUIRE_VNNI").is_some() {
-            assert!(dot, "the nscale test must exercise AVX-512 VNNI");
+            assert!(dot, "the test host must run the VNNI kernels");
         }
         if !std::arch::is_x86_feature_detected!("avx2") {
             return;
@@ -445,7 +445,7 @@ mod tests {
         // Tap groups 1 to 6, all RGB pack tails, odd input heights, overlap,
         // gaps between vertical windows, and a 3840-class resize.
         let mut groups = [false; 6];
-        for (w, out_w, h, out_h) in (0..16)
+        for (filter, (w, out_w, h, out_h)) in (0..16)
             .flat_map(|i| [65, 100, 156, 194, 248].map(move |w| (w + i, 64 + i, 55 + i, 53 - i)))
             .chain([
                 (19, 37, 31, 89),
@@ -456,12 +456,11 @@ mod tests {
                 (3840, 2380, 91, 59),
                 (383, 123, 129, 47),
             ])
+            .flat_map(|size| {
+                [Filter::Lanczos, Filter::Bicubic, Filter::Bilinear].map(move |f| (f, size))
+            })
         {
-            let fixed = FixedPoint::Pil(if w == 123 || w == 383 {
-                Filter::Bilinear
-            } else {
-                Filter::Lanczos
-            });
+            let fixed = FixedPoint::Pil(filter);
             let ch = precompute_coeffs(w, out_w, fixed).unwrap();
             let cv = precompute_coeffs(h, out_h, fixed).unwrap();
             let plan = Width::new(&ch, w * 3).unwrap();
@@ -488,7 +487,7 @@ mod tests {
                         .unwrap();
                     assert_eq!(
                         actual, expected,
-                        "{w}x{h} → {out_w}x{out_h}, budget {budget}"
+                        "{filter:?} {w}x{h} → {out_w}x{out_h}, budget {budget}"
                     );
                     if dot {
                         // SAFETY: available() checked AVX-512BW/VNNI.
@@ -497,7 +496,7 @@ mod tests {
                             .unwrap();
                         assert_eq!(
                             dot, expected,
-                            "VNNI {w}x{h} → {out_w}x{out_h}, budget {budget}"
+                            "VNNI {filter:?} {w}x{h} → {out_w}x{out_h}, budget {budget}"
                         );
                     }
                 }
