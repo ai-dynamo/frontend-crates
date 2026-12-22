@@ -464,7 +464,14 @@ impl<N: NativeUnified> GuidedRouted<N> {
                         starting_state,
                         invalid_guided_payload,
                     );
-                    if !self.controls.is_empty() {
+                    // A marker spelled in text, such as Gemma's `call:`, keeps its quote rules.
+                    let controls = self.controls;
+                    if !controls.is_empty()
+                        && (guided.grammar.control_markers.iter().map(String::as_str))
+                            .chain(guided.grammar.invoke_starts())
+                            .chain(guided.reasoning.competitors())
+                            .all(|marker| controls.iter().any(|(_, control)| *control == marker))
+                    {
                         guided.prose = ProseControlState::quote_blind();
                     }
                     (Some(Box::new(guided)), prefill, prefilled_tool.is_some())
