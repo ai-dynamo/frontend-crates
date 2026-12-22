@@ -107,7 +107,7 @@ def test_required_rust_job_runs_full_checks_on_schedule_and_manual_dispatch():
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
-def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(tmp_path):
+def test_rust_ci_full_mode_runs_release_cargo_set_and_publishes_receipts(tmp_path):
     root = Path(__file__).resolve().parents[3]
     commands = tmp_path / "commands"
     commands.mkdir()
@@ -191,6 +191,10 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal", "--target", "all",
          "--prefix", "none", "--format", "{p}"],
         ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
+        ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
+        ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
+        ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--all-targets", "--locked"],
+        ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--doc", "--locked"],
         ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
         ["nextest", "run", "--workspace", "--all-targets", "--locked"],
         ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],

@@ -231,7 +231,7 @@ def needs_publication(item):
                                                 "test_retained_unified_captures_cover_the_current_corpus",
                                                 "test_history_generation_pairs_latest_readers_without_ci_copy",
                                                 "test_serial_parallel_store_and_bundle_bytes",
-                                                "test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts",
+                                                "test_rust_ci_full_mode_runs_release_cargo_set_and_publishes_receipts",
                                                 "test_publication_context_survives_tag_creation_and_rejects_tampering"})
 
 
