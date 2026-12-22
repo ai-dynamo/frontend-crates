@@ -550,6 +550,8 @@ pub(crate) fn parse_glm47_invoke_with(
         anyhow::bail!("Empty function name in tool call");
     }
 
+    let lookup_name = literal(&function_name);
+
     // Parse key-value pairs
     let mut arguments = HashMap::new();
     let args_section = &content[args_start..];
@@ -585,7 +587,7 @@ pub(crate) fn parse_glm47_invoke_with(
 
         if !key.is_empty() {
             // Look up the expected type from the tool's parameter schema
-            let schema_type = get_param_schema_type(tools, &function_name, &key, &raw_value);
+            let schema_type = get_param_schema_type(tools, &lookup_name, &key, &raw_value);
             let json_value = coerce_value(&raw_value, schema_type);
 
             arguments.insert(key.into_owned(), json_value);
@@ -601,10 +603,10 @@ pub(crate) fn parse_glm47_invoke_with(
     // (kimi_k2 / xml / gemma4 already warn-and-pass-through here). We log for
     // visibility only.
     if let Some(tools_list) = tools
-        && !tools_list.iter().any(|t| t.name == function_name)
+        && !tools_list.iter().any(|t| t.name == *lookup_name)
     {
         warn!(
-            function = %function_name,
+            function = %lookup_name,
             why = "tool_not_in_request_tool_list",
             "GLM-4.7 tool call references a function not in the request's tools list; \
              passing it through (serving layer validates)"

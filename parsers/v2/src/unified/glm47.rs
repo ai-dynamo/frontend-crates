@@ -572,6 +572,46 @@ mod tests {
     }
 
     #[test]
+    fn decoded_literal_lt_in_a_tool_name_finds_its_schema() {
+        use DecodedPiece::Text;
+        let tools = [Tool {
+            name: "a<b".into(),
+            description: None,
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"n": {"type": "integer"}}
+            }),
+            strict: None,
+        }];
+        let mut parser = with_decoded_pieces(&tools);
+        let mut out = UnifiedParserOutput::default();
+        parser
+            .parse_decoded_pieces_into(
+                &[
+                    control(BLOCK_START),
+                    Text("a<b"),
+                    control(ARG_KEY_START),
+                    Text("n"),
+                    control(ARG_KEY_END),
+                    control(ARG_VALUE_START),
+                    Text("12"),
+                    control(ARG_VALUE_END),
+                    control(BLOCK_END),
+                ],
+                &mut out,
+            )
+            .expect("pieces");
+        out.append(&mut parser.finish().expect("finish"));
+        assert_eq!(
+            out.assembled(),
+            [UnifiedEvent::ToolCall {
+                name: "a<b".into(),
+                arguments: serde_json::json!({"n": 12}),
+            }]
+        );
+    }
+
+    #[test]
     fn decoded_control_inside_a_streamed_value_keeps_the_call() {
         use DecodedPiece::Text;
         assert_eq!(

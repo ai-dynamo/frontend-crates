@@ -124,11 +124,18 @@ fn typed_invoke(
     if !token_input {
         return parse_glm47_invoke(invoke, config, Some(tools));
     }
-    let mut call = parse_glm47_invoke_with(invoke, config, Some(tools), |text| {
-        Cow::Owned(restore_guided_literals(text))
-    })?;
+    let mut call =
+        parse_glm47_invoke_with(invoke, config, Some(tools), |text| literal_text(text, true))?;
     call.function.arguments = shield_guided_literals(&call.function.arguments);
     Ok(call)
+}
+
+fn literal_text(text: &str, token_input: bool) -> Cow<'_, str> {
+    if token_input {
+        Cow::Owned(restore_guided_literals(text))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 fn is_unambiguous_string(schema: &serde_json::Value) -> bool {
@@ -198,7 +205,10 @@ impl InvokeEmitter for Glm47Emitter {
                 seen_keys: HashSet::new(),
                 header: None,
                 active: None,
-                blocked: !self.tools.iter().any(|tool| tool.name == name),
+                blocked: !self
+                    .tools
+                    .iter()
+                    .any(|tool| tool.name == *literal_text(name, self.token_input)),
             });
             self.pending_header = None;
         }
@@ -349,16 +359,10 @@ impl InvokeEmitter for Glm47Emitter {
             let streamable = self
                 .tools
                 .iter()
-                .find(|tool| tool.name == partial.name)
+                .find(|tool| tool.name == *literal_text(&partial.name, self.token_input))
                 .and_then(|tool| tool.parameters.as_ref())
                 .and_then(|schema| schema.get("properties"))
-                .and_then(|properties| {
-                    if self.token_input {
-                        properties.get(restore_guided_literals(key).as_str())
-                    } else {
-                        properties.get(key)
-                    }
-                })
+                .and_then(|properties| properties.get(&*literal_text(key, self.token_input)))
                 .is_some_and(is_unambiguous_string);
             if !partial.seen_keys.insert(key.to_string()) {
                 partial.blocked = true;
