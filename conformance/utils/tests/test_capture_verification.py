@@ -111,6 +111,24 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
     root = Path(__file__).resolve().parents[3]
     commands = tmp_path / "commands"
     commands.mkdir()
+    python3 = commands / "python3"
+    python3.write_text(f"#!{STUB_PYTHON}\n" + textwrap.dedent("""\
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        args = sys.argv[1:]
+        if args[0].endswith("unified_history.py") and "--materialize" in args:
+            with open(os.environ["RUST_CI_FIXTURE_TRACE"], "a") as trace:
+                trace.write(json.dumps(args) + "\\n")
+            output = Path(args[args.index("--output") + 1])
+            output.mkdir(parents=True, exist_ok=True)
+            (output / "prepared").touch()
+            sys.exit(0)
+        os.execv(sys.executable, [sys.executable, *args])
+    """))
+    python3.chmod(0o755)
     cargo = commands / "cargo"
     cargo.write_text(f"#!{STUB_PYTHON}\n" + textwrap.dedent("""\
         import json
@@ -124,6 +142,8 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         if args[:1] == ["metadata"]:
             print(json.dumps({"workspace_root": "/", "packages": []}))
         if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
+            fixtures = Path(os.environ["CONFORMANCE_FIXTURES_ROOT"], "unified")
+            assert (fixtures / "prepared").is_file()
             directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
             for row in json.loads(os.environ["RUST_CI_RECEIPTS"]):
                 (directory / row["name"]).write_text(json.dumps(row["document"]))
@@ -146,12 +166,23 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         "GITHUB_OUTPUT": str(tmp_path / "outputs"),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
         "RUST_CI_TRACE": str(tmp_path / "trace"),
+        "RUST_CI_FIXTURE_TRACE": str(tmp_path / "fixture-trace"),
         "RUST_CI_RECEIPTS": json.dumps(receipts),
         "CONFORMANCE_GRAMMAR_PYTHON": sys.executable,
     }
     result = subprocess.run([str(root / "tools/rust.sh"), "full"], cwd=root, env=environment,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+    fixture_calls = [json.loads(line) for line in (tmp_path / "fixture-trace").read_text().splitlines()]
+    assert len(fixture_calls) == 1
+    fixture_args = fixture_calls[0]
+    assert fixture_args[:4] == ["conformance/utils/src/unified_history.py", "--materialize", "--store",
+                                "conformance/fixtures-unified-v2"]
+    assert fixture_args[4] == "--output"
+    fixture_output = Path(fixture_args[5])
+    assert fixture_output.name == "unified" and fixture_output.parent.name == "unified-fixtures"
+    assert fixture_output.parent.parent.parent == tmp_path
+    assert fixture_args[6:] == ["--capture", "latest:dynamo_v2", "--capture", "latest:vllm_rust"]
     assert [json.loads(line) for line in (tmp_path / "trace").read_text().splitlines()] == [
         ["machete"],
         ["deny", "--all-features", "check", "bans", "licenses"],
@@ -297,6 +328,11 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                 output.mkdir(parents=True, exist_ok=True)
                 (output / "prepared").touch()
                 sys.exit(0)
+            if args[0].endswith("unified_history.py") and "--materialize" in args:
+                output = Path(args[args.index("--output") + 1])
+                output.mkdir(parents=True, exist_ok=True)
+                (output / "prepared").touch()
+                sys.exit(0)
             os.execv(sys.executable, [sys.executable, *args])
         if tool == "pip" and fault == "grammar-deps":
             sys.exit(23)
@@ -311,6 +347,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                 sys.exit(101)
             if args[:2] == ["nextest", "run"] and "--test" in args and "unified_parity" in args:
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
+                fixtures = Path(os.environ["CONFORMANCE_FIXTURES_ROOT"], "unified")
+                assert (fixtures / "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
                     families = ({report_capture_verification.EXPECTED_FAMILIES!r}
