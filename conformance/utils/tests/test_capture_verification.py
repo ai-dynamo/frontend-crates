@@ -310,7 +310,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         fault = os.environ["RUST_CI_FAULT"]
         with open(os.environ["RUST_CI_TRACE"], "a") as trace:
             trace.write(json.dumps({{"tool": tool, "args": args, "optimized": os.environ.get("PYTHONOPTIMIZE"),
-                                    "golden_root": os.environ.get("CONFORMANCE_GOLDEN_ROOT")}}) + "\\n")
+                                    "golden_root": os.environ.get("CONFORMANCE_GOLDEN_ROOT"),
+                                    "fixture_root": os.environ.get("CONFORMANCE_FIXTURES_ROOT")}}) + "\\n")
         if tool == "python3":
             if args[:2] == ["-m", "venv"]:
                 if fault == "grammar-setup":
@@ -401,6 +402,22 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     outputs = tmp_path / "outputs"
     assert outputs.exists() == started
     trace = list(map(json.loads, (tmp_path / "trace").read_text().splitlines()))
+    fixture_indexes = [index for index, item in enumerate(trace)
+                       if item["tool"] == "python3" and item["args"]
+                       and item["args"][0].endswith("unified_history.py")
+                       and "--materialize" in item["args"]]
+    nextest_indexes = [index for index, item in enumerate(trace)
+                       if item["tool"] == "cargo" and item["args"][:2] == ["nextest", "run"]
+                       and "unified_parity" in item["args"]]
+    early_exit = fault in {"before-tests", "oracle-setup", "grammar-setup", "grammar-deps"}
+    expected_fixture_runs = 2 if fault == "managed-grammar" else 0 if early_exit or fault.startswith("multimodal") else 1
+    assert len(fixture_indexes) == expected_fixture_runs
+    assert len(nextest_indexes) == (0 if early_exit or fault.startswith("multimodal") or fault == "test-build" else expected_fixture_runs)
+    assert all(fixture_index < nextest_index
+               for fixture_index, nextest_index in zip(fixture_indexes, nextest_indexes))
+    for index in nextest_indexes:
+        fixtures = Path(trace[index]["fixture_root"], "unified")
+        assert (fixtures / "prepared").is_file()
     if fault == "managed-grammar":
         virtualenvs = [Path(item["args"][2]) for item in trace if item["args"][:2] == ["-m", "venv"]]
         assert len(virtualenvs) == len(set(virtualenvs)) == 2

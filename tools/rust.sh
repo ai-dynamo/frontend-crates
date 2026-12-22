@@ -126,8 +126,9 @@ if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   run 'Grammar dependencies' "$runtime/structural-tag-venv/bin/pip" install --no-deps -r conformance/utils/structural-tag-requirements.in
   export CONFORMANCE_GRAMMAR_PYTHON="$runtime/structural-tag-venv/bin/python"
 fi
-# nextest isolates each test process, so per-family guards cannot share the
-# OnceLock. Materialize the selected captures once and reuse that fixture root.
+# Each nextest process has its own OnceLock, so per-family guards would
+# rematerialize the snapshot. Keep these selectors in sync with
+# ensure_unified_fixtures and share one root.
 export CONFORMANCE_FIXTURES_ROOT="$runtime/unified-fixtures"
 run 'Unified fixtures' python3 conformance/utils/src/unified_history.py --materialize \
   --store conformance/fixtures-unified-v2 --output "$CONFORMANCE_FIXTURES_ROOT/unified" \
