@@ -62,7 +62,29 @@ pub fn init_pool(threads: usize) -> crate::Result<()> {
 
 #[cfg(feature = "parallel")]
 fn armed() -> Option<&'static rayon::ThreadPool> {
-    POOL.get()
+    POOL.get().filter(|_| !ON_CALLER.get())
+}
+
+#[cfg(feature = "parallel")]
+thread_local! {
+    static ON_CALLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` on the calling thread with every fan-out inside it inline.
+pub(crate) fn on_caller<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(feature = "parallel")]
+    {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                ON_CALLER.set(self.0);
+            }
+        }
+        let _restore = Restore(ON_CALLER.replace(true));
+        f()
+    }
+    #[cfg(not(feature = "parallel"))]
+    f()
 }
 
 /// The armed pool when the caller is not one of its threads: a caller that
