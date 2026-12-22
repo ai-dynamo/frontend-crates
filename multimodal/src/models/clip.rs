@@ -102,7 +102,7 @@ impl ClipPipeline {
     pub fn pixel_values(&self, rgb: &[u8], height: usize, width: usize) -> Result<Vec<f32>> {
         let [crop_h, crop_w] = self.crop_size;
         let mut pixel_values = buffers::try_dirty(3 * crop_h * crop_w)
-            .map_err(|_| MmError::limit_exceeded("clip: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("clip: feature allocation failed"))?;
         self.pixel_values_into(rgb, height, width, &mut pixel_values)?;
         Ok(pixel_values)
     }
