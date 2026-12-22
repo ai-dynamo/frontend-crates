@@ -326,7 +326,7 @@ mod tests {
             return;
         }
         let mut groups = [false; 6];
-        for (w, out_w, h, out_h) in (0..16)
+        for (filter, (w, out_w, h, out_h)) in (0..16)
             .flat_map(|i| [65, 100, 156, 194, 248].map(move |w| (w + i, 64 + i, 55 + i, 53 - i)))
             .chain([
                 (19, 37, 31, 89),
@@ -337,12 +337,11 @@ mod tests {
                 (3840, 2380, 91, 59),
                 (383, 123, 129, 47),
             ])
+            .flat_map(|size| {
+                [Filter::Lanczos, Filter::Bicubic, Filter::Bilinear].map(move |f| (f, size))
+            })
         {
-            let fixed = FixedPoint::Pil(if w == 123 || w == 383 {
-                Filter::Bilinear
-            } else {
-                Filter::Lanczos
-            });
+            let fixed = FixedPoint::Pil(filter);
             let ch = precompute_coeffs(w, out_w, fixed).unwrap();
             let cv = precompute_coeffs(h, out_h, fixed).unwrap();
             groups[Width::<3>::new(&ch, w * 3).unwrap().groups - 1] = true;
@@ -355,7 +354,7 @@ mod tests {
                     assert_eq!(
                         actual.unwrap().unwrap(),
                         expected,
-                        "{w}x{h} -> {out_w}x{out_h}, budget {budget}"
+                        "{filter:?} {w}x{h} -> {out_w}x{out_h}, budget {budget}"
                     );
                 }
             }
