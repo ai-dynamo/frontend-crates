@@ -49,10 +49,11 @@ impl ProcessorSpec {
     /// family, so a new variant does not compile until it declares its entries.
     /// `Err(Unsupported)` otherwise: the spec takes no `modality`, no one id
     /// marks its items (a video id that equals the image id marks no video apart
-    /// from the images, and GLM-5.3-Flash's layout reads that id as video), the
-    /// family names no fields for it, the profile has no pixel path for it
-    /// (Nemotron VL images under `closest_patch` with `per_image`), or an
-    /// Inkling 2 spec has other cells or marker ids than vLLM's worker fixes.
+    /// from the images, and GLM-5.3-Flash's layout reads that id as video), a
+    /// Qwen-VL image or video id is also a vision start or end id, the family
+    /// names no fields for it, the profile has no pixel path for it (Nemotron VL
+    /// images under `closest_patch` with `per_image`), or an Inkling 2 spec has
+    /// other cells or marker ids than vLLM's worker fixes.
     pub fn entry(&self, modality: Modality) -> Result<ModalityEntry> {
         use Modality::{Audio, Image, Video};
         let id = |id| ModalityEntry {
@@ -64,6 +65,7 @@ impl ProcessorSpec {
         let video = |video: i32, image: i32| (video != image).then(|| id(video));
         let image = |marker| (modality == Image).then(|| id(marker));
         let entry = match self {
+            ProcessorSpec::QwenVl(spec) if !spec.media_ids_are_distinct() => None,
             ProcessorSpec::QwenVl(spec) => match modality {
                 Image => Some(id(spec.image_token_id)),
                 Video => {

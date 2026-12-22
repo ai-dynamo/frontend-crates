@@ -95,6 +95,21 @@ pub struct QwenVlVideoSpec {
     pub image_std: [f32; 3],
 }
 
+impl QwenVlSpec {
+    /// Whether no media id is also a vision start or end id. The layout finds
+    /// media by id alone, so it would count that wrapper as an item.
+    pub(crate) fn media_ids_are_distinct(&self) -> bool {
+        let video = self.video.as_ref();
+        let wraps = |id| {
+            [self.vision_start_token_id, self.vision_end_token_id].contains(&Some(id))
+                || video.is_some_and(|video| {
+                    [video.vision_start_token_id, video.vision_end_token_id].contains(&id)
+                })
+        };
+        !wraps(self.image_token_id) && !video.is_some_and(|video| wraps(video.video_token_id))
+    }
+}
+
 /// One media item of a request, for [`QwenVlProcessor::video_layout`]: what
 /// `process_item` reads of it, without the pixels.
 #[derive(Clone, Copy, Debug)]
@@ -198,6 +213,11 @@ impl QwenVlProcessor {
         if spec.min_pixels == 0 || spec.min_pixels > spec.max_pixels {
             return Err(MmError::invalid_input(
                 "qwen_vl spec: min_pixels must be positive and no greater than max_pixels",
+            ));
+        }
+        if !spec.media_ids_are_distinct() {
+            return Err(MmError::invalid_input(
+                "qwen_vl spec: the image and video ids must differ from the vision start and end ids",
             ));
         }
         check_mean_std(&spec.image_mean, &spec.image_std)?;

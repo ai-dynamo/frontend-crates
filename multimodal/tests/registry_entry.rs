@@ -15,7 +15,9 @@ use dynamo_multimodal::models::glm5_next::{Glm5NextImageSpec, Glm5NextVideoBudge
 use dynamo_multimodal::processor::{
     DecodedMedia, MediaMetadata, Modality, ProcessedItem, Tensor, TensorData,
 };
-use dynamo_multimodal::registry::{Marker, ProcessorSpec, build_processor, spec_from_model_dir};
+use dynamo_multimodal::registry::{
+    Marker, MediaSettings, ProcessorSpec, build_processor, spec_from_model_dir,
+};
 
 /// In each parity case, the reference prompt holds the image entry's marker
 /// once per image. The layout of each table's first decoded case finds no
@@ -265,6 +267,42 @@ fn entries_mark_what_the_processor_reads() {
         negative.entry(Modality::Image).unwrap().marker,
         Marker::Id(-101)
     );
+}
+
+/// The layout finds media by id alone, so a media id that names a vision
+/// wrapper would count that wrapper as an item.
+#[test]
+fn qwen_media_ids_name_no_vision_wrapper() {
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/qwen3_vl_video/models/qwen3_5");
+    let size = MediaMetadata::Image {
+        width: 256,
+        height: 256,
+    };
+    for wrapper in [248053, 248054] {
+        // The resolver leaves video off and keeps images.
+        let settings: MediaSettings = serde_json::from_value(serde_json::json!({
+            "image": {"config_patches": {"config.json": {"video_token_id": wrapper}}}
+        }))
+        .unwrap();
+        let images_only = settings.specs(&dir).image.unwrap().spec;
+        images_only.entry(Modality::Image).unwrap();
+        assert!(images_only.entry(Modality::Video).is_err(), "{wrapper}");
+        let layout = (build_processor(images_only).unwrap())
+            .layout_from_metadata(&[248053, 248056, 248054], &[size])
+            .unwrap();
+        assert_eq!(common::layout_counts(&layout), [(64, 0)], "{wrapper}");
+
+        let mut spec = spec_from_model_dir(&dir).unwrap();
+        let ProcessorSpec::QwenVl(qwen) = &mut spec else {
+            unreachable!()
+        };
+        qwen.image_token_id = wrapper;
+        for modality in [Modality::Image, Modality::Video] {
+            assert!(spec.entry(modality).is_err(), "{wrapper} {modality:?}");
+        }
+        assert!(build_processor(spec).is_err(), "{wrapper}");
+    }
 }
 
 /// Each field of one item: name, layout, placement, dtype and shape. Integer
