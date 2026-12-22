@@ -28,15 +28,18 @@ def workspace_crate(
         main_only = False,
         test_compile_data = {},
         test_binaries = {},
+        test_binary_env = {},
         explicit_tests = {},
         rustc_flags = [],
         per_crate_rustc_flags = [],
         unit_size = "medium",
         suffix = "",
         crate_features = [],
+        separate_library = False,
         test_sizes = {},
         test_shards = {},
         tests = None,
+        test_exclude = [],
         unit_test = True,
         doc_test = True,
         test_args = [],
@@ -57,10 +60,12 @@ def workspace_crate(
     and `tests/<dir>/main.rs`. `explicit_tests` maps each `[[test]]` name in the
     package's Cargo.toml to its path; a pytest keeps the two lists equal.
     A call with `suffix` builds a variant: only the listed `tests` (None means
-    all), run with `test_args`, `test_env`, and `test_data`. A variant with
-    `crate_features` compiles its own library; otherwise it reuses the default one.
+    all), except `test_exclude`, run with `test_args`, `test_env`, and `test_data`.
+    A variant with `crate_features` or `separate_library` compiles its own
+    library; otherwise it reuses the default one.
     Binaries belong to the default variant only: `src/bin/*.rs`, plus `binaries`
     for `[[bin]]` entries with an explicit path (name -> path under the package).
+    `test_binary_env` maps Cargo binary names to Bazel targets for integration tests.
     `compile_data` lists files the library embeds with include_str!.
 
     `path` identifies the Cargo workspace path and dependency metadata. `bazel_path`
@@ -98,7 +103,7 @@ def workspace_crate(
     fixtures = native.glob([source_prefix + "tests/fixtures/**", source_prefix + "tests/data/**"], allow_empty = True) if include_package_fixtures else []
     support = native.glob([source_prefix + "tests/support/**", source_prefix + "tests/common/**"], allow_empty = True)
 
-    library = ":" + (name if crate_features or not suffix else base)
+    library = ":" + (name if crate_features or separate_library or not suffix else base)
     if library == ":" + name:
         _library(main_only)(
             name = name,
@@ -190,9 +195,19 @@ def workspace_crate(
     for test, relative in explicit_tests.items():
         roots[test] = (source_prefix + relative, [])
     for test, (source, local) in roots.items():
+        if test in test_exclude:
+            continue
         if tests != None and test not in tests:
             continue
         children = test_binaries.get(test, [])
+        binary_env_aliases = test_binary_env.get(test, {})
+        binary_env = {"CARGO_BIN_EXE_" + child: "$(rootpath :" + child + ")" for child in children}
+        binary_env.update({
+            "CARGO_BIN_EXE_" + binary: "$(rootpath :" + target + ")"
+            for binary, target in binary_env_aliases.items()
+        })
+        child_targets = [":" + child for child in children]
+        binary_targets = [":" + target for target in binary_env_aliases.values()]
         _workspace_test(
             name = name + "_" + test,
             per_crate_rustc_flags = per_crate_rustc_flags,
@@ -207,10 +222,10 @@ def workspace_crate(
             proc_macro_deps = macros + test_macros,
             aliases = aliases_for_test(test),
             compile_data = fixtures + support + test_compile_data.get(test, []),
-            data = fixtures + test_data + test_data_by_test.get(test, []) + [":" + child for child in children],
+            data = fixtures + test_data + test_data_by_test.get(test, []) + child_targets + binary_targets,
             args = test_args,
             env = test_env | test_env_by_test.get(test, {}),
-            rustc_env = environment | {"CARGO_BIN_EXE_" + child: "$(rootpath :" + child + ")" for child in children},
+            rustc_env = environment | binary_env,
             rustc_env_files = cargo_env_files,
         )
 

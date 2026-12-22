@@ -74,6 +74,13 @@ _XGRAMMAR_TEST_ENV = {
 }
 
 _V2_QUOTE_POLICY = ["parsers/v2/tests/shared/quote_policy.rs"]
+_TOKENIZER_KIMI_COMPILE_DATA = [
+    "tokenizers/README.md",
+    "tokenizers/src/cache/l1.rs",
+    "tokenizers/src/cache/mod.rs",
+    "tokenizers/src/lib.rs",
+    "tokenizers/src/tiktoken.rs",
+]
 
 # Keep in step with the [[test]] entries in parsers/v2/Cargo.toml.
 _V2_EXPLICIT_TESTS = {
@@ -110,13 +117,27 @@ workspace_crate(
     crate_features = ["baseten", "fastokens", "hf", "parallel"],
     # The unit tests take about 300 s on CI runners, the "medium" timeout.
     unit_size = "large",
-    test_compile_data = {"kimi_chunked_exactness": [
-        "tokenizers/README.md",
-        "tokenizers/src/cache/l1.rs",
-        "tokenizers/src/cache/mod.rs",
-        "tokenizers/src/lib.rs",
-        "tokenizers/src/tiktoken.rs",
-    ]},
+    test_compile_data = {"kimi_chunked_exactness": _TOKENIZER_KIMI_COMPILE_DATA},
+)
+
+# Match Cargo's `--no-default-features` and `--no-default-features --features hf`
+# test variants. Cargo manifests remain the dependency authority.
+workspace_crate(
+    path = "tokenizers",
+    crate_name = "dynamo_tokenizers",
+    suffix = "_minimal",
+    separate_library = True,
+    unit_size = "large",
+    test_compile_data = {"kimi_chunked_exactness": _TOKENIZER_KIMI_COMPILE_DATA},
+)
+
+workspace_crate(
+    path = "tokenizers",
+    crate_name = "dynamo_tokenizers",
+    suffix = "_hf",
+    crate_features = ["hf"],
+    unit_size = "large",
+    test_compile_data = {"kimi_chunked_exactness": _TOKENIZER_KIMI_COMPILE_DATA},
 )
 
 multimodal_tests()
@@ -190,6 +211,46 @@ workspace_crate(
     test_env_by_test = _O200K_TEST_ENV_BY_TEST | {
         "structural_tag_xgrammar": _O200K_TEST_ENV | _XGRAMMAR_TEST_ENV,
     },
+)
+
+# Match Cargo's no-default-features parser test and doctest run. Cargo omits the
+# harmony-only explicit test and links the CLI integration test to its matching
+# featureless binary.
+workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2",
+    suffix = "_minimal",
+    separate_library = True,
+    deps = [":parsers_structural-tag"],
+    explicit_tests = _V2_EXPLICIT_TESTS,
+    test_exclude = ["harmony_continuation_allocations"],
+    test_binary_env = {"list_parsers_cli": {"dynamo-parsers-v2": "parsers_v2_minimal_cli"}},
+    test_shards = {"unit_test": 4},
+    rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"],
+    test_compile_data = {
+        "unit_test": _V2_QUOTE_POLICY,
+        "glm47": [":glm47_schema_matrix", "parsers/v2/tests/glm47/glm47_v2_schema_cases.json"],
+        "hermes": _V2_QUOTE_POLICY,
+        "vendor_parser_example": ["parsers/v2/CUSTOM_PARSERS.md"],
+    },
+    test_data_by_test = _O200K_TEST_DATA_BY_TEST | {
+        "structural_tag_xgrammar": _O200K_TEST_DATA + _XGRAMMAR_TEST_DATA,
+    },
+    test_env_by_test = _O200K_TEST_ENV_BY_TEST | {
+        "structural_tag_xgrammar": _O200K_TEST_ENV | _XGRAMMAR_TEST_ENV,
+    },
+)
+
+workspace_crate(
+    path = "parsers/v2",
+    crate_name = "dynamo_parsers_v2_minimal_cli",
+    suffix = "_minimal_cli",
+    main_only = True,
+    separate_library = True,
+    deps = [":parsers_v2_minimal"],
+    tests = [],
+    unit_test = False,
+    doc_test = False,
 )
 
 # Feature builds that the Cargo job runs with --features.

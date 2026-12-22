@@ -118,9 +118,7 @@ fi
 run 'Dev-dependency versions' python3 tools/check_dev_dependencies.py
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
-run 'Tokenizer minimal features' cargo test -p dynamo-tokenizers --all-targets --no-default-features --locked
 run 'Tokenizer minimal graph has no rayon' tokenizer_minimal_graph
-run 'Tokenizer HF feature' cargo test -p dynamo-tokenizers --all-targets --no-default-features --features hf --locked
 if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   run 'Grammar environment' python3 -m venv "$runtime/structural-tag-venv"
   run 'Grammar dependencies' "$runtime/structural-tag-venv/bin/pip" install --no-deps -r conformance/utils/structural-tag-requirements.in
@@ -161,8 +159,6 @@ if [[ "$mode" == all ]]; then
   # Cargo sees what a manifest change does to them.
   run 'Multimodal all features' cargo check --locked -p dynamo-multimodal --all-targets --all-features
   run 'Native TLS fetch has no rustls or ring' native_tls_graph
-  run 'Parser minimal features' cargo test -p dynamo-parsers-v2 --no-default-features --all-targets --locked
-  run 'Parser minimal doctests' cargo test -p dynamo-parsers-v2 --no-default-features --doc --locked
   run 'Parser minimal dependency graph' parser_minimal_graph
   run 'Publishability' cargo publish --workspace --dry-run --locked
   exit 0
@@ -203,8 +199,6 @@ not_run=(
 )
 run 'Ignored tests' cargo nextest run --workspace --all-targets --locked --run-ignored only --no-tests=warn -E "$(IFS='|'; echo "not (${not_run[*]})")"
 multimodal_checks
-run 'Parser minimal features' cargo test -p dynamo-parsers-v2 --no-default-features --all-targets --locked
-run 'Parser minimal doctests' cargo test -p dynamo-parsers-v2 --no-default-features --doc --locked
 run 'Parser minimal dependency graph' parser_minimal_graph
 # Nextest excludes doctests, so they need their own invocation.
 run 'Doctests' cargo test --workspace --doc --locked
