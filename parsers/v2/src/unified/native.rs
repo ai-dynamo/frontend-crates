@@ -11,10 +11,12 @@ use super::guided_payload::{GuidedGrammar, GuidedPrefixFactory, GuidedPrefixPoli
 use super::output::UnifiedParserOutput;
 use super::parser::{UnifiedParser, UnifiedParserContinuation};
 use super::token_input::{
-    DecodedPiece, GUIDED_LITERAL_ESCAPE, restore_events, restore_guided_literals,
-    shield_guided_literals,
+    DecodedPiece, GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT, restore_events,
+    restore_guided_literals, shield_guided_literals,
 };
-use crate::tool_calling::scan::{InvokeBoundaryFactory, InvokeEmitter, WrappedBlockScanner};
+use crate::tool_calling::scan::{
+    InvokeBoundaryFactory, InvokeEmitter, ProseControlState, WrappedBlockScanner,
+};
 use crate::tool_calling::traits::Result;
 
 /// A [`UnifiedParser`] backed by the shared marker scanner.
@@ -455,13 +457,24 @@ impl<N: NativeUnified> GuidedRouted<N> {
                         Some(GuidedPrefilledHeader::Pending) | None => None,
                     };
                     let named_tool = named_tool.or(prefilled_tool.clone());
-                    let guided = GuidedState::new(
+                    let mut guided = GuidedState::new(
                         reasoning,
                         self.native.guided_grammar(),
                         named_tool,
                         starting_state,
                         invalid_guided_payload,
                     );
+                    let controls = self.controls;
+                    guided.cursor.literal_input = !controls.is_empty();
+                    // A marker spelled in text, such as Gemma's `call:`, keeps its quote rules.
+                    if !controls.is_empty()
+                        && (guided.grammar.control_markers.iter().map(String::as_str))
+                            .chain(guided.grammar.invoke_starts())
+                            .chain(guided.reasoning.competitors())
+                            .all(|marker| controls.iter().any(|(_, control)| *control == marker))
+                    {
+                        guided.prose = ProseControlState::quote_blind();
+                    }
                     (Some(Box::new(guided)), prefill, prefilled_tool.is_some())
                 }
                 (UnifiedToolOutputMode::GuidedJson { .. }, None) => {
@@ -681,7 +694,9 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
                         .ok_or_else(|| anyhow::anyhow!("unknown control ID {id}"))?;
                     projected.push_str(marker);
                 }
-                DecodedPiece::Text(text) if text.contains(['<', GUIDED_LITERAL_ESCAPE]) => {
+                DecodedPiece::Text(text)
+                    if text.contains(['<', GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT]) =>
+                {
                     projected.push_str(&shield_guided_literals(text));
                 }
                 DecodedPiece::Text(text) => projected.push_str(text),
@@ -713,11 +728,9 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         let decoded = self.native.decode_token_ids_for_guided(token_ids)?;
         let guided_input = self.prefix_guided_input(&decoded, true).unwrap_or(decoded);
         let mut mine = UnifiedParserOutput::default();
-        let result = self
-            .guided
-            .as_mut()
-            .expect("guided mode was checked above")
-            .push_into(&guided_input, &mut mine);
+        let guided = self.guided.as_mut().expect("guided mode was checked above");
+        guided.cursor.literal_input = true;
+        let result = guided.push_into(&guided_input, &mut mine);
         self.native.restore_guided_token_literals(&mut mine);
         output.append(&mut mine);
         result
@@ -811,6 +824,7 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         if let Some(guided) = self.guided.as_mut() {
             let mut guided_recovered = guided.reset(self.starting_state);
             guided.restore_named_tool(self.initial_guided_tool.clone());
+            guided.cursor.literal_input = !self.controls.is_empty();
             if self.guided_token_input && !guided_recovered.is_empty() {
                 let mut output = UnifiedParserOutput::default();
                 output.push_text(std::mem::take(&mut guided_recovered));

@@ -1917,6 +1917,7 @@ pub(crate) struct ProseControlState {
     state: ProseQuoteState,
     pending: Option<PendingProseControl>,
     inactive_invoke_header: bool,
+    quote_blind: bool,
     #[cfg(test)]
     examined_bytes: usize,
 }
@@ -1970,12 +1971,22 @@ pub(crate) fn prose_invoke_span(
 }
 
 impl ProseControlState {
+    /// Every marker in the input is a control token, so no quote makes one literal.
+    pub(crate) fn quote_blind() -> Self {
+        Self {
+            quote_blind: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn has_active_quote(&self) -> bool {
         self.state.quote.is_some() || self.state.pending_apostrophe || self.pending.is_some()
     }
 
     pub(crate) fn consume(&mut self, text: &str) {
-        self.state.consume(text);
+        if !self.quote_blind {
+            self.state.consume(text);
+        }
         self.pending = None;
     }
 
@@ -1999,7 +2010,10 @@ impl ProseControlState {
     }
 
     pub(crate) fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            quote_blind: self.quote_blind,
+            ..Self::default()
+        };
     }
 
     /// Only prose owns quotation. Invoke headers and argument bodies must never
@@ -2012,7 +2026,7 @@ impl ProseControlState {
         flush: bool,
         mut grammar: impl FnMut(&str, usize, bool) -> ProseGrammarSpan,
     ) -> ProseControl {
-        if self.inactive_invoke_header {
+        if self.inactive_invoke_header || self.quote_blind {
             return ProseControl::Ordinary;
         }
         let (at, scanned, mut state) = if let Some(pending) = self.pending.take() {

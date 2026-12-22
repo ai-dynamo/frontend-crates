@@ -215,9 +215,10 @@ mod tests {
     };
     use crate::tool_calling::traits::ToolParser;
     use crate::unified::{
-        InvalidGuidedPayloadPolicy, NativeToolCompletion, UnifiedEvent, UnifiedParserExt,
-        UnifiedParserInit, UnifiedParserStartingState, UnifiedToolOutputMode, assemble,
-        guided_prefix_examined_bytes, reset_guided_prefix_examined_bytes,
+        DecodedPiece, InvalidGuidedPayloadPolicy, NativeToolCompletion, UnifiedEvent,
+        UnifiedParserExt, UnifiedParserInit, UnifiedParserOutput, UnifiedParserStartingState,
+        UnifiedToolOutputMode, assemble, guided_prefix_examined_bytes,
+        reset_guided_prefix_examined_bytes,
     };
 
     fn weather_tools() -> Vec<Tool> {
@@ -302,6 +303,47 @@ mod tests {
             .map(|byte| std::str::from_utf8(std::slice::from_ref(byte)).expect("ASCII input"))
             .collect::<Vec<_>>();
         configured_events(tools, starting_state, tool_output_mode, &chunks)
+    }
+
+    #[test]
+    fn decoded_guided_reasoning_keeps_a_quoted_call_prefix() {
+        let mut parser = with_decoded_pieces(&[]);
+        parser
+            .initialize_request(UnifiedParserInit {
+                starting_state: UnifiedParserStartingState::Reasoning,
+                tool_output_mode: UnifiedToolOutputMode::GuidedJson { named_tool: None },
+                ..Default::default()
+            })
+            .expect("initialize");
+        let mut out = UnifiedParserOutput::default();
+        parser
+            .parse_decoded_pieces_into(
+                &[
+                    DecodedPiece::Text("say `call:foo`"),
+                    DecodedPiece::Control(101),
+                    DecodedPiece::Text(r#"{"name":"lookup","arguments":{}}"#),
+                ],
+                &mut out,
+            )
+            .expect("pieces");
+        out.append(&mut parser.finish().expect("finish"));
+        assert_eq!(
+            out.assembled(),
+            [
+                UnifiedEvent::Reasoning {
+                    text: if crate::quote_aware_parsing() {
+                        "say `call:foo`"
+                    } else {
+                        "say `foo`"
+                    }
+                    .into()
+                },
+                UnifiedEvent::ToolCall {
+                    name: "lookup".into(),
+                    arguments: serde_json::json!({}),
+                },
+            ]
+        );
     }
 
     #[test]
