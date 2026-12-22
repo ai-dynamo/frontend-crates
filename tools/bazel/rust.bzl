@@ -52,6 +52,7 @@ def workspace_crate(
         include_package_fixtures = True,
         unit_args = [],
         binaries = {},
+        crate_deps_exclude = [],
         test_deps_exclude = {},
         library_visibility = None):
     """Build one Cargo package at `path` as `//:<path with _><suffix>` plus its tests.
@@ -86,7 +87,14 @@ def workspace_crate(
     def crate_aliases(**kwargs):
         return aliases(package_name = path, **kwargs)
 
-    normal = deps + crate_deps(normal = True)
+    excluded_crate_deps = {str(dep): True for dep in crate_deps_exclude}
+    all_normal_deps = deps + crate_deps(normal = True)
+    normal = [dep for dep in all_normal_deps if str(dep) not in excluded_crate_deps]
+    normal_aliases = {
+        alias: dep
+        for alias, dep in crate_aliases().items()
+        if str(dep) not in excluded_crate_deps
+    }
     macros = crate_deps(proc_macro = True)
     test_deps = dev_deps + crate_deps(normal_dev = True)
     test_macros = crate_deps(proc_macro_dev = True)
@@ -113,7 +121,7 @@ def workspace_crate(
             edition = "2024",
             crate_features = crate_features,
             rustc_flags = rustc_flags,
-            aliases = crate_aliases(),
+            aliases = normal_aliases,
             deps = normal,
             proc_macro_deps = macros,
             rustc_env = environment,

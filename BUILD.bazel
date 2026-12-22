@@ -126,8 +126,15 @@ workspace_crate(
     path = "tokenizers",
     crate_name = "dynamo_tokenizers",
     suffix = "_minimal",
+    crate_deps_exclude = [
+        "@@rules_rust++crate+crates//basetenkenizer-0.2.8:basetenkenizer-0.2.8",
+        "@@rules_rust++crate+crates//fastokens-0.3.4:fastokens-0.3.4",
+        "@@rules_rust++crate+crates//rayon-1.12.0:rayon-1.12.0",
+        "@@rules_rust++crate+crates//tokenizers-1.0.0:tokenizers-1.0.0",
+    ],
     separate_library = True,
     unit_size = "large",
+    test_exclude = ["kimi_chunked_exactness"],
     test_compile_data = {"kimi_chunked_exactness": _TOKENIZER_KIMI_COMPILE_DATA},
 )
 
@@ -136,7 +143,13 @@ workspace_crate(
     crate_name = "dynamo_tokenizers",
     suffix = "_hf",
     crate_features = ["hf"],
+    crate_deps_exclude = [
+        "@@rules_rust++crate+crates//basetenkenizer-0.2.8:basetenkenizer-0.2.8",
+        "@@rules_rust++crate+crates//fastokens-0.3.4:fastokens-0.3.4",
+        "@@rules_rust++crate+crates//rayon-1.12.0:rayon-1.12.0",
+    ],
     unit_size = "large",
+    test_exclude = ["kimi_chunked_exactness"],
     test_compile_data = {"kimi_chunked_exactness": _TOKENIZER_KIMI_COMPILE_DATA},
 )
 
@@ -220,6 +233,7 @@ workspace_crate(
     path = "parsers/v2",
     crate_name = "dynamo_parsers_v2",
     suffix = "_minimal",
+    crate_deps_exclude = ["@@rules_rust++crate+crates//openai-harmony-0.0.8:openai-harmony-0.0.8"],
     separate_library = True,
     deps = [":parsers_structural-tag"],
     explicit_tests = _V2_EXPLICIT_TESTS,

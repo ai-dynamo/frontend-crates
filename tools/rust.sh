@@ -137,6 +137,10 @@ cargo_tests=(-p dynamo-conformance-fixtures-v2
   --test unified_render --test capture_cross_version --test unified_parity)
 if [[ "$mode" == full ]]; then
   run 'Structural-tag contracts' cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+  run 'Tokenizer minimal variant' cargo test -p dynamo-tokenizers --all-targets --no-default-features --locked
+  run 'Tokenizer HF variant' cargo test -p dynamo-tokenizers --all-targets --no-default-features --features hf --locked
+  run 'Parser minimal variant' cargo test -p dynamo-parsers-v2 --no-default-features --all-targets --locked
+  run 'Parser minimal doctests' cargo test -p dynamo-parsers-v2 --no-default-features --doc --locked
   run 'Workspace test build' cargo test --workspace --all-targets --locked --no-run
 else
   run 'Capture test build' cargo test --locked "${cargo_tests[@]}" --no-run

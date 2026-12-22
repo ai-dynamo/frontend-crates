@@ -1116,6 +1116,24 @@ def test_bazel_feature_variants_match_cargo_manifests():
         ("parsers/v2", "_minimal"): set(),
         ("parsers/v2", "_minimal_cli"): set(),
     }
+    expected_excluded_deps = {
+        ("tokenizers", "_minimal"): {"basetenkenizer", "fastokens", "rayon", "tokenizers"},
+        ("tokenizers", "_hf"): {"basetenkenizer", "fastokens", "rayon"},
+        ("parsers/v2", "_minimal"): {"openai-harmony"},
+        ("parsers/v2", "_minimal_cli"): set(),
+    }
+    expected_excluded_tests = {
+        ("tokenizers", "_minimal"): {"kimi_chunked_exactness"},
+        ("tokenizers", "_hf"): {"kimi_chunked_exactness"},
+        ("parsers/v2", "_minimal"): {"harmony_continuation_allocations"},
+        ("parsers/v2", "_minimal_cli"): set(),
+    }
+    lock = tomllib.loads((root / "Cargo.lock").read_text())
+    locked_versions = {
+        package["name"]: package["version"]
+        for package in lock["package"]
+        if package["name"] in {dep for deps in expected_excluded_deps.values() for dep in deps}
+    }
     variants = {}
     for call in re.findall(r"workspace_crate\((.*?)\n\)", build, flags=re.S):
         path_match = re.search(r'path = "([^"]+)"', call)
@@ -1138,6 +1156,22 @@ def test_bazel_feature_variants_match_cargo_manifests():
         assert variant["features"] == expected_features, key
         cargo_features = set(variant["manifest"].get("features", {})) - {"default"}
         assert expected_features <= cargo_features, key
+        excluded = re.search(r"crate_deps_exclude = \[([^\]]*)\]", variant["call"])
+        actual_excluded = set(re.findall(r'"([^\"]+)"', excluded.group(1))) if excluded else set()
+        expected_labels = {
+            f"@@rules_rust++crate+crates//{dep}-{locked_versions[dep]}:{dep}-{locked_versions[dep]}"
+            for dep in expected_excluded_deps[key]
+        }
+        assert actual_excluded == expected_labels, key
+        test_selection = re.search(r"tests = \[([^\]]*)\]", variant["call"])
+        if key == ("parsers/v2", "_minimal_cli"):
+            assert test_selection is not None and not test_selection.group(1).strip(), key
+            assert re.search(r"main_only = True", variant["call"]), key
+        else:
+            assert test_selection is None, key
+        test_exclusion = re.search(r"test_exclude = \[([^\]]*)\]", variant["call"])
+        actual_excluded_tests = set(re.findall(r'"([^"]+)"', test_exclusion.group(1))) if test_exclusion else set()
+        assert actual_excluded_tests == expected_excluded_tests[key], key
         separate_variants = {
             ("tokenizers", "_minimal"),
             ("parsers/v2", "_minimal"),
@@ -1150,13 +1184,11 @@ def test_bazel_feature_variants_match_cargo_manifests():
                 r'test_binary_env = \{"list_parsers_cli": \{"dynamo-parsers-v2": "parsers_v2_minimal_cli"\}\}',
                 variant["call"],
             ), key
-            excluded = re.search(r"test_exclude = \[([^\]]*)\]", variant["call"])
-            actual_excluded = set(re.findall(r'"([^"]+)"', excluded.group(1))) if excluded else set()
             featureless_excluded = {
                 test["name"] for test in variant["manifest"].get("test", [])
                 if not set(test.get("required-features", [])) <= expected_features
             }
-            assert actual_excluded == featureless_excluded, key
+            assert actual_excluded_tests == featureless_excluded, key
             assert "doc_test = False" not in variant["call"], key
 
 
