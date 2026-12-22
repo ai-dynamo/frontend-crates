@@ -5,6 +5,7 @@
 // https://github.com/sgl-project/sglang/blob/44da737770e4bcd9bfa27751f0a0751c9b5c06e1/python/sglang/srt/function_call/qwen3_coder_detector.py
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use regex::Regex;
 use serde_json::Value;
@@ -39,7 +40,7 @@ fn build_block_pattern(start: &str, end: &str, strict: bool) -> String {
 
 /// Locate a MiniMax delimiter outside parameter payloads. Parameter values are
 /// literal text up to `</parameter>`, including XML-looking invoke/wrapper tags.
-pub(crate) fn minimax_delimiter(text: &str, delimiter: &str) -> Option<usize> {
+fn minimax_delimiter(text: &str, delimiter: &str) -> Option<usize> {
     let mut cursor = 0;
     loop {
         let rest = &text[cursor..];
@@ -349,18 +350,24 @@ fn parse_tool_call_block(
     config: &XmlParserConfig,
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<Vec<ToolCallResponse>> {
-    // Strict-match families (e.g. minimax_m2) require paired fences; lenient
-    // families fall back to end-of-block when the close tag is missing.
-    let function_regex = Regex::new(&build_block_pattern(
-        &config.function_start_token,
-        &config.function_end_token,
-        config.strict_match,
-    ))?;
-    let parameter_regex = Regex::new(&build_block_pattern(
-        &config.parameter_start_token,
-        &config.parameter_end_token,
-        config.strict_match,
-    ))?;
+    static M2_PARAMETERS: OnceLock<Regex> = OnceLock::new();
+    let compile = || {
+        Regex::new(&build_block_pattern(
+            &config.parameter_start_token,
+            &config.parameter_end_token,
+            config.strict_match,
+        ))
+    };
+    let custom;
+    let parameter_regex = if config.strict_match
+        && config.parameter_start_token == "<parameter name="
+        && config.parameter_end_token == "</parameter>"
+    {
+        M2_PARAMETERS.get_or_init(|| compile().expect("valid MiniMax parameter pattern"))
+    } else {
+        custom = compile()?;
+        &custom
+    };
 
     let mut results = Vec::new();
 
@@ -383,6 +390,11 @@ fn parse_tool_call_block(
             cursor = body + end + config.function_end_token.len();
         }
     } else {
+        let function_regex = Regex::new(&build_block_pattern(
+            &config.function_start_token,
+            &config.function_end_token,
+            config.strict_match,
+        ))?;
         for capture in function_regex.captures_iter(block) {
             functions.push((
                 capture.get(1).map(|m| m.as_str()).unwrap_or(""),

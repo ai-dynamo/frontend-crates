@@ -95,6 +95,20 @@ pub(crate) fn type_hint(
     literals: LiteralTypes<'_>,
     remaining: &mut usize,
 ) -> Option<bool> {
+    if let Some(fields) = schema.as_object()
+        && fields.len() == 1
+        && let Some(name) = fields.get("type").and_then(Value::as_str)
+        && let Some(kind) = categorize_type(name)
+    {
+        *remaining = remaining.checked_sub(1)?;
+        if *remaining == 0 {
+            return None;
+        }
+        let target = categorize_type(expected)?;
+        return Some(
+            kind == target || (kind == SchemaType::Number && target == SchemaType::Integer),
+        );
+    }
     let mut context = TypeConstraintContext {
         inherited_nullable: false,
         literals,

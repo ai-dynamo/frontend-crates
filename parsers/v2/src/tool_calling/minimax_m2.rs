@@ -28,9 +28,7 @@ use crate::tool_calling::scan::{
     BareRecoveryLatch, InvokeBoundary, InvokeBoundaryFactory, InvokeEmitter, InvokeLatch,
     WrappedBlockScanner, WrappedBlockSpec, reorder_arguments,
 };
-use crate::tool_calling::v1core::{
-    ToolDefinition, XmlParserConfig, minimax_delimiter, try_tool_call_parse_xml,
-};
+use crate::tool_calling::v1core::{ToolDefinition, XmlParserConfig, try_tool_call_parse_xml};
 
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
 
@@ -39,6 +37,7 @@ const BLOCK_END: &str = "</minimax:tool_call>";
 const FUNCTION_START: &str = "<invoke name=";
 const FUNCTION_END: &str = "</invoke>";
 const PARAMETER_START: &str = "<parameter name=";
+const PARAMETER_END: &str = "</parameter>";
 
 /// MiniMax-M2 parser config, identical to `dynamo_parsers`' batch config so the
 /// streamed value typing matches the v1 batch parser exactly.
@@ -49,7 +48,7 @@ fn minimax_config() -> XmlParserConfig {
         function_start_token: FUNCTION_START.to_string(),
         function_end_token: FUNCTION_END.to_string(),
         parameter_start_token: PARAMETER_START.to_string(),
-        parameter_end_token: "</parameter>".to_string(),
+        parameter_end_token: PARAMETER_END.to_string(),
         allow_eof_recovery: false,
         strict_match: true,
         passthrough_when_no_function: false,
@@ -57,17 +56,74 @@ fn minimax_config() -> XmlParserConfig {
     }
 }
 
-struct MinimaxInvokeBoundary;
+#[derive(Default)]
+enum Region {
+    #[default]
+    Body,
+    Header,
+    Value,
+}
+
+#[derive(Default)]
+struct MinimaxInvokeBoundary {
+    cursor: usize,
+    region: Region,
+}
 
 impl InvokeBoundary for MinimaxInvokeBoundary {
     fn end_append(
         &mut self,
         candidate: &str,
-        _append: &str,
+        append: &str,
         _flush: bool,
         _tool_index: usize,
     ) -> Option<usize> {
-        minimax_delimiter(candidate, FUNCTION_END).map(|position| position + FUNCTION_END.len())
+        if self.cursor > candidate.len() - append.len() {
+            self.reset();
+        }
+        while self.cursor < candidate.len() {
+            let rest = &candidate[self.cursor..];
+            if matches!(self.region, Region::Header) {
+                let Some(end) = rest.find('>') else {
+                    self.cursor = candidate.len();
+                    return None;
+                };
+                self.cursor += end + 1;
+                self.region = Region::Value;
+                continue;
+            }
+            let Some(at) = rest.find('<') else {
+                self.cursor = candidate.len();
+                return None;
+            };
+            self.cursor += at;
+            let tail = &rest[at..];
+            match self.region {
+                Region::Body if tail.starts_with(FUNCTION_END) => {
+                    return Some(self.cursor + FUNCTION_END.len());
+                }
+                Region::Body if tail.starts_with(PARAMETER_START) => {
+                    self.cursor += PARAMETER_START.len();
+                    self.region = Region::Header;
+                }
+                Region::Body
+                    if FUNCTION_END.starts_with(tail) || PARAMETER_START.starts_with(tail) =>
+                {
+                    return None;
+                }
+                Region::Value if tail.starts_with(PARAMETER_END) => {
+                    self.cursor += PARAMETER_END.len();
+                    self.region = Region::Body;
+                }
+                Region::Value if PARAMETER_END.starts_with(tail) => return None,
+                _ => self.cursor += 1,
+            }
+        }
+        None
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
     }
 
     fn opens(&self, _text: &str, _at: usize) -> bool {
@@ -91,7 +147,7 @@ fn spec() -> WrappedBlockSpec {
         invoke_start: FUNCTION_START.to_string(),
         invoke_end: FUNCTION_END.to_string(),
         invoke_boundary_factory: Some(InvokeBoundaryFactory::custom(|| {
-            Box::new(MinimaxInvokeBoundary)
+            Box::new(MinimaxInvokeBoundary::default())
         })),
         orphan_markers: vec![BLOCK_END.to_string()],
         // BLOCK_END is held back too: a lone orphan close that arrives split
@@ -300,8 +356,11 @@ mod tests {
             &weather_tools(),
             &[
                 "<minimax:tool_call>\n<invoke name=\"get_weather\">",
-                "\n<parameter name=\"location\">",
-                "NYC</parameter>\n</invoke>",
+                "\n<par",
+                "ameter name=\"location\">",
+                "NY</invoke>C</param",
+                "eter>\n</inv",
+                "oke>",
                 "\n</minimax:tool_call>",
             ],
         );
@@ -310,7 +369,7 @@ mod tests {
         assert_eq!(merged.calls.len(), 1);
         assert_eq!(merged.calls[0].tool_index, 0);
         assert_eq!(merged.calls[0].name.as_deref(), Some("get_weather"));
-        assert_eq!(merged.calls[0].arguments, r#"{"location":"NYC"}"#);
+        assert_eq!(merged.calls[0].arguments, r#"{"location":"NY</invoke>C"}"#);
     }
 
     #[test]

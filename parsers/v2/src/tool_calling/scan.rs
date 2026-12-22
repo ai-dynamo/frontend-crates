@@ -1224,12 +1224,13 @@ where
     markers
         .into_iter()
         .filter_map(|marker| {
-            marker
-                .char_indices()
-                .map(|(idx, _)| idx)
-                .filter(|idx| *idx > 0 && *idx < marker.len())
-                .rev()
-                .find(|&len| text.ends_with(&marker[..len]))
+            let bytes = marker.as_bytes();
+            let max = text.len().min(bytes.len().saturating_sub(1));
+            // A matching suffix starts on the same UTF-8 leading byte as the marker.
+            let tail = &text.as_bytes()[text.len() - max..];
+            tail.iter().enumerate().find_map(|(i, &byte)| {
+                (byte == bytes[0] && tail[i..] == bytes[..max - i]).then_some(max - i)
+            })
         })
         .max()
         .unwrap_or(0)

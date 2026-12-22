@@ -8,6 +8,7 @@
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -543,30 +544,28 @@ pub fn parse_glm47_invoke(
     let mut arguments = HashMap::new();
     let args_section = &content[args_start..];
 
-    // Build regex patterns
-    let arg_key_start_escaped = regex::escape(&config.arg_key_start);
-    let arg_key_end_escaped = regex::escape(&config.arg_key_end);
-    let arg_value_start_escaped = regex::escape(&config.arg_value_start);
-    let arg_value_end_escaped = regex::escape(&config.arg_value_end);
-
-    // Pattern: <arg_key>key</arg_key> whitespace* <arg_value>value(</arg_value> | end-of-block)
-    // The `</arg_value>` close is treated as OPTIONAL. A final value whose close
-    // tag was dropped (mismatched/missing fences — batch case 4.d
-    // `<arg_value>NYC</tool_call>`, whose trailing `</tool_call>` is stripped
-    // before this regex, leaving the value at end-of-block) is recovered by
-    // terminating at `\z` instead of being dropped to empty args. `</arg_value>`
-    // is listed first so a well-formed value (including a multi-line one) still
-    // terminates exactly there; `\z` only applies when the close tag is absent.
-    // (The `regex` crate has no lookahead, so the terminator is a plain
-    // alternation of the close tag and the end-of-text anchor.)
-    // (?s) enables dotall mode so (.*?) matches across newlines — required
-    // because models often emit multi-line content in arg values.
-    let pattern = format!(
-        r"(?s){}([^<]+){}\s*{}(.*?)(?:{}|\z)",
-        arg_key_start_escaped, arg_key_end_escaped, arg_value_start_escaped, arg_value_end_escaped
-    );
-
-    let regex = Regex::new(&pattern)?;
+    static DEFAULT: OnceLock<Regex> = OnceLock::new();
+    // A missing final value closer recovers the remaining text at EOF.
+    let compile = || {
+        Regex::new(&format!(
+            r"(?s){}([^<]+){}\s*{}(.*?)(?:{}|\z)",
+            regex::escape(&config.arg_key_start),
+            regex::escape(&config.arg_key_end),
+            regex::escape(&config.arg_value_start),
+            regex::escape(&config.arg_value_end),
+        ))
+    };
+    let custom;
+    let regex = if config.arg_key_start == "<arg_key>"
+        && config.arg_key_end == "</arg_key>"
+        && config.arg_value_start == "<arg_value>"
+        && config.arg_value_end == "</arg_value>"
+    {
+        DEFAULT.get_or_init(|| compile().expect("valid GLM argument pattern"))
+    } else {
+        custom = compile()?;
+        &custom
+    };
 
     for cap in regex.captures_iter(args_section) {
         let key = cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
