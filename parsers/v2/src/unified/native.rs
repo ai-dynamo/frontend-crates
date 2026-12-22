@@ -464,8 +464,9 @@ impl<N: NativeUnified> GuidedRouted<N> {
                         starting_state,
                         invalid_guided_payload,
                     );
-                    // A marker spelled in text, such as Gemma's `call:`, keeps its quote rules.
                     let controls = self.controls;
+                    guided.cursor.literal_input = !controls.is_empty();
+                    // A marker spelled in text, such as Gemma's `call:`, keeps its quote rules.
                     if !controls.is_empty()
                         && (guided.grammar.control_markers.iter().map(String::as_str))
                             .chain(guided.grammar.invoke_starts())
@@ -727,11 +728,9 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         let decoded = self.native.decode_token_ids_for_guided(token_ids)?;
         let guided_input = self.prefix_guided_input(&decoded, true).unwrap_or(decoded);
         let mut mine = UnifiedParserOutput::default();
-        let result = self
-            .guided
-            .as_mut()
-            .expect("guided mode was checked above")
-            .push_into(&guided_input, &mut mine);
+        let guided = self.guided.as_mut().expect("guided mode was checked above");
+        guided.cursor.literal_input = true;
+        let result = guided.push_into(&guided_input, &mut mine);
         self.native.restore_guided_token_literals(&mut mine);
         output.append(&mut mine);
         result
@@ -825,6 +824,7 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         if let Some(guided) = self.guided.as_mut() {
             let mut guided_recovered = guided.reset(self.starting_state);
             guided.restore_named_tool(self.initial_guided_tool.clone());
+            guided.cursor.literal_input = !self.controls.is_empty();
             if self.guided_token_input && !guided_recovered.is_empty() {
                 let mut output = UnifiedParserOutput::default();
                 output.push_text(std::mem::take(&mut guided_recovered));

@@ -572,22 +572,35 @@ mod tests {
     }
 
     #[test]
-    fn decoded_guided_name_keeps_an_escaped_private_use_char() {
-        assert_eq!(
-            parse_pieces(
-                UnifiedParserInit {
-                    tool_output_mode: UnifiedToolOutputMode::GuidedJson { named_tool: None },
-                    ..UnifiedParserInit::default()
-                },
-                &[&[DecodedPiece::Text(
-                    r#"{"name":"a\ue001b","arguments":{"x":12}}"#
-                )]]
-            ),
-            [UnifiedEvent::ToolCall {
-                name: "a\u{e001}b".into(),
-                arguments: serde_json::json!({"x": 12}),
-            }]
-        );
+    fn decoded_guided_name_keeps_its_literal_text() {
+        use crate::unified::InvalidGuidedPayloadPolicy::{RecoverAsText, Reject, StreamBestEffort};
+        for (spelled, name) in [
+            (r"a\ue001b", "a\u{e001}b"),
+            ("a\u{e001}b", "a\u{e001}b"),
+            ("a\u{e000}b", "a\u{e000}b"),
+            ("a<b", "a<b"),
+        ] {
+            let payload = format!(r#"{{"name":"{spelled}","arguments":{{"x":12}}}}"#);
+            for policy in [Reject, RecoverAsText, StreamBestEffort] {
+                assert_eq!(
+                    parse_pieces(
+                        UnifiedParserInit {
+                            tool_output_mode: UnifiedToolOutputMode::GuidedJson {
+                                named_tool: None
+                            },
+                            invalid_guided_payload: policy,
+                            ..UnifiedParserInit::default()
+                        },
+                        &[&[DecodedPiece::Text(&payload)]]
+                    ),
+                    [UnifiedEvent::ToolCall {
+                        name: name.into(),
+                        arguments: serde_json::json!({"x": 12}),
+                    }],
+                    "{spelled:?} {policy:?}"
+                );
+            }
+        }
     }
 
     #[test]

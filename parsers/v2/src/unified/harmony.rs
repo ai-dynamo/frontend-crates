@@ -2876,8 +2876,10 @@ mod tests {
             format!("<{GUIDED_LITERAL_ESCAPE}"),
             format!("{GUIDED_LITERAL_ESCAPE}<"),
             format!("{GUIDED_LITERAL_ESCAPE}{GUIDED_LITERAL_ESCAPE}<<"),
+            "\u{e001}<".to_string(),
         ] {
-            let input = format!(r#"[{{"name":"lookup","arguments":{{"value":"{value}"}}}}]"#);
+            let name = format!("look{value}up");
+            let input = format!(r#"[{{"name":"{name}","arguments":{{"value":"{value}"}}}}]"#);
             let ids = harmony_encoding()
                 .unwrap()
                 .tokenizer()
@@ -2910,7 +2912,7 @@ mod tests {
                         }
                     }
                     let expected = vec![UnifiedEvent::ToolCall {
-                        name: "lookup".into(),
+                        name: name.clone(),
                         arguments: serde_json::json!({"value": value}),
                     }];
                     assert_eq!(
