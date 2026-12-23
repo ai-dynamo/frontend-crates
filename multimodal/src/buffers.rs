@@ -146,7 +146,9 @@ fn keep() {
     KEEP.store(true, Ordering::Release);
 }
 
-fn limit() -> usize {
+/// The first call reads the environment, which allocates and can abort, so call
+/// this before a request holds memory.
+pub(crate) fn limit() -> usize {
     explicit_limit().unwrap_or(DEFAULT_LIMIT)
 }
 

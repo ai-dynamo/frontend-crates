@@ -9,7 +9,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use dynamo_multimodal::processor::DecodedMedia;
-use dynamo_multimodal::{MmError, buffers, registry};
+use dynamo_multimodal::{MmError, registry};
 
 /// The size of the one allocation that fails; 0 refuses none.
 static REFUSED: AtomicUsize = AtomicUsize::new(0);
@@ -124,23 +124,10 @@ fn a_failed_allocation_gives_limit_exceeded() {
         ),
     ];
     let [.., llava] = cases.each_ref().map(|case| case.0);
-    // The pool would serve the resize buffers of a previous call.
-    buffers::set_idle_limit(0);
-    for (spec, media, refused) in cases {
-        let family = registry::processor_from_spec(spec).unwrap();
-        assert!(family.process_item(&media).is_ok(), "{spec}");
-        for (exhaust, expected) in [(false, "resize: buffer allocation failed"), (true, "")] {
-            EXHAUST.store(exhaust, Ordering::Relaxed);
-            REFUSED.store(refused, Ordering::Relaxed);
-            let error = family.process_item(&media).err();
-            REFUSED.store(0, Ordering::Relaxed);
-            LEFT.store(usize::MAX, Ordering::Relaxed);
-            assert!(
-                matches!(&error, Some(MmError::LimitExceeded { message, .. }) if message == expected),
-                "{spec}, exhaust {exhaust}: {error:?}"
-            );
-        }
-    }
+    // At 0 the pool serves no resize buffer of a previous call. The setter would
+    // hide a first read of the variable with no heap left.
+    // SAFETY: no other thread of this binary uses the environment.
+    unsafe { std::env::set_var("DYN_MM_BUFFER_POOL_MB", "0") };
 
     // Refuse each allocation of an item in turn, with every later one. These
     // images need no resize, so the item's metadata allocates last.
@@ -165,6 +152,22 @@ fn a_failed_allocation_gives_limit_exceeded() {
                     "{spec}, {allowed} allocations: {error:?}"
                 ),
             }
+        }
+    }
+
+    for (spec, media, refused) in cases {
+        let family = registry::processor_from_spec(spec).unwrap();
+        assert!(family.process_item(&media).is_ok(), "{spec}");
+        for (exhaust, expected) in [(false, "resize: buffer allocation failed"), (true, "")] {
+            EXHAUST.store(exhaust, Ordering::Relaxed);
+            REFUSED.store(refused, Ordering::Relaxed);
+            let error = family.process_item(&media).err();
+            REFUSED.store(0, Ordering::Relaxed);
+            LEFT.store(usize::MAX, Ordering::Relaxed);
+            assert!(
+                matches!(&error, Some(MmError::LimitExceeded { message, .. }) if message == expected),
+                "{spec}, exhaust {exhaust}: {error:?}"
+            );
         }
     }
 }
