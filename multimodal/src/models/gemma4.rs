@@ -416,7 +416,7 @@ impl Gemma4Processor {
         let mut values = all_rows
             .and_then(|n| n.checked_mul(patch * line))
             .and_then(|len| buffers::try_dirty(len).ok())
-            .ok_or_else(|| MmError::limit_exceeded(failed))?;
+            .ok_or_else(|| MmError::allocation_failed(failed))?;
         let mut positions = try_filled(all_rows.and_then(|n| n.checked_mul(2)), -1i64, failed)?;
         let (grid_h, grid_w) = (th / patch, tw / patch);
         for ((frame, values), positions) in (rgb.chunks_exact(h * w * 3))

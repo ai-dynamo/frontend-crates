@@ -181,9 +181,8 @@ impl Navit {
             .ok_or_else(|| {
                 MmError::limit_exceeded(format!("{}: feature size overflows usize", self.family))
             })?;
-        let mut out = buffers::try_dirty(len).map_err(|_| {
-            MmError::limit_exceeded(format!("{}: feature allocation failed", self.family))
-        })?;
+        let mut out = buffers::try_dirty(len)
+            .map_err(|_| MmError::allocation_failed("moonvit: feature allocation failed"))?;
         let [r, g, b] = &self.lut;
         transforms::lut_patches(rgb, (nh, nw), (0, 0), ps, gw, [r, g, b], 0, &mut out);
         Ok(out)

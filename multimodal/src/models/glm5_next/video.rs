@@ -72,20 +72,13 @@ pub(super) fn process(
         geometry.temporal_patch_size as usize,
     );
     let frames: Vec<std::borrow::Cow<[u8]>> = match video.fit {
-        Glm5NextVideoFit::Stretch => {
-            let chunks = rgb.chunks_exact(h * w * 3);
-            let mut frames = Vec::new();
-            (frames.try_reserve_exact(chunks.len()))
-                .map_err(|_| MmError::limit_exceeded("glm5_next: frame list allocation failed"))?;
-            for frame in chunks {
-                frames.push(if (th, tw) == (h, w) {
-                    frame.into()
-                } else {
-                    try_resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic)?.into()
-                });
-            }
-            frames
-        }
+        Glm5NextVideoFit::Stretch => try_collect(rgb.chunks_exact(h * w * 3).map(|frame| {
+            Ok(if (th, tw) == (h, w) {
+                frame.into()
+            } else {
+                try_resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic)?.into()
+            })
+        }))?,
         Glm5NextVideoFit::Pad => {
             // `Glm5NextVideoProcessor.resize`: a clip above the token minimum is never upscaled.
             let pixels_per_token = u128::from(geometry.temporal_patch_size)
@@ -108,14 +101,9 @@ pub(super) fn process(
     let num_patches = grid.iter().map(|&g| g as usize).product::<usize>();
     // `Glm5NextProcessor.replace_video_token`: every second frame's time,
     // whatever the temporal patch size, padded with the last.
-    let mut timestamps: Vec<f64> = frame_indices
-        .iter()
-        .step_by(2)
-        .take(plan.grid_t as usize)
-        .map(|&index| index as f64 / fps)
-        .collect();
-    let last = timestamps[timestamps.len() - 1];
-    timestamps.resize(plan.grid_t as usize, last);
+    let last = (num_frames - 1) / 2;
+    let timestamps =
+        try_vec((0..plan.grid_t as usize).map(|t| frame_indices[2 * t.min(last)] as f64 / fps))?;
     let feature = lut.patchify(&padded, (th, tw), (ps, m, tps))?;
     drop(padded);
     for frame in frames {

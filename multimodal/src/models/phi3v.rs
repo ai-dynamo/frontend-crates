@@ -279,7 +279,7 @@ fn global_view_portable(
     out: &mut [f32],
     mut widths: impl FnMut(&[f32], &[([usize; 4], [f32; 4])], &mut Vec<f32>),
 ) -> Result<()> {
-    let (rows, cols) = (cubic_taps(height, TILE), cubic_taps(width, TILE));
+    let (rows, cols) = (cubic_taps(height, TILE)?, cubic_taps(width, TILE)?);
     let mut lines = buffers::try_empty(height * TILE).map_err(|_| failed())?;
     let mut row = Vec::new();
     row.try_reserve_exact(width).map_err(|_| failed())?;
@@ -305,7 +305,7 @@ fn global_view_portable(
 }
 
 fn failed() -> MmError {
-    MmError::limit_exceeded("phi3_v: cannot allocate the pixels")
+    MmError::allocation_failed("phi3_v: cannot allocate the pixels")
 }
 
 impl MmFamilyProcessor for Phi3VProcessor {

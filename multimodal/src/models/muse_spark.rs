@@ -912,7 +912,7 @@ impl MuseSparkProcessor {
             .filter(|plane| plane.checked_mul(3 * frames.len()).is_some())
             .ok_or_else(|| MmError::limit_exceeded("muse_spark: feature size overflows usize"))?;
         let mut pixel_values = buffers::try_dirty(3 * plane * frames.len())
-            .map_err(|_| MmError::limit_exceeded("muse_spark: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("muse_spark: feature allocation failed"))?;
         let resize = |rgb: &[u8]| {
             ((th, tw) != (h, w))
                 .then(|| try_resize_rgb(rgb, h, w, th, tw, Resample::Pil(Filter::Lanczos)))

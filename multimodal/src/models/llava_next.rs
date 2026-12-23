@@ -14,7 +14,6 @@
 
 use std::borrow::Cow;
 
-use crate::buffers::zeroed;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::try_resize_rgb;
 use crate::models::clip::{ClipPipeline, MAX_RESIZED_PIXELS};
@@ -283,7 +282,7 @@ impl MmFamilyProcessor for LlavaNextProcessor {
         let tiles = 1 + (best_h / tile) * cols;
         let plane = 3 * tile * tile;
         let mut pixel_values = buffers::try_dirty(tiles * plane)
-            .map_err(|_| MmError::limit_exceeded("llava_next: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("llava_next: feature allocation failed"))?;
         let (base, grid) = pixel_values.split_at_mut(plane);
         self.clip
             .pixel_values_into(&resize(tile, tile)?, tile, tile, base)?;

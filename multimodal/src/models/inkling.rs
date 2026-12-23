@@ -196,7 +196,7 @@ impl MmFamilyProcessor for InklingProcessor {
         let len = (rows.checked_mul(row_len))
             .ok_or_else(|| MmError::limit_exceeded("inkling: feature size overflows usize"))?;
         let mut feature = buffers::try_empty::<u16>(len)
-            .map_err(|_| MmError::limit_exceeded("inkling: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("inkling: feature allocation failed"))?;
         let resized = if (sw, sh) != (w, h) {
             Some(try_resize_lanczos_rgb(rgb, h, w, sh, sw)?)
         } else {

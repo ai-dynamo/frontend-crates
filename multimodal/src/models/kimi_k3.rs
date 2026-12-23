@@ -24,7 +24,6 @@
 
 use std::borrow::Cow;
 
-use crate::buffers::zeroed;
 use crate::image::decode::{DecodeLimits, decode_native};
 use crate::image::resize::{self, Filter, Resample};
 use crate::models::moonvit::Navit;
@@ -141,7 +140,7 @@ impl Blend {
         let mut table = Vec::new();
         table
             .try_reserve_exact(2 * 256)
-            .map_err(|_| MmError::limit_exceeded("kimi_k3: blend table allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("kimi_k3: blend table allocation failed"))?;
         for back in [bg.chessboard_gray_value, bg.chessboard_white_value] {
             let back = f32::from(back);
             table.extend((0..256).map(|a| {
@@ -162,7 +161,7 @@ fn composite(
     blend: &Blend,
 ) -> Result<Vec<u8>> {
     let mut out = buffers::try_dirty(h * w * 3)
-        .map_err(|_| MmError::limit_exceeded("kimi_k3: composite allocation failed"))?;
+        .map_err(|_| MmError::allocation_failed("kimi_k3: composite allocation failed"))?;
     let s = bg.chessboard_square_size;
     // A square wider than the image covers the row; min keeps 4 * s from wrapping.
     let run = s.min(w);

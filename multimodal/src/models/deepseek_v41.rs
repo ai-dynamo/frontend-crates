@@ -159,7 +159,7 @@ impl MmFamilyProcessor for DeepseekV41Processor {
             .try_fold(patches, |len, &n| len.checked_mul(n))
             .ok_or_else(|| MmError::limit_exceeded("deepseek_v41: feature size overflows usize"))?;
         let mut feature = buffers::try_dirty(len)
-            .map_err(|_| MmError::limit_exceeded("deepseek_v41: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("deepseek_v41: feature allocation failed"))?;
         let resized = ((at.height, at.width) != (height, width))
             .then(|| {
                 resize::try_resize_rgb(

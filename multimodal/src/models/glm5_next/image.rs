@@ -117,7 +117,7 @@ impl Glm5NextImageProcessor {
             .ok_or_else(overflow)?;
         let len = (gh / m).checked_mul(block_row).ok_or_else(overflow)?;
         let mut out = buffers::try_dirty(len)
-            .map_err(|_| MmError::limit_exceeded("glm5_next: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("glm5_next: feature allocation failed"))?;
         if len == 0 {
             return Ok(out);
         }
@@ -450,7 +450,7 @@ pub(super) fn pad_to_canvas(
         .and_then(|n| n.checked_mul(3))
         .ok_or_else(|| MmError::limit_exceeded("glm5_next: canvas size overflows usize"))?;
     let mut canvas = buffers::try_dirty(canvas_len)
-        .map_err(|_| MmError::limit_exceeded("glm5_next: canvas allocation failed"))?;
+        .map_err(|_| MmError::allocation_failed("glm5_next: canvas allocation failed"))?;
     let mut lines = canvas.chunks_exact_mut(canvas_w * 3);
     for (row, line) in content_rgb.chunks_exact(content_w * 3).zip(lines.by_ref()) {
         let (content, pad) = line.split_at_mut(content_w * 3);

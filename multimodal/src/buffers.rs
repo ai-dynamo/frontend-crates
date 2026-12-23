@@ -246,7 +246,7 @@ fn reserved<T>(len: usize) -> Result<Vec<T>, TryReserveError> {
 
 /// `len` zeros. Fresh pages from the allocator are zero already, so a large
 /// buffer costs no write here.
-pub(crate) fn zeroed<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+fn zeroed<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
     if let Ok(layout) = std::alloc::Layout::array::<T>(len)
         && layout.size() > 0
     {

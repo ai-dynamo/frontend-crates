@@ -424,9 +424,8 @@ impl QwenVlProcessor {
             self.spec.merge_size,
             self.spec.temporal_patch_size,
         );
-        let feature = self
-            .lut
-            .patchify(&vec![data; tps], (th, tw), (ps, m, tps))?;
+        let copies = try_vec(std::iter::repeat_n(data, tps))?;
+        let feature = self.lut.patchify(&copies, (th, tw), (ps, m, tps))?;
         if let Some(resized) = resized {
             buffers::give_back(resized);
         }
@@ -499,7 +498,7 @@ fn patchify_with(
     );
     let len = frames.len() / tps * gh * gw * dim;
     let mut out = buffers::try_empty(len)
-        .map_err(|_| MmError::limit_exceeded("patchify: feature allocation failed"))?;
+        .map_err(|_| MmError::allocation_failed("patchify: feature allocation failed"))?;
 
     // Every value is written below, so the output skips calloc's serial zero fill.
     execution::for_chunks_mut(

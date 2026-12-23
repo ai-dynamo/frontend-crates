@@ -231,7 +231,7 @@ impl MmFamilyProcessor for PixtralProcessor {
             .filter(|plane| plane.checked_mul(3).is_some())
             .ok_or_else(|| MmError::limit_exceeded("pixtral: feature size overflows usize"))?;
         let mut pixel_values = buffers::try_dirty(3 * plane)
-            .map_err(|_| MmError::limit_exceeded("pixtral: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("pixtral: feature allocation failed"))?;
         let resized;
         let data = if (th, tw) != (h, w) {
             resized = try_resize_rgb(rgb, h, w, th, tw, self.spec.resample.into())?;
