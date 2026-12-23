@@ -12,8 +12,8 @@ use serde_json::Value;
 
 use super::super::ToolDefinition;
 use super::super::config::MiniMaxM3ParserConfig;
-use crate::tool_calling::arguments::schema::literals_contradict_type;
 use crate::tool_calling::arguments::schema::scope::{Composed, RefScope, SchemaIndex};
+use crate::tool_calling::arguments::schema::{MAX_SCHEMA_WORK, literals_contradict_type};
 use crate::tool_calling::arguments::{
     MAX_SCHEMA_DEPTH, NativeText, ParsedObject, ParsedValue, SchemaFacts, coerce_integral_number,
     normalize_decimal_spelling, parsed_json_literal, raw_number_literal,
@@ -824,6 +824,67 @@ struct StackItem<'a> {
     array_parent_schemas: Option<Vec<&'a Value>>,
 }
 
+// Native nested tags carry no scalar type. Wait for the whole object so a
+// required string discriminator can appear before or after the value it types.
+fn tagged_one_of<'a>(
+    schemas: &[&'a Value],
+    fields: &ParsedObject,
+) -> Option<&'a serde_json::Map<String, Value>> {
+    let [schema] = schemas else { return None };
+    let branches = schema.get("oneOf")?.as_array()?;
+    // Leave existing child constraints and composed schemas to object_children.
+    if branches.len() < 2
+        || schema.get("type").is_some_and(|kind| kind != "object")
+        || schema
+            .as_object()?
+            .keys()
+            .any(|key| !matches!(key.as_str(), "oneOf" | "type" | "title" | "description"))
+    {
+        return None;
+    }
+
+    let mut budget = MAX_SCHEMA_WORK.checked_sub(branches.len())?;
+    let mut discriminator = None;
+    let mut selected = None;
+    for branch in branches {
+        if branch.get("type")? != "object"
+            || ["$ref", "allOf", "anyOf", "oneOf"]
+                .iter()
+                .any(|key| branch.get(key).is_some())
+        {
+            return None;
+        }
+        let properties = branch.get("properties")?.as_object()?;
+        let required = branch.get("required")?.as_array()?;
+        budget = budget.checked_sub(required.len())?;
+        let mut tags = required.iter().filter_map(|key| {
+            let name = key.as_str()?;
+            let value = properties.get(name)?.get("const")?.as_str()?;
+            Some((name, value))
+        });
+        // Every branch must constrain the same tag, even the ones we skip.
+        let (name, expected) = tags.next()?;
+        if tags.next().is_some()
+            || *discriminator.get_or_insert(name) != name
+            || literals_contradict_type(&properties[name])
+        {
+            return None;
+        }
+        let ParsedValue::Json(Value::String(actual)) = fields.get(name)? else {
+            return None;
+        };
+        if actual == expected {
+            if selected.replace(properties).is_some() {
+                return None;
+            }
+            for key in required {
+                fields.get(key.as_str()?)?;
+            }
+        }
+    }
+    selected.filter(|props| props.len() <= budget)
+}
+
 impl<'a> StackItem<'a> {
     // Converts a stack node into the JSON value it represents.
     fn into_value(self) -> ParsedValue {
@@ -837,6 +898,14 @@ impl<'a> StackItem<'a> {
                 }
             }
             Some(StackValue::Object(mut map)) => {
+                if let Some(properties) = tagged_one_of(&self.schema, &map) {
+                    for (name, schema) in properties {
+                        if let Some(ParsedValue::Json(Value::String(raw))) = map.get(name) {
+                            let typed = convert_scalar_value_in(raw, Some(schema), &self.scope);
+                            map.insert(name.clone(), typed);
+                        }
+                    }
+                }
                 if !self.texts.is_empty() {
                     let mut text_key = "$text".to_string();
                     while map.contains_key(&text_key) {
@@ -1080,7 +1149,6 @@ fn convert_scalar_value_with_schemas<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tool_calling::arguments::MAX_SCHEMA_WORK;
     use serde_json::json;
 
     fn closer_tools() -> [crate::Tool; 6] {
@@ -2043,6 +2111,48 @@ mod tests {
                 serde_json::json!({"mode": "one", "after": null, "config": {"enabled": true}}),
                 "{union}"
             );
+        }
+    }
+
+    #[test]
+    fn nested_oneof_uses_a_unique_string_tag_in_either_field_order() {
+        let branch = |kind: &str, ty: &str| {
+            json!({
+                "type": "object", "required": ["kind", "value"],
+                "properties": {"kind": {"const": kind}, "value": {"type": ty}}
+            })
+        };
+        let loan = branch("loan", "integer");
+        let label = branch("label", "string");
+        let parse = |branches: Value, body: &str| {
+            let schema = json!({"properties": {"action": {"oneOf": branches}}});
+            let raw = format!("<action>{body}</action>").replace('<', "]<]minimax[>[<");
+            parse_with_parameters(schema, &raw)["action"]["value"].clone()
+        };
+        let early = "<kind>loan</kind><value>29</value>";
+        let late = "<value>29</value><kind>loan</kind>";
+        for choices in [json!([loan, label]), json!([label, loan])] {
+            for input in [early, late] {
+                assert_eq!(parse(choices.clone(), input), json!(29));
+            }
+            for input in [
+                "<kind>label</kind><value>29</value>",
+                "<kind>unknown</kind><value>29</value>",
+                "<kind>loan</kind><kind>label</kind><value>29</value>",
+                "<value>29</value>",
+            ] {
+                assert_eq!(parse(choices.clone(), input), json!("29"));
+            }
+        }
+        let mut incomplete = loan.clone();
+        incomplete["required"] = json!(["kind", "value", "other"]);
+        assert_eq!(parse(json!([incomplete, label]), early), json!("29"));
+        for other in [
+            branch("loan", "string"),
+            json!({"type":"object"}),
+            json!(true),
+        ] {
+            assert_eq!(parse(json!([loan, other]), early), json!("29"));
         }
     }
 

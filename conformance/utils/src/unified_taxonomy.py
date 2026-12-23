@@ -277,6 +277,7 @@ UNIFIED_TAX = {
     "m3_closer_unknown_top_level_closer_alone": ("minimax_m3", "9"),
     "m3_closer_unknown_nested_closer_alone": ("minimax_m3", "10"),
     "m3_closer_unknown_nested_closer_then_valid_call": ("minimax_m3", "11"),
+    "m3_oneof_nested_scalar": ("minimax_m3", "12"),
     # Generated crossings (`_guided_product` in gen_unified_golden.py): payload
     # shape x surrounding grammar. The 31-12 through 31-20 rows are the quadrant that had ZERO
     # cases — markup present AND no call recoverable — where both the P2 recovery

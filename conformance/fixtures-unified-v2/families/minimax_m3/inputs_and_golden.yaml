@@ -471,6 +471,33 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_5bed2f2f71f1b0f4:
+  - name: log_action
+    parameters:
+      type: object
+      properties:
+        action:
+          oneOf:
+          - type: object
+            required:
+            - kind
+            - days
+            properties:
+              kind:
+                type: string
+                const: loan
+              days:
+                type: integer
+          - type: object
+            required:
+            - kind
+            - method
+            properties:
+              kind:
+                type: string
+                const: repair
+              method:
+                type: string
   tools_8f1359f32bcc5c31:
   - name: schema_probe
     parameters:
@@ -3242,6 +3269,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  32b816252849be9abc948815da9a21f56ab8e3167b5ea495f526e9199ec757a4:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="log_action">]<]minimax[>[<action>]<]minimax[>[<kind>loan]<]minimax[>[</kind>]<]minimax[>[<days>29]<]minimax[>[</days>]<]minimax[>[</action>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_5bed2f2f71f1b0f4
   33444a8b0af2eb0cd37e60229351c8df611cb00fe90d0ac34485f9571df2ebb3:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="schema_probe">]<]minimax[>[<value>&lt;]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_8f1359f32bcc5c31
@@ -13597,3 +13627,16 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</mm:think>"}'
+  m3_oneof_nested_scalar:
+    description: The nested `kind` tag selects the loan branch of `oneOf`, so `days` is an integer.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-oneof_nested_scalar
+    request: 32b816252849be9abc948815da9a21f56ab8e3167b5ea495f526e9199ec757a4
+    golden:
+    - kind: tool_call
+      name: log_action
+      arguments:
+        action:
+          kind: loan
+          days: 29
