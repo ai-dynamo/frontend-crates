@@ -13,7 +13,9 @@ mod common;
 use std::path::Path;
 
 use dynamo_multimodal::image::decode::DecodeLimits;
-use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, ProcessedItem, TensorData};
+use dynamo_multimodal::processor::{
+    DecodedMedia, ExpansionPart, MediaMetadata, ProcessedItem, Segment, TensorData,
+};
 use dynamo_multimodal::registry::{ProcessorSpec, processor_from_spec, spec_from_hf_configs};
 use dynamo_multimodal::{MmError, token_layout};
 use serde_json::{Value, json};
@@ -26,10 +28,8 @@ fn fixture(name: &str) -> Value {
     )
 }
 
-fn with_size_tokens(spec: &Value) -> Value {
-    let mut spec = spec.clone();
-    spec["size_tokens"] = common::table("kimi-k3.json")["spec_shared"]["size_tokens"].clone();
-    spec
+fn text() -> common::KimiK3Text {
+    common::KimiK3Text::from_table(&common::table("kimi-k3.json")["text_table"])
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn check(checkpoint_scale: bool) {
 
 /// The fields `generate.py` records, computed from the Rust output.
 fn replay(case: &Value) -> dynamo_multimodal::Result<Value> {
-    let family = processor_from_spec(&with_size_tokens(&case["spec"]).to_string())?;
+    let family = processor_from_spec(&case["spec"].to_string())?;
     let input_ids: Vec<i32> = (case["input_ids"].as_array().unwrap().iter())
         .map(|id| id.as_i64().unwrap() as i32)
         .collect();
@@ -96,17 +96,16 @@ fn replay(case: &Value) -> dynamo_multimodal::Result<Value> {
         .collect::<dynamo_multimodal::Result<Vec<_>>>()?;
 
     let layout = if items.is_empty() {
-        family.layout_from_metadata(&input_ids, &metadata)?
+        family.layout_from_metadata_with_text(&input_ids, &metadata, &text())?
     } else {
-        family.layout(&input_ids, &items)?
+        family.layout_with_text(&input_ids, &items, &text())?
     };
-    let counts: Vec<usize> = (common::layout_counts(&layout).iter())
-        .map(|&(features, _)| features)
+    let counts = common::layout_counts(&layout);
+    let features: Vec<usize> = counts.iter().map(|&(features, _)| features).collect();
+    let expanded = token_layout::apply_layout(&input_ids, &layout, &features, usize::MAX)?;
+    let spans: Vec<usize> = (counts.iter())
+        .map(|&(features, literals)| features + literals)
         .collect();
-    let expanded = token_layout::apply_layout(&input_ids, &layout, &counts, usize::MAX)?;
-    let spans = (metadata.iter())
-        .map(|image| family.num_media_tokens(image))
-        .collect::<dynamo_multimodal::Result<Vec<_>>>()?;
     let mut summary = json!({
         "input_ids_sha256": common::sha256_le(expanded.input_ids.iter().map(|id| id.to_le_bytes())),
         "num_input_ids": expanded.input_ids.len(),
@@ -237,14 +236,13 @@ fn both_checkpoints_resolve_to_the_table_spec() {
             else {
                 panic!("expected a Kimi-K3 spec");
             };
-            assert!(spec.size_tokens.is_none());
             assert_eq!(format!("{spec:?}"), format!("{shipped:?}"), "{model}");
         }
     }
 }
 
 #[test]
-fn without_size_tokens_pixels_work_and_the_expansion_is_unsupported() {
+fn without_a_tokenizer_pixels_work_and_the_expansion_is_unsupported() {
     let table = common::table("kimi-k3.json");
     let case = &table["cases"][0];
     assert_eq!(case["images"], json!(["rgb_96x80.png"]));
@@ -264,9 +262,9 @@ fn without_size_tokens_pixels_work_and_the_expansion_is_unsupported() {
         family.layout(&[163605], &[item]).map(|_| ()),
     ] {
         let Err(error @ MmError::Unsupported { .. }) = result else {
-            panic!("the expansion needs the token table");
+            panic!("the expansion needs the tokenizer");
         };
-        assert!(error.to_string().contains("size_tokens"), "{error}");
+        assert!(error.to_string().contains("tokenizer"), "{error}");
     }
 }
 
@@ -278,7 +276,8 @@ fn plan_and_prompt_span_match_the_references_over_a_size_sweep() {
     use dynamo_multimodal::models::kimi_k3::KimiK3Processor;
 
     let counts = fixture("counts.json");
-    let family = processor_from_spec(&with_size_tokens(&counts["spec"]).to_string()).unwrap();
+    let family = processor_from_spec(&counts["spec"].to_string()).unwrap();
+    let text = text();
     let ProcessorSpec::KimiK3(spec) = serde_json::from_value(counts["spec"].clone()).unwrap()
     else {
         panic!("expected Kimi-K3 spec");
@@ -293,12 +292,10 @@ fn plan_and_prompt_span_match_the_references_over_a_size_sweep() {
             width: width as u32,
             height: height as u32,
         };
+        let layout = family.layout_from_metadata_with_text(&[163605], &[media], &text);
         if (width / 14).max(1) * (height / 14).max(1) > 1 << 53 {
             refused += 1;
-            assert!(matches!(
-                family.num_media_tokens(&media),
-                Err(MmError::LimitExceeded { .. })
-            ));
+            assert!(matches!(layout, Err(MmError::LimitExceeded { .. })));
             continue;
         }
         let plan = typed.plan(width as u32, height as u32).unwrap();
@@ -307,11 +304,74 @@ fn plan_and_prompt_span_match_the_references_over_a_size_sweep() {
             (tokens, new_width, new_height),
             "{width}x{height}"
         );
+        let [(features, literals)] = common::layout_counts(&layout.unwrap())[..] else {
+            panic!("one image");
+        };
+        assert_eq!((features + literals) as u64, span, "{width}x{height}");
+    }
+    assert_eq!((rows.len(), refused), (3283, 16));
+}
+
+/// Each image's parts as Dynamo's frontend built them for KV routing in
+/// ai-dynamo/dynamo#20279 (f65c3df), where it encoded the size header with
+/// the checkpoint's tokenizer itself: `<|media_begin|>image `, the size ids,
+/// `<|media_content|>`, the pad run and `<|media_end|>`.
+#[test]
+fn layout_has_the_parts_the_dynamo_frontend_built() {
+    let family =
+        processor_from_spec(&common::table("kimi-k3.json")["cases"][0]["spec"].to_string())
+            .unwrap();
+    let text = text();
+    for (width, height, size, pads) in [
+        (1, 1, &[16, 87, 16][..], 1),
+        (13, 15, &[1718, 87, 1308][..], 1),
+        (28, 28, &[2688, 87, 2688][..], 1),
+        (100, 50, &[1570, 87, 1643][..], 8),
+        (300, 200, &[4031, 87, 1208][..], 88),
+        (448, 448, &[39799, 87, 39799][..], 256),
+        (640, 480, &[24057, 87, 19665][..], 414),
+        (1023, 767, &[8040, 18, 87, 43744][..], 1036),
+        (1024, 768, &[8040, 19, 87, 27955][..], 1036),
+        (1920, 1080, &[7506, 15, 87, 11886, 15][..], 2691),
+        (1080, 1920, &[11886, 15, 87, 7506, 15][..], 2691),
+        (15, 2048, &[1308, 87, 14922, 23][..], 74),
+        (16, 2048, &[1285, 87, 14922, 23][..], 74),
+        (3120, 1072, &[25555, 15, 87, 14235, 17][..], 4368),
+        (1072, 3120, &[14235, 17, 87, 25555, 15][..], 4368),
+        (4032, 3024, &[27154, 17, 87, 25401, 19][..], 15552),
+        (4097, 8193, &[23372, 22, 87, 32526, 18][..], 16562),
+        (1, 255, &[16, 87, 6723][..], 10),
+        (7300, 64, &[37546, 15, 87, 1803][..], 768),
+        (60, 9000, &[2205, 87, 11220, 15][..], 512),
+        (8192, 8192, &[32526, 17, 87, 32526, 17][..], 16384),
+        (9000, 4000, &[11220, 15, 87, 4774, 15][..], 16598),
+        (100000, 7, &[1570, 1476, 87, 22][..], 256),
+        (10005, 7, &[1570, 4556, 87, 22][..], 256),
+    ] {
+        let layout = family
+            .layout_from_metadata_with_text(
+                &[1000, 163605, 2000],
+                &[MediaMetadata::Image { width, height }],
+                &text,
+            )
+            .unwrap();
+        let parts: Vec<Value> = (layout.segments.into_iter())
+            .filter_map(|segment| match segment {
+                Segment::Media { expansion, .. } => Some(expansion),
+                _ => None,
+            })
+            .flatten()
+            .map(|part| match part {
+                ExpansionPart::Literal(ids) => json!(ids),
+                ExpansionPart::Feature { n, .. } => json!(n),
+                _ => panic!("unknown expansion part"),
+            })
+            .collect();
+        let header = [&[163602, 4017, 220][..], size, &[163603]].concat();
         assert_eq!(
-            family.num_media_tokens(&media).unwrap() as u64,
-            span,
+            parts,
+            [json!(header), json!(pads), json!([163604])],
             "{width}x{height}"
         );
     }
-    assert_eq!((rows.len(), refused), (3283, 16));
 }

@@ -5,6 +5,7 @@ mod effective_schema_types;
 mod kimi_native_progress;
 mod muse_spark_open;
 mod native_prose_quotes;
+mod native_text_schema_typing;
 mod quote_aware_parsing_disabled;
 #[path = "quote_policy.rs"]
 mod quote_policy;

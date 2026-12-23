@@ -123,7 +123,7 @@ def padded_batch(processor, ids, pixel_values, sizes):
     }
 
 
-def run(request, args):
+def run(request, args, record=record):
     from pathlib import Path
 
     # vLLM's rule (`ModelConfig.uses_mrope`): M-RoPE when the config has an

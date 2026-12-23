@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [13.1.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v13.1.1...dynamo-parsers-v13.1.2) - 2026-12-21
+
+### Bug fixes
+
+- *(kimi-k3)* P2 drop unfinished v1 calls (DIS-3680) ([#797](https://github.com/ai-dynamo/frontend-crates/pull/797))
+
+## [13.1.1](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v13.1.0...dynamo-parsers-v13.1.1) - 2026-12-12
+
+### Bug fixes
+
+- *(parsers)* Pair MiniMax M3 closing tags both ways and drop malformed calls ([#805](https://github.com/ai-dynamo/frontend-crates/pull/805))
+
+## [13.1.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v13.0.0...dynamo-parsers-v13.1.0) - 2026-12-11
+
+### Features
+
+- *(parsers)* Expose static parser registry capabilities (DIS-3562) ([#663](https://github.com/ai-dynamo/frontend-crates/pull/663))
+
+## [12.0.3](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v12.0.2...dynamo-parsers-v12.0.3) - 2026-12-08
+
+### Bug fixes
+
+- *(kimi-k3)* Recover abandoned tool calls (DIS-3537) ([#647](https://github.com/ai-dynamo/frontend-crates/pull/647))
+
 ## [12.0.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v12.0.1...dynamo-parsers-v12.0.2) - 2026-12-07
 
 ### Bug fixes

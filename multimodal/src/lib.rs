@@ -31,13 +31,15 @@
 //! [`MmError`] preserves a small failure taxonomy so each consumer can choose
 //! its own fallback or rejection policy without matching display strings.
 //!
-//! The crate reads no environment variables and owns no threads until a
-//! consumer arms the rayon pool; see [`execution`].
+//! The crate reads one environment variable, `DYN_MM_BUFFER_POOL_MB` (see
+//! [`buffers::set_idle_limit`]), and owns no threads until a consumer arms the
+//! rayon pool; see [`execution`].
 
 #[cfg(feature = "audio")]
 pub mod audio;
+pub mod buffers;
 pub mod execution;
-#[cfg(feature = "fetch")]
+#[cfg(any(feature = "fetch", feature = "fetch-native-tls"))]
 pub mod fetch;
 pub mod frames;
 pub mod image;

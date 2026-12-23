@@ -92,6 +92,8 @@ pub(super) struct TemplatedToolCallFormat {
     pub tool_call_separator: &'static str,
     /// XGrammar JSON Schema encoding used for tool arguments.
     pub arguments_style: JsonSchemaStyle,
+    /// Maximum whitespace per gap outside strings in JSON tool arguments.
+    pub max_argument_whitespace: Option<usize>,
     /// Model reasoning marker excluded from free text when configured.
     pub reasoning_begin: Option<&'static str>,
     /// Model reasoning close, also used to close an active reasoning block.
@@ -180,7 +182,7 @@ impl TemplatedToolCallFormat {
             json_schema,
             style: self.arguments_style,
             any_order: tool_arguments_any_order,
-            max_whitespace_cnt: None,
+            max_whitespace_cnt: self.max_argument_whitespace,
             excludes: Vec::new(),
         });
 
@@ -325,6 +327,7 @@ mod tests {
         first_tool_call_prefix: "",
         tool_call_separator: "",
         arguments_style: JsonSchemaStyle::QwenXml,
+        max_argument_whitespace: None,
         reasoning_begin: None,
         reasoning_end: None,
         reasoning_suffix: "",

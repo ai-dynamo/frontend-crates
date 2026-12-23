@@ -471,9 +471,11 @@ fn native_count_before_open_content_progresses_at_each_pause() {
             deliver(parser.as_mut(), call_close, size, &mut calls);
             assert_eq!(
                 calls.iter().filter(|c| c.complete).count(),
-                usize::from(form == 0)
+                usize::from(form != 1),
+                "form={form} chunk={size}"
             );
             deliver(parser.as_mut(), section_close, size, &mut calls);
+            assert_eq!(calls.iter().filter(|c| c.complete).count(), 1);
             calls.extend(parser.finish().unwrap().calls);
             assert_eq!(calls.iter().filter(|c| c.complete).count(), 1);
             assert_eq!(calls.iter().filter(|c| c.name.is_some()).count(), 1);

@@ -228,7 +228,7 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
     # Current v1 lives only in its versionless YAML, as on main; a v2-only run must not
     # leave the temporary versioned copy it preserves behind.
     jobs = _receipted_jobs(store, tmp_path / "v1-jobs", "dynamo_v1", "batch", versions=("12.0.0",))
-    import_peer_unified.import_capture_groups(store, {"dynamo_v1": jobs}, compact_executions=True)
+    import_peer_unified.import_capture_groups(store, {"dynamo_v1": jobs})
     v1_capture_retention.retain(store)
     unified_history.refresh_current_snapshots(root, unified_history.load_store(store))
     v1_capture_retention.remove_current_duplicates(root)
@@ -236,7 +236,8 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
     retained_v1 = {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
     inventory = root / "conformance/dynamo-capture-inventory.yaml"
     target = {"implementation": "dynamo_v2", "version": "0.7.24", "source_kind": "crate", "checksum": "c" * 64, "git_commit": "e" * 40}
-    inventory.write_text(yaml.safe_dump({"targets": [target]}))
+    v1_target = {"implementation": "dynamo_v1", "version": "12.0.1", "source_kind": "crate", "checksum": "b" * 64}
+    inventory.write_text(yaml.safe_dump({"targets": [v1_target, target]}))
     original_inventory = inventory.read_bytes()
     original_store = unified_history.store_inventory(store)
     calls = []
@@ -252,6 +253,7 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
             yield staged
 
     def capture_inventory(inventory, work, workers, *, store_root):
+        assert yaml.safe_load(inventory.read_text())["targets"] == [target]
         calls.append(work)
         jobs = capture_dynamo_versions.frozen_family_jobs(store_root)
         for (mode, family), data in jobs.items():
@@ -281,9 +283,11 @@ def test_reconciliation_imports_only_complete_runs_and_skips_the_identical_rerun
         assert unified_history.store_inventory(store) == original_store
         assert inventory.read_bytes() == original_inventory
     else:
-        assert reconcile.reconcile(root, tmp_path / "run-1", discover=False, versions=[target["version"]]) == {"targets": 1, "pending": 1, "qualified": 0}
+        assert reconcile.reconcile(root, tmp_path / "run-1", discover=False) == {"targets": 1, "pending": 1, "qualified": 0}
         assert retained_v1 == {path.name: path.read_bytes() for path in (store / "families/gemma4").glob("dynamo_v1-*.yaml")}
         assert (store / "families/gemma4/dynamo_v1.yaml").read_bytes() == current_v1
+        # Producer evidence stays inside the family YAML, as on main.
+        assert not (store / "executions").exists() and not (store / "receipts").exists()
         after = unified_history.store_inventory(store)
 
         def unexpected(*args, **kwargs):
@@ -317,6 +321,8 @@ def test_capture_workflow_is_separate_from_release_and_reuses_signed_reviewed_pr
     publication_index = steps.index(publication)
     assert capture_index < fresh_index < publication_index
     assert "--workers" not in next(step["run"] for step in steps if step["name"] == "Reconcile published releases")
+    # Each run starts from main; replaying the open bot PR would carry its stale content forward.
+    assert not any("automation/dynamo-captures" in step.get("run", "") for step in steps)
 
 
 @pytest.mark.parametrize("implementation", ["dynamo_v1", "dynamo_v1_jail", "dynamo_v2"])

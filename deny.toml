@@ -33,3 +33,5 @@ allow = ["MIT-0"]
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+# Lets a public crate keep a dev-dependency with only a path (see renderer).
+allow-wildcard-paths = true

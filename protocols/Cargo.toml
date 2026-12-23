@@ -11,7 +11,7 @@
 [package]
 name = "dynamo-protocols"
 readme = "README.md"
-version = "11.1.0"
+version = "12.0.0"
 edition.workspace = true
 description = "Protocol types for OpenAI-compatible inference APIs with inference-serving extensions."
 authors.workspace = true
@@ -57,6 +57,9 @@ futures.workspace = true
 
 [dev-dependencies]
 jsonschema = { version = "0.64", default-features = false }
+# Also a dev-dependency so Bazel's default-feature resolution can build the
+# protocol-schema test; the library still links it only through the feature.
+utoipa = { version = "5.5.0", features = ["indexmap", "url", "uuid"] }
 tokio = { workspace = true, features = ["full"] }
 tokio-test.workspace = true
 serde_json.workspace = true

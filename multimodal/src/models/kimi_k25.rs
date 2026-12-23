@@ -20,7 +20,7 @@ use crate::processor::{
 use crate::{MmError, Result, token_layout};
 
 /// The `media_proc_cfg` image knobs and the pad token id.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct KimiK25Spec {
     pub image_token_id: i32,
@@ -137,7 +137,7 @@ impl MmFamilyProcessor for KimiK25Processor {
         if (nh, nw) == (h, w) {
             return self.navit.item(rgb, &plan, width, height, "grid_thws");
         }
-        let resized = resize::resize_rgb(rgb, h, w, nh, nw, Resample::Pil(Filter::Bicubic));
+        let resized = resize::try_resize_rgb(rgb, h, w, nh, nw, Resample::Pil(Filter::Bicubic))?;
         self.navit.item(&resized, &plan, width, height, "grid_thws")
     }
 

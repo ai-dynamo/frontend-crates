@@ -58,11 +58,12 @@ def matches_schema(
     _references: tuple[str, ...] = (),
     _inherited_nullable: bool = False,
 ) -> bool:
+    """`root_schema` is the resource fragment references resolve against: the
+    root, or the nearest enclosing schema that declares an `$id`."""
+    if root_schema is not None and "$id" in schema:
+        root_schema = schema
     root_schema = schema if root_schema is None else root_schema
     nullable = _inherited_nullable or schema.get("nullable") is True
-    if "$id" in schema:
-        # Corpus $id controls are scalar declarations; reference scopes remain unsupported.
-        assert schema.keys() <= {"$id", "type", "const", "enum"}, schema
     assert schema.keys() <= {
         "$id", "type", "properties", "items", "anyOf", "oneOf", "const", "enum",
         "nullable", "minLength", "required", "$ref", "$defs", "definitions",
@@ -101,7 +102,8 @@ def matches_schema(
         return False
     if not contradicted and "enum" in schema and not any(_json_equal(value, item) for item in schema["enum"]):
         return False
-    if "minimum" in schema and (type(value) not in (int, float) or value < schema["minimum"]):
+    # Like every numeric bound, `minimum` constrains numbers only.
+    if "minimum" in schema and types["number"] and value < schema["minimum"]:
         return False
     if "anyOf" in schema and not any(
         matches_schema(value, branch, root_schema, _references, nullable)

@@ -20,13 +20,15 @@ use crate::tool_calling::json_prefix::JsonPrefixState;
 use crate::tool_calling::kimi_progress::KimiProgress;
 use crate::tool_calling::scan::{
     GuidedInvokePrefix, GuidedInvokePrefixContext, InvokeBoundary, InvokeBoundaryFactory,
-    JsonStringState, ProseControl, ProseControlState, ProseGrammarSpan, find_first_outside_strings,
-    json_value_end, marker_prefix_suffix_len,
+    JsonAnswer, JsonAnswerScan, JsonStringState, ProseControl, ProseControlState, ProseGrammarSpan,
+    find_first_outside_strings, json_value_end, marker_prefix_suffix_len,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta};
 use crate::unified::{
-    GuidedChannel, GuidedChannelState, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified,
-    UnifiedParser, UnifiedParserInit, UnifiedParserOutput, UnifiedParserStartingState,
+    GuidedChannel, GuidedChannelState, GuidedGrammar, GuidedReasoning, GuidedRouted,
+    MalformedToolCall, MalformedToolCallPolicy, NativeToolCompletion, NativeUnified,
+    ResponseFraming, ToolCallPolicy, UnifiedParser, UnifiedParserInit, UnifiedParserOutput,
+    UnifiedParserStartingState, restore_guided_literals,
 };
 
 const OPEN: &str = "<|open|>";
@@ -419,6 +421,8 @@ struct KimiK3CallBoundary {
     json_closes: Vec<TokenHit>,
     outer_closes: Vec<TokenHit>,
     response_open: Option<(TokenHit, Option<usize>)>,
+    restart_prefix: Option<ToolsRestartPrefix>,
+    restart_calls: Vec<(usize, usize)>,
     completed_arguments: Option<String>,
     guided_prefix: GuidedBareCallPrefix,
     #[cfg(test)]
@@ -458,6 +462,8 @@ impl KimiK3CallBoundary {
             json_closes: Vec::new(),
             outer_closes: Vec::new(),
             response_open: None,
+            restart_prefix: None,
+            restart_calls: Vec::new(),
             completed_arguments: None,
             guided_prefix: GuidedBareCallPrefix::default(),
             #[cfg(test)]
@@ -514,7 +520,46 @@ impl KimiK3CallBoundary {
             return CallBoundary::SkipMalformed { consumed };
         }
 
-        if let Some(boundary) = self.response_boundary(text, header_len, flush) {
+        let response_boundary = self.response_boundary(text, header_len, flush);
+        if let Some(boundary) = response_boundary
+            && !matches!(boundary, CallBoundary::Pending)
+        {
+            return boundary;
+        }
+
+        let restart_fence = self
+            .restart_calls
+            .first()
+            .map(|(fence, _)| *fence)
+            .or_else(|| self.restart_prefix.map(ToolsRestartPrefix::fence));
+        if let Some(fence) = restart_fence {
+            if let Some(next_call) = self
+                .complete_call_opens
+                .iter()
+                .copied()
+                .find(|at| *at < fence)
+                && let Some((close, arguments)) =
+                    self.structural_call_close(text, header_len, false, next_call)
+            {
+                self.completed_arguments = Some(arguments);
+                return CallBoundary::Complete {
+                    body_end: close.at,
+                    consumed: close.end(),
+                };
+            }
+            // A nested tools section can still be literal string data. Wait for
+            // finish so an actual outer argument and call closer can settle ownership.
+            if !flush {
+                if let Some(boundary) = self.resolve_tools_restarts(text, header_len, flush) {
+                    return boundary;
+                }
+                return CallBoundary::Pending;
+            }
+        }
+        if let Some(boundary) = response_boundary {
+            return boundary;
+        }
+        if let Some(boundary) = self.resolve_tools_restarts(text, header_len, flush) {
             return boundary;
         }
 
@@ -631,6 +676,106 @@ impl KimiK3CallBoundary {
             return self.recover_at(text, header_len, body_end);
         }
         CallBoundary::Malformed
+    }
+
+    fn resolve_tools_restart(
+        &mut self,
+        text: &str,
+        header_len: usize,
+        at: usize,
+        next_fence: Option<usize>,
+        flush: bool,
+    ) -> Option<CallBoundary> {
+        let (attrs, retry_header) = parse_call_header(&text[at..])?;
+        if attr_value(&attrs, "tool").is_none_or(str::is_empty) {
+            return None;
+        }
+        let retry_body = at + retry_header;
+        let tools_close = self.outer_closes.iter().copied().find(|hit| {
+            hit.at >= retry_body
+                && next_fence.is_none_or(|next| hit.end() <= next)
+                && TOOLS_CLOSE.prefix_len(&text[hit.at..]).is_some()
+        })?;
+
+        // A later argument close confirms that the inner tools section belongs
+        // to the original string. Its call close must precede the real tools close.
+        if next_fence.is_none()
+            && let Some(arg) = self
+                .arg_closes
+                .iter()
+                .find(|arg| arg.at >= tools_close.end())
+            && let Some(outer) = self
+                .call_closes
+                .iter()
+                .filter(|close| !close.literal)
+                .map(|close| close.hit)
+                .find(|hit| {
+                    let tail = text[hit.end()..].trim_start();
+                    let has_outer_tools_terminator = self.outer_closes.iter().any(|close| {
+                        if close.at < hit.end()
+                            || TOOLS_CLOSE.prefix_len(&text[close.at..]).is_none()
+                        {
+                            return false;
+                        }
+                        let suffix = text[close.end()..].trim_start();
+                        if suffix.is_empty() {
+                            flush
+                        } else {
+                            MESSAGE_CLOSE.prefix_len(suffix).is_some()
+                                || suffix.starts_with(END_OF_MSG)
+                        }
+                    });
+                    arg.end() <= hit.at
+                        && has_outer_tools_terminator
+                        && (TOOLS_CLOSE.prefix_len(tail).is_some()
+                            || parse_call_header(tail).is_some())
+                })
+            && let Some(arguments) = self.parse_body(&text[header_len..outer.at])
+        {
+            self.completed_arguments = Some(arguments);
+            return Some(CallBoundary::Complete {
+                body_end: outer.at,
+                consumed: outer.end(),
+            });
+        }
+
+        let tail = text[tools_close.end()..].trim_start();
+        if tail.is_empty() && !flush {
+            return None;
+        }
+        if !tail.is_empty()
+            && MESSAGE_CLOSE.prefix_len(tail).is_none()
+            && !tail.starts_with(END_OF_MSG)
+        {
+            return None;
+        }
+        let first_call_close = self.call_closes.iter().map(|close| close.hit).find(|hit| {
+            if hit.at < retry_body || hit.end() > tools_close.at {
+                return false;
+            }
+            let next = text[hit.end()..tools_close.at].trim_start();
+            next.is_empty() || CALL_OPEN.prefix_len(next).is_some()
+        })?;
+        self.parse_body(&text[retry_body..first_call_close.at])
+            .map(|_| CallBoundary::Resync { at })
+    }
+
+    fn resolve_tools_restarts(
+        &mut self,
+        text: &str,
+        header_len: usize,
+        flush: bool,
+    ) -> Option<CallBoundary> {
+        for index in 0..self.restart_calls.len() {
+            let (_, call_at) = self.restart_calls[index];
+            let next_fence = self.restart_calls.get(index + 1).map(|(fence, _)| *fence);
+            if let Some(boundary) =
+                self.resolve_tools_restart(text, header_len, call_at, next_fence, flush)
+            {
+                return Some(boundary);
+            }
+        }
+        None
     }
 
     fn response_boundary(
@@ -779,18 +924,36 @@ impl KimiK3CallBoundary {
             .call_closes
             .iter()
             .filter(|close| close.hit.end() <= limit && (!close.literal || flush))
-            .map(|close| close.hit)
+            .map(|close| (close.hit, close.literal, close.ambiguous))
             .collect();
-        for call_close in call_closes.into_iter().rev() {
-            let boundary = self
+        for (call_close, literal, ambiguous) in call_closes.into_iter().rev() {
+            // Later text or an outer close cannot turn a marker inside argument data
+            // into the call boundary. The real close is recorded separately once the
+            // typed argument has ended and the JSON string, if any, is outside its value.
+            let boundary_evidence = self
                 .outer_closes
                 .iter()
-                .copied()
-                .find(|outer| outer.at >= call_close.end() && outer.at <= limit)
-                .is_some()
-                || limit < text.len()
+                .any(|outer| outer.at >= call_close.end() && outer.at <= limit)
+                || self
+                    .complete_call_opens
+                    .iter()
+                    .any(|at| *at >= call_close.end() && *at <= limit)
+                || self.response_open.is_some_and(|(response, _)| {
+                    response.at >= call_close.end() && response.at <= limit
+                })
                 || self.context == CallBoundaryContext::Guided
-                    && guided_payload_starts(&text[call_close.end()..]);
+                    && guided_payload_starts(&text[call_close.end()..limit])
+                || flush && text[call_close.end()..limit].trim().is_empty();
+            let literal_root_close = literal
+                && ambiguous
+                && self.argument_close_pending
+                && self.outer_closes.iter().any(|outer| {
+                    outer.at >= call_close.end()
+                        && !self.arg_closes.iter().any(|argument| {
+                            argument.at > call_close.end() && argument.at < outer.at
+                        })
+                });
+            let boundary = (!literal || literal_root_close) && (!ambiguous || boundary_evidence);
             if !boundary && (!flush || !text[call_close.end()..].trim().is_empty()) {
                 continue;
             }
@@ -1018,10 +1181,25 @@ impl KimiK3CallBoundary {
                 }
                 continue;
             }
-            if !flush && scanner_marker_is_partial(suffix) {
+            let expects_tools_open =
+                matches!(self.restart_prefix, Some(ToolsRestartPrefix::Tools(_)));
+            if !flush
+                && (scanner_marker_is_partial(suffix)
+                    || expects_tools_open
+                        && TOOLS_OPEN
+                            .variants()
+                            .any(|marker| marker.starts_with(suffix)))
+            {
                 break;
             }
-            if let Some((kind, len)) = scanner_marker_at(suffix) {
+            let marker = if expects_tools_open {
+                TOOLS_OPEN
+                    .prefix_len(suffix)
+                    .map(|len| (ScannerToken::ToolsOpen, len))
+            } else {
+                None
+            };
+            if let Some((kind, len)) = marker.or_else(|| scanner_marker_at(suffix)) {
                 let hit = TokenHit {
                     at: self.scanned,
                     len,
@@ -1036,6 +1214,9 @@ impl KimiK3CallBoundary {
                 continue;
             }
 
+            if !character.is_whitespace() {
+                self.restart_prefix = None;
+            }
             if self
                 .header_len
                 .is_some_and(|header_len| self.scanned >= header_len)
@@ -1080,6 +1261,14 @@ impl KimiK3CallBoundary {
         self.header_len = header_len;
     }
 
+    fn has_open_argument_value(&self) -> bool {
+        self.arg_opens.last().is_some_and(|open| {
+            self.arg_closes
+                .last()
+                .is_none_or(|close| close.at < open.at)
+        })
+    }
+
     fn note_token(
         &mut self,
         text: &str,
@@ -1087,6 +1276,12 @@ impl KimiK3CallBoundary {
         hit: TokenHit,
         ignore_json_strings: bool,
     ) {
+        let call_close_is_ambiguous = self.provisional_string_close
+            || self.string_argument
+            || self
+                .json_argument
+                .as_ref()
+                .is_some_and(JsonStringState::is_inside);
         if kind == ScannerToken::ArgumentClose
             && self.response_open.is_some_and(|(_, owner)| {
                 owner.is_some() && owner == self.arg_opens.last().map(|open| open.at)
@@ -1159,7 +1354,12 @@ impl KimiK3CallBoundary {
                     self.literal_argument_depths.clear();
                     literal = false;
                 }
-                ScannerToken::ArgumentClose => *depth -= 1,
+                ScannerToken::ArgumentClose => {
+                    *depth -= 1;
+                    if *depth == 0 && self.string_argument {
+                        self.argument_close_pending = true;
+                    }
+                }
                 ScannerToken::CallClose => {
                     self.literal_argument_depths.pop();
                 }
@@ -1227,6 +1427,36 @@ impl KimiK3CallBoundary {
         if hit.at < header_len {
             return;
         }
+        self.restart_prefix = match (self.restart_prefix, kind) {
+            (_, ScannerToken::ResponseClose)
+                if self.context == CallBoundaryContext::Native
+                    && self.return_channel == Mode::Tools
+                    && (self.string_argument || self.has_open_argument_value())
+                    && !literal =>
+            {
+                Some(ToolsRestartPrefix::Tools(hit.at))
+            }
+            (_, ScannerToken::CallClose)
+                if self.context == CallBoundaryContext::Native
+                    && self.return_channel == Mode::Tools
+                    && (self.string_argument || self.has_open_argument_value())
+                    && !self.argument_close_pending
+                    && !literal =>
+            {
+                Some(ToolsRestartPrefix::Tools(hit.at))
+            }
+            (Some(ToolsRestartPrefix::Tools(fence)), ScannerToken::ToolsClose) => {
+                Some(ToolsRestartPrefix::Tools(fence))
+            }
+            (Some(ToolsRestartPrefix::Tools(fence)), ScannerToken::ToolsOpen) => {
+                Some(ToolsRestartPrefix::Call(fence))
+            }
+            (Some(ToolsRestartPrefix::Call(fence)), ScannerToken::CallOpen) => {
+                self.restart_calls.push((fence, hit.at));
+                None
+            }
+            _ => None,
+        };
         if matches!(
             kind,
             ScannerToken::ToolsClose | ScannerToken::MessageClose | ScannerToken::EndOfMessage
@@ -1236,13 +1466,23 @@ impl KimiK3CallBoundary {
             self.provisional_string_close = false;
         }
         match kind {
-            ScannerToken::CallClose => self.call_closes.push(CallCloseHit { hit, literal }),
+            ScannerToken::CallClose => self.call_closes.push(CallCloseHit {
+                hit,
+                literal,
+                ambiguous: call_close_is_ambiguous,
+            }),
             ScannerToken::ArgumentOpen => self.arg_opens.push(hit),
             ScannerToken::ArgumentClose => self.arg_closes.push(hit),
             ScannerToken::JsonClose => self.json_closes.push(hit),
-            ScannerToken::ToolsClose | ScannerToken::MessageClose | ScannerToken::EndOfMessage => {
+            ScannerToken::ToolsClose
+                if !self.string_argument
+                    || self.argument_close_pending
+                    || self.restart_prefix.is_some()
+                    || !self.restart_calls.is_empty() =>
+            {
                 self.outer_closes.push(hit)
             }
+            ScannerToken::MessageClose | ScannerToken::EndOfMessage => self.outer_closes.push(hit),
             ScannerToken::ResponseOpen if !self.string_argument || self.argument_close_pending => {
                 if self.response_open.is_none() {
                     let owner = (self.string_argument || self.provisional_string_close)
@@ -1259,6 +1499,8 @@ impl KimiK3CallBoundary {
                 self.outer_closes.push(hit)
             }
             ScannerToken::CallOpen
+            | ScannerToken::ToolsOpen
+            | ScannerToken::ToolsClose
             | ScannerToken::JsonOpen
             | ScannerToken::Sep
             | ScannerToken::ThinkClose
@@ -1281,6 +1523,7 @@ enum CallBodyKind {
 struct CallCloseHit {
     hit: TokenHit,
     literal: bool,
+    ambiguous: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1295,8 +1538,23 @@ impl TokenHit {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ToolsRestartPrefix {
+    Tools(usize),
+    Call(usize),
+}
+
+impl ToolsRestartPrefix {
+    fn fence(self) -> usize {
+        match self {
+            Self::Tools(at) | Self::Call(at) => at,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScannerToken {
+    ToolsOpen,
     CallOpen,
     CallClose,
     ArgumentOpen,
@@ -1463,6 +1721,8 @@ impl InvokeBoundary for KimiK3CallBoundary {
 
 /// K3-owned native state. [`GuidedRouted`] adds the shared guided-JSON mode.
 pub(crate) struct KimiK3Native {
+    token_policy: Option<MalformedToolCallPolicy>,
+    incomplete: bool,
     buffer: String,
     prose: ProseControlState,
     mode: Mode,
@@ -1474,11 +1734,15 @@ pub(crate) struct KimiK3Native {
     next_tool_index: usize,
     call_ids: Vec<String>,
     warned_trailing_after_done: bool,
+    response_framing: ResponseFraming,
+    json_answer: JsonAnswer,
 }
 
 impl KimiK3Native {
     fn new() -> Self {
         Self {
+            token_policy: None,
+            incomplete: false,
             buffer: String::new(),
             prose: ProseControlState::default(),
             mode: Mode::Idle,
@@ -1490,12 +1754,28 @@ impl KimiK3Native {
             next_tool_index: 0,
             call_ids: Vec::new(),
             warned_trailing_after_done: false,
+            response_framing: ResponseFraming::default(),
+            json_answer: JsonAnswer::default(),
         }
     }
 
-    fn drain(&mut self, flush: bool, output: &mut UnifiedParserOutput) {
+    fn drain(&mut self, flush: bool, output: &mut UnifiedParserOutput) -> anyhow::Result<()> {
         loop {
-            if matches!(self.mode, Mode::Idle | Mode::Response | Mode::Reasoning) {
+            // See [`JsonAnswer`]: only the visible answer is scanned.
+            if matches!(self.mode, Mode::Idle | Mode::Response) {
+                match self.json_answer.scan(&self.buffer, flush) {
+                    JsonAnswerScan::Pending => break,
+                    JsonAnswerScan::Text(length) if length > 0 => {
+                        output.push_text(self.buffer.drain(..length).collect::<String>());
+                        self.prose.clear();
+                        continue;
+                    }
+                    JsonAnswerScan::Text(_) | JsonAnswerScan::Inactive => {}
+                }
+            }
+            if matches!(self.mode, Mode::Idle | Mode::Response | Mode::Reasoning)
+                && self.buffer.contains('<')
+            {
                 let control = self.prose.classify(
                     &self.buffer,
                     ALL_MARKERS.iter().flat_map(|marker| marker.variants()),
@@ -1534,6 +1814,7 @@ impl KimiK3Native {
                     if self.mode == Mode::Reasoning {
                         output.push_reasoning(text);
                     } else {
+                        self.json_answer.note_text(&text);
                         output.push_text(text);
                     }
                 }
@@ -1555,6 +1836,12 @@ impl KimiK3Native {
                 Mode::Call => self.drain_call(flush, output),
                 Mode::Done => self.drain_done(flush),
             };
+            if self.incomplete && self.token_policy == Some(MalformedToolCallPolicy::Reject) {
+                return Err(MalformedToolCall {
+                    reason: "malformed or incomplete Kimi K3 call",
+                }
+                .into());
+            }
             if self.mode != previous_mode {
                 self.prose.clear();
             }
@@ -1562,6 +1849,7 @@ impl KimiK3Native {
                 break;
             }
         }
+        Ok(())
     }
 
     fn drain_done(&mut self, flush: bool) -> bool {
@@ -1776,8 +2064,24 @@ impl KimiK3Native {
         self.drop_safe(flush, TOOLS_MARKERS)
     }
 
+    fn reject_malformed_call(&mut self) -> bool {
+        if self.token_policy != Some(MalformedToolCallPolicy::Reject) {
+            return false;
+        }
+        self.incomplete = true;
+        true
+    }
+
     fn drain_call(&mut self, flush: bool, output: &mut UnifiedParserOutput) -> bool {
         let boundary = self.call_boundary.advance(&self.buffer, flush);
+        let malformed = match boundary {
+            CallBoundary::Complete { .. } => self.call_boundary.completed_arguments.is_none(),
+            CallBoundary::Pending => flush,
+            _ => true,
+        };
+        if malformed && self.reject_malformed_call() {
+            return false;
+        }
         match boundary {
             CallBoundary::Complete { body_end, consumed } => {
                 self.complete_call(body_end, consumed, output);
@@ -1800,7 +2104,7 @@ impl KimiK3Native {
                     "dropping malformed Kimi K3 call and resuming at the next call"
                 );
                 self.buffer.drain(..at);
-                self.active_call = None;
+                self.abandon_active_call(output);
                 self.call_header_scan = None;
                 self.call_boundary.reset();
                 self.mode = Mode::Tools;
@@ -1813,17 +2117,31 @@ impl KimiK3Native {
                     "dropping malformed Kimi K3 call before the next channel"
                 );
                 self.buffer.drain(..consumed);
-                self.active_call = None;
+                self.abandon_active_call(output);
                 self.call_header_scan = None;
                 self.call_boundary.reset();
                 self.mode = Mode::Tools;
                 true
             }
             CallBoundary::Pending if !flush => {
+                let boundary = &self.call_boundary;
+                if boundary.restart_prefix.is_some() || !boundary.restart_calls.is_empty() {
+                    return false;
+                }
+                let progress_limit = if boundary.return_channel == Mode::Tools
+                    && boundary.string_argument
+                    && RESPONSE_CLOSE
+                        .variants()
+                        .any(|marker| marker.starts_with(&self.buffer[boundary.scanned..]))
+                {
+                    boundary.scanned
+                } else {
+                    self.buffer.len()
+                };
                 if let Some(call) = self.active_call.as_mut()
                     && !call.name.is_empty()
                     && let Some(delta) = call.arguments.advance(
-                        &self.buffer,
+                        &self.buffer[..progress_limit],
                         self.call_boundary
                             .json_closes
                             .iter()
@@ -1836,7 +2154,8 @@ impl KimiK3Native {
                             )
                             .map(|hit| hit.at)
                             .min()
-                            .unwrap_or(self.call_boundary.scanned),
+                            .unwrap_or(self.call_boundary.scanned)
+                            .min(progress_limit),
                         &mut call.progress,
                     )
                 {
@@ -1851,13 +2170,14 @@ impl KimiK3Native {
                 false
             }
             CallBoundary::Pending | CallBoundary::Malformed => {
+                self.incomplete = true;
                 tracing::warn!(
                     why = "kimi_k3_incomplete_call",
                     buffered_bytes = self.buffer.len(),
                     "dropping incomplete Kimi K3 call at EOF"
                 );
                 self.buffer.clear();
-                self.active_call = None;
+                self.abandon_active_call(output);
                 self.call_boundary.reset();
                 self.mode = Mode::Tools;
                 true
@@ -1875,6 +2195,15 @@ impl KimiK3Native {
         self.buffer.drain(..consumed);
         self.call_boundary.reset();
         self.finish_call(arguments, output);
+    }
+
+    fn abandon_active_call(&mut self, output: &mut UnifiedParserOutput) {
+        if let Some(call) = self.active_call.take() {
+            let tool_index = call.progress.tool_index;
+            if call.progress.published() {
+                output.push_abandoned_call(tool_index);
+            }
+        }
     }
 
     fn finish_call(&mut self, arguments: Option<String>, output: &mut UnifiedParserOutput) {
@@ -1926,6 +2255,9 @@ impl KimiK3Native {
         let separator = scan.advance(&self.buffer[open_len..], flush);
         let Some((sep_at, sep_len)) = separator else {
             if flush {
+                if self.reject_malformed_call() {
+                    return true;
+                }
                 tracing::warn!(
                     why = "kimi_k3_incomplete_call_header",
                     skipped_bytes = self.buffer.len(),
@@ -1948,6 +2280,9 @@ impl KimiK3Native {
         self.call_header_scan = None;
         let header_end = open_len + sep_at;
         let Some(attrs) = parse_attrs(&self.buffer[open_len..header_end]) else {
+            if self.reject_malformed_call() {
+                return true;
+            }
             let malformed_len = header_end + sep_len;
             let competitors: &[Marker] = match self.mode {
                 Mode::Idle => &[
@@ -1979,7 +2314,15 @@ impl KimiK3Native {
             self.buffer.drain(..malformed_len);
             return true;
         };
-        let name = attr_value(&attrs, "tool").unwrap_or_default().to_string();
+        let name = attr_value(&attrs, "tool").unwrap_or_default();
+        // Decoded pieces arrive shielded, and the output restores only arguments.
+        let name = match self.token_policy {
+            Some(_) => restore_guided_literals(name),
+            None => name.to_string(),
+        };
+        if name.is_empty() && self.reject_malformed_call() {
+            return true;
+        }
         // XTML indices restart on every response and are not conversation-wide IDs.
         let id = format!("call-{}", Uuid::new_v4());
         self.active_call = Some(ActiveCall {
@@ -2118,6 +2461,9 @@ impl KimiK3Native {
         }
         let text: String = self.buffer.drain(..len).collect();
         self.prose.consume(&text);
+        if matches!(self.mode, Mode::Idle | Mode::Response) {
+            self.json_answer.note_text(&text);
+        }
         emit(output, text);
         true
     }
@@ -2132,6 +2478,7 @@ impl KimiK3Native {
     }
 
     fn reset_state(&mut self) {
+        self.incomplete = false;
         self.prose.clear();
         self.mode = Mode::Idle;
         self.active_call = None;
@@ -2142,10 +2489,38 @@ impl KimiK3Native {
         self.next_tool_index = 0;
         self.call_ids.clear();
         self.warned_trailing_after_done = false;
+        self.json_answer.reset(self.response_framing);
     }
 }
 
 impl NativeUnified for KimiK3Native {
+    fn set_response_framing(&mut self, framing: ResponseFraming) {
+        self.response_framing = framing;
+        self.json_answer.reset(framing);
+    }
+
+    fn has_pending_native_tool_call(&self) -> bool {
+        self.token_policy.is_some() && self.active_call.is_some()
+    }
+
+    fn set_tool_policy(&mut self, policy: ToolCallPolicy) -> bool {
+        let Some(malformed) = &mut self.token_policy else {
+            return false;
+        };
+        *malformed = policy.malformed;
+        true
+    }
+
+    fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
+        self.token_policy.map(|_| {
+            if self.incomplete {
+                NativeToolCompletion::IncompleteCall
+            } else {
+                NativeToolCompletion::NoIncompleteCall
+            }
+        })
+    }
+
     fn preserve_special_tokens(&self) -> bool {
         true
     }
@@ -2208,12 +2583,11 @@ impl NativeUnified for KimiK3Native {
 
     fn push_native(&mut self, delta: &str, output: &mut UnifiedParserOutput) -> anyhow::Result<()> {
         self.buffer.push_str(delta);
-        self.drain(false, output);
-        Ok(())
+        self.drain(false, output)
     }
 
     fn finish_native(&mut self, output: &mut UnifiedParserOutput) -> anyhow::Result<()> {
-        self.drain(true, output);
+        self.drain(true, output)?;
         match self.mode {
             Mode::Idle | Mode::Response => output.push_text(std::mem::take(&mut self.buffer)),
             Mode::Reasoning => output.push_reasoning(std::mem::take(&mut self.buffer)),
@@ -2235,6 +2609,22 @@ impl NativeUnified for KimiK3Native {
         self.reset_state();
         buffered
     }
+}
+
+/// Dedicated control IDs for Kimi K3.
+pub const CONTROLS: &[(u32, &str)] = &[
+    (163587, OPEN),
+    (163588, CLOSE),
+    (163589, "<|sep|>"),
+    (163586, END_OF_MSG),
+];
+
+/// Only whole controls in [`CONTROLS`] introduce markers. Text is literal.
+pub fn with_decoded_pieces() -> Box<dyn UnifiedParser> {
+    let mut parser = GuidedRouted::new(KimiK3Native::new());
+    parser.native.token_policy = Some(MalformedToolCallPolicy::Drop);
+    parser.controls = CONTROLS;
+    Box::new(parser)
 }
 
 /// Build a native and guided Kimi K3 parser for one request stream.
@@ -2487,6 +2877,10 @@ fn count_guided_prefix_bytes(bytes: usize) {
 }
 
 fn safe_len(text: &str, markers: &[Marker], flush: bool) -> usize {
+    // Every XTML channel marker, including each spaced variant, starts with '<'.
+    if !text.contains('<') {
+        return text.len();
+    }
     if let Some(position) = markers
         .iter()
         .filter_map(|marker| marker.find(text).map(|(at, _)| at))
@@ -3930,6 +4324,10 @@ mod tests {
                     .collect();
                 assert_eq!(completed.len(), 1);
                 let index = completed[0].tool_index;
+                assert!(
+                    parser.tool_call_id(index).is_some(),
+                    "completed call index {index} has no ID: {events:?}"
+                );
                 assert_uuid_id(parser.tool_call_id(index));
                 assert_eq!(parser.tool_call_id(index + 1), None);
             }
@@ -4155,13 +4553,13 @@ mod tests {
             let mut output = UnifiedParserOutput::default();
             for character in header.chars() {
                 parser.buffer.push(character);
-                parser.drain(false, &mut output);
+                parser.drain(false, &mut output).unwrap();
             }
             let examined = parser
                 .call_header_scan
                 .as_ref()
                 .map_or(0, |scan| scan.examined_bytes);
-            parser.drain(true, &mut output);
+            parser.drain(true, &mut output).unwrap();
             (examined, assemble(&output.events))
         }
 
@@ -4666,6 +5064,27 @@ mod tests {
     }
 
     #[test]
+    fn tools_closer_inside_typed_string_does_not_end_the_call() {
+        let input = concat!(
+            "<|open|>tools<|sep|><|open|>call tool=\"get_weather\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"location\" type=\"string\"<|sep|>unfinished",
+            "<|close|>tools<|sep|><|open|>tools<|sep|>",
+            "<|open|>call tool=\"get_weather\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"location\" type=\"string\"<|sep|>Paris",
+            "<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>"
+        );
+        assert_native_fragmentations(
+            input,
+            &[UnifiedEvent::ToolCall {
+                name: "get_weather".into(),
+                arguments: serde_json::json!({
+                    "location": "unfinished<|close|>tools<|sep|><|open|>tools<|sep|><|open|>call tool=\"get_weather\" index=\"1\"<|sep|><|open|>argument key=\"location\" type=\"string\"<|sep|>Paris"
+                }),
+            }],
+        );
+    }
+
+    #[test]
     fn embedded_call_ownership_drops_at_eof_and_resets_during_a_literal() {
         let partial = format!(
             "{}{}{}{}{}",
@@ -4694,7 +5113,11 @@ mod tests {
                     if guided {
                         assert!(parser.finish().is_err());
                     } else {
-                        assert!(parser.finish().unwrap().events.is_empty());
+                        let events = parser.finish().unwrap().events;
+                        assert!(events.iter().all(|event| matches!(
+                            event,
+                            crate::UnifiedParserEvent::ToolCallAbandoned { .. }
+                        )));
                     }
                 }
                 parser.reset();
@@ -4856,7 +5279,7 @@ mod tests {
     }
 
     #[test]
-    fn native_stream_commits_name_arguments_index_and_id_together() {
+    fn native_stream_commits_name_arguments_index_and_id_at_call_close() {
         let header = format!(
             "{}{OPEN}call tool=\"echo\" index=\"1\"{SEP}",
             TOOLS_OPEN.canonical
@@ -4864,27 +5287,32 @@ mod tests {
         let mut parser = kimi_k3_unified(&[]);
         assert!(parser.push(&header).unwrap().is_empty());
         assert_eq!(parser.tool_call_id(0), None);
-        let body = arg("value", "string", "Zürich");
+        let body = arg("value", "number", "7");
         let mut events = parser.push(&body).unwrap();
-        let id = parser.tool_call_id(0).unwrap().to_string();
-        assert_uuid_id(Some(&id));
         assert!(events.iter().all(
             |event| !matches!(event, crate::UnifiedParserEvent::ToolCall(delta) if delta.complete)
         ));
-        assert!(parser.push(CALL_CLOSE.canonical).unwrap().is_empty());
-        let closed = parser.push(TOOLS_CLOSE.canonical).unwrap();
+        let closed = parser.push(CALL_CLOSE.canonical).unwrap();
         assert_eq!(closed.len(), 1);
         assert!(
-            matches!(&closed[0], crate::UnifiedParserEvent::ToolCall(delta) if delta.complete && delta.name.is_none())
+            matches!(&closed[0], crate::UnifiedParserEvent::ToolCall(delta) if delta.complete && delta.name.as_deref() == Some("echo")),
+            "call-close events: {closed:?}"
         );
         events.extend(closed);
+        let id = parser.tool_call_id(0).unwrap().to_string();
+        assert_uuid_id(Some(&id));
+        let tools_closed = parser.push(TOOLS_CLOSE.canonical).unwrap();
+        assert!(tools_closed.iter().all(
+            |event| !matches!(event, crate::UnifiedParserEvent::ToolCall(delta) if delta.complete)
+        ));
+        events.extend(tools_closed);
         events.extend(parser.finish().unwrap().events);
         assert_eq!(parser.tool_call_id(0), Some(id.as_str()));
         assert_eq!(
             assemble(&events),
             vec![UnifiedEvent::ToolCall {
                 name: "echo".into(),
-                arguments: serde_json::json!({"value":"Zürich"}),
+                arguments: serde_json::json!({"value":7}),
             }]
         );
     }
@@ -5085,6 +5513,240 @@ mod tests {
             TOOLS_OPEN.canonical
         );
         assert!(run(&partial, UnifiedParserStartingState::None).0.is_empty());
+    }
+
+    #[test]
+    fn abandoned_typed_argument_does_not_borrow_retry_closers() {
+        let before_retry = format!(
+            "{}Visible text{}{}{OPEN}call tool=\"bash\" index=\"1\"{SEP}{OPEN}argument key=\"command\" type=\"string\"{SEP}echo first{}",
+            RESPONSE_OPEN.canonical,
+            RESPONSE_CLOSE.canonical,
+            TOOLS_OPEN.canonical,
+            RESPONSE_CLOSE.canonical,
+        );
+        let retry = call("bash", "1", &arg("command", "string", "echo retry"));
+        let second = call("bash", "2", &arg("command", "string", "echo again"));
+        let cases = [
+            (String::new(), retry.clone(), "echo retry", None),
+            (
+                String::new(),
+                format!("\n {retry} \n{second}\n"),
+                "echo retry",
+                Some("echo again"),
+            ),
+            (
+                format!(
+                    "{}{OPEN}call garbage{}",
+                    TOOLS_OPEN.canonical, RESPONSE_CLOSE.canonical
+                ),
+                retry,
+                "echo retry",
+                None,
+            ),
+        ];
+        for (false_restart, retry_calls, first, second) in cases {
+            let input = format!(
+                "{before_retry}{false_restart}{}{retry_calls}{}{}ignored epilogue",
+                TOOLS_OPEN.canonical, TOOLS_CLOSE.canonical, MESSAGE_CLOSE.canonical,
+            );
+            let mut expected = vec![
+                UnifiedEvent::Text {
+                    text: "Visible text".into(),
+                },
+                UnifiedEvent::ToolCall {
+                    name: "bash".into(),
+                    arguments: serde_json::json!({"command":first}),
+                },
+            ];
+            if let Some(command) = second {
+                expected.push(UnifiedEvent::ToolCall {
+                    name: "bash".into(),
+                    arguments: serde_json::json!({"command":command}),
+                });
+            }
+            assert_native_fragmentations(&input, &expected);
+        }
+    }
+
+    #[test]
+    fn complete_typed_value_before_response_and_new_tools_keeps_all_events() {
+        let input = format!(
+            "{}{OPEN}call tool=\"echo\" index=\"1\"{SEP}{}{}Visible text{}{}{}{}",
+            TOOLS_OPEN.canonical,
+            arg("value", "string", "first"),
+            RESPONSE_OPEN.canonical,
+            RESPONSE_CLOSE.canonical,
+            TOOLS_OPEN.canonical,
+            call("echo", "2", &arg("value", "string", "second")),
+            TOOLS_CLOSE.canonical,
+        );
+        assert_native_fragmentations(
+            &input,
+            &[
+                UnifiedEvent::ToolCall {
+                    name: "echo".into(),
+                    arguments: serde_json::json!({"value":"first"}),
+                },
+                UnifiedEvent::Text {
+                    text: "Visible text".into(),
+                },
+                UnifiedEvent::ToolCall {
+                    name: "echo".into(),
+                    arguments: serde_json::json!({"value":"second"}),
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn completed_call_before_abandoned_call_survives_resynchronization() {
+        let checkpoint = call("echo", "1", &arg("value", "string", "checkpoint"));
+        let input = format!(
+            "{}{checkpoint}{OPEN}call tool=\"echo\" index=\"2\"{SEP}{OPEN}argument key=\"value\" type=\"string\"{SEP}abandoned{}{}{}{}{}",
+            TOOLS_OPEN.canonical,
+            RESPONSE_CLOSE.canonical,
+            TOOLS_OPEN.canonical,
+            call("echo", "3", &arg("value", "string", "retry")),
+            TOOLS_CLOSE.canonical,
+            MESSAGE_CLOSE.canonical,
+        );
+        let expected = ["checkpoint", "retry"].map(|value| UnifiedEvent::ToolCall {
+            name: "echo".into(),
+            arguments: serde_json::json!({"value": value}),
+        });
+        assert_native_fragmentations(&input, &expected);
+    }
+
+    #[test]
+    fn abandoned_retry_keeps_provisional_and_completed_calls_separate() {
+        let prefix = format!(
+            "{}{OPEN}call tool=\"bash\" index=\"1\"{SEP}{OPEN}argument key=\"command\" type=\"string\"{SEP}echo first",
+            TOOLS_OPEN.canonical,
+        );
+        let rest = format!(
+            "{}{}{}{}{}",
+            RESPONSE_CLOSE.canonical,
+            TOOLS_OPEN.canonical,
+            call("bash", "1", &arg("command", "string", "echo retry")),
+            TOOLS_CLOSE.canonical,
+            MESSAGE_CLOSE.canonical,
+        );
+        let mut parser = kimi_k3_unified(&[]);
+        let before_restart = parser.push(&prefix).unwrap();
+        let [crate::UnifiedParserEvent::ToolCall(first)] = before_restart.as_slice() else {
+            panic!("expected a provisional call before the restart");
+        };
+        assert_eq!(first.arguments, r#"{"command":"echo first"#);
+        assert!(!first.complete);
+
+        let events = parser.push(&rest).unwrap();
+        let [
+            crate::UnifiedParserEvent::ToolCallAbandoned { tool_index },
+            crate::UnifiedParserEvent::ToolCall(retry),
+        ] = events.as_slice()
+        else {
+            panic!(
+                "expected abandonment and a completed retry on the tools-close push, got {events:?}"
+            );
+        };
+        assert_eq!(*tool_index, first.tool_index);
+        assert!(
+            retry.complete,
+            "retry must complete before finish: {events:?}"
+        );
+        assert_ne!(retry.tool_index, first.tool_index);
+        assert_ne!(
+            parser.tool_call_id(retry.tool_index),
+            parser.tool_call_id(first.tool_index),
+        );
+        assert_eq!(retry.arguments, r#"{"command":"echo retry"}"#);
+        assert!(parser.finish().unwrap().events.is_empty());
+    }
+
+    #[test]
+    fn abandoned_number_argument_resynchronizes_to_completed_retry() {
+        let abandoned = format!(
+            "{}{OPEN}call tool=\"calc\" index=\"1\"{SEP}{OPEN}argument key=\"n\" type=\"number\"{SEP}12",
+            TOOLS_OPEN.canonical,
+        );
+        let retry = format!(
+            "{}{}{}{}{}",
+            RESPONSE_CLOSE.canonical,
+            TOOLS_OPEN.canonical,
+            call("bash", "1", &arg("command", "string", "echo retry")),
+            TOOLS_CLOSE.canonical,
+            MESSAGE_CLOSE.canonical,
+        );
+        let input = format!(
+            "{}Visible text{}{abandoned}{retry}",
+            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical
+        );
+        assert_native_fragmentations(
+            &input,
+            &[
+                UnifiedEvent::Text {
+                    text: "Visible text".into(),
+                },
+                UnifiedEvent::ToolCall {
+                    name: "bash".into(),
+                    arguments: serde_json::json!({"command":"echo retry"}),
+                },
+            ],
+        );
+
+        let prefix = format!(
+            "{}Visible text{}{abandoned}",
+            RESPONSE_OPEN.canonical, RESPONSE_CLOSE.canonical,
+        );
+        let mut parser = kimi_k3_unified(&[]);
+        let prefix_events = parser.push(&prefix).unwrap();
+        let [crate::UnifiedParserEvent::Text(text)] = prefix_events.as_slice() else {
+            panic!("expected visible text before the retry, got {prefix_events:?}");
+        };
+        assert_eq!(text, "Visible text");
+
+        let retry_events = parser.push(&retry).unwrap();
+        let [crate::UnifiedParserEvent::ToolCall(retry_call)] = retry_events.as_slice() else {
+            panic!("expected only the completed bash retry, got {retry_events:?}");
+        };
+        assert!(retry_call.complete);
+        assert_eq!(retry_call.name.as_deref(), Some("bash"));
+        assert_eq!(retry_call.arguments, r#"{"command":"echo retry"}"#);
+        assert!(parser.finish().unwrap().events.is_empty());
+    }
+
+    #[test]
+    fn complete_outer_argument_owns_literal_retry_envelope() {
+        let value = format!(
+            "before{}{}{}{}after",
+            RESPONSE_CLOSE.canonical,
+            TOOLS_OPEN.canonical,
+            call(
+                "sample",
+                "2",
+                &arg("example", "string", "literal<|close|>tools<|sep|>x"),
+            ),
+            TOOLS_CLOSE.canonical,
+        );
+        let outer = call("echo", "1", &arg("value", "string", &value));
+        let sibling = call("echo", "3", &arg("value", "string", "sibling"));
+        for following in ["", &sibling] {
+            let input = format!(
+                "{}{outer}{following}{}{}",
+                TOOLS_OPEN.canonical, TOOLS_CLOSE.canonical, MESSAGE_CLOSE.canonical,
+            );
+            let mut expected = vec![UnifiedEvent::ToolCall {
+                name: "echo".into(),
+                arguments: serde_json::json!({"value": value}),
+            }];
+            if !following.is_empty() {
+                expected.push(UnifiedEvent::ToolCall {
+                    name: "echo".into(),
+                    arguments: serde_json::json!({"value": "sibling"}),
+                });
+            }
+            assert_native_fragmentations(&input, &expected);
+        }
     }
 
     #[test]
@@ -5564,5 +6226,40 @@ mod tests {
             assert_eq!(parser.reset_native(), "");
             assert!(!parser.warned_trailing_after_done);
         });
+    }
+
+    #[test]
+    fn decoded_native_call_name_keeps_its_literal_text() {
+        use crate::unified::DecodedPiece::{Control, Text};
+        for name in ["a<b", "a\u{e001}b", "a\u{e000}b"] {
+            let header = format!("call tool=\"{name}\" index=\"1\"");
+            let mut parser = with_decoded_pieces();
+            parser
+                .initialize_request(UnifiedParserInit::default())
+                .unwrap();
+            let mut out = UnifiedParserOutput::default();
+            parser
+                .parse_decoded_pieces_into(
+                    &[
+                        Control(163587),
+                        Text(&header),
+                        Control(163589),
+                        Control(163588),
+                        Text("call"),
+                        Control(163589),
+                    ],
+                    &mut out,
+                )
+                .unwrap();
+            out.append(&mut parser.finish().unwrap());
+            assert_eq!(
+                assemble(&out.events),
+                [UnifiedEvent::ToolCall {
+                    name: name.into(),
+                    arguments: serde_json::json!({}),
+                }],
+                "{name:?}"
+            );
+        }
     }
 }

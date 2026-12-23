@@ -12,9 +12,9 @@ from pathlib import Path
 SUITES = {"unified-golden": False, "render-golden": False, "recorded-capture": True}
 FAMILY_SUITES = {"unified-golden", "recorded-capture"}
 EXPECTED_FAMILIES = (
-    "beam", "deepseek_v4", "deepseek_v41", "gemma4", "glm47", "gpt_oss", "hermes", "kimi_k2",
+    "beam", "deepseek_v4", "deepseek_v41", "ergo", "gemma4", "glm47", "gpt_oss", "hermes", "kimi_k2",
     "kimi_k3", "minimax_m3", "mistral_4", "muse_glimmer", "muse_spark", "nemotron_v3", "qwen3",
-    "qwen3_coder",
+    "qwen3_coder", "solar_open2",
 )
 
 

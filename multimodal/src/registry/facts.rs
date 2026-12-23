@@ -6,8 +6,10 @@
 //! the same facts.
 
 use super::ProcessorSpec;
+use crate::models::gemma4::Gemma4FramePick;
 use crate::models::glm5_next::Glm5NextImageSpec;
-use crate::models::qwen_vl::Resampler;
+use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
+use crate::video::sample::{FrameRule, GlmWalk, LinspaceFrames, SparseClip, StrideFrames};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -131,9 +133,48 @@ impl ProcessorSpec {
                     ..ids(spec.image_token_id)
                 },
             ),
+            ProcessorSpec::MuseSparkOmni(spec) => (
+                Rope1D,
+                Family,
+                MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
+                    image_start: Some(spec.image.image_start_token_id),
+                    image_end: Some(spec.image.image_end_token_id),
+                    ..ids(spec.image.image_token_id)
+                },
+            ),
             ProcessorSpec::Inkling(spec) => (Rope1D, Family, ids(spec.image_token_id)),
+            ProcessorSpec::Inkling2(spec) => (Rope1D, Family, ids(spec.image_token_id)),
             ProcessorSpec::Llava(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
             ProcessorSpec::Phi3V(spec) => (Rope1D, Family, ids(spec.image_token_id)),
+            ProcessorSpec::Step3Vl(spec) => (
+                Rope1D,
+                Family,
+                MediaTokenIds {
+                    image_end: Some(spec.image_end_token_id),
+                    ..ids(spec.image_token_id)
+                },
+            ),
+            ProcessorSpec::Gemma4(spec) => (
+                Rope1D,
+                ImageProcessor,
+                MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
+                    image_start: Some(spec.boi_token_id),
+                    image_end: Some(spec.eoi_token_id),
+                    ..ids(spec.image_token_id)
+                },
+            ),
+            ProcessorSpec::LlavaNext(spec) => (Rope1D, ImageProcessor, ids(spec.image_token_id)),
+            ProcessorSpec::HyV4Vl(spec) => (
+                MRope,
+                ImageProcessor,
+                MediaTokenIds {
+                    image_start: spec.image_start_token_id,
+                    image_end: spec.image_end_token_id,
+                    ..ids(spec.image_token_id)
+                },
+            ),
             ProcessorSpec::Llama4(spec) => (
                 Rope1D,
                 Family,
@@ -155,6 +196,67 @@ impl ProcessorSpec {
         })
     }
 
+    /// The frame rule of the checkpoint's video processor. `Ok(None)` when the
+    /// host picks the frames: a Qwen or GLM spec with `pre_sampled`, and Nemotron VL,
+    /// whose checkpoint holds no frame rule. `Ok(None)` also for Muse Spark
+    /// Omni, whose frames come from
+    /// [`MuseSparkVideoSpec::frame_indices`](crate::models::muse_spark::MuseSparkVideoSpec::frame_indices).
+    /// `Err` for a spec that takes no video.
+    pub fn frame_rule(&self) -> Result<Option<FrameRule>> {
+        let no_video = || MmError::unsupported("the spec takes no video");
+        Ok(match self {
+            ProcessorSpec::QwenVl(spec) => {
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                (!video.pre_sampled).then_some(FrameRule::Uniform(QWEN3_VL_FRAMES))
+            }
+            ProcessorSpec::Glm5Next(planner)
+            | ProcessorSpec::Glm5NextImage(Glm5NextImageSpec { planner, .. }) => {
+                let video = planner.video.as_ref().ok_or_else(no_video)?;
+                (!video.pre_sampled).then_some(FrameRule::GlmWalk(GlmWalk {
+                    fps: video.fps,
+                    max_frames: video.max_frames,
+                    step_divisor: 1,
+                    sparse_clip: SparseClip::KeepAll,
+                }))
+            }
+            ProcessorSpec::NemotronVl(spec) => {
+                spec.video.as_ref().ok_or_else(no_video)?;
+                None
+            }
+            ProcessorSpec::MuseSparkOmni(spec) => {
+                spec.video.as_ref().ok_or_else(no_video)?;
+                None
+            }
+            ProcessorSpec::Gemma4(spec) => {
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                Some(match video.frame_pick {
+                    Gemma4FramePick::Stride => FrameRule::Stride(StrideFrames {
+                        num_frames: video.num_frames,
+                    }),
+                    Gemma4FramePick::Linspace => FrameRule::Linspace(LinspaceFrames {
+                        num_frames: Some(video.num_frames),
+                        fps: None,
+                    }),
+                })
+            }
+            ProcessorSpec::KimiK3(_)
+            | ProcessorSpec::KimiK25(_)
+            | ProcessorSpec::Pixtral(_)
+            | ProcessorSpec::DeepseekV41(_)
+            | ProcessorSpec::MuseSpark(_)
+            | ProcessorSpec::Inkling(_)
+            | ProcessorSpec::Inkling2(_)
+            | ProcessorSpec::Llava(_)
+            | ProcessorSpec::Phi3V(_)
+            | ProcessorSpec::Step3Vl(_)
+            | ProcessorSpec::LlavaNext(_)
+            | ProcessorSpec::Llama4(_)
+            | ProcessorSpec::HyV4Vl(_) => return Err(no_video()),
+            #[cfg(feature = "audio")]
+            ProcessorSpec::Qwen3Asr(_) => return Err(no_video()),
+        })
+    }
+
     /// This spec with the kernel of the image processor class that the host
     /// loaded. `Err` when the resize belongs to [`ResizeOwner::Family`].
     pub fn with_resampler(mut self, resample: Resampler) -> Result<Self> {
@@ -173,6 +275,9 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         ProcessorSpec::Glm5NextImage(spec) => Some(&mut spec.resample),
         ProcessorSpec::Pixtral(spec) => Some(&mut spec.resample),
         ProcessorSpec::Llava(spec) => Some(&mut spec.resample),
+        ProcessorSpec::Gemma4(spec) => Some(&mut spec.resample),
+        ProcessorSpec::LlavaNext(spec) => Some(&mut spec.resample),
+        ProcessorSpec::HyV4Vl(spec) => Some(&mut spec.resample),
         ProcessorSpec::Glm5Next(_)
         | ProcessorSpec::KimiK3(_)
         | ProcessorSpec::KimiK25(_)
@@ -180,8 +285,11 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         | ProcessorSpec::NemotronVl(_)
         | ProcessorSpec::DeepseekV41(_)
         | ProcessorSpec::MuseSpark(_)
+        | ProcessorSpec::MuseSparkOmni(_)
         | ProcessorSpec::Inkling(_)
-        | ProcessorSpec::Phi3V(_) => None,
+        | ProcessorSpec::Inkling2(_)
+        | ProcessorSpec::Phi3V(_)
+        | ProcessorSpec::Step3Vl(_) => None,
         #[cfg(feature = "audio")]
         ProcessorSpec::Qwen3Asr(_) => None,
     }

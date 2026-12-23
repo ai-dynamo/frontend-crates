@@ -10,6 +10,7 @@ use super::guided_channel::{
 };
 use super::guided_cursor::GuidedJsonCursor;
 use super::output::{Kind, UnifiedParserOutput};
+use super::token_input::{restore_guided_literals, shield_guided_literals};
 use crate::tool_calling::arguments::{
     ParsedValue, parsed_json_literal, parsed_json_object, parsed_json_prefix_end,
 };
@@ -421,6 +422,7 @@ impl GuidedNativeHeader {
                     }
                 }
                 let ch = tail.chars().next().expect("cursor is before scan end");
+                count_guided_prefix_bytes(ch.len_utf8());
                 if self.body_json_escape {
                     self.body_json_escape = false;
                 } else if self.body_json_string && ch == '\\' {
@@ -1190,11 +1192,29 @@ impl GuidedState {
     }
 
     pub(super) fn restore_named_tool(&mut self, name: Option<String>) {
+        let literal_input = self.cursor.literal_input;
         self.cursor = match &name {
             Some(name) => GuidedJsonCursor::named(name.clone()),
             None => GuidedJsonCursor::new(),
         };
+        self.cursor.literal_input = literal_input;
         self.named_tool = name;
+    }
+
+    // Names decode from the model's text. Arguments and recovered bytes are
+    // shielded again, because the output restores each event once.
+    fn required_elements(&self, payload: &str) -> Option<Vec<GuidedElement>> {
+        if !self.cursor.literal_input {
+            return parse_required_guided_elements(payload);
+        }
+        let mut elements = parse_required_guided_elements(&restore_guided_literals(payload))?;
+        for element in &mut elements {
+            element.raw = shield_guided_literals(&element.raw);
+            if let Some(call) = &mut element.call {
+                call.arguments = shield_guided_literals(&call.arguments);
+            }
+        }
+        Some(elements)
     }
 
     pub(super) fn new(
@@ -2372,6 +2392,14 @@ impl GuidedState {
                     if prefix_boundary.is_some() {
                         return regular;
                     }
+                    // A family-owned prefix still walking a native envelope
+                    // inside a thought owns everything after it: markers there
+                    // are its argument data until the envelope resolves.
+                    if matches!(boundary_prefix, Some(GuidedInvokePrefix::Pending))
+                        && self.mode != GuidedMode::OutsideReasoning
+                    {
+                        return regular.filter(|(regular_at, _)| *regular_at < at);
+                    }
                     if !guided_prefix_at_payload_boundary {
                         cursor = at + invoke_len;
                         continue;
@@ -2382,6 +2410,18 @@ impl GuidedState {
                     return regular
                         .filter(|(regular_at, _)| *regular_at < at)
                         .or(Some((at, len)));
+                }
+                // The same envelope still open at EOF is a truncated call (P2):
+                // drop it whole, so marker-looking bytes in its arguments can
+                // neither end the thought nor dispatch the JSON after them.
+                Some(GuidedPrefix::Pending)
+                    if matches!(boundary_prefix, Some(GuidedInvokePrefix::Pending))
+                        && self.mode != GuidedMode::OutsideReasoning =>
+                {
+                    self.reset_invoke_candidate();
+                    return regular
+                        .filter(|(regular_at, _)| *regular_at < at)
+                        .or(Some((at, suffix.len())));
                 }
                 Some(GuidedPrefix::Pending | GuidedPrefix::NoMatch) | None => {}
             }
@@ -3662,10 +3702,14 @@ impl GuidedState {
                     // append released its raw header as reasoning instead of taking
                     // the same EOF recovery path as a whole input. The native scan is
                     // advanced above, so decide this only after it has seen the chunk.
+                    // A family-owned guided prefix still walking a native call
+                    // (Solar's envelope, whose values may hold `<|think:end|>`)
+                    // owns its bytes the same way.
                     let owned_len = self
                         .invoke_candidate
                         .len
-                        .max(self.native_header.holdback_len);
+                        .max(self.native_header.holdback_len)
+                        .max(self.invoke_prefix_candidate.len);
                     let marker_owns = |at: usize| {
                         marker.is_some_and(|(start, len)| start < at && at < start + len)
                     };
@@ -3903,7 +3947,7 @@ impl GuidedState {
             return self.settle_streamed_named();
         }
 
-        let Some(elements) = parse_required_guided_elements(&payload) else {
+        let Some(elements) = self.required_elements(&payload) else {
             // This function is called only after the cursor has already streamed a
             // fragment (see the sole caller, `emit_completed_json`'s
             // `self.cursor.has_committed()` guard), so the payload is guided JSON by
@@ -4241,7 +4285,9 @@ impl GuidedState {
                     arguments: raw_payload.clone(),
                 }]
             }),
-            None => parse_required_guided_calls(payload),
+            None => self
+                .required_elements(payload)
+                .and_then(|elements| elements.into_iter().map(|element| element.call).collect()),
         };
 
         let Some(calls) = calls.filter(|calls| !calls.is_empty()) else {

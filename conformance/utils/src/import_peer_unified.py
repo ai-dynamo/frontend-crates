@@ -14,7 +14,7 @@ import yaml_fast  # noqa: F401
 
 from capture_unified_job import build_job
 from capture_stimulus import execution_outcome, validate_dynamo_sglang_runtime
-from capture_stimulus import capture_input, select_peer_observation
+from capture_stimulus import request_for_case, select_peer_observation
 from explode_unified_fixtures import _peer_cell
 from impls import BATCH_SOURCE_BLOCKERS, UNIFIED_BATCH_IMPLS
 from capture_stimulus import assemble_stream
@@ -128,7 +128,7 @@ def import_capture(store_root: Path, job_path: Path, capture_path: Path, provena
     records = {}
     for key, result in capture["results"].items():
         case = by_id[key]
-        request = case["request"] if execution else capture_input({**case, "chunks": [{"delta_text": text} for text in case["chunks"]]})
+        request = case["request"] if execution else request_for_case(case)
         if not typed_equal(result.get("capture_input"), request):
             raise ValueError(f"capture request differs from job: {key}")
         if implementation == "dynamo_v2":
@@ -329,8 +329,19 @@ def import_capture_groups(store_root: Path, groups: dict[str, list[tuple[Path, P
             history = store.histories[key]
             previous = {}
             cursor = unified_history._HistoryCursor(history)
-            for identity in history.ordered_capture_ids() if pending["targets"] else ():
+            ordered = history.ordered_capture_ids()
+            preceding = dict(zip(ordered, [None, *ordered[:-1]]))
+            # Published checkpoints stay byte-identical: replay them unchanged until
+            # the first imported or reordered checkpoint, then re-encode from there.
+            rewriting = bool(history.resolved_snapshots)
+            for identity in ordered if pending["targets"] else ():
                 target = pending["targets"].get(identity, pending["original"].get(identity, {}))
+                rewriting = rewriting or identity in pending["targets"] or identity not in pending["capture_hashes"] \
+                    or preceding[identity] != pending["preceding"].get(identity)
+                if not rewriting:
+                    cursor.advance(identity)
+                    previous = target
+                    continue
                 original = pending["original"].get(identity, {})
                 retained = {case for case, record in target.items() if case in original
                             and unified_history._capture_semantics_equal(record, original[case], case)}
@@ -340,8 +351,6 @@ def import_capture_groups(store_root: Path, groups: dict[str, list[tuple[Path, P
                                                        members=members if original else None,
                                                        suppressed=suppressed if original else None)
                 previous = target
-            ordered = history.ordered_capture_ids()
-            preceding = dict(zip(ordered, [None, *ordered[:-1]]))
             for identity, digest in pending["capture_hashes"].items():
                 if (identity in history.captures and preceding[identity] == pending["preceding"][identity]
                         and hashlib.sha256(canonical_typed(history.captures[identity]).encode()).hexdigest() == digest):

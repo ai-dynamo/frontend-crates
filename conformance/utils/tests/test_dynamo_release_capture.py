@@ -20,8 +20,9 @@ import capture_dynamo_unified_batch
 import capture_sources
 from capture_dynamo_versions import coverage_inventory, freeze_adapters, validate_adapter_binding, validate_frozen_adapters, validate_source_identity
 import gen_unified_golden as golden
+from impls import V1_UNAVAILABLE_FAMILIES
 import unified_history
-from v1_capture_retention import selected_targets
+from replay_latest import PINNED_LATEST_V1
 import generation_workers
 from viewer_catalog import _index_unified_families
 from capture_stimulus import execution_outcome, select_peer_observation
@@ -29,9 +30,17 @@ from replay_latest import latest_records
 from viewer_codec import typed_equal
 from capture_unified_job import build_job
 from import_peer_unified import digest, import_capture, import_captures, import_capture_groups
+from conformance.utils.tests import MODEL_CONTRACTS
 from conformance.utils.tests.test_unified_history import _change, _request, _write_capture, _write_family
 
 ROOT = Path(__file__).resolve().parents[3]
+STORE = ROOT / "conformance/fixtures-unified-v2"
+REGISTRY_PATH = ROOT / "conformance/utils/src/parser_families.yaml"
+_V1_REGISTRY = yaml.safe_load(REGISTRY_PATH.read_text())["unified"]
+V1_BATCH_FAMILIES = sorted(
+    family for family, entry in _V1_REGISTRY.items()
+    if entry.get("input_mode") != "admitted_pieces"
+)
 
 
 @pytest.mark.parametrize("source_kind,expected", [("absent", False), ("unsupported", True), ("supported", False)])
@@ -158,49 +167,64 @@ def test_all_engine_inventory_retains_stable_releases_yanks_and_source_blockers(
             assert all(len(artifact["sha256"]) == 64 and isinstance(artifact["yanked"], bool) for artifact in target["artifacts"])
 
 
-def test_v1_history_covers_registered_families_and_refreshes_current_snapshots():
-    store = ROOT / "conformance/fixtures-unified-v2"
-    registry = yaml.safe_load((ROOT / "conformance/utils/src/parser_families.yaml").read_text())["unified"]
-    legacy_families = {
-        family for family, entry in registry.items()
-        if entry["native"] is False
-        and not (store / "families" / family / "dynamo_v2.yaml").exists()
-    }
-    families = {path.parent.name for path in (store / "families").glob("*/inputs_and_golden.yaml")}
+def test_v1_history_registry_matches_authored_families():
+    registry = yaml.safe_load(REGISTRY_PATH.read_text())["unified"]
+    families = {path.parent.name for path in (STORE / "families").glob("*/inputs_and_golden.yaml")}
     assert families == set(registry)
-    inventory = yaml.safe_load((ROOT / "conformance/dynamo-capture-inventory.yaml").read_text())
-    versions = {target["version"] for target in selected_targets(inventory["targets"]) if target["implementation"] == "dynamo_v1"}
-    assert {"llama3_json", "qwen25"} <= legacy_families
-    assert len(versions) == 1
+    # Published v1 probes consume text; model-bound admitted pieces have no v1 capture.
+    batch_families = {family for family in families
+                      if registry[family].get("input_mode") != "admitted_pieces"}
+    # Declared unavailable families omit both versionless v1 Latest files.
+    no_parser = V1_UNAVAILABLE_FAMILIES
+    assert no_parser and no_parser <= batch_families
     implementations = {"dynamo_v1", "dynamo_v1_jail"}
-    for path in (store / "families").glob("*/dynamo_v1*.yaml"):
-        identity = unified_history.source_identity(path.relative_to(store).as_posix())
+    for family in no_parser:
+        for implementation in implementations:
+            latest = STORE / "families" / family / f"{implementation}.yaml"
+            assert not latest.exists(), latest
+        assert "dynamo_v1" not in registry[family].get("capture_pipelines", {}), family
+    legacy_families = {
+        family for family in ("llama3_json", "qwen25")
+        if registry[family]["native"] is False
+        and not (STORE / "families" / family / "dynamo_v2.yaml").exists()
+    }
+    assert {"llama3_json", "qwen25"} <= legacy_families
+
+
+@pytest.mark.parametrize("family", V1_BATCH_FAMILIES)
+def test_v1_history_refreshes_current_family_snapshots(family):
+    registry = yaml.safe_load(REGISTRY_PATH.read_text())["unified"]
+    family_root = STORE / "families" / family
+    implementations = {"dynamo_v1", "dynamo_v1_jail"}
+    if family in V1_UNAVAILABLE_FAMILIES:
+        pytest.skip(f"v1 does not publish parser captures for {family}")
+    legacy = registry[family]["native"] is False and not (family_root / "dynamo_v2.yaml").exists()
+    for path in family_root.glob("dynamo_v1*.yaml"):
+        identity = unified_history.source_identity(path.relative_to(STORE).as_posix())
         if identity["implementation"] in implementations:
             assert int(identity["version"].split(".")[0]) < 11, path
-    newest, = versions
-    current = capture_sources.current(ROOT)
+    current = capture_sources.current(ROOT, family)
     assert {(row["family"], row["implementation"], row["version"]) for row in current["captures"]
             if row["implementation"] in implementations} == {
-        (family, implementation, newest) for family in families for implementation in implementations
+        (family, implementation, PINNED_LATEST_V1) for implementation in implementations
     }
-    for family in sorted(families):
-        authored = unified_history.load_yaml(store / "families" / family / "inputs_and_golden.yaml")
-        active = {key: case for key, case in authored["cases"].items() if case["lifecycle"] == "active"}
-        if family in legacy_families:
-            assert {case["scenario"] for case in active.values()} == {
-                case_id[len("UNIFIED."):].rsplit(".", 1)[0] for case_id in golden.build_cases(family)
-            }
-        for implementation in implementations:
-            version, records = latest_records(ROOT, family, implementation, catalog=current)
-            assert version == newest
-            assert records.keys() == active.keys()
-            for key, record in records.items():
-                assert typed_equal(record["capture_input"], active[key]["request"])
-                origin = record.get("producer_origin") or record[f"{implementation}_capture_provenance"]
-                assert origin["version"] == version
-                assert origin["implementation"] == implementation
-                assert len(origin["results_sha256"]) == 64
-                assert execution_outcome(record, "batch")[0] != "source_build_blocker"
+    authored = unified_history.load_yaml(family_root / "inputs_and_golden.yaml")
+    active = {key: case for key, case in authored["cases"].items() if case["lifecycle"] == "active"}
+    if legacy:
+        assert {case["scenario"] for case in active.values()} == {
+            case_id[len("UNIFIED."):].rsplit(".", 1)[0] for case_id in golden.build_cases(family)
+        }
+    for implementation in implementations:
+        version, records = latest_records(ROOT, family, implementation, catalog=current)
+        assert version == PINNED_LATEST_V1
+        assert records.keys() == active.keys()
+        for key, record in records.items():
+            assert typed_equal(record["capture_input"], active[key]["request"])
+            origin = record.get("producer_origin") or record[f"{implementation}_capture_provenance"]
+            assert origin["version"] == version
+            assert origin["implementation"] == implementation
+            assert len(origin["results_sha256"]) == 64
+            assert execution_outcome(record, "batch")[0] != "source_build_blocker"
 
 
 def test_wrong_published_artifact_is_rejected_before_unpacking(monkeypatch, tmp_path):
@@ -553,7 +577,11 @@ def test_parallel_store_emission_matches_serial_bytes(v2_capture, tmp_path):
 def test_structural_tool_recovery_agrees_with_shared_corpus_policy(family):
     cases = golden.build_cases(family)
     call = {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}
-    if golden._MANIFEST[family].get("shared_scenarios"):
+    if family == "ergo":
+        # CONTROL call framing inside reasoning is data until its reasoning closer.
+        expected = MODEL_CONTRACTS["ergoRetainedNativeExamples"]["tool_in_reason"]
+        expected_with_text = MODEL_CONTRACTS["ergoRetainedNativeExamples"]["tool_in_reason_with_text"]
+    elif golden._MANIFEST[family].get("shared_scenarios"):
         expected = [
             {"kind": "reasoning", "text": "I should check. "}, call,
             {"kind": "reasoning", "text": " now answer"},

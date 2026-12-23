@@ -23,6 +23,7 @@ fn chunk(content: impl Into<String>) -> Annotated<CreateChatCompletionStreamResp
         },
         finish_reason: None,
         logprobs: None,
+        token_ids: None,
     };
     Annotated {
         data: Some(CreateChatCompletionStreamResponse {

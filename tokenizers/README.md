@@ -1,16 +1,49 @@
 # dynamo-tokenizers
 
 Efficient, versatile tokenization for LLM inference. Wraps Hugging Face,
-TikToken, fastokens, and Baseten Tokenizer backends behind a small
+SentencePiece, TikToken, fastokens, and Baseten Tokenizer backends behind a small
 encode/decode/sequence API designed for streaming detokenization.
 
 ## Features
 
 - **Multiple backends.** Hugging Face `tokenizers`, OpenAI `tiktoken`,
   `fastokens`, and `basetenkenizer` behind one trait.
+- **Ergo SentencePiece.** `ErgoTokenizer` uses the official SentencePiece C++
+  runtime for exact `.model` encoding and byte fallback. Building this backend
+  requires a C++ compiler and CMake; the library is linked statically.
 - **Streaming-friendly.** `Sequence` tracks incremental token-id appends and emits text deltas without re-decoding the full prefix.
 - **Prefix caching.** `CachedTokenizer` records prefix tokenizations at special-token boundaries; repeated prompts that share a system prefix re-encode only the trailing suffix, turning O(N) work into O(suffix_len).
 - **Hash verification.** Detect tokenizer drift across model versions.
+
+## Cargo features
+
+The default features are `parallel`, `hf`, `fastokens`, and `baseten`, preserving
+all backends and their existing batch behavior.
+
+| Feature | Enables |
+| --- | --- |
+| `parallel` | Rayon batch encoding for TikToken, Tekken, Ergo, and fastokens |
+| `hf` | Hugging Face backend |
+| `fastokens` | FastTokenizer and FastTikTokenTokenizer; includes `hf` for decoding |
+| `baseten` | BasetenTokenizer |
+
+With `default-features = false`, TikToken, Tekken, Ergo SentencePiece, caching,
+and streaming remain available. Batch encoding runs sequentially, and the normal
+dependency graph contains no Rayon. Loading a Hugging Face JSON tokenizer through
+the file factory requires `hf`; Tekken JSON files remain supported.
+
+Hugging Face `tokenizers 1.0.0`, `fastokens`, and `basetenkenizer` each depend on
+Rayon independently of `parallel`. Enabling these backend features brings Rayon
+back. Cargo unifies features, so every dependency on `dynamo-tokenizers` in a build
+must disable defaults to retain the minimal graph. `dynamo-renderer` depends on
+`dynamo-tokenizers` with default features, so a build that links `dynamo-renderer`
+gets all four features.
+
+## Hugging Face backend
+
+`HuggingFaceTokenizer` uses `tokenizers` 1.0.0 for encoding and decoding.
+`FastTokenizer` uses the same decoder. Both ignore saved padding and truncation
+settings and read special tokens from the adjacent `tokenizer_config.json`.
 
 ## Segmented prompts
 
@@ -41,6 +74,14 @@ let encoding = tokenizer.encode_segments(&segments)?;
 
 Segmented encoding preserves legacy tiktoken chunk boundaries for long-input
 token-ID parity, as required by Kimi K3.
+
+`ErgoTokenizer::from_file("/path/to/tokenizer.model")` loads a native Ergo
+SentencePiece artifact directly. The generic file factory selects it only when
+the checkpoint declares `model_type: "ergo"` or
+`tokenizer_class: "ErgoTokenizer"`. Its trusted segments must each contain one
+CONTROL spelling, such as `EncodeSegment::control("<ctrl3>")`; ordinary segments
+cannot insert those IDs. BOS is added only when explicitly requested. Prefix
+caching is currently disabled for this backend.
 
 ## Quick start
 

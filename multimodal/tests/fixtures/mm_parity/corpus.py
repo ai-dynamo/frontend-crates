@@ -79,10 +79,11 @@ def encode(image, fmt, **options):
     return buffer.getvalue()
 
 
-def exif_rotated_jpeg():
+def exif_rotated_jpeg(width=64, height=48, seed=7, noise=24):
     exif = Image.Exif()
     exif[0x0112] = 6
-    return encode(Image.fromarray(gradient(64, 48, 7)), "JPEG", quality=90, exif=exif)
+    image = Image.fromarray(gradient(width, height, seed, noise=noise))
+    return encode(image, "JPEG", quality=90, exif=exif)
 
 
 def animated_gif():
@@ -491,6 +492,18 @@ CORPUS = {
     # 512x512 is a tile of the Nemotron processor: no resize.
     "on_tile_512x512.png": lambda: encode(Image.fromarray(xor_pattern(512, 512, 0)), "PNG"),
     "corrupt.png": lambda: encode(Image.fromarray(xor_pattern(64, 64, 0)), "PNG")[:200],
+    # Step3-VL windows: a long side of exactly 728, before and after the square
+    # pad, 504-pixel windows past the bottom edge, and an aspect ratio above 4.
+    "wide_728x400.png": lambda: encode(Image.fromarray(gradient(728, 400, 66, noise=0)), "PNG"),
+    "wide_728x20.png": lambda: encode(Image.fromarray(gradient(728, 20, 67, noise=0)), "PNG"),
+    "wide_1000x300.png": lambda: encode(Image.fromarray(gradient(1000, 300, 68, noise=0)), "PNG"),
+    "wide_1000x200.png": lambda: encode(Image.fromarray(gradient(1000, 200, 69, noise=0)), "PNG"),
+    # The 3024 cap halves 6048x1001 to 3024x500.5, which truncates to 500; and an
+    # EXIF rotation of 504-pixel windows.
+    "rgb_6048x1001.png": lambda: encode(
+        Image.fromarray(gradient(6048, 1001, 70, noise=0)), "PNG"
+    ),
+    "exif_orientation6_1000x600.jpg": lambda: exif_rotated_jpeg(1000, 600, 71, noise=0),
 }
 
 # Files no Pillow option writes, kept as committed bytes: README.md has their recipe.

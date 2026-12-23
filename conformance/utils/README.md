@@ -2,7 +2,7 @@
 
 Unified v2 is the active conformance workflow. Deprecated toolcalling batch, stream, batch-on-stream, and Reasoning runners, generators, renderers, and tests are retired. The retired corpora and archive shards are removed. Unified capture YAML remains unchanged. Dynamo v1 observations captured against Unified requests remain selectable comparisons; they do not reactivate the deprecated test corpus.
 
-Latest YAML lives at `conformance/fixtures-unified-v2/families/<family>/<implementation>.yaml`. Each file contains complete records and sealed request bindings, with producer provenance separate from selection metadata. Authored inputs/GOLDEN live beside the captures in `inputs_and_golden.yaml`. Latest generation and parser tests read those inputs and versionless snapshots without historical reads or network access. Backfill, versioned-v2 removal, historical moves, and compression remain deferred; see [the scope and acceptance plan](../../docs/CONFORMANCE-LATEST-PLAN.md).
+Latest YAML and authored `inputs_and_golden.yaml` live under `conformance/fixtures-unified-v2/families/<family>/`. Follow [Latest captures and retained history](../README.md#latest-captures-and-retained-history) for native v2, sealed peer and v1 formats, and the history policy. Latest generation and parser tests require no historical reads or network access.
 
 ## Check changes
 
@@ -19,7 +19,7 @@ The six Node suites cover values, data/transport, resources/request bindings, mo
 
 Structural-tag cases require the pinned CPU verifier from `structural-tag-requirements.in`. Set `CONFORMANCE_GRAMMAR_PYTHON` to its interpreter when it differs from `python3`. The CI shard commands remain in `check.sh ci`; collection receipts reject missing or duplicate assignments.
 
-`ci/rust.sh` owns the workspace Rust CI commands, so adding a check does not require editing workflow YAML. It prepares one job-local authored GOLDEN snapshot for parallel tests, retains comparison reports after test failures, and skips reporting when an earlier check prevented tests from running. Task durations appear in the job summary. The workflow owns runner setup, the compilation cache, and artifact upload.
+`tools/rust.sh` owns the workspace Rust CI commands, so adding a check does not require editing workflow YAML. It prepares one job-local authored GOLDEN snapshot for parallel tests, retains comparison reports after test failures, and skips reporting when an earlier check prevented tests from running. Task durations appear in the job summary. The workflow owns runner setup, the compilation cache, and artifact upload.
 
 ## Generate and inspect the report
 
@@ -49,7 +49,7 @@ Source catalogs and publication JSON are generated inputs and stay outside Git. 
 
 ## Capture and retained evidence
 
-Contributors edit parser code and independently authored inputs/GOLDEN, run latest tests, then generate and inspect the report. Capture changes use normal PR review. Current native Dynamo v2 capture execution warns on GOLDEN differences and fails on differences from recorded latest YAML, including per-chunk deltas and error outcomes. Request bindings, provenance, and case coverage are validated. Backfills, input/GOLDEN corrections, and regenerated captures use normal PR review; each observation must remain bound to the request and producer that produced it.
+For behavior changes, follow [Parser behavior changes and recorded YAML](../README.md#parser-behavior-changes-and-recorded-yaml). Author inputs and GOLDEN independently, recapture affected native Latest, replay it, and inspect the report. Peer and historical observations retain their original request and producer evidence.
 
 Unified capture entrypoints are `src/capture_dynamo_versions.py`, `src/capture_peer_unified_versions.py`, and the engine-specific Unified adapters. Run their `--help` before use. Batch, stream, and jail-buffer identities remain distinct. Peer exceptions, unsupported APIs, missing source, and missing evidence remain explicit outcomes. The shared capture-stimulus owner validates request membership and normalized results; the peer adapter owns published-package compatibility.
 

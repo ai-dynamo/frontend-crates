@@ -10,6 +10,8 @@ from pathlib import Path
 import shutil
 import tarfile
 
+from packaging.version import Version
+
 import capture_sources
 import reconcile_dynamo_captures
 import unified_history
@@ -38,8 +40,9 @@ def migrate(root: Path, work: Path, *, publish=False):
     inventory_path = root / "conformance/dynamo-capture-inventory.yaml"
     latest = None
     if inventory_path.is_file():
-        selected = v1_capture_retention.selected_targets(unified_history.load_yaml(inventory_path)["targets"])
-        latest = next((target["version"] for target in selected if target["implementation"] == "dynamo_v1"), None)
+        target = v1_capture_retention.newest_stable_target(
+            unified_history.load_yaml(inventory_path)["targets"], "dynamo_v1", minimum=Version("11.0.0"))
+        latest = target["version"] if target is not None else None
     result = v1_capture_retention.retain(candidate, latest=latest)
     proof = {"original_inventory": expected, "current_sha256": current,
              "original_archive": str(archive), "original_archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
