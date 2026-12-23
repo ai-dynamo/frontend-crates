@@ -807,6 +807,14 @@ mod tojson_tests {
             render("{{ range(3) | tojson }}", json!(null)),
             r#"[0, 1, 2]"#
         );
+        // Overwritten values validate JSON keys only; private Number recovery runs only on surviving entries.
+        assert_eq!(
+            render(
+                "{{ {2: {'$serde_json::private::Number': 'bad'}, '2': 'ok'} | tojson }}",
+                json!(null)
+            ),
+            r#"{"2": "ok"}"#
+        );
         for bad_template in [
             "{{ {none: 'a'} | tojson }}",
             "{{ {2: {none: 'bad'}, '2': 'ok'} | tojson }}",

@@ -516,16 +516,17 @@ fn fromjson_tojson_round_trips_128_bit_integers_and_rejects_out_of_range() {
         r#"{"id": 7, "keep": 1}|7|{"id":7,"keep":1}"#
     );
 
-    // Mixed int/str keys colliding after JSON stringification match across both feature builds.
+    // Mixed int/str keys colliding after JSON stringification match across both feature builds,
+    // including shadowed objects carrying serde_json's reserved number key with nonnumeric text.
     let colliding_renderer = renderer(
-        "{{ {2: 'int', '2': 'str'} | tojson }}|{{ {'x': 0, 2: 'int', 'y': 1, '2': 'str'} | tojson }}",
+        "{{ {2: 'int', '2': 'str'} | tojson }}|{{ {'x': 0, 2: 'int', 'y': 1, '2': 'str'} | tojson }}|{{ {2: {'$serde_json::private::Number': 'bad'}, '2': 'ok'} | tojson }}",
         &[],
     );
     assert_eq!(
         colliding_renderer
             .render_raw_context("default", &json!({}))
             .unwrap(),
-        r#"{"2": "str"}|{"x": 0, "2": "str", "y": 1}"#
+        r#"{"2": "str"}|{"x": 0, "2": "str", "y": 1}|{"2": "ok"}"#
     );
 
     for (repr, expected_detail) in [

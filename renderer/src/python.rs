@@ -134,12 +134,6 @@ fn validate_template_json_value(value: &minijinja::Value, sort_keys: bool) -> Re
     match object.repr() {
         ObjectRepr::Map => {
             let mut pairs: Vec<_> = object.try_iter_pairs().into_iter().flatten().collect();
-            if let Some(repr) = private_number_repr(&pairs) {
-                repr.parse::<serde_json::Number>()
-                    .map(|_| ())
-                    .map_err(|err| err.to_string())?;
-                return Ok(());
-            }
             if sort_keys {
                 python_sort_keys(&mut pairs).map_err(str::to_owned)?;
             }
