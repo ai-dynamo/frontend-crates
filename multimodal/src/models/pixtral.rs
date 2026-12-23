@@ -233,7 +233,7 @@ impl MmFamilyProcessor for PixtralProcessor {
         let mut pixel_values = Vec::new();
         pixel_values
             .try_reserve_exact(3 * plane)
-            .map_err(|_| MmError::limit_exceeded("pixtral: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("pixtral: feature allocation failed"))?;
         pixel_values.resize(3 * plane, 0.0f32);
         let resized;
         let data = if (th, tw) != (h, w) {

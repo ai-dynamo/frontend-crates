@@ -13,6 +13,7 @@
 
 use std::borrow::Cow;
 
+use crate::buffers::zeroed;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
@@ -180,35 +181,36 @@ impl Phi3VProcessor {
 }
 
 /// PIL's `Image.transpose(TRANSPOSE)` of an HWC RGB buffer.
-fn transpose(rgb: &[u8], height: usize, width: usize) -> Vec<u8> {
-    let mut out = vec![0u8; rgb.len()];
+fn transpose(rgb: &[u8], height: usize, width: usize) -> Result<Vec<u8>> {
+    let mut out = zeroed(rgb.len()).map_err(|_| failed())?;
     for y in 0..height {
         for x in 0..width {
             let (src, dst) = ((y * width + x) * 3, (x * height + y) * 3);
             out[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
         }
     }
-    out
+    Ok(out)
+}
+
+fn failed() -> MmError {
+    MmError::allocation_failed("phi3_v: cannot allocate the pixels")
 }
 
 /// Each output index's four taps and weights: torch's `HelperInterpCubic`
 /// (A = -0.75, no antialias, clamped taps).
-fn cubic_taps(in_size: usize, out_size: usize) -> Vec<([usize; 4], [f32; 4])> {
+fn cubic_taps(in_size: usize, out_size: usize) -> Result<Vec<([usize; 4], [f32; 4])>> {
     const A: f32 = -0.75;
     let near = |x: f32| ((A + 2.0) * x - (A + 3.0)) * x * x + 1.0;
     let far = |x: f32| ((A * x - 5.0 * A) * x + 8.0 * A) * x - 4.0 * A;
     let scale = in_size as f32 / out_size as f32;
-    (0..out_size)
-        .map(|i| {
-            let real = scale * (i as f32 + 0.5) - 0.5;
-            let index = (real.floor() as i64).min(in_size as i64 - 1);
-            let t = (real - index as f32).clamp(0.0, 1.0);
-            let taps = core::array::from_fn(|j| {
-                (index + j as i64 - 1).clamp(0, in_size as i64 - 1) as usize
-            });
-            (taps, [far(t + 1.0), near(t), near(1.0 - t), far(2.0 - t)])
-        })
-        .collect()
+    try_vec((0..out_size).map(|i| {
+        let real = scale * (i as f32 + 0.5) - 0.5;
+        let index = (real.floor() as i64).min(in_size as i64 - 1);
+        let t = (real - index as f32).clamp(0.0, 1.0);
+        let taps =
+            core::array::from_fn(|j| (index + j as i64 - 1).clamp(0, in_size as i64 - 1) as usize);
+        (taps, [far(t + 1.0), near(t), near(1.0 - t), far(2.0 - t)])
+    }))
 }
 
 /// Four taps summed as torch's AVX2 and AVX-512 CPU dispatch sums them: the
@@ -222,8 +224,8 @@ fn sum4(values: [f32; 4], weights: [f32; 4]) -> f32 {
 
 /// `torch.nn.functional.interpolate(mode="bicubic")` of a planar `[3, H, W]`
 /// f32 image to `[3, TILE, TILE]`: rows weigh the columns' sums.
-fn global_view(planar: &[f32], height: usize, width: usize, out: &mut [f32]) {
-    let (rows, cols) = (cubic_taps(height, TILE), cubic_taps(width, TILE));
+fn global_view(planar: &[f32], height: usize, width: usize, out: &mut [f32]) -> Result<()> {
+    let (rows, cols) = (cubic_taps(height, TILE)?, cubic_taps(width, TILE)?);
     for (c, plane) in out.chunks_exact_mut(TILE * TILE).enumerate() {
         let src = &planar[c * height * width..(c + 1) * height * width];
         for (y, (row_taps, row_weights)) in rows.iter().enumerate() {
@@ -233,6 +235,7 @@ fn global_view(planar: &[f32], height: usize, width: usize, out: &mut [f32]) {
             }
         }
     }
+    Ok(())
 }
 
 impl MmFamilyProcessor for Phi3VProcessor {
@@ -271,7 +274,7 @@ impl MmFamilyProcessor for Phi3VProcessor {
         }
         let plan = self.plan(w, h)?;
         let (src, sh, sw) = if plan.transposed {
-            (Cow::Owned(transpose(rgb, h, w)), w, h)
+            (Cow::Owned(transpose(rgb, h, w)?), w, h)
         } else {
             (Cow::Borrowed(rgb.as_slice()), h, w)
         };
@@ -289,18 +292,20 @@ impl MmFamilyProcessor for Phi3VProcessor {
         };
         let row = plan.width * 3;
         let top = (plan.padded_height - plan.height) / 2;
-        let mut padded = vec![255u8; plan.padded_height * row];
+        let mut padded = Vec::new();
+        (padded.try_reserve_exact(plan.padded_height * row)).map_err(|_| failed())?;
+        padded.resize(plan.padded_height * row, 255u8);
         padded[top * row..(top + plan.height) * row].copy_from_slice(&resized);
         let (hd, ph, pw) = if plan.transposed {
             (
-                transpose(&padded, plan.padded_height, plan.width),
+                transpose(&padded, plan.padded_height, plan.width)?,
                 plan.width,
                 plan.padded_height,
             )
         } else {
             (padded, plan.padded_height, plan.width)
         };
-        let mut planar = vec![0f32; 3 * ph * pw];
+        let mut planar = zeroed::<f32>(3 * ph * pw).map_err(|_| failed())?;
         for (c, plane) in planar.chunks_exact_mut(ph * pw).enumerate() {
             for (value, pixel) in plane.iter_mut().zip(hd.chunks_exact(3)) {
                 *value = self.lut[c][pixel[c] as usize];
@@ -308,8 +313,8 @@ impl MmFamilyProcessor for Phi3VProcessor {
         }
         let tile = 3 * TILE * TILE;
         let crops = self.spec.num_crops as usize + 1;
-        let mut pixel_values = vec![0f32; crops * tile];
-        global_view(&planar, ph, pw, &mut pixel_values[..tile]);
+        let mut pixel_values = zeroed(crops * tile).map_err(|_| failed())?;
+        global_view(&planar, ph, pw, &mut pixel_values[..tile])?;
         let cols = pw / TILE;
         for (t, out) in pixel_values[tile..]
             .chunks_exact_mut(tile)

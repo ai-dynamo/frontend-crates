@@ -24,8 +24,8 @@ use crate::image::try_filled;
 use crate::models::qwen_vl::Resampler;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout, try_name,
-    try_vec,
+    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout, try_collect,
+    try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result};
@@ -571,7 +571,7 @@ impl MmFamilyProcessor for Gemma4Processor {
         media: &[DecodedMedia],
     ) -> Result<Vec<ProcessedItem>> {
         self.check_video_bytes(media)?;
-        media.iter().map(|item| self.process_item(item)).collect()
+        try_collect(media.iter().map(|item| self.process_item(item)))
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {

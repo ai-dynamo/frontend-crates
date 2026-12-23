@@ -17,6 +17,7 @@
 
 use std::borrow::Cow;
 
+use crate::buffers::zeroed;
 use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
@@ -382,11 +383,11 @@ impl QwenVlProcessor {
             feature: Tensor {
                 shape: try_vec([num_patches, self.patch_dim()])?,
                 data: TensorData::F32(patchify(
-                    &vec![data; tps],
+                    &try_vec(std::iter::repeat_n(data, tps))?,
                     (th, tw),
                     (ps, m, tps),
                     &self.lut,
-                )),
+                )?),
             },
             aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),
@@ -427,12 +428,13 @@ pub(crate) fn patchify(
     (h, w): (usize, usize),
     (ps, m, tps): (usize, usize, usize),
     lut: &[[f32; 256]; 3],
-) -> Vec<f32> {
+) -> Result<Vec<f32>> {
     let (gh, gw) = (h / ps, w / ps);
     let dim = 3 * tps * ps * ps;
     let block_row = gw * m * dim; // one merged-block row of patches
     let block_rows = gh / m; // per temporal patch
-    let mut out = vec![0.0f32; frames.len() / tps * gh * gw * dim];
+    let mut out = zeroed(frames.len() / tps * gh * gw * dim)
+        .map_err(|_| MmError::allocation_failed("patchify: feature allocation failed"))?;
 
     execution::for_chunks_mut(&mut out, block_row, |i, chunk| {
         let (t, i) = (i / block_rows, i % block_rows);
@@ -465,7 +467,7 @@ pub(crate) fn patchify(
             }
         }
     });
-    out
+    Ok(out)
 }
 
 impl MmFamilyProcessor for QwenVlProcessor {
@@ -1097,7 +1099,7 @@ mod tests {
             }
         }
         let proc = QwenVlProcessor::new(tiny_spec()).unwrap();
-        let pv = patchify(&[&rgb, &rgb], (h, w), (2, 2, 2), &proc.lut);
+        let pv = patchify(&[&rgb, &rgb], (h, w), (2, 2, 2), &proc.lut).unwrap();
         let dim = 24; // 3 * tps * ps * ps
         assert_eq!(pv.len(), 2 * 4 * dim);
 

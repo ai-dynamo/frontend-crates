@@ -160,7 +160,7 @@ impl HyV4VlProcessor {
             feature: Tensor {
                 shape: try_vec([(th / ps) * (tw / ps), 3 * ps * ps])?,
                 // One-pixel merge blocks give HF's row-major patch order.
-                data: TensorData::F32(patchify(&[&resized], (th, tw), (ps, 1, 1), &self.lut)),
+                data: TensorData::F32(patchify(&[&resized], (th, tw), (ps, 1, 1), &self.lut)?),
             },
             aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),

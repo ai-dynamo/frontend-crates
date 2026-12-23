@@ -151,7 +151,7 @@ impl MmFamilyProcessor for DeepseekV41Processor {
         let mut feature = Vec::new();
         feature
             .try_reserve_exact(len)
-            .map_err(|_| MmError::limit_exceeded("deepseek_v41: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("deepseek_v41: feature allocation failed"))?;
         feature.resize(len, 0);
         let resized;
         let pixels = if (at.height, at.width) != (height, width) {

@@ -486,7 +486,6 @@ impl MuseSparkProcessor {
             (ceil_h, floor_w),
             (ceil_h, ceil_w),
         ])
-        .into_iter()
         .filter(|&(rows, cols)| {
             rows > 0 && cols > 0 && (min..=max).contains(&((rows * cols) as f64))
         })
@@ -915,7 +914,7 @@ impl MuseSparkProcessor {
         let mut pixel_values = Vec::new();
         pixel_values
             .try_reserve_exact(3 * plane * frames.len())
-            .map_err(|_| MmError::limit_exceeded("muse_spark: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("muse_spark: feature allocation failed"))?;
         pixel_values.resize(3 * plane * frames.len(), 0.0f32);
         let resize = |rgb: &[u8]| {
             ((th, tw) != (h, w))
@@ -939,7 +938,7 @@ impl MuseSparkProcessor {
             let batch = execution::threads().min(frames.len());
             let batches = pixel_values.chunks_mut(batch * 3 * plane);
             for (out, frames) in batches.zip(frames.chunks(batch)) {
-                let resized = execution::try_map(frames, |rgb| resize(rgb))?;
+                let resized = execution::try_map_items(frames, |rgb| resize(rgb))?;
                 execution::for_chunks_mut(out, 3 * plane, |frame, out| {
                     let rgb = resized[frame].as_deref().unwrap_or(frames[frame]);
                     for (c, channel) in out.chunks_exact_mut(plane).enumerate() {
@@ -959,7 +958,7 @@ fn side(n: usize) -> Result<u32> {
 /// The iteration order of `set(items)` in CPython 3.8 and later, for small
 /// nonnegative int pairs: SGLang picks the first of equally distorted grids in
 /// this order, and `(n, n)` ties `(n + 1, n + 1)` whenever both fit.
-fn cpython_set_order(items: [(u64, u64); 4]) -> Vec<(u64, u64)> {
+fn cpython_set_order(items: [(u64, u64); 4]) -> impl Iterator<Item = (u64, u64)> {
     const PRIME_1: u64 = 11_400_714_785_074_694_791;
     const PRIME_2: u64 = 14_029_467_366_897_019_727;
     const PRIME_5: u64 = 2_870_177_450_012_600_261;
@@ -994,7 +993,7 @@ fn cpython_set_order(items: [(u64, u64); 4]) -> Vec<(u64, u64)> {
         }
         table[slot] = Some(item);
     }
-    table.into_iter().flatten().collect()
+    table.into_iter().flatten()
 }
 
 impl MmFamilyProcessor for MuseSparkProcessor {
@@ -1176,14 +1175,14 @@ mod tests {
     fn set_order_matches_cpython() {
         let product = |h: u64, w: u64| [(h, w), (h, w + 1), (h + 1, w), (h + 1, w + 1)];
         assert_eq!(
-            cpython_set_order(product(1, 1)),
+            cpython_set_order(product(1, 1)).collect::<Vec<_>>(),
             [(1, 1), (1, 2), (2, 1), (2, 2)]
         );
         assert_eq!(
-            cpython_set_order(product(2, 2)),
+            cpython_set_order(product(2, 2)).collect::<Vec<_>>(),
             [(2, 3), (3, 2), (3, 3), (2, 2)]
         );
-        assert_eq!(cpython_set_order([(5, 7); 4]), [(5, 7)]);
+        assert!(cpython_set_order([(5, 7); 4]).eq([(5, 7)]));
     }
 
     const START: i32 = 200_080;

@@ -14,6 +14,7 @@
 
 use std::borrow::Cow;
 
+use crate::buffers::zeroed;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::try_resize_rgb;
 use crate::models::clip::{ClipPipeline, MAX_RESIZED_PIXELS};
@@ -275,7 +276,8 @@ impl MmFamilyProcessor for LlavaNextProcessor {
         let [best_h, best_w] = self.best_resolution(height, width);
         let (fit_h, fit_w) = fit_into(height, width, [best_h, best_w]);
         let fitted = resize(fit_h, fit_w)?;
-        let mut canvas = vec![0u8; best_h * best_w * 3];
+        let mut canvas = zeroed::<u8>(best_h * best_w * 3)
+            .map_err(|_| MmError::allocation_failed("llava_next: canvas allocation failed"))?;
         let (top, left) = ((best_h - fit_h) / 2, (best_w - fit_w) / 2);
         for (y, row) in fitted.chunks_exact(fit_w * 3).enumerate() {
             let start = ((top + y) * best_w + left) * 3;
@@ -287,12 +289,13 @@ impl MmFamilyProcessor for LlavaNextProcessor {
         let mut pixel_values = Vec::new();
         pixel_values
             .try_reserve_exact(tiles * plane)
-            .map_err(|_| MmError::limit_exceeded("llava_next: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("llava_next: feature allocation failed"))?;
         pixel_values.resize(tiles * plane, 0.0f32);
         let (base, grid) = pixel_values.split_at_mut(plane);
         self.clip
             .pixel_values_into(&resize(tile, tile)?, tile, tile, base)?;
-        let mut cut = vec![0u8; tile * tile * 3];
+        let mut cut = zeroed::<u8>(tile * tile * 3)
+            .map_err(|_| MmError::allocation_failed("llava_next: tile allocation failed"))?;
         for (index, out) in grid.chunks_exact_mut(plane).enumerate() {
             let (y0, x0) = (index / cols * tile, index % cols * tile);
             for (y, row) in cut.chunks_exact_mut(tile * 3).enumerate() {

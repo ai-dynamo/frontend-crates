@@ -198,7 +198,7 @@ impl MmFamilyProcessor for InklingProcessor {
         let mut feature = Vec::new();
         feature
             .try_reserve_exact(len)
-            .map_err(|_| MmError::limit_exceeded("inkling: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("inkling: feature allocation failed"))?;
         feature.resize(len, 0u16);
         let resized;
         let pixels = if (sw, sh) != (w, h) {

@@ -181,9 +181,8 @@ impl Navit {
                 MmError::limit_exceeded(format!("{}: feature size overflows usize", self.family))
             })?;
         let mut out = Vec::new();
-        out.try_reserve_exact(len).map_err(|_| {
-            MmError::limit_exceeded(format!("{}: feature allocation failed", self.family))
-        })?;
+        out.try_reserve_exact(len)
+            .map_err(|_| MmError::allocation_failed("moonvit: feature allocation failed"))?;
         out.resize(len, 0f32);
         let elems = 3 * ps * ps;
         execution::for_chunks_mut(&mut out, gw * elems, |i, row| {
