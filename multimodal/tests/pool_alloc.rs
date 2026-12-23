@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The pool's own allocations. A pixel allocation that fails below its size
-//! cutoff gives an error, not an abort, and a buffer that it lends leaves nothing
-//! on the heap. Lives in its own test binary because it replaces the global allocator.
+//! cutoff gives an error, not an abort, and an empty pool leaves nothing on the
+//! heap. Lives in its own test binary because it replaces the global allocator.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -58,7 +58,7 @@ fn a_refused_small_webp_pixel_allocation_is_retried_once_then_an_error() {
 }
 
 #[test]
-fn a_dropped_pool_buffer_leaves_nothing_on_the_heap() {
+fn an_empty_pool_leaves_nothing_on_the_heap() {
     let llava = registry::processor_from_spec(
         r#"{"family": "llava", "image_token_id": 32000, "patch_size": 14,
             "num_additional_image_tokens": 1, "vision_feature_select_strategy": "default",
@@ -72,8 +72,19 @@ fn a_dropped_pool_buffer_leaves_nothing_on_the_heap() {
         height: 336,
         width: 336,
     };
+    let item = || llava.process_item(&image).unwrap();
     buffers::set_idle_limit(1 << 20);
     let live = LIVE.get();
-    drop(llava.process_item(&image).unwrap());
+    drop(item());
+    assert_eq!(LIVE.get(), live);
+
+    // The pool cannot keep a tensor of 1,354,752 bytes under a limit of 1 MiB.
+    buffers::recycle_processed_items([item()]);
+    assert_eq!(LIVE.get(), live);
+
+    buffers::set_idle_limit(2 << 20);
+    buffers::recycle_processed_items([item()]);
+    assert_eq!(LIVE.get(), live + 336 * 336 * 3 * 4);
+    drop(item());
     assert_eq!(LIVE.get(), live);
 }
