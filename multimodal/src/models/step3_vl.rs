@@ -30,7 +30,7 @@ use crate::processor::{
     TensorData, TokenLayout, try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
-use crate::{MmError, Result};
+use crate::{MmError, Result, error_text};
 
 /// The remote code's literals: the side of the global view and of a patch,
 /// the features of each, and the longest side before the window plan.
@@ -156,9 +156,9 @@ fn crop(
 
 fn plan(width: usize, height: usize, spec: &Step3VlSpec) -> Result<Plan> {
     if width == 0 || height == 0 {
-        return Err(MmError::invalid_input(
-            "step3_vl: image sides must be positive",
-        ));
+        return Err(MmError::invalid_input(error_text(format_args!(
+            "step3_vl: image sides must be positive"
+        ))));
     }
     let ratio = width as f64 / height as f64;
     let (mut w, mut h) = (width, height);
@@ -169,9 +169,9 @@ fn plan(width: usize, height: usize, spec: &Step3VlSpec) -> Result<Plan> {
             .checked_mul(side)
             .is_none_or(|n| n > MAX_RESIZED_PIXELS)
         {
-            return Err(MmError::limit_exceeded(format!(
+            return Err(MmError::limit_exceeded(error_text(format_args!(
                 "step3_vl: a {width}x{height} image pads to more than {MAX_RESIZED_PIXELS} pixels"
-            )));
+            ))));
         }
         (w, h, pad) = (side, side, Some(side));
     }
@@ -180,9 +180,9 @@ fn plan(width: usize, height: usize, spec: &Step3VlSpec) -> Result<Plan> {
         let scale = MAX_SIDE as f64 / long as f64;
         (w, h) = ((w as f64 * scale) as usize, (h as f64 * scale) as usize);
         if w == 0 || h == 0 {
-            return Err(MmError::invalid_input(format!(
+            return Err(MmError::invalid_input(error_text(format_args!(
                 "step3_vl: a {width}x{height} image resizes to a side of 0 pixels"
-            )));
+            ))));
         }
     }
     let window = match spec.enable_patch {
@@ -205,10 +205,10 @@ fn plan(width: usize, height: usize, spec: &Step3VlSpec) -> Result<Plan> {
         grid,
     };
     if plan.patches().saturating_mul(PATCH * PATCH) > MAX_RESIZED_PIXELS {
-        return Err(MmError::limit_exceeded(format!(
+        return Err(MmError::limit_exceeded(error_text(format_args!(
             "step3_vl: a {width}x{height} image cuts {} patches, more than {MAX_RESIZED_PIXELS} pixels",
             plan.patches()
-        )));
+        ))));
     }
     Ok(plan)
 }
@@ -378,13 +378,15 @@ impl MmFamilyProcessor for Step3VlProcessor {
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
         let DecodedMedia::Image { rgb, height, width } = media else {
-            return Err(MmError::unsupported("step3_vl: expects an RGB image"));
+            return Err(MmError::unsupported(error_text(format_args!(
+                "step3_vl: expects an RGB image"
+            ))));
         };
         let (height, width) = (*height, *width);
         if height.checked_mul(width).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
-            return Err(MmError::invalid_input(
-                "step3_vl: rgb length does not match height * width * 3",
-            ));
+            return Err(MmError::invalid_input(error_text(format_args!(
+                "step3_vl: rgb length does not match height * width * 3"
+            ))));
         }
         let plan = plan(width, height, &self.spec)?;
         let (source, side) = match plan.pad {

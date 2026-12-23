@@ -25,7 +25,7 @@ use crate::processor::{
     try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder;
-use crate::{MmError, Result};
+use crate::{MmError, Result, error_text};
 
 /// Resolved processor params: the ids, the vision tower and the pinpoints from
 /// `config.json`, the knobs from `preprocessor_config.json`.
@@ -173,9 +173,9 @@ impl LlavaNextProcessor {
     /// per grid row.
     fn count(&self, height: usize, width: usize) -> Result<usize> {
         if height == 0 || width == 0 {
-            return Err(MmError::invalid_input(
-                "llava_next: image sides must be positive",
-            ));
+            return Err(MmError::invalid_input(error_text(format_args!(
+                "llava_next: image sides must be positive"
+            ))));
         }
         let tile = self.spec.shortest_edge as usize;
         let [best_h, best_w] = self.best_resolution(height, width);
@@ -249,13 +249,15 @@ impl MmFamilyProcessor for LlavaNextProcessor {
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
         let DecodedMedia::Image { rgb, height, width } = media else {
-            return Err(MmError::unsupported("llava_next: expects an RGB image"));
+            return Err(MmError::unsupported(error_text(format_args!(
+                "llava_next: expects an RGB image"
+            ))));
         };
         let (height, width) = (*height, *width);
         if height.checked_mul(width).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
-            return Err(MmError::invalid_input(
-                "llava_next: rgb length does not match height * width * 3",
-            ));
+            return Err(MmError::invalid_input(error_text(format_args!(
+                "llava_next: rgb length does not match height * width * 3"
+            ))));
         }
         let count = self.count(height, width)?;
         let tile = self.spec.shortest_edge as usize;

@@ -14,7 +14,7 @@ use std::borrow::Cow;
 
 use crate::image::resize::try_resize_rgb_window;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
-use crate::{MmError, Result, buffers};
+use crate::{MmError, Result, buffers, error_text};
 
 /// A bound on the resized image, which is far larger than the file for a thin
 /// image (1x3080 resizes to 336x1,034,880). It equals the largest image that
@@ -75,7 +75,9 @@ impl ClipPipeline {
     /// the long side.
     fn resized_size(&self, height: usize, width: usize) -> Result<(usize, usize)> {
         if height == 0 || width == 0 {
-            return Err(MmError::invalid_input("clip: image sides must be positive"));
+            return Err(MmError::invalid_input(error_text(format_args!(
+                "clip: image sides must be positive"
+            ))));
         }
         let (short, long) = if width <= height {
             (width, height)
@@ -85,9 +87,9 @@ impl ClipPipeline {
         let new_short = self.shortest_edge;
         let new_long = (new_short as f64 * long as f64 / short as f64).trunc();
         if new_short as f64 * new_long > MAX_RESIZED_PIXELS as f64 {
-            return Err(MmError::limit_exceeded(format!(
+            return Err(MmError::limit_exceeded(error_text(format_args!(
                 "clip: a {width}x{height} image resizes to more than {MAX_RESIZED_PIXELS} pixels"
-            )));
+            ))));
         }
         let new_long = new_long as usize;
         Ok(if width <= height {
@@ -116,9 +118,9 @@ impl ClipPipeline {
         out: &mut [f32],
     ) -> Result<()> {
         if height.checked_mul(width).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
-            return Err(MmError::invalid_input(
-                "clip: rgb length does not match height * width * 3",
-            ));
+            return Err(MmError::invalid_input(error_text(format_args!(
+                "clip: rgb length does not match height * width * 3"
+            ))));
         }
         let (h, w) = self.resized_size(height, width)?;
         let [crop_h, crop_w] = self.crop_size;

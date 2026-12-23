@@ -125,14 +125,26 @@ impl MmError {
     /// `LimitExceeded` for a failed allocation; the message stays empty when
     /// the heap cannot hold it, so building the error never aborts.
     pub(crate) fn allocation_failed(message: &'static str) -> Self {
-        let mut text = String::new();
-        if text.try_reserve_exact(message.len()).is_ok() {
-            text.push_str(message);
+        Self::limit_exceeded(error_text(format_args!("{message}")))
+    }
+}
+
+/// The text of an error, or an empty string when the heap cannot hold it.
+/// `format!` and `to_string` abort there, for example when an invalid image
+/// follows images whose outputs fill the heap.
+pub(crate) fn error_text(message: std::fmt::Arguments<'_>) -> String {
+    struct Fallible(String);
+    impl std::fmt::Write for Fallible {
+        fn write_str(&mut self, part: &str) -> std::fmt::Result {
+            (self.0.try_reserve(part.len())).map_err(|_| std::fmt::Error)?;
+            self.0.push_str(part);
+            Ok(())
         }
-        Self::LimitExceeded {
-            message: text,
-            source: None,
-        }
+    }
+    let mut text = Fallible(String::new());
+    match std::fmt::Write::write_fmt(&mut text, message) {
+        Ok(()) => text.0,
+        Err(_) => String::new(),
     }
 }
 
