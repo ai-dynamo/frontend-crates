@@ -33,8 +33,9 @@ static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// A buffer under this many bytes stays with the allocator, which reuses it
 /// without page faults.
 const SMALLEST: usize = 256 << 10;
-/// The handed-out buffers a pool remembers; it forgets the oldest past this.
-const OUT: usize = 256;
+/// The idle buffers a pool keeps at most, and the handed-out buffers it
+/// remembers; it forgets the oldest past this.
+const SLOTS: usize = 256;
 
 /// The idle bytes of every pool.
 static HELD: AtomicUsize = AtomicUsize::new(0);
@@ -44,17 +45,24 @@ static KEEP: AtomicBool = AtomicBool::new(false);
 /// limit, so the setter sees the admitted bytes or the giver sees the new limit.
 static ADMIT: Mutex<()> = Mutex::new(());
 
+/// Both lists are inline, so that an empty pool leaves nothing on the heap.
 pub(crate) struct Pool<T> {
-    idle: Vec<Vec<T>>,
+    /// A slot with no capacity is free.
+    idle: [Vec<T>; SLOTS],
     /// Address and capacity of each buffer handed out and not given back: empty slots,
-    /// then the oldest first. Inline, so that a call leaves no allocation behind.
-    out: [(usize, usize); OUT],
+    /// then the oldest first.
+    out: [(usize, usize); SLOTS],
 }
 
 impl<T> Pool<T> {
+    const EMPTY: Self = Self {
+        idle: [const { Vec::new() }; SLOTS],
+        out: [(0, 0); SLOTS],
+    };
+
     fn track(&mut self, buf: &Vec<T>) {
         self.out.rotate_left(1);
-        self.out[OUT - 1] = id(buf);
+        self.out[SLOTS - 1] = id(buf);
     }
 
     /// Forget `buf`; false when the pool did not hand it out.
@@ -82,10 +90,7 @@ macro_rules! pooled {
         // SAFETY: all-zero bytes are 0 or 0.0, the type's default.
         unsafe impl Pooled for $t {
             fn pool() -> &'static Mutex<Pool<$t>> {
-                static POOL: Mutex<Pool<$t>> = Mutex::new(Pool {
-                    idle: Vec::new(),
-                    out: [(0, 0); OUT],
-                });
+                static POOL: Mutex<Pool<$t>> = Mutex::new(Pool::EMPTY);
                 &POOL
             }
         }
@@ -189,7 +194,7 @@ fn env_limit(mib: Option<String>) -> Option<usize> {
 /// Free every idle buffer and kept coefficient table.
 pub(crate) fn release() {
     fn drain<T: Pooled>() {
-        let idle = std::mem::take(&mut pool::<T>().idle);
+        let idle = std::mem::replace(&mut pool::<T>().idle, [const { Vec::new() }; SLOTS]);
         HELD.fetch_sub(idle.iter().map(bytes).sum(), Ordering::Relaxed);
     }
     drain::<u8>();
@@ -205,15 +210,18 @@ pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
         return;
     }
     let mut pool = pool::<T>();
-    if !pool.untrack(&buf) || pool.idle.try_reserve(1).is_err() {
+    if !pool.untrack(&buf) {
         return;
     }
+    let Some(slot) = pool.idle.iter_mut().find(|slot| slot.capacity() == 0) else {
+        return;
+    };
     let admit = ADMIT.lock().unwrap_or_else(PoisonError::into_inner);
     let held = HELD.load(Ordering::Relaxed);
     if held.checked_add(size).is_some_and(|held| held <= limit()) {
         HELD.fetch_add(size, Ordering::Relaxed);
         drop(admit);
-        pool.idle.push(buf);
+        *slot = buf;
     }
 }
 
@@ -225,8 +233,7 @@ pub(crate) fn discard<T: Pooled>(buf: Vec<T>) {
 /// An idle buffer of exactly `len` values: a larger one would hold memory that
 /// the caller's next allocation may need.
 fn kept<T>(pool: &mut Pool<T>, len: usize) -> Option<Vec<T>> {
-    let at = (pool.idle.iter()).position(|b| b.capacity() == len)?;
-    let buf = pool.idle.swap_remove(at);
+    let buf = std::mem::take((pool.idle.iter_mut()).find(|b| b.capacity() == len)?);
     HELD.fetch_sub(bytes(&buf), Ordering::Relaxed);
     Some(buf)
 }
@@ -334,10 +341,14 @@ mod tests {
     /// An idle limit above every buffer that the tests give back.
     const ROOM: usize = 640 << 20;
 
-    fn all_idle_empty() -> bool {
-        pool::<u8>().idle.is_empty()
-            && pool::<u16>().idle.is_empty()
-            && pool::<f32>().idle.is_empty()
+    fn idle<T: Pooled>() -> usize {
+        (pool::<T>().idle.iter())
+            .filter(|b| b.capacity() > 0)
+            .count()
+    }
+
+    fn all_idle() -> usize {
+        idle::<u8>() + idle::<u16>() + idle::<f32>()
     }
 
     #[test]
@@ -347,7 +358,7 @@ mod tests {
         set_idle_limit(ROOM);
         let len = 9_999_991;
         give_back(try_dirty::<f32>(len).unwrap());
-        assert!(pool::<f32>().idle.is_empty());
+        assert_eq!(idle::<f32>(), 0);
 
         let mut buf = try_dirty::<f32>(len).unwrap();
         buf[len - 1] = 7.0;
@@ -369,9 +380,9 @@ mod tests {
         give_back(zeros);
         assert!(pool::<f32>().idle.iter().any(|b| b.as_ptr() == kept));
         set_idle_limit(0);
-        assert!(pool::<f32>().idle.is_empty());
+        assert_eq!(idle::<f32>(), 0);
         give_back(try_dirty::<f32>(len).unwrap());
-        assert!(pool::<f32>().idle.is_empty());
+        assert_eq!(idle::<f32>(), 0);
         let untracked = try_dirty::<f32>(len - 1).unwrap();
         assert!(!pool::<f32>().out.contains(&id(&untracked)));
         LIMIT.store(usize::MAX, Ordering::Relaxed);
@@ -386,6 +397,21 @@ mod tests {
         give_back(try_dirty::<u8>(len).unwrap());
         let smaller = 513 * 256 * 3;
         assert_eq!(try_empty::<u8>(smaller).unwrap().capacity(), smaller);
+        LIMIT.store(usize::MAX, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_full_pool_frees_the_next_buffer() {
+        let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        set_idle_limit(0);
+        set_idle_limit(ROOM);
+        recycle_processed_items(Vec::new());
+        for extra in 0..=SLOTS {
+            give_back(try_dirty::<u8>(SMALLEST + extra).unwrap());
+        }
+        assert_eq!(idle::<u8>(), SLOTS);
+        set_idle_limit(0);
+        assert_eq!((idle::<u8>(), HELD.load(Ordering::Relaxed)), (0, 0));
         LIMIT.store(usize::MAX, Ordering::Relaxed);
     }
 
@@ -407,9 +433,9 @@ mod tests {
                 }
                 start.wait();
                 set_idle_limit(0);
-                assert!(all_idle_empty());
+                assert_eq!(all_idle(), 0);
             });
-            assert!(all_idle_empty());
+            assert_eq!(all_idle(), 0);
         }
         LIMIT.store(usize::MAX, Ordering::Relaxed);
     }
