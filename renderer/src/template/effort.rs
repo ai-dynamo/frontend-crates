@@ -93,18 +93,21 @@ impl EffortTemplate {
         let explicit = has_explicit_effort
             .then_some(native_effort)
             .or_else(|| {
-                req.reasoning_effort().filter(|effort| {
-                    !(matches!(self, Self::Beam) && effort.as_str() == Some("none"))
-                })
+                req.reasoning_effort()
+                    .filter(|effort| {
+                        !(matches!(self, Self::Beam) && effort.as_str() == Some("none"))
+                    })
+                    .map(normalize_effort_override)
             })
-            .or_else(|| args?.get("reasoning_effort").map(Value::from_serialize));
+            .or_else(|| {
+                args?
+                    .get("reasoning_effort")
+                    .map(crate::python::template_value)
+            });
         if let Some(effort) = explicit.filter(|v| !v.is_none() && !v.is_undefined()) {
             let overrides = Value::from_iter([
                 ("emit_default_thinking_effort", Value::from(true)),
-                (
-                    key,
-                    normalize_effort_override(effort, has_explicit_effort, req, args),
-                ),
+                (key, effort),
             ]);
             return Ok(merge_maps([ctx, overrides]));
         }
@@ -119,19 +122,14 @@ const GLM53_DEFAULT: &str = "{%- set effective_reasoning_effort = reasoning_effo
 const MUSE_SEPARATOR: &str = r"{{- '\n\n' -}}";
 const MUSE_CALL: &str = "{{- render_reasoning() -}}";
 
-fn normalize_effort_override(
-    effort: Value,
-    has_explicit_effort: bool,
-    req: &dyn OAIChatLikeRequest,
-    args: Option<&std::collections::HashMap<String, serde_json::Value>>,
-) -> Value {
-    if has_explicit_effort {
+fn normalize_effort_override(effort: Value) -> Value {
+    use minijinja::value::ValueKind;
+
+    if !matches!(
+        effort.kind(),
+        ValueKind::Map | ValueKind::Seq | ValueKind::Iterable
+    ) {
         return effort;
-    }
-    if req.reasoning_effort().is_none()
-        && let Some(arg) = args.and_then(|args| args.get("reasoning_effort"))
-    {
-        return crate::python::template_value(arg);
     }
     crate::python::template_json(&effort)
         .map(|json| crate::python::template_value(&json))
@@ -140,6 +138,7 @@ fn normalize_effort_override(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::collections::HashMap;
 
     use minijinja::Value;
@@ -163,6 +162,33 @@ mod tests {
 
         fn reasoning_effort(&self) -> Option<Value> {
             self.effort.clone()
+        }
+
+        fn should_add_generation_prompt(&self) -> bool {
+            true
+        }
+
+        fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {
+            (!self.args.is_empty()).then_some(&self.args)
+        }
+    }
+
+    struct OneShotEffortRequest {
+        effort: RefCell<Option<Value>>,
+        args: HashMap<String, serde_json::Value>,
+    }
+
+    impl OAIChatLikeRequest for OneShotEffortRequest {
+        fn model(&self) -> String {
+            "test-model".to_string()
+        }
+
+        fn messages(&self) -> Value {
+            Value::from_serialize(json!([{"role": "user", "content": "hi"}]))
+        }
+
+        fn reasoning_effort(&self) -> Option<Value> {
+            self.effort.borrow_mut().take()
         }
 
         fn should_add_generation_prompt(&self) -> bool {
@@ -253,5 +279,25 @@ mod tests {
             muse.render(&muse_map).unwrap(),
             "\n\njson={\"$serde_json::private::Number\": \"42\"}"
         );
+
+        // One-shot adapter: reasoning_effort() is read once, so fallback args["reasoning_effort"]
+        // must not overwrite the selected top-level override.
+        let one_shot_str = OneShotEffortRequest {
+            effort: RefCell::new(Some(Value::from("high"))),
+            args: HashMap::from([
+                ("emit_default_thinking_effort".into(), json!(false)),
+                ("reasoning_effort".into(), json!("low")),
+            ]),
+        };
+        assert_eq!(muse.render(&one_shot_str).unwrap(), "\n\njson=\"high\"");
+
+        let one_shot_num = OneShotEffortRequest {
+            effort: RefCell::new(Some(Value::from_serialize(json!(32)))),
+            args: HashMap::from([
+                ("emit_default_thinking_effort".into(), json!(false)),
+                ("reasoning_effort".into(), json!("low")),
+            ]),
+        };
+        assert_eq!(muse.render(&one_shot_num).unwrap(), "\n\njson=32");
     }
 }

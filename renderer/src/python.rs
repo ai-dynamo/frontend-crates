@@ -63,17 +63,24 @@ impl serde::Serialize for TemplateJsonValue<'_> {
                 if self.sort_keys {
                     python_sort_keys(&mut pairs).map_err(S::Error::custom)?;
                 }
-                let mut entries: Vec<(String, minijinja::Value)> = Vec::with_capacity(pairs.len());
-                let mut positions: std::collections::HashMap<String, usize> =
-                    std::collections::HashMap::with_capacity(pairs.len());
-                for (key, value) in pairs {
-                    let key_str = json_map_key(&key).map_err(S::Error::custom)?;
-                    if let Some(&index) = positions.get(&key_str) {
-                        // Validate shadowed values just as `serde_json::to_value` does before
-                        // overwriting a colliding key.
+                let mut entries: Vec<(std::borrow::Cow<'_, str>, &minijinja::Value)> =
+                    Vec::with_capacity(pairs.len());
+                let mut positions: HashMap<std::borrow::Cow<'_, str>, usize> =
+                    HashMap::with_capacity(pairs.len());
+                for (key, value) in &pairs {
+                    let key_str = json_map_key(key).map_err(S::Error::custom)?;
+                    if let Some(&index) = positions.get(key_str.as_ref()) {
+                        // Validate shadowed values with the same serializer rules before
+                        // overwriting a colliding key, matching `serde_json::to_value`.
                         let shadowed = std::mem::replace(&mut entries[index].1, value);
-                        validate_template_json_value(&shadowed, self.sort_keys)
-                            .map_err(S::Error::custom)?;
+                        serde::Serialize::serialize(
+                            &TemplateJsonValue {
+                                value: shadowed,
+                                sort_keys: self.sort_keys,
+                            },
+                            &mut serde_json::Serializer::new(io::sink()),
+                        )
+                        .map_err(S::Error::custom)?;
                     } else {
                         positions.insert(key_str.clone(), entries.len());
                         entries.push((key_str, value));
@@ -81,7 +88,7 @@ impl serde::Serialize for TemplateJsonValue<'_> {
                 }
                 serializer.collect_map(entries.iter().map(|(key, value)| {
                     (
-                        key.as_str(),
+                        key.as_ref(),
                         TemplateJsonValue {
                             value,
                             sort_keys: self.sort_keys,
@@ -103,34 +110,6 @@ impl serde::Serialize for TemplateJsonValue<'_> {
             }
             _ => self.value.serialize(serializer),
         }
-    }
-}
-
-fn validate_template_json_value(value: &minijinja::Value, sort_keys: bool) -> Result<(), String> {
-    use minijinja::value::ObjectRepr;
-
-    let Some(object) = value.as_object() else {
-        return Ok(());
-    };
-    match object.repr() {
-        ObjectRepr::Map => {
-            let mut pairs: Vec<_> = object.try_iter_pairs().into_iter().flatten().collect();
-            if sort_keys {
-                python_sort_keys(&mut pairs).map_err(str::to_owned)?;
-            }
-            for (key, item) in &pairs {
-                json_map_key(key).map_err(str::to_owned)?;
-                validate_template_json_value(item, sort_keys)?;
-            }
-            Ok(())
-        }
-        ObjectRepr::Seq | ObjectRepr::Iterable => {
-            for item in object.try_iter().into_iter().flatten() {
-                validate_template_json_value(&item, sort_keys)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
     }
 }
 
@@ -157,23 +136,24 @@ fn python_sort_keys(
     Ok(())
 }
 
-fn json_map_key(key: &minijinja::Value) -> Result<String, &'static str> {
+fn json_map_key(key: &minijinja::Value) -> Result<std::borrow::Cow<'_, str>, &'static str> {
     use minijinja::value::ValueKind;
+    use std::borrow::Cow;
 
     match key.kind() {
-        ValueKind::String => Ok(key.as_str().unwrap_or_default().to_owned()),
-        ValueKind::Bool => Ok(if key.is_true() { "true" } else { "false" }.to_owned()),
+        ValueKind::String => Ok(Cow::Borrowed(key.as_str().unwrap_or_default())),
+        ValueKind::Bool => Ok(Cow::Borrowed(if key.is_true() { "true" } else { "false" })),
         ValueKind::Number => {
             if key.is_integer() {
-                Ok(key.to_string())
+                Ok(Cow::Owned(key.to_string()))
             } else {
                 let float = f64::try_from(key.clone()).map_err(|_| "key must be a string")?;
                 let number =
                     serde_json::Number::from_f64(float).ok_or("float key must be finite")?;
-                Ok(number.to_string())
+                Ok(Cow::Owned(number.to_string()))
             }
         }
-        ValueKind::Plain => Ok(key.to_string()),
+        ValueKind::Plain => Ok(Cow::Owned(key.to_string())),
         _ => Err("key must be a string"),
     }
 }
@@ -269,22 +249,28 @@ fn json_parse_error(err: serde_json::Error) -> minijinja::Error {
 }
 
 enum ParsedJson<'a> {
-    Value(minijinja::Value),
+    Scalar(minijinja::Value),
     Number(&'a str),
     Array(Vec<ParsedJson<'a>>),
-    Object(Vec<(String, ParsedJson<'a>)>),
+    Object(Vec<(std::borrow::Cow<'a, str>, ParsedJson<'a>)>),
 }
 
 impl ParsedJson<'_> {
     fn into_value(self) -> Result<minijinja::Value, minijinja::Error> {
         match self {
-            Self::Value(value) => Ok(value),
+            Self::Scalar(value) => Ok(value),
             Self::Number(repr) => parse_json_number_repr(repr)
                 .map_err(|err| minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, err)),
             Self::Array(items) => items.into_iter().map(Self::into_value).collect(),
             Self::Object(entries) => entries
                 .into_iter()
-                .map(|(key, item)| Ok((key, item.into_value()?)))
+                .map(|(key, item)| {
+                    let key = match key {
+                        std::borrow::Cow::Borrowed(s) => minijinja::Value::from(s),
+                        std::borrow::Cow::Owned(s) => minijinja::Value::from(s),
+                    };
+                    Ok((key, item.into_value()?))
+                })
                 .collect(),
         }
     }
@@ -332,7 +318,12 @@ impl<'a> JsonTemplateParser<'a> {
         match self.peek() {
             Some(b'{') => self.parse_object(remaining_depth),
             Some(b'[') => self.parse_array(remaining_depth),
-            Some(b'"') => self.parse_string().map(|s| ParsedJson::Value(s.into())),
+            Some(b'"') => self.parse_string().map(|s| {
+                ParsedJson::Scalar(match s {
+                    std::borrow::Cow::Borrowed(s) => minijinja::Value::from(s),
+                    std::borrow::Cow::Owned(s) => minijinja::Value::from(s),
+                })
+            }),
             Some(b't') => self.parse_literal("true", minijinja::Value::from(true)),
             Some(b'f') => self.parse_literal("false", minijinja::Value::from(false)),
             Some(b'n') => self.parse_literal("null", minijinja::Value::from(())),
@@ -348,13 +339,13 @@ impl<'a> JsonTemplateParser<'a> {
     ) -> Result<ParsedJson<'a>, minijinja::Error> {
         if self.input[self.pos..].starts_with(expected) {
             self.pos += expected.len();
-            Ok(ParsedJson::Value(value))
+            Ok(ParsedJson::Scalar(value))
         } else {
             Err(self.syntax_error())
         }
     }
 
-    fn parse_string(&mut self) -> Result<String, minijinja::Error> {
+    fn parse_string(&mut self) -> Result<std::borrow::Cow<'a, str>, minijinja::Error> {
         let start = self.pos;
         if self.peek() != Some(b'"') {
             return Err(self.syntax_error());
@@ -368,9 +359,10 @@ impl<'a> JsonTemplateParser<'a> {
                     let end = self.pos;
                     self.pos += 1;
                     if !has_escape {
-                        return Ok(self.input[start + 1..end].to_owned());
+                        return Ok(std::borrow::Cow::Borrowed(&self.input[start + 1..end]));
                     }
                     return serde_json::from_str::<String>(&self.input[start..=end])
+                        .map(std::borrow::Cow::Owned)
                         .map_err(|_| self.syntax_error());
                 }
                 b'\\' => {
@@ -461,13 +453,12 @@ impl<'a> JsonTemplateParser<'a> {
         Self::check_depth(remaining_depth)?;
         self.pos += 1; // skip '{'
         self.skip_ws();
-        let mut entries: Vec<(String, ParsedJson<'a>)> = Vec::new();
+        let mut entries: Vec<(std::borrow::Cow<'a, str>, ParsedJson<'a>)> = Vec::new();
         if self.peek() == Some(b'}') {
             self.pos += 1;
             return Ok(ParsedJson::Object(entries));
         }
-        let mut positions: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
+        let mut positions: HashMap<std::borrow::Cow<'a, str>, usize> = HashMap::new();
         loop {
             let key = self.parse_string()?;
             self.skip_ws();
