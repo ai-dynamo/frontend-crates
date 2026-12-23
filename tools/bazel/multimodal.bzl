@@ -37,6 +37,7 @@ def multimodal_tests():
         "exif_planning": _fixtures("decode/pillow_exif_lossless.rgb", "decode/pillow_raw_exif_*.png"),
         "glm5_next_geometry": _fixtures("glm5_next/geometry.json"),
         "pixtral_planning": _fixtures("pixtral/geometry.json"),
+        "pool_alloc": _fixtures("mm_parity/images/lossy_90x70.webp"),
         "unit_test": _fixtures("decode/**", "hy_v4_vl/config.json", "hy_v4_vl/processor_config.json", "transforms/*.f32le", "video/glm_walk_frames.txt"),
         "video_golden": _fixtures("video/qwen3_vl_frames.txt", "video/even_frames_pre_resize.txt", "video/round_f32_frames.txt"),
         "webp_threads": _fixtures("mm_parity/images/lossy_90x70.webp"),

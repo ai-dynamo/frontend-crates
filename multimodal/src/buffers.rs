@@ -1,0 +1,397 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Large buffers kept between calls.
+//!
+//! The feature tensor is the largest buffer of a call: a 3840x2160 Qwen image
+//! writes 196 MB. Decoded pixels and resize planes come next. Each fresh
+//! buffer costs one page fault per page on its first write. A caller that sets
+//! an idle limit with [`set_idle_limit`] or `DYN_MM_BUFFER_POOL_MB`, and gives
+//! its outputs back with [`recycle_processed_items`] and its decoded media with
+//! [`recycle_decoded_media`], lets the next call write into pages that are
+//! already mapped. The default limit is 0 and the pool keeps nothing before the
+//! first give-back, so a caller that does not do both gets the allocations it
+//! had without the pool.
+//!
+//! The pool keeps only the buffers it handed out. A buffer that another
+//! producer allocated goes back to the allocator, which reuses it for that
+//! producer's next call.
+
+use std::collections::{TryReserveError, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+use crate::processor::{DecodedMedia, ProcessedItem, TensorData};
+
+/// The idle bytes the pools keep together unless [`set_idle_limit`] or
+/// `DYN_MM_BUFFER_POOL_MB` sets another limit. A buffer given back past the
+/// limit is freed.
+const DEFAULT_LIMIT: usize = 0;
+/// The limit from [`set_idle_limit`]; `usize::MAX` until its first call.
+static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// A buffer under this many bytes stays with the allocator, which reuses it
+/// without page faults.
+const SMALLEST: usize = 256 << 10;
+/// The handed-out buffers a pool remembers; it forgets the oldest past this.
+const OUT: usize = 256;
+
+/// The idle bytes of every pool.
+static HELD: AtomicUsize = AtomicUsize::new(0);
+/// Set by the first [`recycle_processed_items`] or [`recycle_decoded_media`].
+static KEEP: AtomicBool = AtomicBool::new(false);
+/// Held while a buffer is admitted and while [`set_idle_limit`] swaps the
+/// limit, so the setter sees the admitted bytes or the giver sees the new limit.
+static ADMIT: Mutex<()> = Mutex::new(());
+
+pub(crate) struct Pool<T> {
+    idle: Vec<Vec<T>>,
+    /// Address and capacity of each buffer handed out and not given back.
+    out: VecDeque<(usize, usize)>,
+}
+
+/// An element type with a pool of its own.
+///
+/// # Safety
+///
+/// All-zero bytes must be a valid value, equal to `Default::default()`.
+pub(crate) unsafe trait Pooled: Copy + Default + Send + 'static {
+    fn pool() -> &'static Mutex<Pool<Self>>;
+}
+
+macro_rules! pooled {
+    ($($t:ty),*) => {$(
+        // SAFETY: all-zero bytes are 0 or 0.0, the type's default.
+        unsafe impl Pooled for $t {
+            fn pool() -> &'static Mutex<Pool<$t>> {
+                static POOL: Mutex<Pool<$t>> = Mutex::new(Pool {
+                    idle: Vec::new(),
+                    out: VecDeque::new(),
+                });
+                &POOL
+            }
+        }
+    )*};
+}
+
+pooled!(u8, u16, f32);
+
+fn pool<T: Pooled>() -> std::sync::MutexGuard<'static, Pool<T>> {
+    T::pool().lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn id<T>(buf: &Vec<T>) -> (usize, usize) {
+    (buf.as_ptr() as usize, buf.capacity())
+}
+
+fn bytes<T>(buf: &Vec<T>) -> usize {
+    buf.capacity() * size_of::<T>()
+}
+
+/// Give the tensor buffers of `items` to the next calls of any processor, up to
+/// the limit of [`set_idle_limit`].
+pub fn recycle_processed_items(items: impl IntoIterator<Item = ProcessedItem>) {
+    keep();
+    for item in items {
+        let tensors = std::iter::once(item.feature).chain(item.aux.into_iter().map(|(_, t)| t));
+        for tensor in tensors {
+            match tensor.data {
+                TensorData::F32(buf) => give_back(buf),
+                TensorData::Bf16(buf) => give_back(buf),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Give the pixel buffers of decoded `media` to the next decodes, up to the
+/// limit of [`set_idle_limit`].
+pub fn recycle_decoded_media(media: impl IntoIterator<Item = DecodedMedia>) {
+    keep();
+    for media in media {
+        match media {
+            DecodedMedia::Image { rgb: buf, .. }
+            | DecodedMedia::ImageRgba { rgba: buf, .. }
+            | DecodedMedia::Video { rgb: buf, .. } => give_back(buf),
+            DecodedMedia::Audio { samples, .. } => give_back(samples),
+        }
+    }
+}
+
+/// Keep at most `bytes` of idle buffers, and free them all when more are idle.
+/// The last call wins over `DYN_MM_BUFFER_POOL_MB` (MiB) and the default of 0,
+/// which keeps none.
+pub fn set_idle_limit(bytes: usize) {
+    let held = {
+        let _admit = ADMIT.lock().unwrap_or_else(PoisonError::into_inner);
+        LIMIT.store(bytes.min(usize::MAX - 1), Ordering::Relaxed);
+        HELD.load(Ordering::Relaxed)
+    };
+    if held > bytes {
+        release();
+    }
+}
+
+fn keep() {
+    // Read the environment here: give_back also runs when an allocation fails.
+    limit();
+    KEEP.store(true, Ordering::Release);
+}
+
+fn limit() -> usize {
+    static ENV: OnceLock<usize> = OnceLock::new();
+    match LIMIT.load(Ordering::Relaxed) {
+        usize::MAX => *ENV.get_or_init(|| env_limit(std::env::var("DYN_MM_BUFFER_POOL_MB").ok())),
+        set => set,
+    }
+}
+
+/// The limit for a `DYN_MM_BUFFER_POOL_MB` value; the default when it is unset
+/// or not a whole number.
+fn env_limit(mib: Option<String>) -> usize {
+    mib.and_then(|mib| mib.trim().parse::<usize>().ok())
+        .map_or(DEFAULT_LIMIT, |mib| {
+            mib.saturating_mul(1 << 20).min(usize::MAX - 1)
+        })
+}
+
+/// Free every idle buffer.
+pub(crate) fn release() {
+    fn drain<T: Pooled>() {
+        let idle = std::mem::take(&mut pool::<T>().idle);
+        HELD.fetch_sub(idle.iter().map(bytes).sum(), Ordering::Relaxed);
+    }
+    drain::<u8>();
+    drain::<u16>();
+    drain::<f32>();
+}
+
+/// Keep `buf` for a later take when the pool handed it out.
+pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
+    let size = bytes(&buf);
+    if !KEEP.load(Ordering::Acquire) || size < SMALLEST {
+        return;
+    }
+    let mut pool = pool::<T>();
+    let Some(at) = pool.out.iter().position(|&out| out == id(&buf)) else {
+        return;
+    };
+    pool.out.remove(at);
+    if pool.idle.try_reserve(1).is_err() {
+        return;
+    }
+    let admit = ADMIT.lock().unwrap_or_else(PoisonError::into_inner);
+    let held = HELD.load(Ordering::Relaxed);
+    if held.checked_add(size).is_some_and(|held| held <= limit()) {
+        HELD.fetch_add(size, Ordering::Relaxed);
+        drop(admit);
+        pool.idle.push(buf);
+    }
+}
+
+/// Free `buf` without keeping it, for a producer whose decode failed.
+pub(crate) fn discard<T: Pooled>(buf: Vec<T>) {
+    pool::<T>().out.retain(|&out| out != id(&buf));
+}
+
+/// An idle buffer of exactly `len` values: a larger one would hold memory that
+/// the caller's next allocation may need.
+fn kept<T>(pool: &mut Pool<T>, len: usize) -> Option<Vec<T>> {
+    let at = (pool.idle.iter()).position(|b| b.capacity() == len)?;
+    let buf = pool.idle.swap_remove(at);
+    HELD.fetch_sub(bytes(&buf), Ordering::Relaxed);
+    Some(buf)
+}
+
+fn reserved<T>(len: usize) -> Result<Vec<T>, TryReserveError> {
+    let mut buf = Vec::new();
+    buf.try_reserve_exact(len)?;
+    Ok(buf)
+}
+
+/// `len` zeros. Fresh pages from the allocator are zero already, so a large
+/// buffer costs no write here.
+fn zeroed<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+    if let Ok(layout) = std::alloc::Layout::array::<T>(len)
+        && layout.size() > 0
+    {
+        // SAFETY: the layout is not zero-sized.
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
+        if !ptr.is_null() {
+            // SAFETY: the global allocator gave `ptr` this layout, and `Pooled`
+            // makes all-zero bytes a valid `T`.
+            return Ok(unsafe { Vec::from_raw_parts(ptr.cast(), len, len) });
+        }
+    }
+    let mut buf = reserved(len)?;
+    buf.resize(len, T::default());
+    Ok(buf)
+}
+
+/// A buffer for `len` values, and whether the pool kept it from an earlier call.
+fn kept_or_fresh<T: Pooled>(
+    len: usize,
+    fresh: fn(usize) -> Result<Vec<T>, TryReserveError>,
+) -> Result<(Vec<T>, bool), TryReserveError> {
+    // Idle buffers must not fail an allocation that succeeds without them.
+    let alloc = || {
+        fresh(len).or_else(|error| {
+            if std::alloc::Layout::array::<T>(len).is_err() {
+                return Err(error);
+            }
+            release();
+            fresh(len)
+        })
+    };
+    // At a limit of 0 no give-back keeps a buffer, so there is nothing to track.
+    if len.saturating_mul(size_of::<T>()) < SMALLEST || limit() == 0 {
+        return Ok((alloc()?, false));
+    }
+    // Track every checkout, so that the first give-back can keep it.
+    let kept = KEEP
+        .load(Ordering::Relaxed)
+        .then(|| kept(&mut pool::<T>(), len))
+        .flatten();
+    let was_kept = kept.is_some();
+    let buf = match kept {
+        Some(buf) => buf,
+        None => alloc()?,
+    };
+    let mut pool = pool::<T>();
+    if pool.out.len() == OUT {
+        pool.out.pop_front();
+    }
+    // An untracked buffer goes back to the allocator when it is given back.
+    if pool.out.try_reserve(1).is_ok() {
+        pool.out.push_back(id(&buf));
+    }
+    Ok((buf, was_kept))
+}
+
+/// An empty buffer with room for `len` values, for a producer that appends
+/// them or writes its spare capacity.
+pub(crate) fn try_empty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+    let (mut buf, _) = kept_or_fresh(len, reserved)?;
+    buf.clear();
+    Ok(buf)
+}
+
+/// `len` values for a producer that writes every one: zeros in a fresh
+/// buffer, a previous call's values in a kept one.
+pub(crate) fn try_dirty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+    let (mut buf, _) = kept_or_fresh(len, zeroed)?;
+    buf.truncate(len);
+    buf.resize(len, T::default());
+    Ok(buf)
+}
+
+/// `len` zeros, for a producer that may leave some values unwritten.
+pub(crate) fn try_zeroed<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
+    let (mut buf, kept) = kept_or_fresh(len, zeroed)?;
+    buf.truncate(len);
+    if kept {
+        buf.fill(T::default());
+    }
+    buf.resize(len, T::default());
+    Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+
+    use super::*;
+
+    /// Serializes the tests that change `KEEP` or the limit.
+    static SERIAL: Mutex<()> = Mutex::new(());
+    /// An idle limit above every buffer that the tests give back.
+    const ROOM: usize = 640 << 20;
+
+    fn all_idle_empty() -> bool {
+        pool::<u8>().idle.is_empty()
+            && pool::<u16>().idle.is_empty()
+            && pool::<f32>().idle.is_empty()
+    }
+
+    #[test]
+    fn the_pool_keeps_nothing_before_a_recycle_then_serves_the_next_take() {
+        let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        KEEP.store(false, Ordering::Relaxed);
+        set_idle_limit(ROOM);
+        let len = 9_999_991;
+        give_back(try_dirty::<f32>(len).unwrap());
+        assert!(pool::<f32>().idle.is_empty());
+
+        let mut buf = try_dirty::<f32>(len).unwrap();
+        buf[len - 1] = 7.0;
+        let at = buf.as_ptr();
+        recycle_processed_items(Vec::new());
+        give_back(buf);
+        let again = try_dirty::<f32>(len).unwrap();
+        assert_eq!((again.as_ptr(), again[len - 1]), (at, 7.0));
+        give_back(again);
+        let zeros = try_zeroed::<f32>(len).unwrap();
+        assert_eq!((zeros.as_ptr(), zeros[len - 1]), (at, 0.0));
+
+        let foreign = vec![0.0f32; len];
+        let at = foreign.as_ptr();
+        give_back(foreign);
+        assert!(pool::<f32>().idle.iter().all(|b| b.as_ptr() != at));
+
+        let kept = zeros.as_ptr();
+        give_back(zeros);
+        assert!(pool::<f32>().idle.iter().any(|b| b.as_ptr() == kept));
+        set_idle_limit(0);
+        assert!(pool::<f32>().idle.is_empty());
+        give_back(try_dirty::<f32>(len).unwrap());
+        assert!(pool::<f32>().idle.is_empty());
+        let untracked = try_dirty::<f32>(len - 1).unwrap();
+        assert!(!pool::<f32>().out.contains(&id(&untracked)));
+        LIMIT.store(usize::MAX, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_smaller_take_gets_no_spare_capacity_from_a_kept_buffer() {
+        let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        set_idle_limit(ROOM);
+        recycle_processed_items(Vec::new());
+        let len = 1024 * 256 * 3;
+        give_back(try_dirty::<u8>(len).unwrap());
+        let smaller = 513 * 256 * 3;
+        assert_eq!(try_empty::<u8>(smaller).unwrap().capacity(), smaller);
+        LIMIT.store(usize::MAX, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn no_buffer_is_idle_after_set_idle_limit_zero_returns_during_give_backs() {
+        let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        recycle_processed_items(Vec::new());
+        for _ in 0..500 {
+            set_idle_limit(ROOM);
+            let bufs: Vec<Vec<u8>> = (0..8).map(|_| try_dirty::<u8>(SMALLEST).unwrap()).collect();
+            let start = Barrier::new(bufs.len() + 1);
+            std::thread::scope(|s| {
+                for buf in bufs {
+                    let start = &start;
+                    s.spawn(move || {
+                        start.wait();
+                        give_back(buf);
+                    });
+                }
+                start.wait();
+                set_idle_limit(0);
+                assert!(all_idle_empty());
+            });
+            assert!(all_idle_empty());
+        }
+        LIMIT.store(usize::MAX, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_env_limit_is_whole_mib_or_zero() {
+        assert_eq!(env_limit(None), 0);
+        assert_eq!(env_limit(Some(" 512 ".into())), 512 << 20);
+        assert_eq!(env_limit(Some("0".into())), 0);
+        assert_eq!(env_limit(Some("1.5".into())), 0);
+        assert_eq!(env_limit(Some("-1".into())), 0);
+    }
+}

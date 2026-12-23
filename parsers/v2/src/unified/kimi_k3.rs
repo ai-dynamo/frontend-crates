@@ -28,7 +28,7 @@ use crate::unified::{
     GuidedChannel, GuidedChannelState, GuidedGrammar, GuidedReasoning, GuidedRouted,
     MalformedToolCall, MalformedToolCallPolicy, NativeToolCompletion, NativeUnified,
     ResponseFraming, ToolCallPolicy, UnifiedParser, UnifiedParserInit, UnifiedParserOutput,
-    UnifiedParserStartingState,
+    UnifiedParserStartingState, restore_guided_literals,
 };
 
 const OPEN: &str = "<|open|>";
@@ -2314,7 +2314,12 @@ impl KimiK3Native {
             self.buffer.drain(..malformed_len);
             return true;
         };
-        let name = attr_value(&attrs, "tool").unwrap_or_default().to_string();
+        let name = attr_value(&attrs, "tool").unwrap_or_default();
+        // Decoded pieces arrive shielded, and the output restores only arguments.
+        let name = match self.token_policy {
+            Some(_) => restore_guided_literals(name),
+            None => name.to_string(),
+        };
         if name.is_empty() && self.reject_malformed_call() {
             return true;
         }
@@ -6221,5 +6226,40 @@ mod tests {
             assert_eq!(parser.reset_native(), "");
             assert!(!parser.warned_trailing_after_done);
         });
+    }
+
+    #[test]
+    fn decoded_native_call_name_keeps_its_literal_text() {
+        use crate::unified::DecodedPiece::{Control, Text};
+        for name in ["a<b", "a\u{e001}b", "a\u{e000}b"] {
+            let header = format!("call tool=\"{name}\" index=\"1\"");
+            let mut parser = with_decoded_pieces();
+            parser
+                .initialize_request(UnifiedParserInit::default())
+                .unwrap();
+            let mut out = UnifiedParserOutput::default();
+            parser
+                .parse_decoded_pieces_into(
+                    &[
+                        Control(163587),
+                        Text(&header),
+                        Control(163589),
+                        Control(163588),
+                        Text("call"),
+                        Control(163589),
+                    ],
+                    &mut out,
+                )
+                .unwrap();
+            out.append(&mut parser.finish().unwrap());
+            assert_eq!(
+                assemble(&out.events),
+                [UnifiedEvent::ToolCall {
+                    name: name.into(),
+                    arguments: serde_json::json!({}),
+                }],
+                "{name:?}"
+            );
+        }
     }
 }
