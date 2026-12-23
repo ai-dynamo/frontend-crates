@@ -97,7 +97,9 @@ impl HfJinjaRenderer {
 
     /// Render the named template with the supplied JSON object and any mixin
     /// fallbacks. Returns [`PromptRenderError::InvalidRequest`] for a non-object
-    /// context and propagates MiniJinja lookup and rendering errors.
+    /// context or a JSON number outside MiniJinja's representable range
+    /// (integers outside `i128..=u128` or non-finite floats), and propagates
+    /// MiniJinja lookup and rendering errors.
     pub fn render_raw_context(
         &self,
         template_name: &str,
@@ -110,7 +112,7 @@ impl HfJinjaRenderer {
             .into());
         };
         let tmpl = self.env.get_template(template_name)?;
-        let ctx = self.mixins.context_with_fallbacks(entries);
+        let ctx = self.mixins.context_with_fallbacks(entries)?;
         Ok(tmpl.render(&ctx)?)
     }
 }

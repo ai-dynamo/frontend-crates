@@ -560,14 +560,23 @@ pub fn fromjson(value: Value) -> Result<Value, Error> {
     let parsed: serde_json::Value = serde_json::from_str(text).map_err(|err| {
         Error::new(ErrorKind::InvalidOperation, "cannot parse JSON").with_source(err)
     })?;
-    Ok(crate::python::template_value(&parsed))
+    crate::python::try_template_value(&parsed)
+        .map_err(|err| Error::new(ErrorKind::InvalidOperation, err))
 }
 
 pub fn strftime_now(format_str: &str) -> Result<Value, Error> {
     let local: DateTime<Local> = Local::now();
-    Ok(Value::from_safe_string(
-        local.format(format_str).to_string(),
-    ))
+    let mut formatted = String::new();
+    local
+        .format(format_str)
+        .write_to(&mut formatted)
+        .map_err(|_| {
+            Error::new(
+                ErrorKind::InvalidOperation,
+                format!("invalid strftime_now format: {format_str:?}"),
+            )
+        })?;
+    Ok(Value::from_safe_string(formatted))
 }
 
 #[cfg(test)]
@@ -601,6 +610,48 @@ mod fromjson_tests {
     #[test]
     fn errors_on_malformed_json() {
         assert!(fromjson(Value::from("{not json")).is_err());
+    }
+
+    #[test]
+    fn fromjson_preserves_i128_u128_and_rejects_out_of_range_when_arbitrary_precision() {
+        // Exercised when serde_json/arbitrary_precision is active (e.g. via
+        // `dynamo-parsers-v2/arbitrary-precision` feature unification).
+        if serde_json::Number::from_i128(i128::MAX).is_none() {
+            return;
+        }
+        let ok = fromjson(Value::from(
+            r#"{"id": 18446744073709551617, "max": 340282366920938463463374607431768211455, "min": -170141183460469231731687303715884105728}"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            ok.get_attr("id").unwrap().to_string(),
+            "18446744073709551617"
+        );
+        assert_eq!(
+            ok.get_attr("max").unwrap().to_string(),
+            "340282366920938463463374607431768211455"
+        );
+        assert_eq!(
+            ok.get_attr("min").unwrap().to_string(),
+            "-170141183460469231731687303715884105728"
+        );
+
+        let repr = "340282366920938463463374607431768211456";
+        let err = fromjson(Value::from(format!(r#"{{"too_big": {repr}}}"#))).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidOperation);
+        assert!(
+            err.detail().is_some_and(|detail| detail.contains(repr)),
+            "unexpected error: {err:?}"
+        );
+
+        let float_err = fromjson(Value::from(r#"{"overflow": 1e400}"#)).unwrap_err();
+        assert_eq!(float_err.kind(), ErrorKind::InvalidOperation);
+        assert!(
+            float_err
+                .detail()
+                .is_some_and(|detail| detail.contains("finite f64")),
+            "unexpected error: {float_err:?}"
+        );
     }
 
     /// Regression: renders the shape of Step-3.7-Flash's `tool_use` block, where a tool
@@ -769,5 +820,24 @@ mod tojson_tests {
             ),
             r#"{"lr":1e-06,"n":1e+16}"#
         );
+    }
+}
+
+#[cfg(test)]
+mod strftime_now_tests {
+    use super::*;
+
+    #[test]
+    fn returns_error_on_malformed_format() {
+        assert_eq!(strftime_now("%Y").unwrap().as_str().unwrap().len(), 4);
+        for bad in ["%", "%Y-%", "%Q"] {
+            let err = strftime_now(bad).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidOperation, "{bad:?}");
+            assert!(
+                err.detail()
+                    .is_some_and(|detail| detail.contains("invalid strftime_now format")),
+                "unexpected error for {bad:?}: {err:?}"
+            );
+        }
     }
 }

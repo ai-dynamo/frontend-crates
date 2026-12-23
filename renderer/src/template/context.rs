@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{ContextMixins, PromptContextMixin};
+use crate::PromptRenderError;
 
 use chrono::{DateTime, Utc};
 use minijinja::value::{Object, Value};
@@ -26,15 +27,19 @@ impl ContextMixins {
     pub(super) fn context_with_fallbacks(
         &self,
         entries: &serde_json::Map<String, serde_json::Value>,
-    ) -> Value {
+    ) -> Result<Value, PromptRenderError> {
         let datetime = if entries.contains_key("datetime") {
             None
         } else {
-            self.datetime().map(|value| ("datetime", value))
+            self.datetime().map(|value| Ok(("datetime", value)))
         };
         entries
             .iter()
-            .map(|(key, value)| (key.as_str(), crate::python::template_value(value)))
+            .map(|(key, value)| {
+                crate::python::try_template_value(value)
+                    .map(|value| (key.as_str(), value))
+                    .map_err(PromptRenderError::invalid_request)
+            })
             .chain(datetime)
             .collect()
     }
@@ -74,7 +79,9 @@ mod tests {
                 ["z", "datetime", "a"],
             ),
         ] {
-            let root = mixins.context_with_fallbacks(input.as_object().unwrap());
+            let root = mixins
+                .context_with_fallbacks(input.as_object().unwrap())
+                .unwrap();
             let keys: Vec<_> = root
                 .try_iter()
                 .unwrap()

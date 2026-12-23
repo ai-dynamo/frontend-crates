@@ -19,29 +19,86 @@ pub(crate) fn template_json<T: serde::Serialize>(
 }
 
 /// MiniJinja doesn't understand serde_json's arbitrary-precision Number struct.
-/// Construct its native numeric values explicitly, retaining the Python float
-/// behavior of the template engine rather than exposing private Number fields.
+/// Construct its native numeric values explicitly, preserving exact integers in
+/// MiniJinja's `i128..=u128` range and rejecting out-of-range integers or
+/// non-finite floats instead of silently rounding to `f64` or `null`.
+pub(crate) fn try_template_value(value: &serde_json::Value) -> Result<minijinja::Value, String> {
+    convert_template_value(value, &try_template_number)
+}
+
+/// Infallible variant for existing OAI callers (such as `may_be_fix_tool_schema`)
+/// that do not return a conversion error.
 pub(crate) fn template_value(value: &serde_json::Value) -> minijinja::Value {
+    let Ok(value) = convert_template_value(value, &|number| {
+        Ok::<_, std::convert::Infallible>(try_template_number(number).unwrap_or_else(|_| {
+            minijinja::Value::from(
+                number
+                    .to_string()
+                    .parse::<f64>()
+                    .expect("valid JSON number"),
+            )
+        }))
+    });
+    value
+}
+
+fn convert_template_value<E, F>(
+    value: &serde_json::Value,
+    convert_number: &F,
+) -> Result<minijinja::Value, E>
+where
+    F: Fn(&serde_json::Number) -> Result<minijinja::Value, E>,
+{
     use serde_json::Value;
     match value {
-        Value::Null => minijinja::Value::from(()),
-        Value::Bool(value) => minijinja::Value::from(*value),
-        Value::String(value) => minijinja::Value::from(value.clone()),
-        Value::Number(value) => {
-            if let Some(value) = value.as_i64() {
-                minijinja::Value::from(value)
-            } else if let Some(value) = value.as_u64() {
-                minijinja::Value::from(value)
-            } else {
-                minijinja::Value::from(value.to_string().parse::<f64>().expect("valid JSON number"))
-            }
-        }
-        Value::Array(values) => values.iter().map(template_value).collect(),
+        Value::Null => Ok(minijinja::Value::from(())),
+        Value::Bool(value) => Ok(minijinja::Value::from(*value)),
+        Value::String(value) => Ok(minijinja::Value::from(value.clone())),
+        Value::Number(value) => convert_number(value),
+        Value::Array(values) => values
+            .iter()
+            .map(|item| convert_template_value(item, convert_number))
+            .collect(),
         Value::Object(values) => values
             .iter()
-            .map(|(key, value)| (key.clone(), template_value(value)))
+            .map(|(key, item)| Ok((key.clone(), convert_template_value(item, convert_number)?)))
             .collect(),
     }
+}
+
+fn try_template_number(value: &serde_json::Number) -> Result<minijinja::Value, String> {
+    if let Some(value) = value.as_i64() {
+        Ok(minijinja::Value::from(value))
+    } else if let Some(value) = value.as_u64() {
+        Ok(minijinja::Value::from(value))
+    } else if let Some(value) = value.as_i128() {
+        Ok(minijinja::Value::from(value))
+    } else if let Some(value) = value.as_u128() {
+        Ok(minijinja::Value::from(value))
+    } else if value.is_f64() {
+        Ok(minijinja::Value::from(
+            value.as_f64().expect("checked finite f64"),
+        ))
+    } else {
+        parse_finite_float_or_reject_number(&value.to_string())
+    }
+}
+
+fn parse_finite_float_or_reject_number(repr: &str) -> Result<minijinja::Value, String> {
+    if !repr.contains(['.', 'e', 'E']) {
+        return Err(format!(
+            "JSON integer {repr} is outside MiniJinja's supported integer range (i128..=u128)"
+        ));
+    }
+    let float = repr
+        .parse::<f64>()
+        .map_err(|err| format!("invalid JSON number {repr}: {err}"))?;
+    if !float.is_finite() {
+        return Err(format!(
+            "JSON float {repr} is outside MiniJinja's finite f64 range"
+        ));
+    }
+    Ok(minijinja::Value::from(float))
 }
 
 /// Python's `repr(float)`, which `json.dumps` and `str` use: the shortest round-trip
@@ -419,6 +476,80 @@ mod tests {
         assert_eq!(template_json(template).unwrap(), json);
         let externally_serialized = minijinja::Value::from_serialize(&json);
         assert_eq!(template_json(externally_serialized).unwrap(), json);
+    }
+
+    #[test]
+    fn try_template_value_preserves_integers_and_rejects_out_of_range() {
+        let boundaries = serde_json::json!([i64::MIN, i64::MAX, u64::MAX, -0.0, 1.5, 1e-7]);
+        let converted = try_template_value(&boundaries).unwrap();
+        let items: Vec<_> = converted.try_iter().unwrap().collect();
+        assert!(items[0].is_integer());
+        assert_eq!(items[0].to_string(), i64::MIN.to_string());
+        assert!(items[1].is_integer());
+        assert_eq!(items[1].to_string(), i64::MAX.to_string());
+        assert!(items[2].is_integer());
+        assert_eq!(items[2].to_string(), u64::MAX.to_string());
+        assert!(!items[3].is_integer());
+        assert_eq!(template_json(converted).unwrap(), boundaries);
+
+        for repr in [
+            "340282366920938463463374607431768211456",
+            "-170141183460469231731687303715884105729",
+        ] {
+            let err = parse_finite_float_or_reject_number(repr).unwrap_err();
+            assert!(err.contains(repr), "unexpected error: {err}");
+        }
+        for repr in ["1e400", "-1e400"] {
+            let err = parse_finite_float_or_reject_number(repr).unwrap_err();
+            assert!(
+                err.contains("finite f64") && err.contains(repr),
+                "unexpected error: {err}"
+            );
+        }
+        for (repr, expected) in [("1.5", 1.5_f64), ("-0.0", -0.0_f64), ("1e20", 1e20_f64)] {
+            let val = parse_finite_float_or_reject_number(repr).unwrap();
+            assert!(!val.is_integer());
+            assert_eq!(
+                f64::try_from(val).unwrap().to_bits(),
+                expected.to_bits(),
+                "{repr}"
+            );
+        }
+
+        // Exercised when serde_json/arbitrary_precision is active (e.g. via
+        // `dynamo-parsers-v2/arbitrary-precision` feature unification).
+        if serde_json::Number::from_i128(i128::MAX).is_some() {
+            let exact_cases = [
+                "18446744073709551617",
+                "-170141183460469231731687303715884105728",
+                "170141183460469231731687303715884105727",
+                "340282366920938463463374607431768211455",
+            ];
+            for repr in exact_cases {
+                let parsed: serde_json::Value = serde_json::from_str(repr).unwrap();
+                let converted = try_template_value(&parsed).unwrap();
+                assert!(converted.is_integer(), "{repr}");
+                assert_eq!(converted.to_string(), repr);
+                assert_eq!(template_json(converted).unwrap().to_string(), repr);
+            }
+
+            for repr in [
+                "340282366920938463463374607431768211456",
+                "-170141183460469231731687303715884105729",
+            ] {
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&format!(r#"{{"nested": [{repr}]}}"#)).unwrap();
+                let err = try_template_value(&parsed).unwrap_err();
+                assert!(err.contains(repr), "unexpected error: {err}");
+            }
+
+            for repr in ["1e400", "-1e400"] {
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&format!(r#"{{"nested": [{repr}]}}"#)).unwrap();
+                let err = try_template_value(&parsed).unwrap_err();
+                assert!(err.contains("finite f64"), "unexpected error: {err}");
+            }
+        }
     }
 
     #[test]

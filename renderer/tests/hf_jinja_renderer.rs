@@ -390,3 +390,138 @@ fn minimax_m2_keeps_the_stock_open_thinking_block() {
         "]~b]ai\n<think>\n"
     );
 }
+
+#[test]
+fn strftime_now_malformed_format_returns_minijinja_error() {
+    for bad in ["%", "%Y-%", "%Q"] {
+        let compiled = renderer(&format!("{{{{ strftime_now('{bad}') }}}}"), &[]);
+        let error = compiled
+            .render_raw_context("default", &json!({}))
+            .unwrap_err();
+        let jinja_error = error
+            .downcast_ref::<minijinja::Error>()
+            .expect("expected minijinja::Error");
+        assert_eq!(
+            jinja_error.kind(),
+            minijinja::ErrorKind::InvalidOperation,
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn raw_context_integers_round_trip_and_reject_out_of_range() {
+    let compiled = renderer(
+        "{{ args | tojson }}|{{ args.id }}|{{ args | tojson(sort_keys=true, separators=(',', ':')) }}",
+        &[],
+    );
+    let context = json!({
+        "args": {
+            "id": u64::MAX,
+            "min": i64::MIN,
+            "max": i64::MAX,
+            "ratio": 1e-7
+        }
+    });
+    assert_eq!(
+        compiled.render_raw_context("default", &context).unwrap(),
+        format!(
+            r#"{{"id": {u64_max}, "min": {i64_min}, "max": {i64_max}, "ratio": 1e-07}}|{u64_max}|{{"id":{u64_max},"max":{i64_max},"min":{i64_min},"ratio":1e-07}}"#,
+            u64_max = u64::MAX,
+            i64_min = i64::MIN,
+            i64_max = i64::MAX,
+        )
+    );
+
+    // Exercised when serde_json/arbitrary_precision is active (e.g. via
+    // `dynamo-parsers-v2/arbitrary-precision` feature unification).
+    if serde_json::Number::from_i128(i128::MAX).is_some() {
+        let big_context: Value = serde_json::from_str(
+            r#"{"args": {"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            compiled
+                .render_raw_context("default", &big_context)
+                .unwrap(),
+            concat!(
+                r#"{"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728}"#,
+                "|18446744073709551617|",
+                r#"{"id":18446744073709551617,"max_u128":340282366920938463463374607431768211455,"min_i128":-170141183460469231731687303715884105728}"#,
+            )
+        );
+
+        let fromjson_renderer = renderer("{{ raw | fromjson | tojson }}", &[]);
+        assert_eq!(
+            fromjson_renderer
+                .render_raw_context(
+                    "default",
+                    &json!({"raw": r#"{"id": 18446744073709551617}"#})
+                )
+                .unwrap(),
+            r#"{"id": 18446744073709551617}"#
+        );
+
+        for repr in [
+            "340282366920938463463374607431768211456",
+            "-170141183460469231731687303715884105729",
+        ] {
+            let overflow_context: Value =
+                serde_json::from_str(&format!(r#"{{"args": {{"id": {repr}}}}}"#)).unwrap();
+            let error = compiled
+                .render_raw_context("default", &overflow_context)
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error.downcast_ref::<PromptRenderError>(),
+                    Some(PromptRenderError::InvalidRequest(message)) if message.contains(repr)
+                ),
+                "unexpected error for {repr}: {error:?}"
+            );
+
+            let fromjson_error = fromjson_renderer
+                .render_raw_context("default", &json!({"raw": format!(r#"{{"id": {repr}}}"#)}))
+                .unwrap_err();
+            let jinja_error = fromjson_error
+                .downcast_ref::<minijinja::Error>()
+                .expect("expected minijinja::Error from fromjson");
+            assert_eq!(jinja_error.kind(), minijinja::ErrorKind::InvalidOperation);
+            assert!(
+                jinja_error
+                    .detail()
+                    .is_some_and(|detail| detail.contains(repr)),
+                "unexpected error for {repr}: {jinja_error:?}"
+            );
+        }
+
+        for repr in ["1e400", "-1e400"] {
+            let overflow_float: Value =
+                serde_json::from_str(&format!(r#"{{"args": {{"id": {repr}}}}}"#)).unwrap();
+            let error = compiled
+                .render_raw_context("default", &overflow_float)
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error.downcast_ref::<PromptRenderError>(),
+                    Some(PromptRenderError::InvalidRequest(message))
+                        if message.contains("finite f64")
+                ),
+                "unexpected error for {repr}: {error:?}"
+            );
+
+            let fromjson_error = fromjson_renderer
+                .render_raw_context("default", &json!({"raw": format!(r#"{{"id": {repr}}}"#)}))
+                .unwrap_err();
+            let jinja_error = fromjson_error
+                .downcast_ref::<minijinja::Error>()
+                .expect("expected minijinja::Error from fromjson");
+            assert_eq!(jinja_error.kind(), minijinja::ErrorKind::InvalidOperation);
+            assert!(
+                jinja_error
+                    .detail()
+                    .is_some_and(|detail| detail.contains("finite f64")),
+                "unexpected error for {repr}: {jinja_error:?}"
+            );
+        }
+    }
+}
