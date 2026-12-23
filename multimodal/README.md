@@ -744,7 +744,9 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
 - `layout_with_text` replaces `<|video|>` with, per group,
   `<|begin_of_image|>`, `<|image|>` × `grid_h * grid_w / merge²`,
   `<|end_of_image|>` and the host-encoded `"{t:.1f} seconds"`, where `t` is
-  the time of the group's first frame. Video frames take the image token.
+  the time of the group's first frame. Video frames take the image token. The
+  layout is `Unsupported` when the host's tokenizer gives one of these three
+  tokens another id than the spec has.
 - `positions_with_features` gives `get_rope_index_glm4v`'s positions. GLM-5.4
   reads them. GLM-5.3-Flash's `config.json` has no `mrope_section`, so that model
   reads 1-D positions for images and video alike.

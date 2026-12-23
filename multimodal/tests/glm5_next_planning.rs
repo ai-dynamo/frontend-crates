@@ -326,6 +326,47 @@ fn refuses_missing_geometry_bad_ids_and_vision_config_drift() {
     ));
 }
 
+/// SGLang and transformers build the vision tower with patch 14, merge 2 and
+/// temporal patch 2 when `vision_config` omits them.
+#[test]
+fn an_omitted_vision_field_takes_the_class_default() {
+    for model_type in ["glm5_next", "glm_loop"] {
+        for (field, knob, other) in [
+            ("patch_size", "patch_size", 16),
+            ("spatial_merge_size", "merge_size", 1),
+            ("temporal_patch_size", "temporal_patch_size", 1),
+        ] {
+            let mut config: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
+            config["model_type"] = model_type.into();
+            let vision = config["vision_config"].as_object_mut().unwrap();
+            vision.remove(field);
+            let config = config.to_string();
+            let with = |part: &str| {
+                let mut pre: serde_json::Value =
+                    serde_json::from_str(GLM53_PROCESSOR_CONFIG).unwrap();
+                pre[part][knob] = other.into();
+                pre.to_string()
+            };
+            let pixels = glm5_next_pixel_spec(&config, GLM53_PROCESSOR_CONFIG).unwrap();
+            assert!(pixels.planner.video.is_some(), "{model_type} {field}");
+            assert!(
+                matches!(
+                    glm_spec(&config, &with("image_processor")),
+                    Err(MmError::InvalidInput { .. })
+                ),
+                "{model_type} {field}"
+            );
+            let video = with("video_processor");
+            let planner = glm_spec(&config, &video).unwrap();
+            assert_eq!(planner.video, None, "{model_type} {field}");
+            assert!(
+                glm5_next_pixel_spec(&config, &video).is_err(),
+                "{model_type} {field}"
+            );
+        }
+    }
+}
+
 #[test]
 fn model_dir_resolution_reads_the_nested_entry_first() {
     let dir = std::env::temp_dir().join(format!("mm-glm5-next-test-{}", std::process::id()));

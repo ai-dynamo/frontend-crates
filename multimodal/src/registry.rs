@@ -605,30 +605,7 @@ fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5N
             MmError::invalid_input_with_source("invalid glm5_next image processor geometry", error)
         })?;
     geometry.validate()?;
-    // The vision tower must agree with the processor; a drifted checkpoint is
-    // refused rather than planned approximately.
-    if let Some(vision) = config
-        .get("vision_config")
-        .filter(|value| value.is_object())
-    {
-        for (knob, field, value) in [
-            ("patch_size", "patch_size", geometry.patch_size),
-            ("merge_size", "spatial_merge_size", geometry.merge_size),
-            (
-                "temporal_patch_size",
-                "temporal_patch_size",
-                geometry.temporal_patch_size,
-            ),
-        ] {
-            if let Some(declared) = vision.get(field).and_then(Value::as_u64)
-                && declared != u64::from(value)
-            {
-                return Err(MmError::invalid_input(format!(
-                    "glm5_next: processor {knob} = {value} disagrees with vision_config.{field} = {declared}"
-                )));
-            }
-        }
-    }
+    check_glm5_next_vision(config, "image", &geometry)?;
     let image_token_id = optional_token_id(config, "image_token_id")?
         .ok_or_else(|| MmError::invalid_input("config.json is missing image_token_id"))?;
     let mut spec = Glm5NextSpec {
@@ -643,6 +620,33 @@ fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5N
     spec.video = (sources.video.as_ref())
         .and_then(|video| resolve_glm5_next_video(&spec, video, config).ok());
     Ok(spec)
+}
+
+/// Refuses a processor that disagrees with the vision tower. A field that `vision_config`
+/// omits has the default of SGLang's and transformers' config classes.
+fn check_glm5_next_vision(
+    config: &Value,
+    modality: &str,
+    geometry: &Glm5NextGeometrySpec,
+) -> Result<()> {
+    for (knob, field, default, value) in [
+        ("patch_size", "patch_size", 14, geometry.patch_size),
+        ("merge_size", "spatial_merge_size", 2, geometry.merge_size),
+        (
+            "temporal_patch_size",
+            "temporal_patch_size",
+            2,
+            geometry.temporal_patch_size,
+        ),
+    ] {
+        let tower = (config["vision_config"].get(field).cloned()).unwrap_or(json!(default));
+        if tower != value {
+            return Err(MmError::invalid_input(format!(
+                "glm5_next: {modality} {knob} = {value} disagrees with vision_config.{field} = {tower}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The `video_processor` block of `processor_config.json` as `planner`'s video
@@ -736,23 +740,7 @@ fn resolve_glm5_next_video(
         },
         budget: Default::default(),
     };
-    for (knob, field, value) in [
-        ("patch_size", "patch_size", spec.geometry.patch_size),
-        ("merge_size", "spatial_merge_size", spec.geometry.merge_size),
-        (
-            "temporal_patch_size",
-            "temporal_patch_size",
-            spec.geometry.temporal_patch_size,
-        ),
-    ] {
-        if let Some(declared) = config["vision_config"].get(field).and_then(Value::as_u64)
-            && declared != u64::from(value)
-        {
-            return Err(MmError::invalid_input(format!(
-                "glm5_next: video {knob} = {value} disagrees with vision_config.{field} = {declared}"
-            )));
-        }
-    }
+    check_glm5_next_vision(config, "video", &spec.geometry)?;
     Glm5NextImageProcessor::new(Glm5NextImageSpec {
         planner: Glm5NextSpec {
             video: Some(spec.clone()),

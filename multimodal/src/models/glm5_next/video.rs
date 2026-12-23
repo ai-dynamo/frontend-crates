@@ -135,7 +135,8 @@ pub(super) fn process(
 }
 
 /// `<|begin_of_image|>` + `<|image|>` x N + `<|end_of_image|>` +
-/// `"{t:.1f} seconds"` per temporal group.
+/// `"{t:.1f} seconds"` per temporal group. The processor tokenizes all of it,
+/// so an id that the tokenizer does not give is refused.
 pub(super) fn expansion(
     stage: &VideoStage<'_>,
     grid: &[u32; 3],
@@ -143,6 +144,18 @@ pub(super) fn expansion(
     text: &dyn TextEncoder,
 ) -> Result<Vec<ExpansionPart>> {
     let video = stage.video;
+    for (token, id) in [
+        ("<|begin_of_image|>", video.image_start_token_id),
+        ("<|image|>", stage.image_token_id),
+        ("<|end_of_image|>", video.image_end_token_id),
+    ] {
+        let ids = text.encode(token)?;
+        if ids != [id] {
+            return Err(MmError::unsupported(format!(
+                "glm5_next: the tokenizer encodes {token} as {ids:?}, but the spec has {id}"
+            )));
+        }
+    }
     let m = video.geometry.merge_size as usize;
     let per_group = grid[1] as usize * grid[2] as usize / (m * m);
     let mut parts = Vec::with_capacity(4 * timestamps.len());
