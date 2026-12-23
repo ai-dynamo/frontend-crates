@@ -203,13 +203,16 @@ fn a_failed_allocation_gives_limit_exceeded() {
         (llava, 336, rgba()),
         (llava_next, 336, short()),
         (llava_next, 336, rgba()),
+        (qwen_vl, 336, thin()),
     ] {
         let family = registry::processor_from_spec(spec).unwrap();
         let media = [rgb(side, side), rejected];
-        let expected = family.process_items(&[], &media).err().unwrap();
+        // 151655 is Qwen-VL's placeholder; the other families do not read the prompt.
+        let prompt = [151_655; 2];
+        let expected = family.process_items(&prompt, &media).err().unwrap();
         for allowed in 0.. {
             LEFT.store(allowed, Ordering::Relaxed);
-            let error = family.process_items(&[], &media).err();
+            let error = family.process_items(&prompt, &media).err();
             LEFT.store(usize::MAX, Ordering::Relaxed);
             let error = error.unwrap();
             let same_kind = std::mem::discriminant(&error) == std::mem::discriminant(&expected);

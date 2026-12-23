@@ -24,7 +24,7 @@ use crate::processor::{
     Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
     grid_tensor, try_vec,
 };
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, error_text, execution};
 
 mod pre_resize;
 mod video;
@@ -650,9 +650,9 @@ pub fn smart_resize(
     }
     let ratio = h.max(w) / h.min(w);
     if ratio > MAX_RATIO {
-        return Err(MmError::invalid_input(format!(
+        return Err(MmError::invalid_input(error_text(format_args!(
             "absolute aspect ratio must be smaller than {MAX_RATIO}, got {ratio}"
-        )));
+        ))));
     }
     let f = factor as f64;
     // HF multiplies by the integer factor; f64 cannot hold one past 2^53.
