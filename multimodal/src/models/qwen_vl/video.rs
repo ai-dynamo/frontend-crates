@@ -9,7 +9,7 @@ use super::{MAX_RATIO, QwenVlProcessor, grid_tensor, patchify};
 use crate::execution;
 use crate::image::resize;
 use crate::processor::{
-    ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder,
+    ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder, try_vec,
 };
 use crate::video::VideoPixelBudget;
 use crate::video::sample::{CountRule, Rounding, UniformFrames};
@@ -125,10 +125,10 @@ impl QwenVlProcessor {
             modality: Modality::Video,
             feature_token_count: num_patches / (m * m),
             feature: Tensor {
-                shape: vec![num_patches, 3 * tps * ps * ps],
+                shape: try_vec([num_patches, 3 * tps * ps * ps])?,
                 data: TensorData::F32(patchify(&padded_frames, (th, tw), (ps, m, tps), lut)),
             },
-            aux: vec![grid_tensor("video_grid_thw", grid)],
+            aux: try_vec([grid_tensor("video_grid_thw", grid)?])?,
             geometry: Some(Geometry::TimedGrid { grid, timestamps }),
         })
     }

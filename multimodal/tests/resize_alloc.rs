@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! An allocation that fails in an image resize gives `LimitExceeded`, not an
-//! abort, also when the heap has no byte left for the error. Lives in its own
-//! test binary because it replaces the global allocator.
+//! An allocation that fails while an image is processed gives `LimitExceeded`,
+//! not an abort, also when the heap has no byte left for the error. Lives in
+//! its own test binary because it replaces the global allocator.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -13,16 +13,31 @@ use dynamo_multimodal::{MmError, buffers, registry};
 
 /// The size of the one allocation that fails; 0 refuses none.
 static REFUSED: AtomicUsize = AtomicUsize::new(0);
-/// Whether a refusal also refuses every later allocation.
+/// Whether that failure also refuses every later allocation.
 static EXHAUST: AtomicBool = AtomicBool::new(false);
-static EXHAUSTED: AtomicBool = AtomicBool::new(false);
+/// The allocations that succeed before every later one fails.
+static LEFT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+fn take_one(left: usize) -> Option<usize> {
+    if left == usize::MAX {
+        Some(left)
+    } else {
+        left.checked_sub(1)
+    }
+}
 
 struct Capped;
 
 unsafe impl GlobalAlloc for Capped {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if EXHAUSTED.load(Ordering::Relaxed) || layout.size() == REFUSED.load(Ordering::Relaxed) {
-            EXHAUSTED.store(EXHAUST.load(Ordering::Relaxed), Ordering::Relaxed);
+        if layout.size() == REFUSED.load(Ordering::Relaxed) {
+            if EXHAUST.load(Ordering::Relaxed) {
+                LEFT.store(0, Ordering::Relaxed);
+            }
+            return std::ptr::null_mut();
+        }
+        let left = LEFT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, take_one);
+        if left.is_err() {
             return std::ptr::null_mut();
         }
         unsafe { System.alloc(layout) }
@@ -36,7 +51,7 @@ unsafe impl GlobalAlloc for Capped {
 static ALLOCATOR: Capped = Capped;
 
 #[test]
-fn a_failed_resize_allocation_gives_limit_exceeded() {
+fn a_failed_allocation_gives_limit_exceeded() {
     let rgb = |height: usize, width: usize| DecodedMedia::Image {
         rgb: vec![0; height * width * 3],
         height,
@@ -108,6 +123,7 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
             260_820,
         ),
     ];
+    let [.., llava] = cases.each_ref().map(|case| case.0);
     // The pool would serve the resize buffers of a previous call.
     buffers::set_idle_limit(0);
     for (spec, media, refused) in cases {
@@ -118,11 +134,37 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
             REFUSED.store(refused, Ordering::Relaxed);
             let error = family.process_item(&media).err();
             REFUSED.store(0, Ordering::Relaxed);
-            EXHAUSTED.store(false, Ordering::Relaxed);
+            LEFT.store(usize::MAX, Ordering::Relaxed);
             assert!(
                 matches!(&error, Some(MmError::LimitExceeded { message, .. }) if message == expected),
                 "{spec}, exhaust {exhaust}: {error:?}"
             );
+        }
+    }
+
+    // Refuse each allocation of an item in turn, with every later one. These
+    // images need no resize, so the item's metadata allocates last.
+    let step3_vl = r#"{"family": "step3_vl", "image_token_id": 128001,
+        "image_start_token_id": 128000, "image_end_token_id": 128002,
+        "patch_start_token_id": 128003, "patch_end_token_id": 128005,
+        "patch_newline_token_id": 128004}"#;
+    for (spec, media) in [
+        (step3_vl, rgb(728, 728)),
+        (step3_vl, rgb(504, 1008)),
+        (llava, rgb(336, 336)),
+    ] {
+        let family = registry::processor_from_spec(spec).unwrap();
+        for allowed in 0.. {
+            LEFT.store(allowed, Ordering::Relaxed);
+            let item = family.process_item(&media);
+            LEFT.store(usize::MAX, Ordering::Relaxed);
+            match item {
+                Ok(_) => break,
+                Err(error) => assert!(
+                    matches!(error, MmError::LimitExceeded { .. }),
+                    "{spec}, {allowed} allocations: {error:?}"
+                ),
+            }
         }
     }
 }

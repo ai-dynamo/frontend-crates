@@ -29,6 +29,39 @@ pub struct Tensor {
     pub data: TensorData,
 }
 
+/// A `Vec` of a few values, such as a tensor's shape. `vec!` and `collect`
+/// abort when the heap cannot hold them.
+pub(crate) fn try_vec<T>(
+    values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+) -> crate::Result<Vec<T>> {
+    let values = values.into_iter();
+    let mut out = Vec::new();
+    out.try_reserve_exact(values.len())
+        .map_err(|_| crate::MmError::allocation_failed(METADATA_FAILED))?;
+    out.extend(values);
+    Ok(out)
+}
+
+/// The name of an auxiliary tensor.
+pub(crate) fn try_name(name: &str) -> crate::Result<String> {
+    let mut out = String::new();
+    out.try_reserve_exact(name.len())
+        .map_err(|_| crate::MmError::allocation_failed(METADATA_FAILED))?;
+    out.push_str(name);
+    Ok(out)
+}
+
+/// The auxiliary tensor of a `[t, h, w]` patch grid.
+pub(crate) fn grid_tensor(name: &str, grid: [u32; 3]) -> crate::Result<(String, Tensor)> {
+    let tensor = Tensor {
+        shape: try_vec([3])?,
+        data: TensorData::I64(try_vec(grid.map(i64::from))?),
+    };
+    Ok((try_name(name)?, tensor))
+}
+
+const METADATA_FAILED: &str = "item metadata: allocation failed";
+
 /// Named auxiliary tensors that reach the model runner as kwargs — e.g.
 /// qwen's `image_grid_thw`.
 pub type NamedTensors = Vec<(String, Tensor)>;

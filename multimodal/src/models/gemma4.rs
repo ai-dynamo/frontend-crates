@@ -25,7 +25,8 @@ use crate::image::try_filled;
 use crate::models::qwen_vl::Resampler;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout, try_name,
+    try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result};
@@ -445,11 +446,11 @@ impl Gemma4Processor {
             }
         }
         let feature = Tensor {
-            shape: vec![frames, rows, patch * line],
+            shape: try_vec([frames, rows, patch * line])?,
             data: TensorData::F32(values),
         };
         let positions = Tensor {
-            shape: vec![frames, rows, 2],
+            shape: try_vec([frames, rows, 2])?,
             data: TensorData::I64(positions),
         };
         Ok((feature, positions, th / self.window * (tw / self.window)))
@@ -547,8 +548,8 @@ impl MmFamilyProcessor for Gemma4Processor {
                     pixels,
                 )?;
                 let geometry = Geometry::FrameGroups {
-                    tokens: vec![tokens as u32; frames],
-                    timestamps: frame_indices.iter().map(|&i| i as f64 / fps).collect(),
+                    tokens: try_vec(std::iter::repeat_n(tokens as u32, frames))?,
+                    timestamps: try_vec(frame_indices.iter().map(|&i| i as f64 / fps))?,
                 };
                 let windows = tokens * frames;
                 (
@@ -568,7 +569,7 @@ impl MmFamilyProcessor for Gemma4Processor {
             modality: media.modality(),
             feature_token_count: windows,
             feature,
-            aux: vec![(name.to_string(), positions)],
+            aux: try_vec([(try_name(name)?, positions)])?,
             geometry,
         })
     }

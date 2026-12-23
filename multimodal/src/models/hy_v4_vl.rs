@@ -29,8 +29,7 @@ use crate::models::qwen_vl::{
     smart_resize,
 };
 use crate::processor::{
-    Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout, grid_tensor, try_vec,
 };
 use crate::{MmError, Result};
 
@@ -217,17 +216,11 @@ impl HyV4VlProcessor {
             modality: Modality::Image,
             feature_token_count: self.image_tokens(th, tw)?,
             feature: Tensor {
-                shape: vec![(th / ps) * (tw / ps), 3 * ps * ps],
+                shape: try_vec([(th / ps) * (tw / ps), 3 * ps * ps])?,
                 // One-pixel merge blocks give HF's row-major patch order.
                 data: TensorData::F32(patchify(&[&resized], (th, tw), (ps, 1, 1), &self.lut)),
             },
-            aux: vec![(
-                "image_grid_thw".to_string(),
-                Tensor {
-                    shape: vec![3],
-                    data: TensorData::I64(grid.map(i64::from).to_vec()),
-                },
-            )],
+            aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),
         })
     }

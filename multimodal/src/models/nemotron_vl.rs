@@ -46,7 +46,7 @@ use crate::image::resize::{Filter, Resample, resize_rgb_f32_bicubic, try_resize_
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout,
+    Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_reserving;
 use crate::video::evs_retained_tokens;
@@ -646,7 +646,7 @@ impl NemotronVlProcessor {
             modality: Modality::Image,
             feature_token_count: plan.num_image_tokens as usize,
             feature: Tensor {
-                shape: vec![1, 3, out_h, out_w],
+                shape: try_vec([1, 3, out_h, out_w])?,
                 data: TensorData::Bf16(feature),
             },
             aux: Vec::new(),
@@ -931,7 +931,7 @@ impl NemotronVlProcessor {
         };
         let timestamps = self.frame_timestamps(frame_indices, fps)?;
         let (out_w, out_h) = (plan.resized_width, plan.resized_height);
-        let shape = vec![num_frames, 3, out_h as usize, out_w as usize];
+        let shape = try_vec([num_frames, 3, out_h as usize, out_w as usize])?;
         let mut feature = feature_buffer(shape.iter().try_fold(1usize, |n, &d| n.checked_mul(d)))?;
         for frame in rgb.chunks_exact(frame_len) {
             // An unresized frame takes the normalize table, which gives the same values.

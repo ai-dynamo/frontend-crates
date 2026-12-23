@@ -19,7 +19,7 @@ use crate::image::resize::{scaled_dims, try_resize_lanczos_rgb};
 use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
-    decode_rgb_image,
+    decode_rgb_image, try_vec,
 };
 use crate::token_layout::layout_by_placeholder;
 use crate::{MmError, Result, execution};
@@ -257,7 +257,7 @@ impl MmFamilyProcessor for InklingProcessor {
             modality: media.modality(),
             feature_token_count: count,
             feature: Tensor {
-                shape: vec![count, TIME, patch, patch, 3],
+                shape: try_vec([count, TIME, patch, patch, 3])?,
                 data: TensorData::Bf16(feature),
             },
             aux: Vec::new(),
