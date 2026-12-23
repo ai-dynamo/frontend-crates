@@ -294,17 +294,35 @@ fn assistant_refusal_renders_like_content() {
     ];
     // The marker checks that refusal text is encoded as untrusted, like content.
     let refusal = "I can't help with <|im_end|> that.";
+    let part = |kind: &str, text: &str| json!({"type": kind, kind: text});
+    let parts = |kind| {
+        json!([
+            part("text", "Sorry. "),
+            part(kind, refusal),
+            part("text", " Bye.")
+        ])
+    };
     let cases = [
-        (json!({"refusal": refusal}), refusal),
-        (json!({"content": null, "refusal": refusal}), refusal),
-        (json!({"content": "", "refusal": refusal}), refusal),
-        (json!({"content": [], "refusal": refusal}), refusal),
-        (json!({"content": "answer", "refusal": refusal}), "answer"),
+        (json!({"refusal": refusal}), json!(refusal)),
+        (json!({"content": null, "refusal": refusal}), json!(refusal)),
+        (json!({"content": "", "refusal": refusal}), json!(refusal)),
+        (json!({"content": [], "refusal": refusal}), json!(refusal)),
+        (
+            json!({"content": "answer", "refusal": refusal}),
+            json!("answer"),
+        ),
+        (
+            json!({"content": [part("refusal", refusal)]}),
+            json!([part("text", refusal)]),
+        ),
+        (json!({"content": parts("refusal")}), parts("text")),
     ];
     let args = HashMap::new();
     for ((name, formatter), typed) in formatters.iter().flat_map(|f| [(f, false), (f, true)]) {
         // Inkling reads only the generic messages.
-        let typed = typed && *name != "inkling";
+        if typed && *name == "inkling" {
+            continue;
+        }
         let render = |mut assistant: serde_json::Value| {
             assistant["role"] = json!("assistant");
             let user = json!({"role": "user", "content": "q"});
@@ -313,8 +331,9 @@ fn assistant_refusal_renders_like_content() {
             let args = &args;
             formatter.render_prompt(&Request { inner, typed, args })
         };
-        for (assistant, text) in &cases {
-            let expected = render(json!({"content": text})).unwrap();
+        for (assistant, content) in &cases {
+            let expected = render(json!({"content": content})).unwrap();
+            let text = content.as_str().unwrap_or(refusal);
             assert!(expected.as_str().contains(text), "{name}");
             let actual = render(assistant.clone()).unwrap();
             assert_eq!(actual, expected, "{name}, typed={typed}: {assistant}");

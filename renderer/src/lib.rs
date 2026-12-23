@@ -458,19 +458,26 @@ pub(crate) fn messages_to_json(req: &dyn OAIChatLikeRequest) -> Result<serde_jso
         crate::python::template_json(req.messages())
     }
     .context("Failed to convert messages to JSON")?;
-    move_refusals_to_content(&mut messages);
+    normalize_refusals(&mut messages);
     Ok(messages)
 }
 
-/// Move an assistant message's `refusal` into its empty `content`, the field that
-/// templates and native formatters read. As in vLLM, non-empty content wins.
-pub(crate) fn move_refusals_to_content(messages: &mut serde_json::Value) {
+/// Make an assistant's refusal ordinary text in `content`, the field that templates
+/// and native formatters read. As in vLLM, a `refusal` part becomes a `text` part,
+/// and a top-level `refusal` is used only when `content` is empty.
+pub(crate) fn normalize_refusals(messages: &mut serde_json::Value) {
     for message in messages.as_array_mut().into_iter().flatten() {
+        if message["role"] != "assistant" {
+            continue;
+        }
+        let parts = message.get_mut("content").and_then(|c| c.as_array_mut());
+        for part in parts.into_iter().flatten() {
+            if part["type"] == "refusal" && part["refusal"].is_string() {
+                *part = serde_json::json!({"type": "text", "text": part["refusal"].take()});
+            }
+        }
         let content = &message["content"];
-        if message["role"] == "assistant"
-            && (content.is_null()
-                || *content == ""
-                || content.as_array().is_some_and(Vec::is_empty))
+        if (content.is_null() || *content == "" || content.as_array().is_some_and(Vec::is_empty))
             && message["refusal"].as_str().is_some_and(|r| !r.is_empty())
             && let Some(message) = message.as_object_mut()
             && let Some(refusal) = message.shift_remove("refusal")
