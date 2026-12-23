@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.7](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.6...dynamo-parsers-v2-v0.11.7) - 2026-12-23
+
+### Bug fixes
+
+- *(parsers)* Tell a literal GLM </think> from the control token ([#883](https://github.com/ai-dynamo/frontend-crates/pull/883))
+
 ## [0.11.6](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.5...dynamo-parsers-v2-v0.11.6) - 2026-12-21
 
 ### Features
