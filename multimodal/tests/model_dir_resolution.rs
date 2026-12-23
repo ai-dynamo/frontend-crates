@@ -338,6 +338,18 @@ fn inkling2() -> Checkpoint {
     }
 }
 
+// zai-org/GLM-5.4 ships GLM-5.3-Flash's processor_config.json.
+fn glm_loop() -> Checkpoint {
+    let mut checkpoint = glm5_next();
+    let config = &mut checkpoint.files[0].1;
+    config["architectures"] = json!(["GlmLoopForConditionalGeneration"]);
+    config["model_type"] = json!("glm_loop");
+    config["text_config"]["model_type"] = json!("glm_loop_text");
+    config["vision_config"]["model_type"] = json!("glm_loop_vision");
+    checkpoint.name = "glm_loop";
+    checkpoint
+}
+
 fn glm5_next_without_pixel_knobs() -> Checkpoint {
     let mut checkpoint = glm5_next();
     let image = &mut checkpoint.files[1].1["image_processor"];
@@ -767,12 +779,13 @@ fn step3_checkpoints() -> [Checkpoint; 4] {
     ]
 }
 
-fn checkpoints() -> [Checkpoint; 19] {
+fn checkpoints() -> [Checkpoint; 20] {
     [
         qwen25_vl(),
         qwen3_vl(),
         qwen3_omni(),
         glm5_next(),
+        glm_loop(),
         glm5_next_without_pixel_knobs(),
         deepseek_v41(),
         kimi_k3(),

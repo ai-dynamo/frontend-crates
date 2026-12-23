@@ -610,7 +610,7 @@ python3 multimodal/tests/fixtures/deepseek_v41/generate.py --check
 The stdlib-only generator executes the pinned source's pure geometry
 functions. Fixture settings are mathematical test inputs, not model defaults.
 
-## 6. GLM-5.3-Flash images and video
+## 6. GLM-5.3-Flash and GLM-5.4 images and video
 
 
 `Glm5NextImageProcessor` adds the full image pipeline on top of the shared
@@ -666,7 +666,8 @@ The registry exposes **metadata-only** planning: `ProcessorSpec::Glm5Next` /
 `video_token_id`, `image_start_token_id` and `image_end_token_id`, and the six
 geometry knobs above; there are no serving
 defaults. `spec_from_hf_configs` selects this family for `glm5_next` and
-accepts either the flat image-processor object or the nested
+`glm_loop` (GLM-5.4, which ships the same processor files) and accepts either
+the flat image-processor object or the nested
 `processor_config.json` (`image_processor` / `video_processor` /
 `processor_class`). Knobs that only shape pixel values are ignored; `do_resize`
 must stay on, crop/pad must stay off, unknown knobs are refused, and processor
@@ -707,9 +708,9 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
   1 and `SparseClip::KeepAll` for a clip with fewer frames than the count.
   SGLang walks the clip (`SparseClip::Walk`) when its merged `max_frames` is
   not null. It merges the video processor's value, which the class sets to
-  2048 for GLM-5.3-Flash, then the deployment's `--mm-process-config`, then
+  2048 for both models, then the deployment's `--mm-process-config`, then
   the request. It runs this rule only when the merged value is null. So a host
-  that mirrors SGLang for GLM-5.3-Flash sets `sparse_clip` to
+  that mirrors SGLang for GLM-5.3-Flash or GLM-5.4 sets `sparse_clip` to
   `SparseClip::Walk`, unless the deployment sets `max_frames` to null and the
   request sets none. SGLang limits a
   request `fps` as `RequestFps::AtMost` does. SGLang takes `total_frames`
@@ -723,9 +724,12 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
   the frame count. With `fit = stretch`, each frame is stretched to it with
   torchvision v1's float bicubic (`Resample::AtenF32Bicubic`); with `pad`, it
   keeps its aspect, is never upscaled above the token minimum, is resized with
-  torchvision's uint8 bicubic and is zero-padded right and bottom. The frames
-  are normalized and patchified two per temporal group into
-  `pixel_values_videos` and `video_grid_thw`. With `stretch`, it refuses a
+  torchvision's uint8 bicubic and is zero-padded right and bottom. `pad_float`
+  is `pad` with the bicubic of `stretch`: SGLang runs it from the release that
+  adds GLM-5.4, so `glm_loop` resolves to it, and a host on that release sets it
+  for `glm5_next` too. The frames are normalized and patchified two per temporal
+  group into `pixel_values_videos` and `video_grid_thw`. With `stretch` or
+  `pad_float`, it refuses a
   clip when HF's video processor, run on the resized frames, plans a different
   canvas from them.
   With `budget = split`, `process_items` gives each of a request's videos
@@ -741,9 +745,9 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
   `<|begin_of_image|>`, `<|image|>` × `grid_h * grid_w / merge²`,
   `<|end_of_image|>` and the host-encoded `"{t:.1f} seconds"`, where `t` is
   the time of the group's first frame. Video frames take the image token.
-- `positions_with_features` gives `get_rope_index_glm4v`'s positions. The
-  checkpoint's `config.json` has no `mrope_section`, so the model reads 1-D
-  positions for images and video alike.
+- `positions_with_features` gives `get_rope_index_glm4v`'s positions. GLM-5.4
+  reads them. GLM-5.3-Flash's `config.json` has no `mrope_section`, so that model
+  reads 1-D positions for images and video alike.
 
 `tests/glm5_next_video_golden.rs` gates both: the default fields under
 `SparseClip::Walk` on SGLang, and `pad` and `per_video` under the

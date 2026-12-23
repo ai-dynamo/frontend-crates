@@ -79,7 +79,12 @@ pub(super) fn process(
                 }
             })
             .collect(),
-        Glm5NextVideoFit::Pad => {
+        Glm5NextVideoFit::Pad | Glm5NextVideoFit::PadFloat => {
+            let resample = if video.fit == Glm5NextVideoFit::Pad {
+                Resample::AtenU8
+            } else {
+                Resample::AtenF32Bicubic
+            };
             // `Glm5NextVideoProcessor.resize`: a clip above the token minimum is never upscaled.
             let pixels_per_token = u128::from(geometry.temporal_patch_size)
                 * u128::from(geometry.patch_size).pow(2)
@@ -91,8 +96,7 @@ pub(super) fn process(
                     if (th, tw) == (h, w) {
                         return Ok(frame.into());
                     }
-                    pad_to_canvas(frame, (h, w), (th, tw), never_upscale, Resample::AtenU8)
-                        .map(Into::into)
+                    pad_to_canvas(frame, (h, w), (th, tw), never_upscale, resample).map(Into::into)
                 })
                 .collect::<Result<_>>()?
         }

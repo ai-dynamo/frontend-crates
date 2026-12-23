@@ -107,6 +107,9 @@ pub enum Glm5NextVideoFit {
     /// content size by torchvision's uint8 bicubic, then zero-padded right and
     /// bottom. Parity reference: transformers 5.19.0 `Glm5NextVideoProcessor`.
     Pad,
+    /// [`Pad`](Self::Pad), with torchvision v1's float bicubic. Parity
+    /// reference: SGLang d02244e9 with `resize_mode` "pad".
+    PadFloat,
 }
 
 /// How the videos of a request share `max_image_tokens`.
@@ -460,7 +463,7 @@ pub struct Glm5NextVideoPlan {
 /// The geometry of `num_frames` sampled frames: one canvas from
 /// [`smart_resize`] under the budget for the whole clip, `temporal_patch_size`
 /// frames per group (the last frame repeats to fill the last group).
-/// With [`Glm5NextVideoFit::Stretch`], unsupported when HF's video processor,
+/// Except with [`Glm5NextVideoFit::Pad`], unsupported when HF's video processor,
 /// run on the frames resized to that canvas, plans a different canvas from it.
 /// Parity reference: SGLang 25c1c439.
 pub fn plan_video_grid(
@@ -484,7 +487,7 @@ pub fn plan_video_grid(
         )
     };
     let (resized_height, resized_width) = canvas(height, width)?;
-    if fit == Glm5NextVideoFit::Stretch
+    if fit != Glm5NextVideoFit::Pad
         && canvas(resized_height, resized_width)? != (resized_height, resized_width)
     {
         return Err(MmError::unsupported(
@@ -677,10 +680,12 @@ mod tests {
             smart_resize(4, 28, 392, 3, 28, 16, 240000).unwrap(),
             (28, 364)
         );
-        assert!(matches!(
-            plan_video_grid(4, 16, 1, &spec, Glm5NextVideoFit::Stretch),
-            Err(MmError::Unsupported { .. })
-        ));
+        for fit in [Glm5NextVideoFit::Stretch, Glm5NextVideoFit::PadFloat] {
+            assert!(matches!(
+                plan_video_grid(4, 16, 1, &spec, fit),
+                Err(MmError::Unsupported { .. })
+            ));
+        }
         assert!(plan_video_grid(4, 16, 1, &spec, Glm5NextVideoFit::Pad).is_ok());
     }
 

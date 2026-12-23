@@ -23,10 +23,10 @@ use dynamo_multimodal::token_layout;
 use dynamo_multimodal::video::sample::{FrameRule, GlmWalk, SparseClip, plan_frames};
 
 /// Per case, the fields where SGLang differs from HF. SGLang resizes the
-/// frames itself (stretched to the canvas, uint8 bicubic) before HF's
-/// processor runs, so pixels differ everywhere; it splits the video budget
+/// frames itself (stretched to the canvas, or for GLM-5.4 padded, float
+/// bicubic) before HF's processor runs, so pixels differ everywhere; it splits the video budget
 /// across a request's videos; and HF keeps no frame of a clip under 0.5 s.
-const KNOWN_GAPS: [(&str, &[&str]); 7] = [
+const KNOWN_GAPS: [(&str, &[&str]); 8] = [
     ("fps30_3s", &["pixel_values_videos_blake3"]),
     ("odd_fill", &["pixel_values_videos_blake3"]),
     ("slow_source", &["pixel_values_videos_blake3"]),
@@ -35,6 +35,15 @@ const KNOWN_GAPS: [(&str, &[&str]); 7] = [
     ("budget_cut", &["pixel_values_videos_blake3"]),
     (
         "video_image_video",
+        &[
+            "video_grids",
+            "input_ids",
+            "video_spans",
+            "pixel_values_videos_blake3",
+        ],
+    ),
+    (
+        "glm_loop_pad",
         &[
             "video_grids",
             "input_ids",

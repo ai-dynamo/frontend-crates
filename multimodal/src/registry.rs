@@ -13,7 +13,7 @@ use crate::models::deepseek_v41::{DeepseekV41GeometrySpec, DeepseekV41Processor,
 use crate::models::gemma4::{Gemma4Processor, Gemma4Spec, Gemma4VideoSpec};
 use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
-    Glm5NextSpec, Glm5NextVideoSpec,
+    Glm5NextSpec, Glm5NextVideoFit, Glm5NextVideoSpec,
 };
 use crate::models::hy_v4_vl::{HyV4VlProcessor, HyV4VlSpec};
 use crate::models::inkling::{InklingProcessor, InklingSpec};
@@ -335,7 +335,9 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         Some("deepseek_v4" | "deepseek_v41") => Ok(ProcessorSpec::DeepseekV41(
             resolve_deepseek_v41(config, sources.image.as_ref().unwrap_or(&json!({})))?,
         )),
-        Some("glm5_next") => Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(config, sources)?)),
+        Some("glm5_next" | "glm_loop") => {
+            Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(config, sources)?))
+        }
         Some("inkling_mm_model") => Ok(ProcessorSpec::Inkling(resolve_inkling(config)?)),
         Some("kimi_k3" | "kimi_k31") => {
             Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(config, sources)?))
@@ -726,7 +728,12 @@ fn resolve_glm5_next_video(
         geometry,
         image_mean,
         image_std,
-        fit: Default::default(),
+        // The engine release that adds glm_loop pads where older ones stretch.
+        fit: if config["model_type"] == "glm_loop" {
+            Glm5NextVideoFit::PadFloat
+        } else {
+            Default::default()
+        },
         budget: Default::default(),
     };
     for (knob, field, value) in [
@@ -2052,7 +2059,7 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
 /// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
 /// directory without a processor file. An `inkling2` or `inkling2_loop`
 /// directory reads the processor files, `tokenizer_config.json` for the name of
-/// the image token and `tokenizer.json` for its id. A `glm5_next` directory
+/// the image token and `tokenizer.json` for its id. A `glm5_next` or `glm_loop` directory
 /// gives the pixel spec of [`glm5_next_pixel_spec`] when its files allow one, else the
 /// count-only planner. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
@@ -2095,7 +2102,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             resolve_inkling2(dir, &config, &processor_sources_in(dir)?, &tokenizer()?)
                 .map(ProcessorSpec::Inkling2)
         }
-        Some("glm5_next") => {
+        Some("glm5_next" | "glm_loop") => {
             let sources = processor_sources_in(dir)?;
             let planner = resolve_glm5_next(&config, &sources)?;
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
