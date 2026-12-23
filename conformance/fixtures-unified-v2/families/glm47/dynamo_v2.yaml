@@ -9465,3 +9465,18 @@ records:
         - kind: text
           text: '{"note":"</think>"}'
       - expected: []
+  glm47_less_than_in_declared_key:
+    case_key: UNIFIED.glm5-less_than_in_declared_key
+    request: de26d70c8316742913e7b8b272cc1f449d9876f67548a64dec7c004224f26fb2
+    output:
+      assembled:
+      - kind: tool_call
+        name: set_alarm
+        arguments: '{"<temp_min":17}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: set_alarm
+          arguments: '{"<temp_min":17}'
+          complete: true
+      - expected: []

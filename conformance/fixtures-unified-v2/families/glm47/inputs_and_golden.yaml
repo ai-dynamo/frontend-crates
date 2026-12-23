@@ -1675,6 +1675,15 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_eda9bae70c45980e:
+  - name: set_alarm
+    parameters:
+      type: object
+      required:
+      - <temp_min
+      properties:
+        <temp_min:
+          type: integer
   tools_f7439c846ab88b86:
   - name: get_weather
     parameters:
@@ -4483,7 +4492,6 @@ requests:
     - 12
     finish_step: true
   908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959:
-    input: '{"note":"</think>"}'
     init:
       starting_state: None
       tool_output_mode: Native
@@ -4503,6 +4511,7 @@ requests:
         - '{"note":1}'
         - '{}'
         - '{"note":"x","analysis":"leaked"}'
+    input: '{"note":"</think>"}'
     tools: tools_9db8284c68087826
   910211c49320022ba9c021c14a7bc476cfbc937ad39333030c0cbd993deb9c0d:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
@@ -5807,7 +5816,6 @@ requests:
     - 6
     finish_step: true
   d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432:
-    input: Plan.</think>{"note":"</think>"}
     init:
       starting_state: Reasoning
       tool_output_mode: Native
@@ -5827,6 +5835,7 @@ requests:
         - Plan.</think>{"note":1}
         - Plan.</think>{}
         - Plan.</think>{"note":"x","analysis":"leaked"}
+    input: Plan.</think>{"note":"</think>"}
     tools: tools_9db8284c68087826
   d204d73cc11e6c19653ffc0cdd376c24897f5b76c89792329fa406b9935bd095:
     input: <tool_call>schema_probe<arg_key>value</arg_key><arg_value>auto</arg_value></tool_call>
@@ -6033,6 +6042,9 @@ requests:
     - 12
     - 12
     finish_step: true
+  de26d70c8316742913e7b8b272cc1f449d9876f67548a64dec7c004224f26fb2:
+    input: <tool_call>set_alarm<arg_key><temp_min</arg_key><arg_value>17</arg_value></tool_call>
+    tools: tools_eda9bae70c45980e
   de9175d4c218fac146315e8e841066cb84f9dd8a108432816021aed21143a6f5:
     init:
       starting_state: Response
@@ -11304,20 +11316,20 @@ cases:
       arguments:
         cmd: prefix</tool_call> first second
   structured_response_reasoning_closer_in_string:
-    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
     request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
     golden:
     - kind: text
       text: '{"note":"</think>"}'
   structured_response_reasoning_closer_in_string_after_reasoning:
-    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
     request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
     golden:
@@ -11325,3 +11337,14 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  glm47_less_than_in_declared_key:
+    description: The less-than sign is part of the declared GLM argument key.
+    policy:
+    - I7
+    display_id: UNIFIED.glm5-less_than_in_declared_key
+    request: de26d70c8316742913e7b8b272cc1f449d9876f67548a64dec7c004224f26fb2
+    golden:
+    - kind: tool_call
+      name: set_alarm
+      arguments:
+        <temp_min: 17
