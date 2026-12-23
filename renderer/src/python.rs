@@ -479,80 +479,6 @@ mod tests {
     }
 
     #[test]
-    fn try_template_value_preserves_integers_and_rejects_out_of_range() {
-        let boundaries = serde_json::json!([i64::MIN, i64::MAX, u64::MAX, -0.0, 1.5, 1e-7]);
-        let converted = try_template_value(&boundaries).unwrap();
-        let items: Vec<_> = converted.try_iter().unwrap().collect();
-        assert!(items[0].is_integer());
-        assert_eq!(items[0].to_string(), i64::MIN.to_string());
-        assert!(items[1].is_integer());
-        assert_eq!(items[1].to_string(), i64::MAX.to_string());
-        assert!(items[2].is_integer());
-        assert_eq!(items[2].to_string(), u64::MAX.to_string());
-        assert!(!items[3].is_integer());
-        assert_eq!(template_json(converted).unwrap(), boundaries);
-
-        for repr in [
-            "340282366920938463463374607431768211456",
-            "-170141183460469231731687303715884105729",
-        ] {
-            let err = parse_finite_float_or_reject_number(repr).unwrap_err();
-            assert!(err.contains(repr), "unexpected error: {err}");
-        }
-        for repr in ["1e400", "-1e400"] {
-            let err = parse_finite_float_or_reject_number(repr).unwrap_err();
-            assert!(
-                err.contains("finite f64") && err.contains(repr),
-                "unexpected error: {err}"
-            );
-        }
-        for (repr, expected) in [("1.5", 1.5_f64), ("-0.0", -0.0_f64), ("1e20", 1e20_f64)] {
-            let val = parse_finite_float_or_reject_number(repr).unwrap();
-            assert!(!val.is_integer());
-            assert_eq!(
-                f64::try_from(val).unwrap().to_bits(),
-                expected.to_bits(),
-                "{repr}"
-            );
-        }
-
-        // Exercised when serde_json/arbitrary_precision is active (e.g. via
-        // `dynamo-parsers-v2/arbitrary-precision` feature unification).
-        if serde_json::Number::from_i128(i128::MAX).is_some() {
-            let exact_cases = [
-                "18446744073709551617",
-                "-170141183460469231731687303715884105728",
-                "170141183460469231731687303715884105727",
-                "340282366920938463463374607431768211455",
-            ];
-            for repr in exact_cases {
-                let parsed: serde_json::Value = serde_json::from_str(repr).unwrap();
-                let converted = try_template_value(&parsed).unwrap();
-                assert!(converted.is_integer(), "{repr}");
-                assert_eq!(converted.to_string(), repr);
-                assert_eq!(template_json(converted).unwrap().to_string(), repr);
-            }
-
-            for repr in [
-                "340282366920938463463374607431768211456",
-                "-170141183460469231731687303715884105729",
-            ] {
-                let parsed: serde_json::Value =
-                    serde_json::from_str(&format!(r#"{{"nested": [{repr}]}}"#)).unwrap();
-                let err = try_template_value(&parsed).unwrap_err();
-                assert!(err.contains(repr), "unexpected error: {err}");
-            }
-
-            for repr in ["1e400", "-1e400"] {
-                let parsed: serde_json::Value =
-                    serde_json::from_str(&format!(r#"{{"nested": [{repr}]}}"#)).unwrap();
-                let err = try_template_value(&parsed).unwrap_err();
-                assert!(err.contains("finite f64"), "unexpected error: {err}");
-            }
-        }
-    }
-
-    #[test]
     fn number_spelling_preserves_exact_digits() {
         for (input, expected) in [
             ("1e-7", "1e-07"),
@@ -659,5 +585,79 @@ mod tests {
         }
         assert!("\u{1c}\u{1d}\u{1e}\u{1f}".chars().all(is_python_space));
         assert!(!"\u{200b}".chars().all(is_python_space));
+    }
+
+    #[test]
+    fn try_template_value_preserves_integers_and_rejects_out_of_range() {
+        let boundaries = serde_json::json!([i64::MIN, i64::MAX, u64::MAX, -0.0, 1.5, 1e-7]);
+        let converted = try_template_value(&boundaries).unwrap();
+        let items: Vec<_> = converted.try_iter().unwrap().collect();
+        assert!(items[0].is_integer());
+        assert_eq!(items[0].to_string(), i64::MIN.to_string());
+        assert!(items[1].is_integer());
+        assert_eq!(items[1].to_string(), i64::MAX.to_string());
+        assert!(items[2].is_integer());
+        assert_eq!(items[2].to_string(), u64::MAX.to_string());
+        assert!(!items[3].is_integer());
+        assert_eq!(template_json(converted).unwrap(), boundaries);
+
+        for repr in [
+            "340282366920938463463374607431768211456",
+            "-170141183460469231731687303715884105729",
+        ] {
+            let err = parse_finite_float_or_reject_number(repr).unwrap_err();
+            assert!(err.contains(repr), "unexpected error: {err}");
+        }
+        for repr in ["1e400", "-1e400"] {
+            let err = parse_finite_float_or_reject_number(repr).unwrap_err();
+            assert!(
+                err.contains("finite f64") && err.contains(repr),
+                "unexpected error: {err}"
+            );
+        }
+        for (repr, expected) in [("1.5", 1.5_f64), ("-0.0", -0.0_f64), ("1e20", 1e20_f64)] {
+            let val = parse_finite_float_or_reject_number(repr).unwrap();
+            assert!(!val.is_integer());
+            assert_eq!(
+                f64::try_from(val).unwrap().to_bits(),
+                expected.to_bits(),
+                "{repr}"
+            );
+        }
+
+        // Exercised when serde_json/arbitrary_precision is active (e.g. via
+        // `dynamo-parsers-v2/arbitrary-precision` feature unification).
+        if serde_json::Number::from_i128(i128::MAX).is_some() {
+            let exact_cases = [
+                "18446744073709551617",
+                "-170141183460469231731687303715884105728",
+                "170141183460469231731687303715884105727",
+                "340282366920938463463374607431768211455",
+            ];
+            for repr in exact_cases {
+                let parsed: serde_json::Value = serde_json::from_str(repr).unwrap();
+                let converted = try_template_value(&parsed).unwrap();
+                assert!(converted.is_integer(), "{repr}");
+                assert_eq!(converted.to_string(), repr);
+                assert_eq!(template_json(converted).unwrap().to_string(), repr);
+            }
+
+            for repr in [
+                "340282366920938463463374607431768211456",
+                "-170141183460469231731687303715884105729",
+            ] {
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&format!(r#"{{"nested": [{repr}]}}"#)).unwrap();
+                let err = try_template_value(&parsed).unwrap_err();
+                assert!(err.contains(repr), "unexpected error: {err}");
+            }
+
+            for repr in ["1e400", "-1e400"] {
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&format!(r#"{{"nested": [{repr}]}}"#)).unwrap();
+                let err = try_template_value(&parsed).unwrap_err();
+                assert!(err.contains("finite f64"), "unexpected error: {err}");
+            }
+        }
     }
 }
