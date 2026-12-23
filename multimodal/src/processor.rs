@@ -42,6 +42,21 @@ pub(crate) fn try_vec<T>(
     Ok(out)
 }
 
+/// [`try_vec`] of values that can fail.
+pub(crate) fn try_collect<T>(
+    values: impl Iterator<Item = crate::Result<T>>,
+) -> crate::Result<Vec<T>> {
+    let mut out = Vec::new();
+    for value in values {
+        let value = value?;
+        // Grows as `collect` does: a full reservation up front leaves the values less heap.
+        out.try_reserve(1)
+            .map_err(|_| crate::MmError::allocation_failed(METADATA_FAILED))?;
+        out.push(value);
+    }
+    Ok(out)
+}
+
 /// The name of an auxiliary tensor.
 pub(crate) fn try_name(name: &str) -> crate::Result<String> {
     let mut out = String::new();
@@ -51,13 +66,22 @@ pub(crate) fn try_name(name: &str) -> crate::Result<String> {
     Ok(out)
 }
 
-/// The auxiliary tensor of a `[t, h, w]` patch grid.
-pub(crate) fn grid_tensor(name: &str, grid: [u32; 3]) -> crate::Result<(String, Tensor)> {
+/// The auxiliary tensor of an int vector.
+pub(crate) fn int_tensor(
+    name: &str,
+    values: impl IntoIterator<Item = i64, IntoIter: ExactSizeIterator>,
+) -> crate::Result<(String, Tensor)> {
+    let values = try_vec(values)?;
     let tensor = Tensor {
-        shape: try_vec([3])?,
-        data: TensorData::I64(try_vec(grid.map(i64::from))?),
+        shape: try_vec([values.len()])?,
+        data: TensorData::I64(values),
     };
     Ok((try_name(name)?, tensor))
+}
+
+/// The auxiliary tensor of a `[t, h, w]` patch grid.
+pub(crate) fn grid_tensor(name: &str, grid: [u32; 3]) -> crate::Result<(String, Tensor)> {
+    int_tensor(name, grid.map(i64::from))
 }
 
 const METADATA_FAILED: &str = "item metadata: allocation failed";
@@ -403,7 +427,7 @@ pub trait MmFamilyProcessor: Send + Sync {
         media: &[DecodedMedia],
     ) -> crate::Result<Vec<ProcessedItem>> {
         let _ = input_ids;
-        media.iter().map(|item| self.process_item(item)).collect()
+        try_collect(media.iter().map(|item| self.process_item(item)))
     }
 
     /// The engine fields of one processed item, as [`Self::process_items`]

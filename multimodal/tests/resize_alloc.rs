@@ -123,7 +123,7 @@ fn a_failed_allocation_gives_limit_exceeded() {
             260_820,
         ),
     ];
-    let [.., llava] = cases.each_ref().map(|case| case.0);
+    let [gemma4, pixtral, llava_next, kimi_k25, _, llava] = cases.each_ref().map(|case| case.0);
     // At 0 the pool serves no resize buffer of a previous call. The setter would
     // hide a first read of the variable with no heap left.
     // SAFETY: no other thread of this binary uses the environment.
@@ -135,15 +135,40 @@ fn a_failed_allocation_gives_limit_exceeded() {
         "image_start_token_id": 128000, "image_end_token_id": 128002,
         "patch_start_token_id": 128003, "patch_end_token_id": 128005,
         "patch_newline_token_id": 128004}"#;
+    let qwen_vl = r#"{"family": "qwen_vl", "image_token_id": 151655, "patch_size": 14, "merge_size": 2,
+        "temporal_patch_size": 2, "min_pixels": 3136, "max_pixels": 12845056,
+        "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]}"#;
+    let nemotron_vl = r#"{"family": "nemotron_vl", "tile_rule": "native_round",
+        "request_budget": "text_aware", "max_model_len": 16384, "image_token_id": 18,
+        "image_start_token_id": 19, "image_end_token_id": 20, "patch_size": 16,
+        "downsample_factor": 2, "min_num_patches": 1024, "max_num_patches": 13312,
+        "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+        "video": {"temporal_patch_size": 2, "target_num_patches": 0,
+            "maintain_aspect_ratio": true, "image_size": 224, "pruning_rate": 0.0,
+            "missing_fps": "zero"}}"#;
+    let frame = DecodedMedia::Video {
+        rgb: vec![0; 224 * 224 * 3],
+        height: 224,
+        width: 224,
+        frame_indices: vec![0],
+        fps: 24.0,
+    };
     for (spec, media) in [
         (step3_vl, rgb(728, 728)),
         (step3_vl, rgb(504, 1008)),
         (llava, rgb(336, 336)),
+        (llava_next, rgb(336, 336)),
+        (gemma4, rgb(384, 384)),
+        (pixtral, rgb(336, 336)),
+        (kimi_k25, rgb(336, 336)),
+        (qwen_vl, rgb(336, 336)),
+        (nemotron_vl, frame),
     ] {
         let family = registry::processor_from_spec(spec).unwrap();
         for allowed in 0.. {
             LEFT.store(allowed, Ordering::Relaxed);
-            let item = family.process_item(&media);
+            // 18 is Nemotron VL's placeholder; the other families do not read the prompt.
+            let item = family.process_items(&[18], std::slice::from_ref(&media));
             LEFT.store(usize::MAX, Ordering::Relaxed);
             match item {
                 Ok(_) => break,

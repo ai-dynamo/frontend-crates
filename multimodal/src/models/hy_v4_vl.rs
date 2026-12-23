@@ -29,7 +29,9 @@ use crate::models::qwen_vl::{
     smart_resize,
 };
 use crate::processor::{
-    Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout, grid_tensor, try_vec,
+    Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
+    Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    grid_tensor, try_collect, try_name, try_vec,
 };
 use crate::{MmError, Result};
 
@@ -218,7 +220,7 @@ impl HyV4VlProcessor {
             feature: Tensor {
                 shape: try_vec([(th / ps) * (tw / ps), 3 * ps * ps])?,
                 // One-pixel merge blocks give HF's row-major patch order.
-                data: TensorData::F32(patchify(&[&resized], (th, tw), (ps, 1, 1), &self.lut)),
+                data: TensorData::F32(patchify(&[&resized], (th, tw), (ps, 1, 1), &self.lut)?),
             },
             aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),
@@ -351,10 +353,10 @@ impl HyV4VlProcessor {
                 video.max_pixels
             )));
         }
-        let resized = (rgb.chunks_exact(frame_len))
-            .map(|frame| self.resized(frame, (h, w), (th, tw)))
-            .collect::<Result<Vec<_>>>()?;
-        let resized: Vec<&[u8]> = resized.iter().map(|frame| &**frame).collect();
+        let resized = try_collect(
+            (rgb.chunks_exact(frame_len)).map(|frame| self.resized(frame, (h, w), (th, tw))),
+        )?;
+        let resized: Vec<&[u8]> = try_vec(resized.iter().map(|frame| &**frame))?;
         let t = u32::try_from(frames)
             .map_err(|_| MmError::limit_exceeded("hy_v4_vl: frame count exceeds u32"))?;
         let ps = self.spec.patch_size;
@@ -363,35 +365,26 @@ impl HyV4VlProcessor {
             .ok_or_else(|| MmError::limit_exceeded("hy_v4_vl: token count exceeds usize"))?;
         // vLLM casts the timestamps to the model dtype, bfloat16 for Hy4, before it
         // writes the labels.
-        let timestamps: Vec<f32> = (frame_indices.iter())
-            .map(|&index| f32::from_bits(u32::from(bf16_bits((index as f64 / fps) as f32)) << 16))
-            .collect();
+        let seconds =
+            |&index: &u64| f32::from_bits(u32::from(bf16_bits((index as f64 / fps) as f32)) << 16);
+        let timestamps = Tensor {
+            shape: try_vec([frames])?,
+            data: TensorData::F32(try_vec(frame_indices.iter().map(seconds))?),
+        };
         Ok(ProcessedItem {
             modality: Modality::Video,
             feature_token_count,
             feature: Tensor {
-                shape: vec![frames * (th / ps) * (tw / ps), 3 * ps * ps],
-                data: TensorData::F32(patchify(&resized, (th, tw), (ps, 1, 1), &self.lut)),
+                shape: try_vec([frames * (th / ps) * (tw / ps), 3 * ps * ps])?,
+                data: TensorData::F32(patchify(&resized, (th, tw), (ps, 1, 1), &self.lut)?),
             },
-            aux: vec![
-                (
-                    "video_grid_thw".to_string(),
-                    Tensor {
-                        shape: vec![3],
-                        data: TensorData::I64(grid.map(i64::from).to_vec()),
-                    },
-                ),
-                (
-                    "video_timestamps".to_string(),
-                    Tensor {
-                        shape: vec![frames],
-                        data: TensorData::F32(timestamps.clone()),
-                    },
-                ),
-            ],
+            aux: try_vec([
+                grid_tensor("video_grid_thw", grid)?,
+                (try_name("video_timestamps")?, timestamps),
+            ])?,
             geometry: Some(Geometry::TimedGrid {
                 grid,
-                timestamps: timestamps.into_iter().map(f64::from).collect(),
+                timestamps: try_vec(frame_indices.iter().map(|i| f64::from(seconds(i))))?,
             }),
         })
     }

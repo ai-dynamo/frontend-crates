@@ -10,11 +10,11 @@
 
 use super::image::pad_to_canvas;
 use super::{Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoSpec, plan_video_grid};
-use crate::image::resize::{Resample, resize_rgb};
+use crate::image::resize::{Resample, try_resize_rgb};
 use crate::models::qwen_vl::patchify;
 use crate::processor::{
     ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder, grid_tensor,
-    try_vec,
+    try_collect, try_vec,
 };
 use crate::{MmError, Result};
 
@@ -71,15 +71,13 @@ pub(super) fn process(
         geometry.temporal_patch_size as usize,
     );
     let frames: Vec<std::borrow::Cow<[u8]>> = match video.fit {
-        Glm5NextVideoFit::Stretch => (rgb.chunks_exact(h * w * 3))
-            .map(|frame| {
-                if (th, tw) == (h, w) {
-                    frame.into()
-                } else {
-                    resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic).into()
-                }
+        Glm5NextVideoFit::Stretch => try_collect(rgb.chunks_exact(h * w * 3).map(|frame| {
+            Ok(if (th, tw) == (h, w) {
+                frame.into()
+            } else {
+                try_resize_rgb(frame, h, w, th, tw, Resample::AtenF32Bicubic)?.into()
             })
-            .collect(),
+        }))?,
         Glm5NextVideoFit::Pad => {
             // `Glm5NextVideoProcessor.resize`: a clip above the token minimum is never upscaled.
             let pixels_per_token = u128::from(geometry.temporal_patch_size)
@@ -87,38 +85,30 @@ pub(super) fn process(
                 * u128::from(geometry.merge_size).pow(2);
             let never_upscale = num_frames as u128 * h as u128 * w as u128
                 >= pixels_per_token * u128::from(geometry.min_image_tokens);
-            (rgb.chunks_exact(h * w * 3))
-                .map(|frame| {
-                    if (th, tw) == (h, w) {
-                        return Ok(frame.into());
-                    }
-                    pad_to_canvas(frame, (h, w), (th, tw), never_upscale, Resample::AtenU8)
-                        .map(Into::into)
-                })
-                .collect::<Result<_>>()?
+            try_collect(rgb.chunks_exact(h * w * 3).map(|frame| {
+                if (th, tw) == (h, w) {
+                    return Ok(frame.into());
+                }
+                pad_to_canvas(frame, (h, w), (th, tw), never_upscale, Resample::AtenU8)
+                    .map(Into::into)
+            }))?
         }
     };
-    let padded: Vec<&[u8]> = (0..num_frames.div_ceil(tps) * tps)
-        .map(|t| &*frames[t.min(num_frames - 1)])
-        .collect();
+    let padded =
+        try_vec((0..num_frames.div_ceil(tps) * tps).map(|t| &*frames[t.min(num_frames - 1)]))?;
     let grid = [plan.grid_t, plan.grid_h, plan.grid_w];
     let num_patches = grid.iter().map(|&g| g as usize).product::<usize>();
     // `Glm5NextProcessor.replace_video_token`: every second frame's time,
     // whatever the temporal patch size, padded with the last.
-    let mut timestamps: Vec<f64> = frame_indices
-        .iter()
-        .step_by(2)
-        .take(plan.grid_t as usize)
-        .map(|&index| index as f64 / fps)
-        .collect();
-    let last = timestamps[timestamps.len() - 1];
-    timestamps.resize(plan.grid_t as usize, last);
+    let last = (num_frames - 1) / 2;
+    let timestamps =
+        try_vec((0..plan.grid_t as usize).map(|t| frame_indices[2 * t.min(last)] as f64 / fps))?;
     Ok(ProcessedItem {
         modality: Modality::Video,
         feature_token_count: plan.grid_t as usize * plan.tokens_per_group as usize,
         feature: Tensor {
             shape: try_vec([num_patches, 3 * tps * ps * ps])?,
-            data: TensorData::F32(patchify(&padded, (th, tw), (ps, m, tps), lut)),
+            data: TensorData::F32(patchify(&padded, (th, tw), (ps, m, tps), lut)?),
         },
         aux: try_vec([grid_tensor("video_grid_thw", grid)?])?,
         geometry: Some(Geometry::TimedGrid { grid, timestamps }),

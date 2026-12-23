@@ -125,6 +125,23 @@ where
     items.iter().map(f).collect()
 }
 
+/// [`try_map`] for the crate's own errors. Unarmed, it also returns an error
+/// when the heap cannot hold the list.
+pub(crate) fn try_map_items<'a, T, R>(
+    items: &'a [T],
+    f: impl Fn(&'a T) -> crate::Result<R> + Send + Sync,
+) -> crate::Result<Vec<R>>
+where
+    T: Send + Sync,
+    R: Send,
+{
+    #[cfg(feature = "parallel")]
+    if armed().is_some() {
+        return try_map(items, f);
+    }
+    crate::processor::try_collect(items.iter().map(f))
+}
+
 /// The number of threads a caller may fan out over: the pool size once armed,
 /// else 1, and 1 on a pool thread.
 pub fn threads() -> usize {
