@@ -470,19 +470,14 @@ pub fn tojson(value: Value, kwargs: Kwargs) -> Result<Value, Error> {
             .get::<Option<Value>>(key)?
             .is_some_and(|v| v.is_true()))
     };
-    let value = if flag("sort_keys")? {
-        crate::python::template_json(PySortedKeys(value))
-    } else {
-        crate::python::template_json(value)
-    }
-    .map_err(|err| {
-        Error::new(ErrorKind::BadSerialization, "cannot serialize to JSON").with_source(err)
-    })?;
     let formatter =
         PyJsonFormatter::new(item_sep, key_sep, indent.as_deref(), flag("ensure_ascii")?);
-    let mut buf = Vec::new();
-    let mut serializer = serde_json::Serializer::with_formatter(&mut buf, formatter);
-    value.serialize(&mut serializer).map_err(|err| {
+    let buf = if flag("sort_keys")? {
+        crate::python::serialize_template_json(PySortedKeys(value), formatter)
+    } else {
+        crate::python::serialize_template_json(value, formatter)
+    }
+    .map_err(|err| {
         Error::new(ErrorKind::BadSerialization, "cannot serialize to JSON").with_source(err)
     })?;
     String::from_utf8(buf)
@@ -557,11 +552,7 @@ pub fn fromjson(value: Value) -> Result<Value, Error> {
     let Some(text) = value.as_str() else {
         return Ok(value);
     };
-    let parsed: serde_json::Value = serde_json::from_str(text).map_err(|err| {
-        Error::new(ErrorKind::InvalidOperation, "cannot parse JSON").with_source(err)
-    })?;
-    crate::python::try_template_value(&parsed)
-        .map_err(|err| Error::new(ErrorKind::InvalidOperation, err))
+    crate::python::parse_template_json_str(text)
 }
 
 pub fn strftime_now(format_str: &str) -> Result<Value, Error> {
@@ -613,24 +604,22 @@ mod fromjson_tests {
     }
 
     #[test]
-    fn fromjson_preserves_i128_u128_and_rejects_out_of_range_when_arbitrary_precision() {
-        // Exercised when serde_json/arbitrary_precision is active (e.g. via
-        // `dynamo-parsers-v2/arbitrary-precision` feature unification).
-        if serde_json::Number::from_i128(i128::MAX).is_none() {
-            return;
-        }
+    fn fromjson_preserves_i128_u128_and_rejects_out_of_range() {
         let ok = fromjson(Value::from(
             r#"{"id": 18446744073709551617, "max": 340282366920938463463374607431768211455, "min": -170141183460469231731687303715884105728}"#,
         ))
         .unwrap();
+        assert!(ok.get_attr("id").unwrap().is_integer());
         assert_eq!(
             ok.get_attr("id").unwrap().to_string(),
             "18446744073709551617"
         );
+        assert!(ok.get_attr("max").unwrap().is_integer());
         assert_eq!(
             ok.get_attr("max").unwrap().to_string(),
             "340282366920938463463374607431768211455"
         );
+        assert!(ok.get_attr("min").unwrap().is_integer());
         assert_eq!(
             ok.get_attr("min").unwrap().to_string(),
             "-170141183460469231731687303715884105728"
@@ -810,7 +799,7 @@ mod tojson_tests {
         );
     }
 
-    /// `sort_keys` re-serializes through `serde_json::Value`; floats keep Python spelling.
+    /// `sort_keys` preserves Python float spelling through `PyJsonFormatter`.
     #[test]
     fn sort_keys_keeps_python_floats() {
         assert_eq!(

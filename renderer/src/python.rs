@@ -18,6 +18,30 @@ pub(crate) fn template_json<T: serde::Serialize>(
     serde_json::from_value(serde_json::to_value(value)?)
 }
 
+/// Serialize a template value with Python JSON formatting. When
+/// `serde_json/arbitrary_precision` is active, recover private Number maps from
+/// externally serialized values first; otherwise serialize directly so
+/// MiniJinja's native `i128`/`u128` values bypass `serde_json::Value`'s 64-bit
+/// Number bound.
+pub(crate) fn serialize_template_json<T: serde::Serialize>(
+    value: T,
+    formatter: PyJsonFormatter<'_>,
+) -> serde_json::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    let mut serializer = serde_json::Serializer::with_formatter(&mut buf, formatter);
+    if serde_json_arbitrary_precision() {
+        let value = template_json(value)?;
+        serde::Serialize::serialize(&value, &mut serializer)?;
+    } else {
+        value.serialize(&mut serializer)?;
+    }
+    Ok(buf)
+}
+
+fn serde_json_arbitrary_precision() -> bool {
+    serde_json::Number::from_i128(i128::MAX).is_some()
+}
+
 /// MiniJinja doesn't understand serde_json's arbitrary-precision Number struct.
 /// Construct its native numeric values explicitly, preserving exact integers in
 /// MiniJinja's `i128..=u128` range and rejecting out-of-range integers or
@@ -80,12 +104,119 @@ fn try_template_number(value: &serde_json::Number) -> Result<minijinja::Value, S
             value.as_f64().expect("checked finite f64"),
         ))
     } else {
-        parse_finite_float_or_reject_number(&value.to_string())
+        parse_json_number_repr(&value.to_string())
     }
 }
 
-fn parse_finite_float_or_reject_number(repr: &str) -> Result<minijinja::Value, String> {
+/// Parse a JSON string into a `minijinja::Value` directly from borrowed raw
+/// tokens so integers across MiniJinja's `i128..=u128` range survive even when
+/// `serde_json/arbitrary_precision` is disabled, while out-of-range exact
+/// integers and non-finite floats return an error instead of silently rounding.
+pub(crate) fn parse_template_json_str(text: &str) -> Result<minijinja::Value, minijinja::Error> {
+    let raw: &serde_json::value::RawValue = serde_json::from_str(text).map_err(json_parse_error)?;
+    parse_raw_template_value(raw, 128)
+}
+
+fn json_parse_error(err: serde_json::Error) -> minijinja::Error {
+    minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, "cannot parse JSON")
+        .with_source(err)
+}
+
+fn parse_raw_template_value(
+    value: &serde_json::value::RawValue,
+    remaining_depth: usize,
+) -> Result<minijinja::Value, minijinja::Error> {
+    use minijinja::{Error, ErrorKind};
+
+    let raw = value.get();
+    // Retain serde_json::Value's default depth bound (127 nested containers ok,
+    // 128 rejected) before recursively parsing borrowed raw slices.
+    if remaining_depth <= 1 && raw.starts_with(['{', '[']) {
+        return Err(Error::new(
+            ErrorKind::InvalidOperation,
+            "cannot parse JSON: recursion limit exceeded",
+        ));
+    }
+    match raw.as_bytes()[0] {
+        b'{' => {
+            let object: RawTemplateObject<'_> =
+                serde_json::from_str(raw).map_err(json_parse_error)?;
+            object
+                .0
+                .into_iter()
+                .map(|(key, item)| Ok((key, parse_raw_template_value(item, remaining_depth - 1)?)))
+                .collect()
+        }
+        b'[' => {
+            let items: Vec<&serde_json::value::RawValue> =
+                serde_json::from_str(raw).map_err(json_parse_error)?;
+            items
+                .into_iter()
+                .map(|item| parse_raw_template_value(item, remaining_depth - 1))
+                .collect()
+        }
+        b'"' => {
+            let text: String = serde_json::from_str(raw).map_err(json_parse_error)?;
+            Ok(minijinja::Value::from(text))
+        }
+        b't' => Ok(minijinja::Value::from(true)),
+        b'f' => Ok(minijinja::Value::from(false)),
+        b'n' => Ok(minijinja::Value::from(())),
+        b'-' | b'0'..=b'9' => {
+            parse_json_number_repr(raw).map_err(|err| Error::new(ErrorKind::InvalidOperation, err))
+        }
+        _ => Err(Error::new(ErrorKind::InvalidOperation, "cannot parse JSON")),
+    }
+}
+
+struct RawTemplateObject<'a>(Vec<(String, &'a serde_json::value::RawValue)>);
+
+impl<'de> serde::Deserialize<'de> for RawTemplateObject<'de> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ObjectVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for ObjectVisitor {
+            type Value = RawTemplateObject<'de>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+            where
+                M: serde::de::MapAccess<'de>,
+            {
+                let mut entries = Vec::new();
+                while let Some(entry) =
+                    map.next_entry::<String, &'de serde_json::value::RawValue>()?
+                {
+                    entries.push(entry);
+                }
+                Ok(RawTemplateObject(entries))
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor)
+    }
+}
+
+fn parse_json_number_repr(repr: &str) -> Result<minijinja::Value, String> {
     if !repr.contains(['.', 'e', 'E']) {
+        if let Ok(value) = repr.parse::<i64>() {
+            return Ok(minijinja::Value::from(value));
+        }
+        if let Ok(value) = repr.parse::<u64>() {
+            return Ok(minijinja::Value::from(value));
+        }
+        if let Ok(value) = repr.parse::<i128>() {
+            return Ok(minijinja::Value::from(value));
+        }
+        if let Ok(value) = repr.parse::<u128>() {
+            return Ok(minijinja::Value::from(value));
+        }
         return Err(format!(
             "JSON integer {repr} is outside MiniJinja's supported integer range (i128..=u128)"
         ));
@@ -605,18 +736,18 @@ mod tests {
             "340282366920938463463374607431768211456",
             "-170141183460469231731687303715884105729",
         ] {
-            let err = parse_finite_float_or_reject_number(repr).unwrap_err();
+            let err = parse_json_number_repr(repr).unwrap_err();
             assert!(err.contains(repr), "unexpected error: {err}");
         }
         for repr in ["1e400", "-1e400"] {
-            let err = parse_finite_float_or_reject_number(repr).unwrap_err();
+            let err = parse_json_number_repr(repr).unwrap_err();
             assert!(
                 err.contains("finite f64") && err.contains(repr),
                 "unexpected error: {err}"
             );
         }
         for (repr, expected) in [("1.5", 1.5_f64), ("-0.0", -0.0_f64), ("1e20", 1e20_f64)] {
-            let val = parse_finite_float_or_reject_number(repr).unwrap();
+            let val = parse_json_number_repr(repr).unwrap();
             assert!(!val.is_integer());
             assert_eq!(
                 f64::try_from(val).unwrap().to_bits(),
@@ -659,5 +790,81 @@ mod tests {
                 assert!(err.contains("finite f64"), "unexpected error: {err}");
             }
         }
+    }
+
+    #[test]
+    fn parse_template_json_str_preserves_128_bit_integers_without_arbitrary_precision() {
+        let parsed = parse_template_json_str(
+            r#"  {"z": 18446744073709551617, "max": 340282366920938463463374607431768211455, "min": -170141183460469231731687303715884105728, "neg_zero": -0, "float_neg_zero": -0.0, "flags": [true, false, null, {}, []], "text": "a\"b\n\u00e9\ud83d\ude00", "z": 18446744073709551618}  "#,
+        )
+        .unwrap();
+        let keys: Vec<_> = parsed
+            .try_iter()
+            .unwrap()
+            .map(|key| key.to_string())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "z",
+                "max",
+                "min",
+                "neg_zero",
+                "float_neg_zero",
+                "flags",
+                "text"
+            ]
+        );
+        let z = parsed.get_attr("z").unwrap();
+        assert!(z.is_integer());
+        assert_eq!(z.to_string(), "18446744073709551618");
+        let max = parsed.get_attr("max").unwrap();
+        assert!(max.is_integer());
+        assert_eq!(max.to_string(), "340282366920938463463374607431768211455");
+        let min = parsed.get_attr("min").unwrap();
+        assert!(min.is_integer());
+        assert_eq!(min.to_string(), "-170141183460469231731687303715884105728");
+        let neg_zero = parsed.get_attr("neg_zero").unwrap();
+        assert!(neg_zero.is_integer());
+        assert_eq!(neg_zero.to_string(), "0");
+        let float_neg_zero = parsed.get_attr("float_neg_zero").unwrap();
+        assert!(!float_neg_zero.is_integer());
+        assert_eq!(
+            f64::try_from(float_neg_zero).unwrap().to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        let flags: Vec<_> = parsed
+            .get_attr("flags")
+            .unwrap()
+            .try_iter()
+            .unwrap()
+            .collect();
+        assert_eq!(flags.len(), 5);
+        assert_eq!(flags[0], minijinja::Value::from(true));
+        assert_eq!(flags[1], minijinja::Value::from(false));
+        assert!(flags[2].is_none());
+        assert_eq!(flags[3].len(), Some(0));
+        assert_eq!(flags[4].len(), Some(0));
+        assert_eq!(
+            parsed.get_attr("text").unwrap().as_str(),
+            Some("a\"b\n\u{e9}\u{1f600}")
+        );
+
+        let depth_127 = format!("{}1{}", "[".repeat(127), "]".repeat(127));
+        assert!(parse_template_json_str(&depth_127).is_ok());
+
+        let depth_128 = format!("{}1{}", "[".repeat(128), "]".repeat(128));
+        let depth_err = parse_template_json_str(&depth_128).unwrap_err();
+        assert_eq!(depth_err.kind(), minijinja::ErrorKind::InvalidOperation);
+        assert!(
+            depth_err
+                .detail()
+                .is_some_and(|detail| detail.contains("recursion limit exceeded")),
+            "unexpected error: {depth_err:?}"
+        );
+
+        let syntax_err = parse_template_json_str("{not json").unwrap_err();
+        assert_eq!(syntax_err.kind(), minijinja::ErrorKind::InvalidOperation);
+        assert_eq!(syntax_err.detail(), Some("cannot parse JSON"));
     }
 }

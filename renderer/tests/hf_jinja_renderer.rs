@@ -451,17 +451,6 @@ fn raw_context_integers_round_trip_and_reject_out_of_range() {
             )
         );
 
-        let fromjson_renderer = renderer("{{ raw | fromjson | tojson }}", &[]);
-        assert_eq!(
-            fromjson_renderer
-                .render_raw_context(
-                    "default",
-                    &json!({"raw": r#"{"id": 18446744073709551617}"#})
-                )
-                .unwrap(),
-            r#"{"id": 18446744073709551617}"#
-        );
-
         for repr in [
             "340282366920938463463374607431768211456",
             "-170141183460469231731687303715884105729",
@@ -477,20 +466,6 @@ fn raw_context_integers_round_trip_and_reject_out_of_range() {
                     Some(PromptRenderError::InvalidRequest(message)) if message.contains(repr)
                 ),
                 "unexpected error for {repr}: {error:?}"
-            );
-
-            let fromjson_error = fromjson_renderer
-                .render_raw_context("default", &json!({"raw": format!(r#"{{"id": {repr}}}"#)}))
-                .unwrap_err();
-            let jinja_error = fromjson_error
-                .downcast_ref::<minijinja::Error>()
-                .expect("expected minijinja::Error from fromjson");
-            assert_eq!(jinja_error.kind(), minijinja::ErrorKind::InvalidOperation);
-            assert!(
-                jinja_error
-                    .detail()
-                    .is_some_and(|detail| detail.contains(repr)),
-                "unexpected error for {repr}: {jinja_error:?}"
             );
         }
 
@@ -508,20 +483,52 @@ fn raw_context_integers_round_trip_and_reject_out_of_range() {
                 ),
                 "unexpected error for {repr}: {error:?}"
             );
-
-            let fromjson_error = fromjson_renderer
-                .render_raw_context("default", &json!({"raw": format!(r#"{{"id": {repr}}}"#)}))
-                .unwrap_err();
-            let jinja_error = fromjson_error
-                .downcast_ref::<minijinja::Error>()
-                .expect("expected minijinja::Error from fromjson");
-            assert_eq!(jinja_error.kind(), minijinja::ErrorKind::InvalidOperation);
-            assert!(
-                jinja_error
-                    .detail()
-                    .is_some_and(|detail| detail.contains("finite f64")),
-                "unexpected error for {repr}: {jinja_error:?}"
-            );
         }
+    }
+}
+
+#[test]
+fn fromjson_tojson_round_trips_128_bit_integers_and_rejects_out_of_range() {
+    let fromjson_renderer = renderer(
+        "{% set a = raw | fromjson %}{{ a | tojson }}|{{ a.id }}|{{ a | tojson(sort_keys=true, separators=(',', ':')) }}",
+        &[],
+    );
+    let raw = r#"{"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728, "neg_zero": -0, "float_neg_zero": -0.0}"#;
+    assert_eq!(
+        fromjson_renderer
+            .render_raw_context("default", &json!({"raw": raw}))
+            .unwrap(),
+        concat!(
+            r#"{"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728, "neg_zero": 0, "float_neg_zero": -0.0}"#,
+            "|18446744073709551617|",
+            r#"{"float_neg_zero":-0.0,"id":18446744073709551617,"max_u128":340282366920938463463374607431768211455,"min_i128":-170141183460469231731687303715884105728,"neg_zero":0}"#,
+        )
+    );
+
+    for (repr, expected_detail) in [
+        (
+            "340282366920938463463374607431768211456",
+            "340282366920938463463374607431768211456",
+        ),
+        (
+            "-170141183460469231731687303715884105729",
+            "-170141183460469231731687303715884105729",
+        ),
+        ("1e400", "finite f64"),
+        ("-1e400", "finite f64"),
+    ] {
+        let error = fromjson_renderer
+            .render_raw_context("default", &json!({"raw": format!(r#"{{"id": {repr}}}"#)}))
+            .unwrap_err();
+        let jinja_error = error
+            .downcast_ref::<minijinja::Error>()
+            .expect("expected minijinja::Error from fromjson");
+        assert_eq!(jinja_error.kind(), minijinja::ErrorKind::InvalidOperation);
+        assert!(
+            jinja_error
+                .detail()
+                .is_some_and(|detail| detail.contains(repr) && detail.contains(expected_detail)),
+            "unexpected error for {repr}: {jinja_error:?}"
+        );
     }
 }
