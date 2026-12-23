@@ -18,7 +18,7 @@
 //! producer allocated goes back to the allocator, which reuses it for that
 //! producer's next call.
 
-use std::collections::{TryReserveError, VecDeque};
+use std::collections::TryReserveError;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -46,8 +46,26 @@ static ADMIT: Mutex<()> = Mutex::new(());
 
 pub(crate) struct Pool<T> {
     idle: Vec<Vec<T>>,
-    /// Address and capacity of each buffer handed out and not given back.
-    out: VecDeque<(usize, usize)>,
+    /// Address and capacity of each buffer handed out and not given back: empty slots,
+    /// then the oldest first. Inline, so that a call leaves no allocation behind.
+    out: [(usize, usize); OUT],
+}
+
+impl<T> Pool<T> {
+    fn track(&mut self, buf: &Vec<T>) {
+        self.out.rotate_left(1);
+        self.out[OUT - 1] = id(buf);
+    }
+
+    /// Forget `buf`; false when the pool did not hand it out.
+    fn untrack(&mut self, buf: &Vec<T>) -> bool {
+        let Some(at) = self.out.iter().position(|&out| out == id(buf)) else {
+            return false;
+        };
+        self.out[at] = (0, 0);
+        self.out[..=at].rotate_right(1);
+        true
+    }
 }
 
 /// An element type with a pool of its own.
@@ -66,7 +84,7 @@ macro_rules! pooled {
             fn pool() -> &'static Mutex<Pool<$t>> {
                 static POOL: Mutex<Pool<$t>> = Mutex::new(Pool {
                     idle: Vec::new(),
-                    out: VecDeque::new(),
+                    out: [(0, 0); OUT],
                 });
                 &POOL
             }
@@ -187,11 +205,7 @@ pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
         return;
     }
     let mut pool = pool::<T>();
-    let Some(at) = pool.out.iter().position(|&out| out == id(&buf)) else {
-        return;
-    };
-    pool.out.remove(at);
-    if pool.idle.try_reserve(1).is_err() {
+    if !pool.untrack(&buf) || pool.idle.try_reserve(1).is_err() {
         return;
     }
     let admit = ADMIT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -205,7 +219,7 @@ pub(crate) fn give_back<T: Pooled>(buf: Vec<T>) {
 
 /// Free `buf` without keeping it, for a producer whose decode failed.
 pub(crate) fn discard<T: Pooled>(buf: Vec<T>) {
-    pool::<T>().out.retain(|&out| out != id(&buf));
+    pool::<T>().untrack(&buf);
 }
 
 /// An idle buffer of exactly `len` values: a larger one would hold memory that
@@ -271,14 +285,7 @@ fn kept_or_fresh<T: Pooled>(
         Some(buf) => buf,
         None => alloc()?,
     };
-    let mut pool = pool::<T>();
-    if pool.out.len() == OUT {
-        pool.out.pop_front();
-    }
-    // An untracked buffer goes back to the allocator when it is given back.
-    if pool.out.try_reserve(1).is_ok() {
-        pool.out.push_back(id(&buf));
-    }
+    pool::<T>().track(&buf);
     Ok((buf, was_kept))
 }
 
