@@ -169,8 +169,8 @@ fn reserve(buf: &mut Vec<f32>, len: usize) -> Result<()> {
     Ok(())
 }
 
-/// `expected` resampled samples in a buffer with room for `padded`, so that the
-/// padding needs no second allocation.
+/// `expected` resampled samples, in a buffer with room for `padded` if the heap
+/// allows, so that the padding needs no second allocation.
 fn resample(
     mono: &[f32],
     source_rate: u32,
@@ -198,7 +198,10 @@ fn resample(
     output.resize(resampler.output_frames_max(), 0.0);
     let mut block = [output];
     let mut collected = Vec::new();
-    reserve(&mut collected, expected.max(padded))?;
+    // Without room for the padding here, `prepare` reserves it after the scratch is free.
+    if reserve(&mut collected, expected.max(padded)).is_err() {
+        reserve(&mut collected, expected)?;
+    }
     let (mut consumed, mut skip) = (0, delay);
     while collected.len() < expected {
         input.fill(0.0);

@@ -21,6 +21,8 @@ static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 /// On a thread that sets `COUNTED`, the allocations from this index on fail.
 static FAIL_FROM: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// On that thread, an allocation of this size or more fails, and all after it.
+static FAIL_SIZE: AtomicUsize = AtomicUsize::new(usize::MAX);
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
     static COUNTED: Cell<bool> = const { Cell::new(false) };
@@ -35,9 +37,13 @@ fn own(change: isize) {
     });
 }
 
-fn over_cap(live: usize) -> bool {
-    let counted = COUNTED.with(Cell::get)
-        && COUNT.fetch_add(1, Ordering::Relaxed) >= FAIL_FROM.load(Ordering::Relaxed);
+fn over_cap(size: usize, live: usize) -> bool {
+    let counted = COUNTED.with(Cell::get) && {
+        if size >= FAIL_SIZE.load(Ordering::Relaxed) {
+            FAIL_FROM.store(0, Ordering::Relaxed);
+        }
+        COUNT.fetch_add(1, Ordering::Relaxed) >= FAIL_FROM.load(Ordering::Relaxed)
+    };
     counted || live > CAP.load(Ordering::Relaxed)
 }
 
@@ -46,7 +52,7 @@ struct Capped;
 unsafe impl GlobalAlloc for Capped {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let live = LIVE.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
-        if over_cap(live) {
+        if over_cap(layout.size(), live) {
             LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
             return std::ptr::null_mut();
         }
@@ -63,7 +69,7 @@ unsafe impl GlobalAlloc for Capped {
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let grow = size.saturating_sub(layout.size());
         let live = LIVE.fetch_add(grow, Ordering::Relaxed) + grow;
-        if over_cap(live) {
+        if over_cap(size, live) {
             LIVE.fetch_sub(grow, Ordering::Relaxed);
             return std::ptr::null_mut();
         }
@@ -445,18 +451,18 @@ fn a_log_mel_scratch_failure_returns_an_error() {
     );
 }
 
-/// The extractor's error path allocates nothing: when every allocation from the
-/// n-th on fails, `extract` and the Qwen3-ASR processor return features or
-/// `LimitExceeded` and do not abort.
+/// The audio error paths allocate nothing. When every allocation from the n-th on
+/// fails, `extract` and the Qwen3-ASR processor return features or `LimitExceeded`
+/// and do not abort. So does `decode` when its PCM buffer cannot grow.
 #[cfg(feature = "audio")]
 #[test]
-fn log_mel_errors_need_no_allocation() {
+fn audio_errors_need_no_allocation() {
     // The cases run alone in a child process, and fail only their own thread's allocations.
     if std::env::var_os("POOL_EXACT_OUTPUT_CHILD").is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "log_mel_errors_need_no_allocation",
+                "audio_errors_need_no_allocation",
                 "--test-threads",
                 "1",
             ])
@@ -510,6 +516,20 @@ fn log_mel_errors_need_no_allocation() {
         channels: 1,
     };
     sweep(&|| qwen3_asr.process_item(&media).map(drop));
+    #[cfg(feature = "audio-decode")]
+    {
+        use dynamo_multimodal::audio::decode;
+        let piped = wav(480_000, 16000, true);
+        let limits = decode::DecodeLimits::default();
+        COUNTED.with(|counted| counted.set(true));
+        FAIL_SIZE.store(1 << 20, Ordering::Relaxed);
+        let result = decode::decode(&piped, &limits);
+        FAIL_SIZE.store(usize::MAX, Ordering::Relaxed);
+        FAIL_FROM.store(usize::MAX, Ordering::Relaxed);
+        COUNTED.with(|counted| counted.set(false));
+        assert!(matches!(result, Err(MmError::LimitExceeded { .. })));
+        assert!(decode::decode(&piped, &limits).is_ok());
+    }
 }
 
 /// The resampler reserves the padded length, so the padding needs no second allocation.
@@ -547,6 +567,30 @@ fn a_padded_resample_reserves_its_padding() {
     );
     CAP.store(usize::MAX, Ordering::Relaxed);
     assert!(result.is_ok(), "{:?}", result.err());
+}
+
+/// The padded length can fit only after the resampler frees its scratch buffers.
+#[cfg(feature = "audio-decode")]
+#[test]
+fn a_short_clip_is_padded_after_the_resampler_scratch_is_free() {
+    use dynamo_multimodal::audio::waveform;
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mono = [0.25f32; 160];
+    let config = waveform::WaveformConfig {
+        sample_rate: 16000,
+        resample: waveform::ResamplePolicy::RubatoFft,
+        max_samples: None,
+        pad_to_samples: Some(480_000),
+    };
+    let limits = waveform::WaveformLimits::default();
+    buffers::set_idle_limit(0);
+    // The padded output takes 1,920,000 bytes, and the scratch more than 100,000.
+    CAP.store(LIVE.load(Ordering::Relaxed) + 1_937_024, Ordering::Relaxed);
+    let result = waveform::prepare(&mono, 8000, 1, &config, &limits);
+    CAP.store(usize::MAX, Ordering::Relaxed);
+    assert_eq!(result.unwrap().samples.len(), 480_000);
 }
 
 /// A rejected output frees its buffers before the error is built, so it needs
