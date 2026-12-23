@@ -1399,13 +1399,16 @@ mod tests {
     fn test_tojson_formats_floats_like_python() {
         let obj = json!({"a": 1e-6, "b": 0.00001, "c": 1e16, "d": 1.5e-7, "e": 0.1, "f": 1.0, "g": 123.456});
         assert_eq!(
-            render_hf("{{ v | tojson }}", context! { v => obj }),
+            render_hf(
+                "{{ v | tojson }}",
+                context! { v => crate::python::template_value(&obj) }
+            ),
             r#"{"a": 1e-06, "b": 1e-05, "c": 1e+16, "d": 1.5e-07, "e": 0.1, "f": 1.0, "g": 123.456}"#
         );
         assert_eq!(
             render_hf(
                 "{{ v | tojson(indent=2) }}",
-                context! { v => json!({"a": 1e-6, "b": [1e16, 2]}) }
+                context! { v => crate::python::template_value(&json!({"a": 1e-6, "b": [1e16, 2]})) }
             ),
             "{\n  \"a\": 1e-06,\n  \"b\": [\n    1e+16,\n    2\n  ]\n}"
         );

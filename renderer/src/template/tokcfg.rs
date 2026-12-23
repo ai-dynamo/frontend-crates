@@ -624,7 +624,10 @@ mod tojson_tests {
     fn try_render(tmpl: &str, x: serde_json::Value) -> Result<String, Error> {
         let mut env = minijinja::Environment::new();
         env.add_filter("tojson", tojson);
-        env.render_str(tmpl, minijinja::context! { x })
+        env.render_str(
+            tmpl,
+            minijinja::context! { x => crate::python::template_value(&x) },
+        )
     }
 
     fn render(tmpl: &str, x: serde_json::Value) -> String {
@@ -807,13 +810,21 @@ mod tojson_tests {
             render("{{ range(3) | tojson }}", json!(null)),
             r#"[0, 1, 2]"#
         );
-        // Overwritten values validate JSON keys only; private Number recovery runs only on surviving entries.
+        // Caller-owned maps resembling serde_json's private Number token survive verbatim
+        // in both overwritten and non-colliding positions across both feature builds.
         assert_eq!(
             render(
                 "{{ {2: {'$serde_json::private::Number': 'bad'}, '2': 'ok'} | tojson }}",
                 json!(null)
             ),
             r#"{"2": "ok"}"#
+        );
+        assert_eq!(
+            render(
+                "{{ {'$serde_json::private::Number': '42'} | tojson }}|{{ {'$serde_json::private::Number': 'bad'} | tojson }}",
+                json!(null)
+            ),
+            r#"{"$serde_json::private::Number": "42"}|{"$serde_json::private::Number": "bad"}"#
         );
         for bad_template in [
             "{{ {none: 'a'} | tojson }}",

@@ -517,16 +517,29 @@ fn fromjson_tojson_round_trips_128_bit_integers_and_rejects_out_of_range() {
     );
 
     // Mixed int/str keys colliding after JSON stringification match across both feature builds,
-    // including shadowed objects carrying serde_json's reserved number key with nonnumeric text.
+    // and caller-owned objects resembling serde_json's reserved number token survive verbatim
+    // through render_raw_context, fromjson, and template literals in both builds.
     let colliding_renderer = renderer(
-        "{{ {2: 'int', '2': 'str'} | tojson }}|{{ {'x': 0, 2: 'int', 'y': 1, '2': 'str'} | tojson }}|{{ {2: {'$serde_json::private::Number': 'bad'}, '2': 'ok'} | tojson }}",
+        "{{ {2: 'int', '2': 'str'} | tojson }}|{{ {'x': 0, 2: 'int', 'y': 1, '2': 'str'} | tojson }}|{{ {2: {'$serde_json::private::Number': 'bad'}, '2': 'ok'} | tojson }}|{{ raw_num | tojson }}|{{ raw_bad | tojson }}|{{ json_num | fromjson | tojson }}|{{ json_bad | fromjson | tojson }}",
         &[],
     );
     assert_eq!(
         colliding_renderer
-            .render_raw_context("default", &json!({}))
+            .render_raw_context(
+                "default",
+                &json!({
+                    "raw_num": {"$serde_json::private::Number": "42"},
+                    "raw_bad": {"$serde_json::private::Number": "bad"},
+                    "json_num": r#"{"$serde_json::private::Number": "42"}"#,
+                    "json_bad": r#"{"$serde_json::private::Number": "bad"}"#,
+                })
+            )
             .unwrap(),
-        r#"{"2": "str"}|{"x": 0, "2": "str", "y": 1}|{"2": "ok"}"#
+        concat!(
+            r#"{"2": "str"}|{"x": 0, "2": "str", "y": 1}|{"2": "ok"}"#,
+            r#"|{"$serde_json::private::Number": "42"}|{"$serde_json::private::Number": "bad"}"#,
+            r#"|{"$serde_json::private::Number": "42"}|{"$serde_json::private::Number": "bad"}"#,
+        )
     );
 
     for (repr, expected_detail) in [

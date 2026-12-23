@@ -25,8 +25,9 @@ pub(crate) fn template_json<T: serde::Serialize>(
 /// - Deduplicates colliding stringified object keys (e.g. `{2: "int", "2": "str"}`)
 ///   preserving first key position and last value, matching `serde_json::Map` with
 ///   `preserve_order` identically across both feature modes.
-/// - Recovers `$serde_json::private::Number` maps produced by `Value::from_serialize`
-///   when `serde_json/arbitrary_precision` is active.
+/// - Preserves caller-owned maps verbatim; genuine JSON numbers are converted while
+///   their type is known at context construction (`template_value`,
+///   `try_template_value`, or `parse_template_json_str`).
 pub(crate) fn serialize_template_json(
     value: &minijinja::Value,
     sort_keys: bool,
@@ -38,16 +39,10 @@ pub(crate) fn serialize_template_json(
     Ok(buf)
 }
 
-fn serde_json_arbitrary_precision() -> bool {
-    serde_json::Number::from_i128(i128::MAX).is_some()
-}
-
 struct TemplateJsonValue<'a> {
     value: &'a minijinja::Value,
     sort_keys: bool,
 }
-
-const SERDE_JSON_NUMBER_TOKEN: &str = "$serde_json::private::Number";
 
 impl serde::Serialize for TemplateJsonValue<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -60,10 +55,6 @@ impl serde::Serialize for TemplateJsonValue<'_> {
         match object.repr() {
             ObjectRepr::Map => {
                 let mut pairs: Vec<_> = object.try_iter_pairs().into_iter().flatten().collect();
-                if let Some(repr) = private_number_repr(&pairs) {
-                    let number: serde_json::Number = repr.parse().map_err(S::Error::custom)?;
-                    return number.serialize(serializer);
-                }
                 if self.sort_keys {
                     python_sort_keys(&mut pairs).map_err(S::Error::custom)?;
                 }
@@ -107,21 +98,6 @@ impl serde::Serialize for TemplateJsonValue<'_> {
             }
             _ => self.value.serialize(serializer),
         }
-    }
-}
-
-fn private_number_repr(pairs: &[(minijinja::Value, minijinja::Value)]) -> Option<&str> {
-    use minijinja::value::ValueKind;
-
-    if serde_json_arbitrary_precision()
-        && pairs.len() == 1
-        && pairs[0].0.kind() == ValueKind::String
-        && pairs[0].0.as_str() == Some(SERDE_JSON_NUMBER_TOKEN)
-        && pairs[0].1.kind() == ValueKind::String
-    {
-        pairs[0].1.as_str()
-    } else {
-        None
     }
 }
 
@@ -1339,9 +1315,9 @@ mod tests {
     }
 
     #[test]
-    fn serialize_template_json_recovers_from_serialize_numbers() {
+    fn serialize_template_json_formats_values_and_preserves_sentinel_maps() {
         let json = serde_json::json!({"b": [1e-7, 1e16], "a": 1e16, "s": "café"});
-        let value = minijinja::Value::from_serialize(&json);
+        let value = try_template_value(&json).unwrap();
         let bytes = serialize_template_json(&value, true, PyJsonFormatter::default()).unwrap();
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
@@ -1396,9 +1372,11 @@ mod tests {
             serialize_template_json(&plain_map, false, PyJsonFormatter::default()).unwrap();
         assert_eq!(String::from_utf8(plain_out).unwrap(), r#"{"plain_k": 1}"#);
 
-        // Bytes keys/values must never bypass string checks for the private Number sentinel.
+        const PRIVATE_NUMBER_KEY: &str = "$serde_json::private::Number";
+
+        // Bytes keys still fail as non-string keys, and bytes values serialize as JSON arrays.
         let bytes_key: minijinja::Value = [(
-            minijinja::Value::from_bytes(SERDE_JSON_NUMBER_TOKEN.as_bytes().to_vec()),
+            minijinja::Value::from_bytes(PRIVATE_NUMBER_KEY.as_bytes().to_vec()),
             minijinja::Value::from("1"),
         )]
         .into_iter()
@@ -1406,7 +1384,7 @@ mod tests {
         assert!(serialize_template_json(&bytes_key, false, PyJsonFormatter::default()).is_err());
 
         let bytes_val: minijinja::Value = [(
-            minijinja::Value::from(SERDE_JSON_NUMBER_TOKEN),
+            minijinja::Value::from(PRIVATE_NUMBER_KEY),
             minijinja::Value::from_bytes(b"1".to_vec()),
         )]
         .into_iter()
@@ -1418,20 +1396,25 @@ mod tests {
             r#"{"$serde_json::private::Number": [49]}"#
         );
 
-        if serde_json_arbitrary_precision() {
-            // Whitespace or nested sentinel text must fail strict `Number::from_str`.
-            for bad in [" 42 ", r#"{"$serde_json::private::Number": "42"}"#] {
-                let map: minijinja::Value = [(
-                    minijinja::Value::from(SERDE_JSON_NUMBER_TOKEN),
-                    minijinja::Value::from(bad),
-                )]
-                .into_iter()
-                .collect();
-                assert!(
-                    serialize_template_json(&map, false, PyJsonFormatter::default()).is_err(),
-                    "expected strict Number::from_str rejection for {bad:?}"
-                );
-            }
+        // Surviving caller-owned maps whose key matches serde_json's private Number token must
+        // serialize verbatim as objects in both default and arbitrary_precision builds.
+        for (raw, expected) in [
+            ("42", r#"{"$serde_json::private::Number": "42"}"#),
+            ("bad", r#"{"$serde_json::private::Number": "bad"}"#),
+            (" 42 ", r#"{"$serde_json::private::Number": " 42 "}"#),
+            (
+                r#"{"$serde_json::private::Number": "42"}"#,
+                r#"{"$serde_json::private::Number": "{\"$serde_json::private::Number\": \"42\"}"}"#,
+            ),
+        ] {
+            let map: minijinja::Value = [(
+                minijinja::Value::from(PRIVATE_NUMBER_KEY),
+                minijinja::Value::from(raw),
+            )]
+            .into_iter()
+            .collect();
+            let out = serialize_template_json(&map, false, PyJsonFormatter::default()).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), expected);
         }
     }
 }
