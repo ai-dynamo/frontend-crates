@@ -505,6 +505,29 @@ fn fromjson_tojson_round_trips_128_bit_integers_and_rejects_out_of_range() {
         )
     );
 
+    // Duplicate key with shadowed out-of-range integer keeps the surviving value and first key position.
+    assert_eq!(
+        fromjson_renderer
+            .render_raw_context(
+                "default",
+                &json!({"raw": r#"{"id": 340282366920938463463374607431768211456, "keep": 1, "id": 7}"#})
+            )
+            .unwrap(),
+        r#"{"id": 7, "keep": 1}|7|{"id":7,"keep":1}"#
+    );
+
+    // Mixed int/str keys colliding after JSON stringification match across both feature builds.
+    let colliding_renderer = renderer(
+        "{{ {2: 'int', '2': 'str'} | tojson }}|{{ {'x': 0, 2: 'int', 'y': 1, '2': 'str'} | tojson }}",
+        &[],
+    );
+    assert_eq!(
+        colliding_renderer
+            .render_raw_context("default", &json!({}))
+            .unwrap(),
+        r#"{"2": "str"}|{"x": 0, "2": "str", "y": 1}"#
+    );
+
     for (repr, expected_detail) in [
         (
             "340282366920938463463374607431768211456",

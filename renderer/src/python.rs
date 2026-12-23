@@ -18,28 +18,189 @@ pub(crate) fn template_json<T: serde::Serialize>(
     serde_json::from_value(serde_json::to_value(value)?)
 }
 
-/// Serialize a template value with Python JSON formatting. When
-/// `serde_json/arbitrary_precision` is active, recover private Number maps from
-/// externally serialized values first; otherwise serialize directly so
-/// MiniJinja's native `i128`/`u128` values bypass `serde_json::Value`'s 64-bit
-/// Number bound.
-pub(crate) fn serialize_template_json<T: serde::Serialize>(
-    value: T,
+/// Serialize a MiniJinja `Value` to JSON bytes with Python formatting, using one
+/// unified path regardless of whether `serde_json/arbitrary_precision` is active:
+/// - Preserves MiniJinja's native `i128`/`u128` integers without hitting
+///   `serde_json::Value`'s 64-bit `Number` limit.
+/// - Deduplicates colliding stringified object keys (e.g. `{2: "int", "2": "str"}`)
+///   preserving first key position and last value, matching `serde_json::Map` with
+///   `preserve_order` identically across both feature modes.
+/// - Recovers `$serde_json::private::Number` maps produced by `Value::from_serialize`
+///   when `serde_json/arbitrary_precision` is active.
+pub(crate) fn serialize_template_json(
+    value: &minijinja::Value,
+    sort_keys: bool,
     formatter: PyJsonFormatter<'_>,
 ) -> serde_json::Result<Vec<u8>> {
     let mut buf = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut buf, formatter);
-    if serde_json_arbitrary_precision() {
-        let value = template_json(value)?;
-        serde::Serialize::serialize(&value, &mut serializer)?;
-    } else {
-        value.serialize(&mut serializer)?;
-    }
+    serde::Serialize::serialize(&TemplateJsonValue { value, sort_keys }, &mut serializer)?;
     Ok(buf)
 }
 
 fn serde_json_arbitrary_precision() -> bool {
     serde_json::Number::from_i128(i128::MAX).is_some()
+}
+
+struct TemplateJsonValue<'a> {
+    value: &'a minijinja::Value,
+    sort_keys: bool,
+}
+
+const SERDE_JSON_NUMBER_TOKEN: &str = "$serde_json::private::Number";
+
+impl serde::Serialize for TemplateJsonValue<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use minijinja::value::ObjectRepr;
+        use serde::ser::{Error as _, SerializeSeq as _};
+
+        let Some(object) = self.value.as_object() else {
+            return self.value.serialize(serializer);
+        };
+        match object.repr() {
+            ObjectRepr::Map => {
+                let mut pairs: Vec<_> = object.try_iter_pairs().into_iter().flatten().collect();
+                if let Some(repr) = private_number_repr(&pairs) {
+                    let number: serde_json::Number = repr.parse().map_err(S::Error::custom)?;
+                    return number.serialize(serializer);
+                }
+                if self.sort_keys {
+                    python_sort_keys(&mut pairs).map_err(S::Error::custom)?;
+                }
+                let mut entries: Vec<(String, minijinja::Value)> = Vec::with_capacity(pairs.len());
+                let mut positions: std::collections::HashMap<String, usize> =
+                    std::collections::HashMap::with_capacity(pairs.len());
+                for (key, value) in pairs {
+                    let key_str = json_map_key(&key).map_err(S::Error::custom)?;
+                    if let Some(&index) = positions.get(&key_str) {
+                        // Validate shadowed values just as `serde_json::to_value` does before
+                        // overwriting a colliding key.
+                        let shadowed = std::mem::replace(&mut entries[index].1, value);
+                        validate_template_json_value(&shadowed, self.sort_keys)
+                            .map_err(S::Error::custom)?;
+                    } else {
+                        positions.insert(key_str.clone(), entries.len());
+                        entries.push((key_str, value));
+                    }
+                }
+                serializer.collect_map(entries.iter().map(|(key, value)| {
+                    (
+                        key.as_str(),
+                        TemplateJsonValue {
+                            value,
+                            sort_keys: self.sort_keys,
+                        },
+                    )
+                }))
+            }
+            ObjectRepr::Seq | ObjectRepr::Iterable => {
+                let mut seq = serializer.serialize_seq(object.enumerator_len())?;
+                if let Some(iter) = object.try_iter() {
+                    for item in iter {
+                        seq.serialize_element(&TemplateJsonValue {
+                            value: &item,
+                            sort_keys: self.sort_keys,
+                        })?;
+                    }
+                }
+                seq.end()
+            }
+            _ => self.value.serialize(serializer),
+        }
+    }
+}
+
+fn private_number_repr(pairs: &[(minijinja::Value, minijinja::Value)]) -> Option<&str> {
+    use minijinja::value::ValueKind;
+
+    if serde_json_arbitrary_precision()
+        && pairs.len() == 1
+        && pairs[0].0.kind() == ValueKind::String
+        && pairs[0].0.as_str() == Some(SERDE_JSON_NUMBER_TOKEN)
+        && pairs[0].1.kind() == ValueKind::String
+    {
+        pairs[0].1.as_str()
+    } else {
+        None
+    }
+}
+
+fn validate_template_json_value(value: &minijinja::Value, sort_keys: bool) -> Result<(), String> {
+    use minijinja::value::ObjectRepr;
+
+    let Some(object) = value.as_object() else {
+        return Ok(());
+    };
+    match object.repr() {
+        ObjectRepr::Map => {
+            let mut pairs: Vec<_> = object.try_iter_pairs().into_iter().flatten().collect();
+            if let Some(repr) = private_number_repr(&pairs) {
+                repr.parse::<serde_json::Number>()
+                    .map(|_| ())
+                    .map_err(|err| err.to_string())?;
+                return Ok(());
+            }
+            if sort_keys {
+                python_sort_keys(&mut pairs).map_err(str::to_owned)?;
+            }
+            for (key, item) in &pairs {
+                json_map_key(key).map_err(str::to_owned)?;
+                validate_template_json_value(item, sort_keys)?;
+            }
+            Ok(())
+        }
+        ObjectRepr::Seq | ObjectRepr::Iterable => {
+            for item in object.try_iter().into_iter().flatten() {
+                validate_template_json_value(&item, sort_keys)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Python's `sorted()` over dict keys: strings order among strings, and numbers, bools
+/// included, among numbers. Python raises `TypeError` for any other mix, so it fails
+/// the render.
+fn python_sort_keys(
+    pairs: &mut [(minijinja::Value, minijinja::Value)],
+) -> Result<(), &'static str> {
+    use minijinja::value::ValueKind;
+
+    let number = |key: &minijinja::Value| match key.kind() {
+        ValueKind::Bool => Some(minijinja::Value::from(i64::from(key.is_true()))),
+        ValueKind::Number => Some(key.clone()),
+        _ => None,
+    };
+    if pairs.iter().all(|(key, _)| key.kind() == ValueKind::String) {
+        pairs.sort_by(|(a, _), (b, _)| a.as_str().cmp(&b.as_str()));
+    } else if pairs.iter().all(|(key, _)| number(key).is_some()) {
+        pairs.sort_by_cached_key(|(key, _)| number(key));
+    } else if pairs.len() > 1 {
+        return Err("tojson sort_keys cannot order keys of different types");
+    }
+    Ok(())
+}
+
+fn json_map_key(key: &minijinja::Value) -> Result<String, &'static str> {
+    use minijinja::value::ValueKind;
+
+    match key.kind() {
+        ValueKind::String => Ok(key.as_str().unwrap_or_default().to_owned()),
+        ValueKind::Bool => Ok(if key.is_true() { "true" } else { "false" }.to_owned()),
+        ValueKind::Number => {
+            if key.is_integer() {
+                Ok(key.to_string())
+            } else {
+                let float = f64::try_from(key.clone()).map_err(|_| "key must be a string")?;
+                let number =
+                    serde_json::Number::from_f64(float).ok_or("float key must be finite")?;
+                Ok(number.to_string())
+            }
+        }
+        ValueKind::Plain => Ok(key.to_string()),
+        _ => Err("key must be a string"),
+    }
 }
 
 /// MiniJinja doesn't understand serde_json's arbitrary-precision Number struct.
@@ -108,13 +269,23 @@ fn try_template_number(value: &serde_json::Number) -> Result<minijinja::Value, S
     }
 }
 
-/// Parse a JSON string into a `minijinja::Value` directly from borrowed raw
-/// tokens so integers across MiniJinja's `i128..=u128` range survive even when
-/// `serde_json/arbitrary_precision` is disabled, while out-of-range exact
-/// integers and non-finite floats return an error instead of silently rounding.
+/// Parse a JSON string into a `minijinja::Value` in a single O(N) traversal so
+/// integers across MiniJinja's `i128..=u128` range survive even when
+/// `serde_json/arbitrary_precision` is disabled. Duplicate object keys keep
+/// their first position and last value before number range checks are applied,
+/// matching `serde_json::Map` (with `preserve_order`) and Python's `json.loads`.
 pub(crate) fn parse_template_json_str(text: &str) -> Result<minijinja::Value, minijinja::Error> {
-    let raw: &serde_json::value::RawValue = serde_json::from_str(text).map_err(json_parse_error)?;
-    parse_raw_template_value(raw, 128)
+    let mut parser = JsonTemplateParser {
+        input: text,
+        pos: 0,
+    };
+    parser.skip_ws();
+    let parsed = parser.parse_value(128)?;
+    parser.skip_ws();
+    if parser.pos != parser.input.len() {
+        return Err(parser.syntax_error());
+    }
+    parsed.into_value()
 }
 
 fn json_parse_error(err: serde_json::Error) -> minijinja::Error {
@@ -122,84 +293,234 @@ fn json_parse_error(err: serde_json::Error) -> minijinja::Error {
         .with_source(err)
 }
 
-fn parse_raw_template_value(
-    value: &serde_json::value::RawValue,
-    remaining_depth: usize,
-) -> Result<minijinja::Value, minijinja::Error> {
-    use minijinja::{Error, ErrorKind};
+enum ParsedJson<'a> {
+    Value(minijinja::Value),
+    Number(&'a str),
+    Array(Vec<ParsedJson<'a>>),
+    Object(Vec<(String, ParsedJson<'a>)>),
+}
 
-    let raw = value.get();
-    // Retain serde_json::Value's default depth bound (127 nested containers ok,
-    // 128 rejected) before recursively parsing borrowed raw slices.
-    if remaining_depth <= 1 && raw.starts_with(['{', '[']) {
-        return Err(Error::new(
-            ErrorKind::InvalidOperation,
-            "cannot parse JSON: recursion limit exceeded",
-        ));
-    }
-    match raw.as_bytes()[0] {
-        b'{' => {
-            let object: RawTemplateObject<'_> =
-                serde_json::from_str(raw).map_err(json_parse_error)?;
-            object
-                .0
+impl ParsedJson<'_> {
+    fn into_value(self) -> Result<minijinja::Value, minijinja::Error> {
+        match self {
+            Self::Value(value) => Ok(value),
+            Self::Number(repr) => parse_json_number_repr(repr)
+                .map_err(|err| minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, err)),
+            Self::Array(items) => items.into_iter().map(Self::into_value).collect(),
+            Self::Object(entries) => entries
                 .into_iter()
-                .map(|(key, item)| Ok((key, parse_raw_template_value(item, remaining_depth - 1)?)))
-                .collect()
+                .map(|(key, item)| Ok((key, item.into_value()?)))
+                .collect(),
         }
-        b'[' => {
-            let items: Vec<&serde_json::value::RawValue> =
-                serde_json::from_str(raw).map_err(json_parse_error)?;
-            items
-                .into_iter()
-                .map(|item| parse_raw_template_value(item, remaining_depth - 1))
-                .collect()
-        }
-        b'"' => {
-            let text: String = serde_json::from_str(raw).map_err(json_parse_error)?;
-            Ok(minijinja::Value::from(text))
-        }
-        b't' => Ok(minijinja::Value::from(true)),
-        b'f' => Ok(minijinja::Value::from(false)),
-        b'n' => Ok(minijinja::Value::from(())),
-        b'-' | b'0'..=b'9' => {
-            parse_json_number_repr(raw).map_err(|err| Error::new(ErrorKind::InvalidOperation, err))
-        }
-        _ => Err(Error::new(ErrorKind::InvalidOperation, "cannot parse JSON")),
     }
 }
 
-struct RawTemplateObject<'a>(Vec<(String, &'a serde_json::value::RawValue)>);
+struct JsonTemplateParser<'a> {
+    input: &'a str,
+    pos: usize,
+}
 
-impl<'de> serde::Deserialize<'de> for RawTemplateObject<'de> {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        struct ObjectVisitor;
-
-        impl<'de> serde::de::Visitor<'de> for ObjectVisitor {
-            type Value = RawTemplateObject<'de>;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("a JSON object")
-            }
-
-            fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
-            where
-                M: serde::de::MapAccess<'de>,
-            {
-                let mut entries = Vec::new();
-                while let Some(entry) =
-                    map.next_entry::<String, &'de serde_json::value::RawValue>()?
-                {
-                    entries.push(entry);
-                }
-                Ok(RawTemplateObject(entries))
+impl<'a> JsonTemplateParser<'a> {
+    /// Produce document-accurate `serde_json::Error` diagnostics on the cold syntax-error path.
+    fn syntax_error(&self) -> minijinja::Error {
+        match serde_json::from_str::<serde_json::Value>(self.input) {
+            Err(err) => json_parse_error(err),
+            Ok(_) => {
+                minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, "cannot parse JSON")
             }
         }
+    }
 
-        deserializer.deserialize_map(ObjectVisitor)
+    fn check_depth(remaining_depth: usize) -> Result<(), minijinja::Error> {
+        // Retain serde_json::Value's default depth bound (127 nested containers ok, 128 rejected).
+        if remaining_depth <= 1 {
+            return Err(minijinja::Error::new(
+                minijinja::ErrorKind::InvalidOperation,
+                "cannot parse JSON: recursion limit exceeded",
+            ));
+        }
+        Ok(())
+    }
+
+    fn skip_ws(&mut self) {
+        let bytes = self.input.as_bytes();
+        while self.pos < bytes.len() && matches!(bytes[self.pos], b' ' | b'\t' | b'\r' | b'\n') {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.input.as_bytes().get(self.pos).copied()
+    }
+
+    fn parse_value(&mut self, remaining_depth: usize) -> Result<ParsedJson<'a>, minijinja::Error> {
+        match self.peek() {
+            Some(b'{') => self.parse_object(remaining_depth),
+            Some(b'[') => self.parse_array(remaining_depth),
+            Some(b'"') => self.parse_string().map(|s| ParsedJson::Value(s.into())),
+            Some(b't') => self.parse_literal("true", minijinja::Value::from(true)),
+            Some(b'f') => self.parse_literal("false", minijinja::Value::from(false)),
+            Some(b'n') => self.parse_literal("null", minijinja::Value::from(())),
+            Some(b'-' | b'0'..=b'9') => self.parse_number(),
+            _ => Err(self.syntax_error()),
+        }
+    }
+
+    fn parse_literal(
+        &mut self,
+        expected: &str,
+        value: minijinja::Value,
+    ) -> Result<ParsedJson<'a>, minijinja::Error> {
+        if self.input[self.pos..].starts_with(expected) {
+            self.pos += expected.len();
+            Ok(ParsedJson::Value(value))
+        } else {
+            Err(self.syntax_error())
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, minijinja::Error> {
+        let start = self.pos;
+        if self.peek() != Some(b'"') {
+            return Err(self.syntax_error());
+        }
+        self.pos += 1;
+        let bytes = self.input.as_bytes();
+        let mut has_escape = false;
+        while self.pos < bytes.len() {
+            match bytes[self.pos] {
+                b'"' => {
+                    let end = self.pos;
+                    self.pos += 1;
+                    if !has_escape {
+                        return Ok(self.input[start + 1..end].to_owned());
+                    }
+                    return serde_json::from_str::<String>(&self.input[start..=end])
+                        .map_err(|_| self.syntax_error());
+                }
+                b'\\' => {
+                    has_escape = true;
+                    self.pos += 2;
+                }
+                0x00..=0x1f => return Err(self.syntax_error()),
+                _ => self.pos += 1,
+            }
+        }
+        Err(self.syntax_error())
+    }
+
+    fn parse_number(&mut self) -> Result<ParsedJson<'a>, minijinja::Error> {
+        let start = self.pos;
+        let bytes = self.input.as_bytes();
+        if self.pos < bytes.len() && bytes[self.pos] == b'-' {
+            self.pos += 1;
+        }
+        match bytes.get(self.pos).copied() {
+            Some(b'0') => {
+                self.pos += 1;
+                if bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
+                    return Err(self.syntax_error());
+                }
+            }
+            Some(b'1'..=b'9') => {
+                self.pos += 1;
+                while bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err(self.syntax_error()),
+        }
+        if bytes.get(self.pos) == Some(&b'.') {
+            self.pos += 1;
+            let frac_start = self.pos;
+            while bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
+                self.pos += 1;
+            }
+            if self.pos == frac_start {
+                return Err(self.syntax_error());
+            }
+        }
+        if matches!(bytes.get(self.pos), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(bytes.get(self.pos), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            let exp_start = self.pos;
+            while bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
+                self.pos += 1;
+            }
+            if self.pos == exp_start {
+                return Err(self.syntax_error());
+            }
+        }
+        Ok(ParsedJson::Number(&self.input[start..self.pos]))
+    }
+
+    fn parse_array(&mut self, remaining_depth: usize) -> Result<ParsedJson<'a>, minijinja::Error> {
+        Self::check_depth(remaining_depth)?;
+        self.pos += 1; // skip '['
+        self.skip_ws();
+        let mut items = Vec::new();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(ParsedJson::Array(items));
+        }
+        loop {
+            items.push(self.parse_value(remaining_depth - 1)?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                    self.skip_ws();
+                }
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(ParsedJson::Array(items));
+                }
+                _ => return Err(self.syntax_error()),
+            }
+        }
+    }
+
+    fn parse_object(&mut self, remaining_depth: usize) -> Result<ParsedJson<'a>, minijinja::Error> {
+        Self::check_depth(remaining_depth)?;
+        self.pos += 1; // skip '{'
+        self.skip_ws();
+        let mut entries: Vec<(String, ParsedJson<'a>)> = Vec::new();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(ParsedJson::Object(entries));
+        }
+        let mut positions: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        loop {
+            let key = self.parse_string()?;
+            self.skip_ws();
+            if self.peek() != Some(b':') {
+                return Err(self.syntax_error());
+            }
+            self.pos += 1;
+            self.skip_ws();
+            let value = self.parse_value(remaining_depth - 1)?;
+            if let Some(&index) = positions.get(&key) {
+                entries[index].1 = value;
+            } else {
+                positions.insert(key.clone(), entries.len());
+                entries.push((key, value));
+            }
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                    self.skip_ws();
+                }
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(ParsedJson::Object(entries));
+                }
+                _ => return Err(self.syntax_error()),
+            }
+        }
     }
 }
 
@@ -850,21 +1171,273 @@ mod tests {
             Some("a\"b\n\u{e9}\u{1f600}")
         );
 
-        let depth_127 = format!("{}1{}", "[".repeat(127), "]".repeat(127));
-        assert!(parse_template_json_str(&depth_127).is_ok());
+        for (ok_depth, err_depth) in [
+            (
+                format!("{}1{}", "[".repeat(127), "]".repeat(127)),
+                format!("{}1{}", "[".repeat(128), "]".repeat(128)),
+            ),
+            (
+                format!(r#"{}1{}"#, r#"{"a":"#.repeat(127), "}".repeat(127)),
+                format!(r#"{}1{}"#, r#"{"a":"#.repeat(128), "}".repeat(128)),
+            ),
+            (
+                format!(
+                    r#"{}1{}"#,
+                    r#"[{"a":"#.repeat(63) + "[",
+                    "]".to_owned() + &"}]".repeat(63)
+                ),
+                format!(r#"{}1{}"#, r#"[{"a":"#.repeat(64), "}]".repeat(64)),
+            ),
+        ] {
+            assert!(parse_template_json_str(&ok_depth).is_ok());
+            assert!(serde_json::from_str::<serde_json::Value>(&ok_depth).is_ok());
+            let depth_err = parse_template_json_str(&err_depth).unwrap_err();
+            assert_eq!(depth_err.kind(), minijinja::ErrorKind::InvalidOperation);
+            assert!(
+                depth_err
+                    .detail()
+                    .is_some_and(|detail| detail.contains("recursion limit exceeded")),
+                "unexpected error: {depth_err:?}"
+            );
+            assert!(serde_json::from_str::<serde_json::Value>(&err_depth).is_err());
+        }
 
-        let depth_128 = format!("{}1{}", "[".repeat(128), "]".repeat(128));
-        let depth_err = parse_template_json_str(&depth_128).unwrap_err();
-        assert_eq!(depth_err.kind(), minijinja::ErrorKind::InvalidOperation);
+        // Duplicate keys resolve first-position / last-value before range checks,
+        // including escaped duplicate keys and shadowed non-finite floats, while
+        // malformed JSON syntax in shadowed values is still rejected.
+        for (input, expected_keys, expected_id) in [
+            (
+                r#"{"id": 340282366920938463463374607431768211456, "keep": 1, "id": 7}"#,
+                vec!["id", "keep"],
+                "7",
+            ),
+            (
+                r#"{"id": 1e400, "keep": 1, "id": 7}"#,
+                vec!["id", "keep"],
+                "7",
+            ),
+            (
+                r#"{"id": {"nested": [340282366920938463463374607431768211456]}, "id": 7}"#,
+                vec!["id"],
+                "7",
+            ),
+            (
+                r#"{"\u0069d": 340282366920938463463374607431768211456, "id": 7}"#,
+                vec!["id"],
+                "7",
+            ),
+        ] {
+            let parsed = parse_template_json_str(input).unwrap();
+            let keys: Vec<_> = parsed
+                .try_iter()
+                .unwrap()
+                .map(|key| key.to_string())
+                .collect();
+            assert_eq!(keys, expected_keys, "{input}");
+            assert_eq!(parsed.get_attr("id").unwrap().to_string(), expected_id);
+        }
+
+        // Differential parity against serde_json across escaped strings, scientific
+        // floats, and escaped duplicate keys.
+        for valid in [
+            r#""\\""#,
+            r#""a\"b\\c\/d\b\f\n\r\t""#,
+            r#"{"a\"b": 1, "a\u0022b": 2}"#,
+            r#"[0e0, -0e0, 1E+0, 1e00, 1e-400, -1e-400]"#,
+            &format!(
+                r#"{}"{}"{}"#,
+                r#"{"nested":"#.repeat(64),
+                "x".repeat(4096),
+                "}".repeat(64)
+            ),
+        ] {
+            let ours = parse_template_json_str(valid).unwrap();
+            let oracle: serde_json::Value = serde_json::from_str(valid).unwrap();
+            let ours_bytes =
+                serialize_template_json(&ours, false, PyJsonFormatter::default()).unwrap();
+            let oracle_val = try_template_value(&oracle).unwrap();
+            let oracle_bytes =
+                serialize_template_json(&oracle_val, false, PyJsonFormatter::default()).unwrap();
+            assert_eq!(ours_bytes, oracle_bytes, "{valid}");
+        }
+
+        // Deterministic premature-EOF sweep against serde_json across every UTF-8 boundary.
+        let sample = concat!(
+            r#"{"k": [true, false, null, "a\"b\n\u00e9\ud83d\ude00", "#,
+            r#"18446744073709551617, -0.0, 1e-7], "nested": {"x": "😀"}}"#
+        );
+        for (idx, _) in sample.char_indices() {
+            let prefix = &sample[..idx];
+            assert!(
+                serde_json::from_str::<serde_json::Value>(prefix).is_err(),
+                "expected serde_json to reject prefix {prefix:?}"
+            );
+            let err = parse_template_json_str(prefix).unwrap_err();
+            assert_eq!(err.kind(), minijinja::ErrorKind::InvalidOperation);
+            assert_eq!(err.detail(), Some("cannot parse JSON"));
+            assert!(std::error::Error::source(&err).is_some());
+        }
+
+        // Shadowed depth-128 container must still reject on syntax/depth pass.
+        let shadowed_deep = format!(
+            r#"{{"a": {}1{}, "a": 1}}"#,
+            "[".repeat(127),
+            "]".repeat(127)
+        );
+        let shadowed_deep_err = parse_template_json_str(&shadowed_deep).unwrap_err();
         assert!(
-            depth_err
+            shadowed_deep_err
                 .detail()
                 .is_some_and(|detail| detail.contains("recursion limit exceeded")),
-            "unexpected error: {depth_err:?}"
+            "unexpected error: {shadowed_deep_err:?}"
         );
 
-        let syntax_err = parse_template_json_str("{not json").unwrap_err();
-        assert_eq!(syntax_err.kind(), minijinja::ErrorKind::InvalidOperation);
-        assert_eq!(syntax_err.detail(), Some("cannot parse JSON"));
+        for invalid in [
+            "",
+            "   ",
+            "{not json",
+            "-",
+            "+1",
+            "01",
+            "-01",
+            ".5",
+            "1.",
+            "1e",
+            "1e+",
+            "NaN",
+            "Infinity",
+            "[1,]",
+            r#"{"a": 1,}"#,
+            "1 trailing",
+            "true1",
+            "\"raw\nnewline\"",
+            "\"raw\ttab\"",
+            "\"raw\x00nul\"",
+            "\"raw\x1fus\"",
+            "\"unterminated\\",
+            "\"\\é\"",
+            "\"\\😀\"",
+            "\"\\é",
+            "\"\\\n\"",
+            r#""\a""#,
+            r#""\x00""#,
+            r#""\u123""#,
+            r#""\u123G""#,
+            r#""\uDC00""#,
+            r#"{"a": "\uD800", "a": "ok"}"#,
+            r#"{"a": 01, "a": 1}"#,
+        ] {
+            let oracle_err = serde_json::from_str::<serde_json::Value>(invalid)
+                .expect_err(&format!("expected serde_json to reject {invalid:?}"));
+            let err = parse_template_json_str(invalid).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                minijinja::ErrorKind::InvalidOperation,
+                "{invalid:?}"
+            );
+            assert_eq!(err.detail(), Some("cannot parse JSON"), "{invalid:?}");
+            assert_eq!(
+                std::error::Error::source(&err).map(ToString::to_string),
+                Some(oracle_err.to_string()),
+                "diagnostic mismatch for {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn serialize_template_json_recovers_from_serialize_numbers() {
+        let json = serde_json::json!({"b": [1e-7, 1e16], "a": 1e16, "s": "café"});
+        let value = minijinja::Value::from_serialize(&json);
+        let bytes = serialize_template_json(&value, true, PyJsonFormatter::default()).unwrap();
+        assert_eq!(
+            String::from_utf8(bytes).unwrap(),
+            r#"{"a": 1e+16, "b": [1e-07, 1e+16], "s": "café"}"#
+        );
+        let indented = serialize_template_json(
+            &value,
+            true,
+            PyJsonFormatter::new(",", ": ", Some("  "), true),
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(indented).unwrap(),
+            "{\n  \"a\": 1e+16,\n  \"b\": [\n    1e-07,\n    1e+16\n  ],\n  \"s\": \"caf\\u00e9\"\n}"
+        );
+
+        // Non-finite float keys must be rejected cleanly.
+        for bad_float in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let map: minijinja::Value =
+                [(minijinja::Value::from(bad_float), minijinja::Value::from(1))]
+                    .into_iter()
+                    .collect();
+            let err = serialize_template_json(&map, false, PyJsonFormatter::default()).unwrap_err();
+            assert!(
+                err.to_string().contains("float key must be finite"),
+                "unexpected error for {bad_float}: {err}"
+            );
+        }
+
+        // Plain custom objects as map keys serialize via Object::render, matching minijinja::Value.
+        #[derive(Debug)]
+        struct PlainKey;
+        impl minijinja::value::Object for PlainKey {
+            fn repr(self: &std::sync::Arc<Self>) -> minijinja::value::ObjectRepr {
+                minijinja::value::ObjectRepr::Plain
+            }
+
+            fn render(
+                self: &std::sync::Arc<Self>,
+                f: &mut std::fmt::Formatter<'_>,
+            ) -> std::fmt::Result {
+                f.write_str("plain_k")
+            }
+        }
+        let plain_map: minijinja::Value = [(
+            minijinja::Value::from_object(PlainKey),
+            minijinja::Value::from(1),
+        )]
+        .into_iter()
+        .collect();
+        let plain_out =
+            serialize_template_json(&plain_map, false, PyJsonFormatter::default()).unwrap();
+        assert_eq!(String::from_utf8(plain_out).unwrap(), r#"{"plain_k": 1}"#);
+
+        // Bytes keys/values must never bypass string checks for the private Number sentinel.
+        let bytes_key: minijinja::Value = [(
+            minijinja::Value::from_bytes(SERDE_JSON_NUMBER_TOKEN.as_bytes().to_vec()),
+            minijinja::Value::from("1"),
+        )]
+        .into_iter()
+        .collect();
+        assert!(serialize_template_json(&bytes_key, false, PyJsonFormatter::default()).is_err());
+
+        let bytes_val: minijinja::Value = [(
+            minijinja::Value::from(SERDE_JSON_NUMBER_TOKEN),
+            minijinja::Value::from_bytes(b"1".to_vec()),
+        )]
+        .into_iter()
+        .collect();
+        let bytes_val_out =
+            serialize_template_json(&bytes_val, false, PyJsonFormatter::default()).unwrap();
+        assert_eq!(
+            String::from_utf8(bytes_val_out).unwrap(),
+            r#"{"$serde_json::private::Number": [49]}"#
+        );
+
+        if serde_json_arbitrary_precision() {
+            // Whitespace or nested sentinel text must fail strict `Number::from_str`.
+            for bad in [" 42 ", r#"{"$serde_json::private::Number": "42"}"#] {
+                let map: minijinja::Value = [(
+                    minijinja::Value::from(SERDE_JSON_NUMBER_TOKEN),
+                    minijinja::Value::from(bad),
+                )]
+                .into_iter()
+                .collect();
+                assert!(
+                    serialize_template_json(&map, false, PyJsonFormatter::default()).is_err(),
+                    "expected strict Number::from_str rejection for {bad:?}"
+                );
+            }
+        }
     }
 }
