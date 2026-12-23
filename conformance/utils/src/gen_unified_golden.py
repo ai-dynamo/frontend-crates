@@ -4884,6 +4884,22 @@ EDGE.append((
 ))
 
 
+EDGE.append((
+    "dsml_quote_in_parameter_name",
+    'The DSML encoder writes the literal quote in the property name before the string flag.',
+    ["I7"], [{"kind": "tool_call", "name": "get_weather", "arguments": {'city"label': "NYC"}}],
+    _DSML_INIT,
+    {"finish_reason": "stop", "single_chunk": True},
+    OnlyFamilies({f: (
+        r_dsml_template_call(f).replace('name="location"', 'name="city"label"'),
+        D("UNSUPPORTED", "No peer capture recorded."), M,
+    ) for f in _DSML_FAMILIES}),
+    [{"name": "get_weather", "parameters": {"type": "object", "properties": {
+        'city"label': {"type": "string"},
+    }}}],
+))
+
+
 # Native M3 spellings for shared edge scenarios. These are authored alongside
 # the shared event oracle; no peer parser output is used to construct them.
 _M3_WEATHER = r_tool("minimax_m3", "get_weather", "city", "Paris", 0)

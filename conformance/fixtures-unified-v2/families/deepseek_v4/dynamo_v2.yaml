@@ -8458,3 +8458,22 @@ records:
         - kind: text
           text: '{"note":"</think>"}'
       - expected: []
+  dsml_quote_in_parameter_name:
+    case_key: UNIFIED.dsml-quote_in_parameter_name
+    request: 4a5bab8590e569fba5548b752f2af9cc53043e3703a1c2176f8714e81fda35b7
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city\"label":"NYC"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"city\"label":"NYC"}'
+          complete: true
+      - expected: []

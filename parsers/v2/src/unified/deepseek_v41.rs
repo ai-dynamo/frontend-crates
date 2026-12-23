@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::tool_calling::arguments::{
     ParsedObject, ParsedValue, parsed_json_literal, parsed_json_object,
 };
-use crate::tool_calling::dsml::{BLOCK_SEPARATOR, DsmlInvokeFollower};
+use crate::tool_calling::dsml::{BLOCK_SEPARATOR, DsmlInvokeFollower, string_flag};
 use crate::tool_calling::scan::{
     BareRecoveryLatch, InvokeBoundary, InvokeBoundaryFactory, InvokeEmitter, ReasoningSpec,
     WrappedBlockScanner, WrappedBlockSpec,
@@ -52,13 +52,10 @@ pub(crate) fn deepseek_v41_unified(_tools: &[Tool]) -> Box<dyn UnifiedParser> {
 }
 
 fn parameter_header(text: &str) -> Option<(&str, bool, &str)> {
-    let (name, rest) = text.strip_prefix(PARAMETER_START)?.split_once('"')?;
-    let (string, value) = rest.strip_prefix(" string=\"")?.split_once("\">")?;
-    let string = match string {
-        "true" => true,
-        "false" => false,
-        _ => return None,
-    };
+    let rest = text.strip_prefix(PARAMETER_START)?;
+    let end = rest.find("\">")? + 1;
+    let (name, string) = string_flag(&rest[..end])?;
+    let value = &rest[end + 1..];
     Some((name, string, value))
 }
 

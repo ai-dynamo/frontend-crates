@@ -1994,7 +1994,7 @@ def _native_input_calls(family, raw, tools=(), *, exact_numbers=False):
         gap = " " if family == "deepseek_v41" else ""
         invocation_end = f"</｜DSML｜{gap}invoke>"
         parameter_pattern = re.compile(
-            rf'<｜DSML｜{gap}parameter name="([^"]+)" string="(true|false)">(.*?)</｜DSML｜{gap}parameter>',
+            rf'<｜DSML｜{gap}parameter name="([^<>]+?)" string="(true|false)">(.*?)</｜DSML｜{gap}parameter>',
             re.S,
         )
         decoder = json.JSONDecoder(parse_float=Decimal if exact_numbers else float)
