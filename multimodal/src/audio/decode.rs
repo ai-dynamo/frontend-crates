@@ -252,7 +252,7 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
                 0 => buffers::try_kept(additional).map(|kept| samples = kept),
                 capacity => buffers::try_grow(&mut samples, (start + additional).max(2 * capacity)),
             };
-            grown.map_err(|e| MmError::internal_with_source("audio: cannot allocate PCM", e))?;
+            grown.map_err(|_| MmError::allocation_failed("audio: cannot allocate PCM"))?;
         }
         if samples.len() < total {
             samples.resize(total, 0.0);
