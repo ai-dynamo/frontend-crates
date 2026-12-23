@@ -13,7 +13,7 @@ use crate::processor::{
 };
 use crate::video::VideoPixelBudget;
 use crate::video::sample::{CountRule, Rounding, UniformFrames};
-use crate::{MmError, Result};
+use crate::{MmError, Result, error_text};
 
 /// The frames that HF's `Qwen3VLVideoProcessor.sample_frames` keeps at its
 /// class defaults. The registry resolves video only for a checkpoint that keeps
@@ -221,9 +221,9 @@ pub fn smart_video_resize(
     }
     let ratio = h.max(w) / h.min(w);
     if ratio > MAX_RATIO {
-        return Err(MmError::invalid_input(format!(
+        return Err(MmError::invalid_input(error_text(format_args!(
             "absolute aspect ratio must be smaller than {MAX_RATIO}, got {ratio}"
-        )));
+        ))));
     }
     let mut h_bar = ((h / f).round_ties_even() * f) as usize;
     let mut w_bar = ((w / f).round_ties_even() * f) as usize;
