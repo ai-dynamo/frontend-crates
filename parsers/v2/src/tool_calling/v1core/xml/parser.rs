@@ -20,8 +20,8 @@ use crate::tool_calling::arguments::schema::types::{
     LiteralTypes, SchemaType, categorize_type, collect_allowed_types, value_category,
 };
 use crate::tool_calling::arguments::{
-    ParsedValue, coerce_integral_number, normalize_decimal_spelling, parsed_json_literal,
-    raw_number_literal,
+    ParsedObject, ParsedValue, coerce_integral_number, normalize_decimal_spelling,
+    parsed_json_literal, raw_number_literal,
 };
 
 /// Build a `<start>name>(body)<end>` regex pattern. When `strict` is false,
@@ -38,22 +38,71 @@ fn build_block_pattern(start: &str, end: &str, strict: bool) -> String {
     }
 }
 
+#[derive(Default)]
+enum MinimaxRegion {
+    #[default]
+    Body,
+    Header,
+    Value,
+}
+
 /// Locate a MiniMax delimiter outside parameter payloads. Parameter values are
 /// literal text up to `</parameter>`, including XML-looking invoke/wrapper tags.
-fn minimax_delimiter(text: &str, delimiter: &str) -> Option<usize> {
-    let mut cursor = 0;
-    loop {
-        let rest = &text[cursor..];
-        let end = rest.find(delimiter)?;
-        let Some(parameter) = rest.find("<parameter name=") else {
-            return Some(cursor + end);
-        };
-        if end < parameter {
-            return Some(cursor + end);
+#[derive(Default)]
+pub(crate) struct MinimaxDelimiter {
+    cursor: usize,
+    region: MinimaxRegion,
+}
+
+impl MinimaxDelimiter {
+    pub(crate) fn find(&mut self, text: &str, delimiter: &str) -> Option<usize> {
+        const PARAMETER_START: &str = "<parameter name=";
+        const PARAMETER_END: &str = "</parameter>";
+
+        while self.cursor < text.len() {
+            let rest = &text[self.cursor..];
+            if matches!(self.region, MinimaxRegion::Header) {
+                let Some(end) = rest.find('>') else {
+                    self.cursor = text.len();
+                    return None;
+                };
+                self.cursor += end + 1;
+                self.region = MinimaxRegion::Value;
+                continue;
+            }
+            let Some(at) = rest.find('<') else {
+                self.cursor = text.len();
+                return None;
+            };
+            self.cursor += at;
+            let tail = &rest[at..];
+            match self.region {
+                MinimaxRegion::Body if tail.starts_with(delimiter) => {
+                    return Some(self.cursor);
+                }
+                MinimaxRegion::Body if tail.starts_with(PARAMETER_START) => {
+                    self.cursor += PARAMETER_START.len();
+                    self.region = MinimaxRegion::Header;
+                }
+                MinimaxRegion::Body
+                    if delimiter.starts_with(tail) || PARAMETER_START.starts_with(tail) =>
+                {
+                    return None;
+                }
+                MinimaxRegion::Value if tail.starts_with(PARAMETER_END) => {
+                    self.cursor += PARAMETER_END.len();
+                    self.region = MinimaxRegion::Body;
+                }
+                MinimaxRegion::Value if PARAMETER_END.starts_with(tail) => return None,
+                _ => self.cursor += 1,
+            }
         }
-        let value = parameter + rest[parameter..].find('>')? + 1;
-        cursor += value + rest[value..].find("</parameter>")? + "</parameter>".len();
+        None
     }
+}
+
+fn minimax_delimiter(text: &str, delimiter: &str) -> Option<usize> {
+    MinimaxDelimiter::default().find(text, delimiter)
 }
 
 /// Wrapper classification starts outside an invoke; prose parameters cannot own a wrapper.
@@ -437,7 +486,7 @@ fn parse_tool_call_block(
         let param_config = get_arguments_config(function_name, tools);
 
         // Parse parameters from the function body.
-        let mut parameters: HashMap<String, ParsedValue> = HashMap::new();
+        let mut parameters = ParsedObject::new();
 
         for param_cap in parameter_regex.captures_iter(function_body) {
             let param_name_raw = param_cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");

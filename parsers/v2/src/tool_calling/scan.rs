@@ -1518,6 +1518,11 @@ pub(crate) trait InvokeBoundary: Send {
         0
     }
 
+    /// True if this entire chunk can extend a held bare name without starting a marker.
+    fn extends_bare_name(&self, _chunk: &str) -> bool {
+        false
+    }
+
     /// Whether a syntactically located opener-less invoke is safe to recover.
     fn accepts_bare_invoke(&self, _invoke: &str) -> bool {
         true
@@ -2345,6 +2350,7 @@ pub(crate) struct WrappedBlockScanner<E: InvokeEmitter> {
     reasoning_forced_start: bool,
     buffer: String,
     buffer_previous: Option<char>,
+    holding_bare_name: bool,
     prose: ProseControlState,
     /// Every marker outside a block is structural, even inside prose quotation.
     special_token_markers: bool,
@@ -2423,6 +2429,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             reasoning_forced_start: false,
             buffer: String::new(),
             buffer_previous: None,
+            holding_bare_name: false,
             prose: ProseControlState::default(),
             special_token_markers: false,
             reasoning_tail: None,
@@ -2697,6 +2704,14 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         out: &mut S,
     ) -> anyhow::Result<()> {
         self.buffer.push_str(chunk);
+        if self.holding_bare_name
+            && self
+                .invoke_boundary
+                .as_ref()
+                .is_some_and(|b| b.extends_bare_name(chunk))
+        {
+            return Ok(());
+        }
         self.drain_into(false, out)
     }
 
@@ -2738,6 +2753,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         let mut pending = std::mem::take(&mut self.uncommitted_block);
         pending.push_str(&std::mem::take(&mut self.buffer));
         self.buffer_previous = None;
+        self.holding_bare_name = false;
         self.in_block = false;
         self.prose.clear();
         self.in_reasoning = self.reasoning_enabled && self.reasoning_forced_start;
@@ -2773,6 +2789,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         flush: bool,
         out: &mut S,
     ) -> anyhow::Result<()> {
+        self.holding_bare_name = false;
         let Some(mut held) = self.reasoning_tail.take() else {
             return self.drain(flush, out);
         };
@@ -4361,6 +4378,11 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         .consume_recovery(&self.buffer[..emit_len], &self.spec.invoke_start);
                     self.consume_buffer_prefix(emit_len);
                 }
+                self.holding_bare_name = !self.buffer.is_empty()
+                    && self
+                        .invoke_boundary
+                        .as_ref()
+                        .is_some_and(|b| b.extends_bare_name(&self.buffer));
                 break;
             };
 

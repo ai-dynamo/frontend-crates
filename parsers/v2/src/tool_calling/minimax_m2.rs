@@ -13,11 +13,7 @@
 //! per-block value typing is delegated to the v1 batch XML parser
 //! `try_tool_call_parse_xml` driven by the same MiniMax config `dynamo_parsers`
 //! uses for batch parsing, so a streamed call matches exactly what the batch
-//! parser produces. Arguments are re-serialized in source
-//! `<parameter name="...">` order because the v1 parser builds them from a
-//! `HashMap` whose key order is non-deterministic; the fixtures store the
-//! arguments as an exact JSON string, so order is pinned to the model-emitted
-//! order (the order vLLM's Rust parser also preserves).
+//! parser produces. The typing pass retains parameter order.
 //!
 //! M2-specific semantics (explicit spec fields, not copy drift): a bare-invoke
 //! recovery CLEARS the suppression latch — when the optional outer close is
@@ -26,8 +22,9 @@
 
 use crate::tool_calling::scan::{
     BareRecoveryLatch, InvokeBoundary, InvokeBoundaryFactory, InvokeEmitter, InvokeLatch,
-    WrappedBlockScanner, WrappedBlockSpec, reorder_arguments,
+    WrappedBlockScanner, WrappedBlockSpec,
 };
+use crate::tool_calling::v1core::xml::MinimaxDelimiter;
 use crate::tool_calling::v1core::{ToolDefinition, XmlParserConfig, try_tool_call_parse_xml};
 
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
@@ -56,70 +53,17 @@ fn minimax_config() -> XmlParserConfig {
     }
 }
 
-#[derive(Default)]
-enum Region {
-    #[default]
-    Body,
-    Header,
-    Value,
-}
-
-#[derive(Default)]
-struct MinimaxInvokeBoundary {
-    cursor: usize,
-    region: Region,
-}
-
-impl InvokeBoundary for MinimaxInvokeBoundary {
+impl InvokeBoundary for MinimaxDelimiter {
     fn end_append(
         &mut self,
         candidate: &str,
-        append: &str,
+        _append: &str,
         _flush: bool,
         _tool_index: usize,
     ) -> Option<usize> {
-        if self.cursor > candidate.len() - append.len() {
-            self.reset();
-        }
-        while self.cursor < candidate.len() {
-            let rest = &candidate[self.cursor..];
-            if matches!(self.region, Region::Header) {
-                let Some(end) = rest.find('>') else {
-                    self.cursor = candidate.len();
-                    return None;
-                };
-                self.cursor += end + 1;
-                self.region = Region::Value;
-                continue;
-            }
-            let Some(at) = rest.find('<') else {
-                self.cursor = candidate.len();
-                return None;
-            };
-            self.cursor += at;
-            let tail = &rest[at..];
-            match self.region {
-                Region::Body if tail.starts_with(FUNCTION_END) => {
-                    return Some(self.cursor + FUNCTION_END.len());
-                }
-                Region::Body if tail.starts_with(PARAMETER_START) => {
-                    self.cursor += PARAMETER_START.len();
-                    self.region = Region::Header;
-                }
-                Region::Body
-                    if FUNCTION_END.starts_with(tail) || PARAMETER_START.starts_with(tail) =>
-                {
-                    return None;
-                }
-                Region::Value if tail.starts_with(PARAMETER_END) => {
-                    self.cursor += PARAMETER_END.len();
-                    self.region = Region::Body;
-                }
-                Region::Value if PARAMETER_END.starts_with(tail) => return None,
-                _ => self.cursor += 1,
-            }
-        }
-        None
+        // The scanner only appends to this candidate between boundary resets.
+        self.find(candidate, FUNCTION_END)
+            .map(|at| at + FUNCTION_END.len())
     }
 
     fn reset(&mut self) {
@@ -147,7 +91,7 @@ fn spec() -> WrappedBlockSpec {
         invoke_start: FUNCTION_START.to_string(),
         invoke_end: FUNCTION_END.to_string(),
         invoke_boundary_factory: Some(InvokeBoundaryFactory::custom(|| {
-            Box::new(MinimaxInvokeBoundary::default())
+            Box::new(MinimaxDelimiter::default())
         })),
         orphan_markers: vec![BLOCK_END.to_string()],
         // BLOCK_END is held back too: a lone orphan close that arrives split
@@ -168,8 +112,7 @@ fn spec() -> WrappedBlockSpec {
 }
 
 /// Value-typing hook: wraps one complete `<invoke ...>...</invoke>` in the
-/// block markers so the v1 parser takes its normal wrapped path, then re-orders
-/// the arguments to source order.
+/// block markers so the v1 parser takes its normal wrapped path.
 struct M2Emitter {
     config: XmlParserConfig,
     tools: Vec<ToolDefinition>,
@@ -186,12 +129,10 @@ impl InvokeEmitter for M2Emitter {
         let Some(call) = calls.into_iter().next() else {
             return Ok(None);
         };
-        let arguments =
-            reorder_arguments(&call.function.arguments, &source_parameter_order(invoke));
         Ok(Some(ToolCallDelta {
             tool_index,
             name: Some(call.function.name),
-            arguments,
+            arguments: call.function.arguments,
             complete: true,
         }))
     }
@@ -235,33 +176,6 @@ impl ToolParser for MiniMaxM2ToolStreamParser {
     fn finish(&mut self) -> anyhow::Result<ToolParseResult> {
         self.scanner.finish()
     }
-}
-
-/// Parameter names in the order they appear in an invoke block.
-fn source_parameter_order(function: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut cursor = 0;
-    while let Some(rel) = function[cursor..].find(PARAMETER_START) {
-        let start = cursor + rel + PARAMETER_START.len();
-        let rest = &function[start..];
-        let Some(after_quote) = rest.strip_prefix('"') else {
-            cursor = start;
-            continue;
-        };
-        let Some(name_end) = after_quote.find('"') else {
-            break;
-        };
-        let name = after_quote[..name_end].trim();
-        if !name.is_empty() {
-            names.push(name.to_string());
-        }
-        let header_end = start + 1 + name_end + 1;
-        let Some(value_end) = function[header_end..].find("</parameter>") else {
-            break;
-        };
-        cursor = header_end + value_end + "</parameter>".len();
-    }
-    names
 }
 
 #[cfg(test)]
@@ -352,24 +266,32 @@ mod tests {
 
     #[test]
     fn emits_complete_call_on_close() {
-        let out = parse_chunks(
-            &weather_tools(),
-            &[
-                "<minimax:tool_call>\n<invoke name=\"get_weather\">",
-                "\n<par",
-                "ameter name=\"location\">",
-                "NY</invoke>C</param",
-                "eter>\n</inv",
-                "oke>",
-                "\n</minimax:tool_call>",
-            ],
-        );
+        let mut parser = MiniMaxM2ToolStreamParser::new(&weather_tools());
+        for chunk in [
+            "<minimax:tool_call>\n<invoke name=\"get_weather\">",
+            "\n<par",
+            "ameter name=\"location\">",
+            "NY</invoke>C</param",
+            "eter>\n</inv",
+        ] {
+            assert!(parser.push(chunk).unwrap().calls.is_empty());
+        }
+        let out = parser.push("oke>").unwrap();
         assert_eq!(out.normal_text, "");
-        let merged = out.coalesce_calls();
-        assert_eq!(merged.calls.len(), 1);
-        assert_eq!(merged.calls[0].tool_index, 0);
-        assert_eq!(merged.calls[0].name.as_deref(), Some("get_weather"));
-        assert_eq!(merged.calls[0].arguments, r#"{"location":"NY</invoke>C"}"#);
+        assert_eq!(out.calls.len(), 1);
+        let call = &out.calls[0];
+        assert!(call.complete);
+        assert_eq!(call.tool_index, 0);
+        assert_eq!(call.name.as_deref(), Some("get_weather"));
+        assert_eq!(call.arguments, r#"{"location":"NY</invoke>C"}"#);
+        assert!(
+            parser
+                .push("\n</minimax:tool_call>")
+                .unwrap()
+                .calls
+                .is_empty()
+        );
+        assert!(parser.finish().unwrap().calls.is_empty());
     }
 
     #[test]

@@ -613,6 +613,10 @@ impl InvokeBoundary for Glm47Boundary {
         trailing_holdback_len(text)
     }
 
+    fn extends_bare_name(&self, chunk: &str) -> bool {
+        chunk.chars().all(is_tool_identifier_char)
+    }
+
     fn accepts_bare_invoke(&self, invoke: &str) -> bool {
         if invoke.contains(ARG_KEY_START) {
             return true;
@@ -803,7 +807,7 @@ fn trailing_holdback_len(text: &str) -> usize {
     let name_start = text[..identifier_end]
         .char_indices()
         .rev()
-        .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        .take_while(|(_, ch)| is_tool_identifier_char(*ch))
         .last()
         .map(|(idx, _)| idx)
         .unwrap_or(identifier_end);
