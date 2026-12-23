@@ -233,6 +233,8 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
             .checked_add(count)
             .ok_or_else(|| MmError::limit_exceeded("audio: sample count overflow"))?;
         if total / channels > limits.max_frames {
+            // The error text needs heap that the samples can fill.
+            drop(samples);
             return Err(MmError::limit_exceeded(
                 "audio: decoded frame limit exceeded",
             ));

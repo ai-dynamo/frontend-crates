@@ -453,7 +453,8 @@ fn a_log_mel_scratch_failure_returns_an_error() {
 
 /// The audio error paths allocate nothing. When every allocation from the n-th on
 /// fails, `extract` and the Qwen3-ASR processor return features or `LimitExceeded`
-/// and do not abort. So does `decode` when its PCM buffer cannot grow.
+/// and do not abort. So does `decode` when its PCM buffer cannot grow or its
+/// samples fill the heap.
 #[cfg(feature = "audio")]
 #[test]
 fn audio_errors_need_no_allocation() {
@@ -529,6 +530,20 @@ fn audio_errors_need_no_allocation() {
         COUNTED.with(|counted| counted.set(false));
         assert!(matches!(result, Err(MmError::LimitExceeded { .. })));
         assert!(decode::decode(&piped, &limits).is_ok());
+
+        // The frame limit error needs no more heap than the longest clip it allows.
+        let limits = decode::DecodeLimits {
+            max_frames: 240_000,
+            ..limits
+        };
+        let longest = wav(240_000, 16000, true);
+        PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
+        drop(decode::decode(&longest, &limits).unwrap());
+        CAP.store(PEAK.load(Ordering::Relaxed), Ordering::Relaxed);
+        let error = decode::decode(&piped, &limits).err();
+        CAP.store(usize::MAX, Ordering::Relaxed);
+        let message = "audio: decoded frame limit exceeded";
+        assert_eq!(error.map(|e| e.to_string()).as_deref(), Some(message));
     }
 }
 
