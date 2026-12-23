@@ -119,9 +119,11 @@ pub struct FeaturePlan {
 
 impl FeaturePlan {
     pub fn frame_anchor_mask(&self) -> Vec<i64> {
-        (0..self.num_frames)
-            .map(|i| i64::from(i < self.valid_frames))
-            .collect()
+        self.frame_anchors().collect()
+    }
+
+    pub(crate) fn frame_anchors(self) -> impl ExactSizeIterator<Item = i64> {
+        (0..self.num_frames).map(move |i| i64::from(i < self.valid_frames))
     }
 }
 
@@ -188,8 +190,8 @@ impl PowerSpectrum {
             },
             Self::Odd(fft) => SpectrumScratch {
                 packed: Vec::new(),
-                spectrum: fft.make_output_vec(),
-                fft: fft.make_scratch_vec(),
+                spectrum: zeros(fft.complex_len())?,
+                fft: zeros(fft.get_scratch_len())?,
             },
         })
     }
@@ -640,6 +642,7 @@ impl LogMelExtractor {
 
     /// Build the FFT and window once from a previously validated policy.
     pub fn from_validated(validated: ValidatedLogMelConfig) -> Self {
+        crate::buffers::limit();
         let config = &validated.config;
         let fft = PowerSpectrum::new(config.n_fft);
         let denominator = match config.window {

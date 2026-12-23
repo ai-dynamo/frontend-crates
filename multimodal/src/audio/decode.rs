@@ -118,6 +118,7 @@ pub fn decode_wav_pcm16(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMed
 }
 
 fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<DecodedMedia> {
+    buffers::limit();
     if data.len() > limits.max_bytes {
         return Err(MmError::limit_exceeded(
             "audio: encoded byte limit exceeded",
