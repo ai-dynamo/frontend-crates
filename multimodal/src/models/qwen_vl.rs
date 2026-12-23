@@ -21,6 +21,7 @@ use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    grid_tensor, try_vec,
 };
 use crate::{MmError, Result, execution};
 
@@ -379,7 +380,7 @@ impl QwenVlProcessor {
             modality: Modality::Image,
             feature_token_count,
             feature: Tensor {
-                shape: vec![num_patches, self.patch_dim()],
+                shape: try_vec([num_patches, self.patch_dim()])?,
                 data: TensorData::F32(patchify(
                     &vec![data; tps],
                     (th, tw),
@@ -387,7 +388,7 @@ impl QwenVlProcessor {
                     &self.lut,
                 )),
             },
-            aux: vec![grid_tensor("image_grid_thw", grid)],
+            aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),
         })
     }
@@ -415,16 +416,6 @@ fn check_mean_std(mean: &[f32; 3], std: &[f32; 3]) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-fn grid_tensor(name: &str, grid: [u32; 3]) -> (String, Tensor) {
-    (
-        name.to_string(),
-        Tensor {
-            shape: vec![3],
-            data: TensorData::I64(grid.iter().map(|&g| g as i64).collect()),
-        },
-    )
 }
 
 /// HF flatten of `frames` (`tps` per temporal patch, each HWC u8 RGB `h` x

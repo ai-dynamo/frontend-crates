@@ -18,7 +18,7 @@ use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, MediaMetadata, MmFamilyProcessor, ProcessedItem, Segment, Tensor,
-    TensorData, TokenLayout,
+    TensorData, TokenLayout, try_name, try_vec,
 };
 use crate::{MmError, Result};
 
@@ -328,16 +328,16 @@ impl MmFamilyProcessor for Phi3VProcessor {
             modality: media.modality(),
             feature_token_count: plan.tokens(),
             feature: Tensor {
-                shape: vec![crops, 3, TILE, TILE],
+                shape: try_vec([crops, 3, TILE, TILE])?,
                 data: TensorData::F32(pixel_values),
             },
-            aux: vec![(
-                "image_sizes".to_string(),
+            aux: try_vec([(
+                try_name("image_sizes")?,
                 Tensor {
-                    shape: vec![1, 2],
-                    data: TensorData::I64(vec![ph as i64, pw as i64]),
+                    shape: try_vec([1, 2])?,
+                    data: TensorData::I64(try_vec([ph as i64, pw as i64])?),
                 },
-            )],
+            )])?,
             geometry: None,
         })
     }

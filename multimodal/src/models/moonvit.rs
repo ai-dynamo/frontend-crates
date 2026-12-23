@@ -8,7 +8,9 @@
 //! zero pad, numpy's f64-through normalize, and patchify to
 //! `(n_patches, 3, ps, ps)`.
 
-use crate::processor::{Geometry, Modality, ProcessedItem, Tensor, TensorData};
+use crate::processor::{
+    Geometry, Modality, ProcessedItem, Tensor, TensorData, grid_tensor, try_vec,
+};
 use crate::{MmError, Result, execution};
 
 /// f64 holds every integer below this exactly.
@@ -162,16 +164,10 @@ impl Navit {
             modality: Modality::Image,
             feature_token_count: plan.num_tokens,
             feature: Tensor {
-                shape: vec![gh * gw, 3, ps, ps],
+                shape: try_vec([gh * gw, 3, ps, ps])?,
                 data: TensorData::F32(self.patchify(rgb, nh, nw, gh, gw)?),
             },
-            aux: vec![(
-                grid_name.to_string(),
-                Tensor {
-                    shape: vec![3],
-                    data: TensorData::I64(grid.iter().map(|&g| i64::from(g)).collect()),
-                },
-            )],
+            aux: try_vec([grid_tensor(grid_name, grid)?])?,
             geometry: Some(Geometry::SourceSize { width, height }),
         })
     }

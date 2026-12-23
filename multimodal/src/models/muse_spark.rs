@@ -31,7 +31,7 @@ use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout, try_vec,
 };
 use crate::{MmError, Result, execution};
 
@@ -794,7 +794,7 @@ impl MuseSparkProcessor {
             modality: Modality::Image,
             feature_token_count: rows as usize * cols as usize,
             feature: Tensor {
-                shape: vec![3, th, tw],
+                shape: try_vec([3, th, tw])?,
                 data: TensorData::F32(pixel_values),
             },
             aux: Vec::new(),
@@ -832,20 +832,19 @@ impl MuseSparkProcessor {
                 "muse_spark: a video takes whole clips of {factor} frames, not {count}"
             )));
         }
-        let frames: Vec<&[u8]> = rgb.chunks_exact(frame_len).collect();
+        let frames = try_vec(rgb.chunks_exact(frame_len))?;
         let (rows, cols) = self.fit(side(w)?, side(h)?, video.max_tokens())?;
         let (pixel_values, th, tw) = self.frames_feature(&frames, h, w, rows, cols)?;
         let fps = source_fps(fps);
-        let timestamps: Vec<f64> = (frame_indices.iter().step_by(video.patch_temporal as usize))
-            .map(|&frame| frame as f64 / fps)
-            .collect();
+        let clip_starts = frame_indices.iter().step_by(video.patch_temporal as usize);
+        let timestamps = try_vec(clip_starts.map(|&frame| frame as f64 / fps))?;
         let clips = u32::try_from(timestamps.len())
             .map_err(|_| MmError::limit_exceeded("muse_spark: too many video clips"))?;
         Ok(ProcessedItem {
             modality: Modality::Video,
             feature_token_count: timestamps.len() * rows as usize * cols as usize,
             feature: Tensor {
-                shape: vec![count, 3, th, tw],
+                shape: try_vec([count, 3, th, tw])?,
                 data: TensorData::F32(pixel_values),
             },
             aux: Vec::new(),
@@ -889,7 +888,7 @@ impl MuseSparkProcessor {
             modality: Modality::Audio,
             feature_token_count: tokens,
             feature: Tensor {
-                shape: vec![waveform.len()],
+                shape: try_vec([waveform.len()])?,
                 data: TensorData::F32(waveform),
             },
             aux: Vec::new(),

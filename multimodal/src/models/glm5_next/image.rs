@@ -16,6 +16,7 @@ use crate::models::qwen_vl::{MropeItem, Resampler, mrope_image_only, normalize_l
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    grid_tensor, try_vec,
 };
 
 /// Full image pipeline parameters, including the shared metadata planner.
@@ -389,16 +390,10 @@ impl Glm5NextImageProcessor {
             modality: Modality::Image,
             feature_token_count: plan.num_image_tokens as usize,
             feature: Tensor {
-                shape: vec![plan.grid_h as usize * plan.grid_w as usize, patch_dim],
+                shape: try_vec([plan.grid_h as usize * plan.grid_w as usize, patch_dim])?,
                 data: TensorData::F32(self.patchify(&canvas, canvas_h, canvas_w)?),
             },
-            aux: vec![(
-                "image_grid_thw".into(),
-                Tensor {
-                    shape: vec![3],
-                    data: TensorData::I64(grid.iter().map(|&g| g as i64).collect()),
-                },
-            )],
+            aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),
         })
     }

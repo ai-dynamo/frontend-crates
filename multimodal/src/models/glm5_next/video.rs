@@ -13,7 +13,8 @@ use super::{Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoSpec, plan_video
 use crate::image::resize::{Resample, resize_rgb};
 use crate::models::qwen_vl::patchify;
 use crate::processor::{
-    ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder,
+    ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder, grid_tensor,
+    try_vec,
 };
 use crate::{MmError, Result};
 
@@ -116,16 +117,10 @@ pub(super) fn process(
         modality: Modality::Video,
         feature_token_count: plan.grid_t as usize * plan.tokens_per_group as usize,
         feature: Tensor {
-            shape: vec![num_patches, 3 * tps * ps * ps],
+            shape: try_vec([num_patches, 3 * tps * ps * ps])?,
             data: TensorData::F32(patchify(&padded, (th, tw), (ps, m, tps), lut)),
         },
-        aux: vec![(
-            "video_grid_thw".into(),
-            Tensor {
-                shape: vec![3],
-                data: TensorData::I64(grid.iter().map(|&g| i64::from(g)).collect()),
-            },
-        )],
+        aux: try_vec([grid_tensor("video_grid_thw", grid)?])?,
         geometry: Some(Geometry::TimedGrid { grid, timestamps }),
     })
 }

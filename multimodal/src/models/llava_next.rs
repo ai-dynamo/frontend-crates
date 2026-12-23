@@ -21,6 +21,7 @@ use crate::models::llava::FeatureSelect;
 use crate::models::qwen_vl::Resampler;
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
+    try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder;
 use crate::{MmError, Result};
@@ -304,16 +305,16 @@ impl MmFamilyProcessor for LlavaNextProcessor {
             modality: media.modality(),
             feature_token_count: count,
             feature: Tensor {
-                shape: vec![tiles, 3, tile, tile],
+                shape: try_vec([tiles, 3, tile, tile])?,
                 data: TensorData::F32(pixel_values),
             },
-            aux: vec![(
-                "image_sizes".to_string(),
+            aux: try_vec([(
+                try_name("image_sizes")?,
                 Tensor {
-                    shape: vec![1, 2],
-                    data: TensorData::I64(vec![height as i64, width as i64]),
+                    shape: try_vec([1, 2])?,
+                    data: TensorData::I64(try_vec([height as i64, width as i64])?),
                 },
-            )],
+            )])?,
             geometry: None,
         })
     }

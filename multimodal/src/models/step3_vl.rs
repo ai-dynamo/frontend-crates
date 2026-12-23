@@ -27,7 +27,7 @@ use crate::models::clip::MAX_RESIZED_PIXELS;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
-    TensorData, TokenLayout,
+    TensorData, TokenLayout, try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result};
@@ -430,39 +430,37 @@ impl MmFamilyProcessor for Step3VlProcessor {
         if let Cow::Owned(cut) = cut {
             buffers::give_back(cut);
         }
-        let newlines = (1..=patches)
-            .map(|n| i64::from(n % columns == 0 && n < patches))
-            .collect();
+        let newlines = (0..patches).map(|n| i64::from((n + 1) % columns == 0 && n + 1 < patches));
         Ok(ProcessedItem {
             modality: media.modality(),
             feature_token_count: plan.patches() * PATCH_TOKENS + GLOBAL_TOKENS,
             feature: Tensor {
-                shape: vec![1, 3, GLOBAL, GLOBAL],
+                shape: try_vec([1, 3, GLOBAL, GLOBAL])?,
                 data: TensorData::F32(pixel_values),
             },
-            aux: vec![
+            aux: try_vec([
                 (
-                    "patch_pixel_values".to_string(),
+                    try_name("patch_pixel_values")?,
                     Tensor {
-                        shape: vec![patches, 3, PATCH, PATCH],
+                        shape: try_vec([patches, 3, PATCH, PATCH])?,
                         data: TensorData::F32(patch_values),
                     },
                 ),
                 (
-                    "num_patches".to_string(),
+                    try_name("num_patches")?,
                     Tensor {
-                        shape: vec![1],
-                        data: TensorData::I64(vec![patches as i64]),
+                        shape: try_vec([1])?,
+                        data: TensorData::I64(try_vec([patches as i64])?),
                     },
                 ),
                 (
-                    "patch_newline_mask".to_string(),
+                    try_name("patch_newline_mask")?,
                     Tensor {
-                        shape: vec![patches],
-                        data: TensorData::I64(newlines),
+                        shape: try_vec([patches])?,
+                        data: TensorData::I64(try_vec(newlines)?),
                     },
                 ),
-            ],
+            ])?,
             geometry: Some(Geometry::Grid([1, rows as u32, columns as u32])),
         })
     }

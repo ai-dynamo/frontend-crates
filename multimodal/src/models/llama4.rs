@@ -17,7 +17,7 @@ use crate::image::resize::resize_rgb_aten_u8_bilinear;
 use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
-    TensorData, TokenLayout,
+    TensorData, TokenLayout, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result, execution};
@@ -96,16 +96,14 @@ impl Llama4Processor {
     /// torch divides an int64 tensor.
     fn canvas(&self, height: usize, width: usize) -> (usize, usize) {
         let tile = self.tile as f32;
-        let scales: Vec<f32> = (self.resolutions.iter())
-            .map(|&(rows, cols)| {
-                let (sh, sw) = (
-                    rows as f32 * tile / height as f32,
-                    cols as f32 * tile / width as f32,
-                );
-                if sh > sw { sw } else { sh }
-            })
-            .collect();
-        let up = scales.iter().copied().filter(|scale| *scale >= 1.0);
+        let scales = self.resolutions.iter().map(|&(rows, cols)| {
+            let (sh, sw) = (
+                rows as f32 * tile / height as f32,
+                cols as f32 * tile / width as f32,
+            );
+            if sh > sw { sw } else { sh }
+        });
+        let up = scales.clone().filter(|scale| *scale >= 1.0);
         let selected = if up.clone().next().is_some() {
             if self.spec.resize_to_max_canvas {
                 up.fold(f32::MIN, f32::max)
@@ -113,11 +111,11 @@ impl Llama4Processor {
                 up.fold(f32::MAX, f32::min)
             }
         } else {
-            scales.iter().copied().fold(f32::MIN, f32::max)
+            scales.clone().fold(f32::MIN, f32::max)
         };
         let mut best: Option<(usize, usize)> = None;
-        for (&(rows, cols), scale) in self.resolutions.iter().zip(&scales) {
-            if *scale == selected && best.is_none_or(|(r, c)| rows * cols < r * c) {
+        for (&(rows, cols), scale) in self.resolutions.iter().zip(scales) {
+            if scale == selected && best.is_none_or(|(r, c)| rows * cols < r * c) {
                 best = Some((rows, cols));
             }
         }
@@ -363,7 +361,7 @@ impl MmFamilyProcessor for Llama4Processor {
             modality: media.modality(),
             feature_token_count: if tiles > 1 { tiles * n } else { n },
             feature: Tensor {
-                shape: vec![tiles, 3, tile, tile],
+                shape: try_vec([tiles, 3, tile, tile])?,
                 data: TensorData::Bf16(pixel_values),
             },
             aux: Vec::new(),

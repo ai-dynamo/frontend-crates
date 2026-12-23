@@ -19,7 +19,7 @@ use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
-    TensorData, TokenLayout,
+    TensorData, TokenLayout, try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
 use crate::{MmError, Result, execution};
@@ -251,16 +251,16 @@ impl MmFamilyProcessor for PixtralProcessor {
             modality: media.modality(),
             feature_token_count: rows as usize * cols as usize,
             feature: Tensor {
-                shape: vec![1, 3, th, tw],
+                shape: try_vec([1, 3, th, tw])?,
                 data: TensorData::F32(pixel_values),
             },
-            aux: vec![(
-                "image_sizes".to_string(),
+            aux: try_vec([(
+                try_name("image_sizes")?,
                 Tensor {
-                    shape: vec![1, 2],
-                    data: TensorData::I64(vec![th as i64, tw as i64]),
+                    shape: try_vec([1, 2])?,
+                    data: TensorData::I64(try_vec([th as i64, tw as i64])?),
                 },
-            )],
+            )])?,
             geometry: Some(Geometry::Grid([1, rows, cols])),
         })
     }
