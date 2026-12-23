@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! An allocation that fails while an image is processed gives `LimitExceeded`,
-//! not an abort, also when the heap has no byte left for the error. Lives in
-//! its own test binary because it replaces the global allocator.
+//! not an abort, also when the heap has no byte left for the error. So does an
+//! invalid image give its own error. Lives in its own test binary because it
+//! replaces the global allocator.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -177,6 +178,49 @@ fn a_failed_allocation_gives_limit_exceeded() {
                     "{spec}, {allowed} allocations: {error:?}"
                 ),
             }
+        }
+    }
+
+    // A rejected image after a valid one: its error text finds a heap that the
+    // first image's output fills.
+    let thin = || rgb(13_378, 1);
+    let short = || DecodedMedia::Image {
+        rgb: vec![0; 100],
+        height: 64,
+        width: 64,
+    };
+    let rgba = || DecodedMedia::ImageRgba {
+        rgba: vec![0; 64 * 64 * 4],
+        height: 64,
+        width: 64,
+    };
+    for (spec, side, rejected) in [
+        (step3_vl, 728, thin()),
+        (step3_vl, 728, short()),
+        (step3_vl, 728, rgba()),
+        (llava, 336, thin()),
+        (llava, 336, short()),
+        (llava, 336, rgba()),
+        (llava_next, 336, short()),
+        (llava_next, 336, rgba()),
+    ] {
+        let family = registry::processor_from_spec(spec).unwrap();
+        let media = [rgb(side, side), rejected];
+        let expected = family.process_items(&[], &media).err().unwrap();
+        for allowed in 0.. {
+            LEFT.store(allowed, Ordering::Relaxed);
+            let error = family.process_items(&[], &media).err();
+            LEFT.store(usize::MAX, Ordering::Relaxed);
+            let error = error.unwrap();
+            let same_kind = std::mem::discriminant(&error) == std::mem::discriminant(&expected);
+            if same_kind && error.to_string() == expected.to_string() {
+                break;
+            }
+            assert!(
+                matches!(error, MmError::LimitExceeded { .. })
+                    || same_kind && error.to_string().is_empty(),
+                "{spec}, {allowed} allocations: {error:?}"
+            );
         }
     }
 
