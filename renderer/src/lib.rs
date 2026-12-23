@@ -472,8 +472,13 @@ pub(crate) fn normalize_refusals(messages: &mut serde_json::Value) {
         }
         let parts = message.get_mut("content").and_then(|c| c.as_array_mut());
         for part in parts.into_iter().flatten() {
-            if part["type"] == "refusal" && part["refusal"].is_string() {
-                *part = serde_json::json!({"type": "text", "text": part["refusal"].take()});
+            if part["type"] == "refusal"
+                && part["refusal"].is_string()
+                && let Some(part) = part.as_object_mut()
+                && let Some(refusal) = part.shift_remove("refusal")
+            {
+                part.insert("type".into(), "text".into());
+                part.insert("text".into(), refusal);
             }
         }
         let content = &message["content"];

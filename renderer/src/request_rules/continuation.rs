@@ -396,18 +396,26 @@ mod tests {
 
     #[test]
     fn continue_final_message_treats_refusal_like_content() {
-        let part = |kind: &str, text: &str| serde_json::json!({"type": kind, kind: text});
-        for (mut refused, mut expected) in [
+        for (refused, content) in [
             (
-                serde_json::json!([{"role": "assistant", "content": null, "refusal": "I can't"}]),
-                serde_json::json!([{"role": "assistant", "content": "I can't"}]),
+                serde_json::json!({"role": "assistant", "content": null, "refusal": "I can't"}),
+                serde_json::json!("I can't"),
             ),
             (
-                serde_json::json!([{"role": "assistant", "content": [part("text", "Sorry. "), part("refusal", "I can't")]}]),
-                serde_json::json!([{"role": "assistant", "content": [part("text", "Sorry. "), part("text", "I can't")]}]),
+                serde_json::json!({"role": "assistant", "content": [
+                    {"type": "text", "text": "Sorry. "},
+                    {"type": "refusal", "refusal": "I can't", "lang": "en"},
+                ]}),
+                // Extension fields stay on the part.
+                serde_json::json!([
+                    {"type": "text", "text": "Sorry. "},
+                    {"type": "text", "text": "I can't", "lang": "en"},
+                ]),
             ),
         ] {
             let continuation = Continuation::track_header("HEADER", "test");
+            let mut refused = serde_json::json!([refused]);
+            let mut expected = serde_json::json!([{"role": "assistant", "content": content}]);
             continuation.prepare(&mut refused).unwrap();
             continuation.prepare(&mut expected).unwrap();
             assert_eq!(refused, expected);

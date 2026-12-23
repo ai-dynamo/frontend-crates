@@ -339,7 +339,7 @@ fn extract_responses_input(req: &Value) -> String {
                     Value::Array(parts) => Some(
                         parts
                             .iter()
-                            .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                            .filter_map(|p| p.get("text").or_else(|| p.get("refusal"))?.as_str())
                             .collect::<Vec<_>>()
                             .join(" "),
                     ),
@@ -383,4 +383,22 @@ fn unix_now_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replayed_refusal_stays_in_the_prompt() {
+        let request = json!({"input": [
+            {"role": "user", "content": "q1"},
+            {"role": "assistant", "content": [
+                {"type": "output_text", "text": "Sorry."},
+                {"type": "refusal", "refusal": "I can't."},
+            ]},
+            {"role": "user", "content": [{"type": "input_text", "text": "q2"}]},
+        ]});
+        assert_eq!(extract_responses_input(&request), "q1\nSorry. I can't.\nq2");
+    }
 }

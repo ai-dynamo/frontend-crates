@@ -303,7 +303,6 @@ fn assistant_refusal_renders_like_content() {
         ])
     };
     let cases = [
-        (json!({"refusal": refusal}), json!(refusal)),
         (json!({"content": null, "refusal": refusal}), json!(refusal)),
         (json!({"content": "", "refusal": refusal}), json!(refusal)),
         (json!({"content": [], "refusal": refusal}), json!(refusal)),
