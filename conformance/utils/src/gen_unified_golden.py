@@ -2943,6 +2943,23 @@ for _scenario, _description, _invokes, _golden in [
         _M3_CLOSER_TOOLS,
     ))
 
+# Only Gemma uses unquoted, colon-terminated keys inside nested objects.
+EDGE.append((
+    "gemma4_distinct_padded_keys",
+    "Keep both zone names when a Gemma map contains a key and its space-suffixed spelling.",
+    ["I7"], [{"kind": "tool_call", "name": "save_labels",
+              "arguments": {"labels": {"Zone": "central", "Zone ": "harbor"}}}],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop", "single_chunk": True},
+    OnlyFamilies({"gemma4": (
+        '<|tool_call>call:save_labels{labels:{Zone:<|"|>central<|"|>,Zone :<|"|>harbor<|"|>}}<tool_call|>',
+        D("UNSUPPORTED", "No peer capture recorded."), M,
+    )}),
+    [{"name": "save_labels", "parameters": {"type": "object", "properties": {
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+    }}}],
+))
+
 # A control marker in a response that the prompt already opened is text, not structure.
 # Muse exercises this through its unframed recipient headers; marker-pair families use
 # their reasoning envelope. The bytes differ, but each variant tests the same request

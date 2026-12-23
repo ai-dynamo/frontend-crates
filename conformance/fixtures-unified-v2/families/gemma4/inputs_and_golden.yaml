@@ -424,6 +424,15 @@ tools:
         Literal:
           const: '  spaced  '
     strict: true
+  tools_a50401d525f23ddb:
+  - name: save_labels
+    parameters:
+      type: object
+      properties:
+        labels:
+          type: object
+          additionalProperties:
+            type: string
   tools_bc4305bb8be412b3:
   - name: get_weather
     parameters:
@@ -2490,6 +2499,9 @@ requests:
     - 12
     - 1
     finish_step: true
+  231c485f76af53563c43d5c801f7cc1f50ebf0d5870bdad6d4af41ef06b04b36:
+    input: <|tool_call>call:save_labels{labels:{Zone:<|"|>central<|"|>,Zone :<|"|>harbor<|"|>}}<tool_call|>
+    tools: tools_a50401d525f23ddb
   2402112f0f718570f59b32bffb394c533383b9d54fe9877ce04a39f9567d9ced:
     input: <|tool_call>call:get_weather{city:<|"|>Paris<|"|>}
     tools: tools_cbf47ccf5fd2ef00
@@ -10619,3 +10631,16 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  gemma4_distinct_padded_keys:
+    description: Keep both zone names when a Gemma map contains a key and its space-suffixed spelling.
+    policy:
+    - I7
+    display_id: UNIFIED.gemma-distinct_padded_keys
+    request: 231c485f76af53563c43d5c801f7cc1f50ebf0d5870bdad6d4af41ef06b04b36
+    golden:
+    - kind: tool_call
+      name: save_labels
+      arguments:
+        labels:
+          Zone: central
+          'Zone ': harbor

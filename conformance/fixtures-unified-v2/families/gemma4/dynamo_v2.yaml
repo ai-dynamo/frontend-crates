@@ -7021,3 +7021,18 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  gemma4_distinct_padded_keys:
+    case_key: UNIFIED.gemma-distinct_padded_keys
+    request: 231c485f76af53563c43d5c801f7cc1f50ebf0d5870bdad6d4af41ef06b04b36
+    output:
+      assembled:
+      - kind: tool_call
+        name: save_labels
+        arguments: '{"labels":{"Zone":"central","Zone ":"harbor"}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: save_labels
+          arguments: '{"labels":{"Zone":"central","Zone ":"harbor"}}'
+          complete: true
+      - expected: []
