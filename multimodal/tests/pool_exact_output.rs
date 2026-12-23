@@ -446,7 +446,8 @@ fn a_log_mel_scratch_failure_returns_an_error() {
 }
 
 /// The extractor's error path allocates nothing: when every allocation from the
-/// n-th on fails, `extract` returns features or `LimitExceeded` and does not abort.
+/// n-th on fails, `extract` and the Qwen3-ASR processor return features or
+/// `LimitExceeded` and do not abort.
 #[cfg(feature = "audio")]
 #[test]
 fn log_mel_errors_need_no_allocation() {
@@ -460,6 +461,8 @@ fn log_mel_errors_need_no_allocation() {
                 "1",
             ])
             .env("POOL_EXACT_OUTPUT_CHILD", "1")
+            // `set_idle_limit` would hide a first read of the variable during a call.
+            .env("DYN_MM_BUFFER_POOL_MB", "0")
             .output()
             .unwrap();
         let (out, err) = (
@@ -473,24 +476,40 @@ fn log_mel_errors_need_no_allocation() {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let sweep = |run: &dyn Fn() -> Result<(), MmError>| {
+        COUNTED.with(|counted| counted.set(true));
+        let need = (0..1000).find(|&first| {
+            COUNT.store(0, Ordering::Relaxed);
+            FAIL_FROM.store(first, Ordering::Relaxed);
+            let result = run();
+            FAIL_FROM.store(usize::MAX, Ordering::Relaxed);
+            match result {
+                Ok(()) => true,
+                Err(MmError::LimitExceeded { .. }) => false,
+                Err(error) => panic!("{first}: {error:?}"),
+            }
+        });
+        COUNTED.with(|counted| counted.set(false));
+        assert!(need.is_some());
+    };
+    let mono = vec![0.25f32; 81_920];
     let extractor = log_mel(400, 128);
-    let mono = vec![0.25f32; 29_920];
-    buffers::set_idle_limit(0);
-    COUNTED.with(|counted| counted.set(true));
-    let need = (0..1000).find(|&first| {
-        COUNT.store(0, Ordering::Relaxed);
-        FAIL_FROM.store(first, Ordering::Relaxed);
-        let result = extractor.extract(&mono, 16000, mono.len(), &FeatureLimits::default());
-        FAIL_FROM.store(usize::MAX, Ordering::Relaxed);
-        match result {
-            Ok(_) => true,
-            Err(MmError::LimitExceeded { .. }) => false,
-            Err(error) => panic!("{first}: {error:?}"),
-        }
+    let limits = FeatureLimits::default();
+    sweep(&|| {
+        extractor
+            .extract(&mono, 16000, mono.len(), &limits)
+            .map(drop)
     });
-    COUNTED.with(|counted| counted.set(false));
-    buffers::set_idle_limit(640 << 20);
-    assert!(need.is_some());
+    let qwen3_asr = registry::processor_from_spec(
+        r#"{"family": "qwen3_asr", "audio_token_id": 2, "audio_start_id": 1, "audio_end_id": 3}"#,
+    )
+    .unwrap();
+    let media = DecodedMedia::Audio {
+        samples: mono,
+        sample_rate: 16000,
+        channels: 1,
+    };
+    sweep(&|| qwen3_asr.process_item(&media).map(drop));
 }
 
 /// The resampler reserves the padded length, so the padding needs no second allocation.

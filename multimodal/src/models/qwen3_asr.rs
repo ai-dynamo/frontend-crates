@@ -170,7 +170,7 @@ impl MmFamilyProcessor for Qwen3AsrProcessor {
                 try_name("feature_attention_mask")?,
                 Tensor {
                     shape: try_vec([1, frames])?,
-                    data: TensorData::I64(features.plan.frame_anchor_mask()),
+                    data: TensorData::I64(try_vec(features.plan.frame_anchors())?),
                 },
             )])?,
             geometry: None,
