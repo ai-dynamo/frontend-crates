@@ -97,7 +97,10 @@ impl EffortTemplate {
         if let Some(effort) = explicit.filter(|v| !v.is_none() && !v.is_undefined()) {
             let overrides = Value::from_iter([
                 ("emit_default_thinking_effort", Value::from(true)),
-                (key, effort),
+                (
+                    key,
+                    normalize_effort_override(effort, has_explicit_effort, req, args),
+                ),
             ]);
             return Ok(merge_maps([ctx, overrides]));
         }
@@ -111,3 +114,140 @@ const GLM52_DEFAULT: &str = "{%- set effective_reasoning_effort = 'high' if reas
 const GLM53_DEFAULT: &str = "{%- set effective_reasoning_effort = reasoning_effort if reasoning_effort is defined and reasoning_effort in ['low', 'high'] else 'max' -%}";
 const MUSE_SEPARATOR: &str = r"{{- '\n\n' -}}";
 const MUSE_CALL: &str = "{{- render_reasoning() -}}";
+
+fn normalize_effort_override(
+    effort: Value,
+    has_explicit_effort: bool,
+    req: &dyn OAIChatLikeRequest,
+    args: Option<&std::collections::HashMap<String, serde_json::Value>>,
+) -> Value {
+    if has_explicit_effort {
+        return effort;
+    }
+    if req.reasoning_effort().is_none()
+        && let Some(arg) = args.and_then(|args| args.get("reasoning_effort"))
+    {
+        return crate::python::template_value(arg);
+    }
+    crate::python::template_json(&effort)
+        .map(|json| crate::python::template_value(&json))
+        .unwrap_or(effort)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use minijinja::Value;
+    use serde_json::json;
+
+    use crate::{ChatTemplate, ContextMixins, OAIChatLikeRequest, PromptFormatter};
+
+    struct EffortRequest {
+        effort: Option<Value>,
+        args: HashMap<String, serde_json::Value>,
+    }
+
+    impl OAIChatLikeRequest for EffortRequest {
+        fn model(&self) -> String {
+            "test-model".to_string()
+        }
+
+        fn messages(&self) -> Value {
+            Value::from_serialize(json!([{"role": "user", "content": "hi"}]))
+        }
+
+        fn reasoning_effort(&self) -> Option<Value> {
+            self.effort.clone()
+        }
+
+        fn should_add_generation_prompt(&self) -> bool {
+            true
+        }
+
+        fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {
+            (!self.args.is_empty()).then_some(&self.args)
+        }
+    }
+
+    #[test]
+    fn numeric_effort_overrides_normalize_before_tojson() {
+        let beam_template = concat!(
+            "{%- macro build_system_message(builtin_tool_definitions) -%}",
+            "{%- if reasoning_effort is not defined -%}{%- set reasoning_effort = 512 %}{%- endif -%}",
+            "{{- \"\\n\\nReasoning effort: \" + (reasoning_effort | string) }}",
+            "|json={{ reasoning_effort | tojson }}",
+            "{%- endmacro -%}",
+            "{{- build_system_message([]) -}}"
+        );
+        let config: ChatTemplate =
+            serde_json::from_value(json!({ "chat_template": beam_template })).unwrap();
+        let PromptFormatter::OAI(beam) =
+            PromptFormatter::from_parts(config, ContextMixins::default(), false).unwrap();
+
+        let mut req = EffortRequest {
+            effort: Some(Value::from_serialize(json!(32))),
+            args: HashMap::from([("emit_default_thinking_effort".into(), json!(false))]),
+        };
+        assert_eq!(
+            beam.render(&req).unwrap(),
+            "\n\nReasoning effort: 32|json=32"
+        );
+
+        // Native 128-bit integer overrides survive in both default and arbitrary_precision builds.
+        req.effort = Some(Value::from(18446744073709551617_u128));
+        assert_eq!(
+            beam.render(&req).unwrap(),
+            "\n\nReasoning effort: 18446744073709551617|json=18446744073709551617"
+        );
+
+        // Caller-owned map in chat_template_args stays a map when native_effort wins.
+        req.effort = None;
+        req.args.insert(
+            "reasoning_effort".into(),
+            json!({"$serde_json::private::Number": "42"}),
+        );
+        assert_eq!(
+            beam.render(&req).unwrap(),
+            "\n\nReasoning effort: {'$serde_json::private::Number': '42'}|json={\"$serde_json::private::Number\": \"42\"}"
+        );
+
+        // MuseGlimmer reads fallback args["reasoning_effort"] under key "reasoning_strength":
+        // genuine numbers normalize while caller-owned sentinel-shaped maps survive verbatim.
+        let muse_template = concat!(
+            "{%- macro render_reasoning() -%}",
+            "{%- set rs = reasoning_strength if reasoning_strength is defined and reasoning_strength else 'high' -%}",
+            "json={{ rs | tojson }}",
+            "{%- endmacro -%}",
+            "{{- '\\n\\n' -}}{{- render_reasoning() -}}"
+        );
+        let muse_config: ChatTemplate =
+            serde_json::from_value(json!({ "chat_template": muse_template })).unwrap();
+        let PromptFormatter::OAI(muse) =
+            PromptFormatter::from_parts(muse_config, ContextMixins::default(), false).unwrap();
+
+        let muse_num = EffortRequest {
+            effort: None,
+            args: HashMap::from([
+                ("emit_default_thinking_effort".into(), json!(false)),
+                ("reasoning_effort".into(), json!(32)),
+            ]),
+        };
+        assert_eq!(muse.render(&muse_num).unwrap(), "\n\njson=32");
+
+        let muse_map = EffortRequest {
+            effort: None,
+            args: HashMap::from([
+                ("emit_default_thinking_effort".into(), json!(false)),
+                (
+                    "reasoning_effort".into(),
+                    json!({"$serde_json::private::Number": "42"}),
+                ),
+            ]),
+        };
+        assert_eq!(
+            muse.render(&muse_map).unwrap(),
+            "\n\njson={\"$serde_json::private::Number\": \"42\"}"
+        );
+    }
+}
