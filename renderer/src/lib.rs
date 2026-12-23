@@ -449,16 +449,35 @@ pub trait OAIChatLikeRequest {
 /// round trip when the request exposes its typed messages.
 pub(crate) fn messages_to_json(req: &dyn OAIChatLikeRequest) -> Result<serde_json::Value> {
     // Apply replay metadata before the typed fast path can discard it.
-    if let Some(messages) = req.template_messages_json_override() {
-        return Ok(messages);
-    }
-    if let Some(messages) = req.typed_messages() {
+    let mut messages = if let Some(messages) = req.template_messages_json_override() {
+        Ok(messages)
+    } else if let Some(messages) = req.typed_messages() {
         // Custom API calls must become function calls even on this fast path.
         dynamo_protocols::types::chat_messages_for_function_template(messages)
     } else {
         crate::python::template_json(req.messages())
     }
-    .context("Failed to convert messages to JSON")
+    .context("Failed to convert messages to JSON")?;
+    move_refusals_to_content(&mut messages);
+    Ok(messages)
+}
+
+/// Move an assistant message's `refusal` into its empty `content`, the field that
+/// templates and native formatters read. As in vLLM, non-empty content wins.
+pub(crate) fn move_refusals_to_content(messages: &mut serde_json::Value) {
+    for message in messages.as_array_mut().into_iter().flatten() {
+        let content = &message["content"];
+        if message["role"] == "assistant"
+            && (content.is_null()
+                || *content == ""
+                || content.as_array().is_some_and(Vec::is_empty))
+            && message["refusal"].as_str().is_some_and(|r| !r.is_empty())
+            && let Some(message) = message.as_object_mut()
+            && let Some(refusal) = message.shift_remove("refusal")
+        {
+            message.insert("content".into(), refusal);
+        }
+    }
 }
 
 pub trait OAIPromptFormatter: Send + Sync + 'static {

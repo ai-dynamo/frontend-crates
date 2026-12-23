@@ -48,6 +48,7 @@ impl OAIPromptFormatter for InklingFormatter {
 
     fn render_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
         let mut messages = json_value(req.messages()).context("serialize Inkling messages")?;
+        crate::move_refusals_to_content(&mut messages);
         crate::reject_unsupported_partial_assistant(&messages)?;
         crate::reject_unsupported_message_tools(&messages, &["developer"])?;
         let messages = messages

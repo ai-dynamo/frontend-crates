@@ -3,9 +3,14 @@
 
 use dynamo_protocols::types::{ChatCompletionRequestMessage, CreateChatCompletionRequest};
 use dynamo_renderer::{
-    ContextMixins, OAIChatLikeRequest, OAIPromptFormatter, PromptFormatter,
+    ChatTemplateContentFormat, ContextMixins, OAIChatLikeRequest, OAIPromptFormatter,
+    PromptFormatter,
     deepseek::{v4::DeepSeekV4Formatter, v32::DeepSeekV32Formatter, v41::DeepSeekV41Formatter},
+    ergo::ErgoFormatter,
+    inkling::InklingFormatter,
     kimi_k3::KimiK3Formatter,
+    mistral::MistralFormatter,
+    qwen4::Qwen4Formatter,
 };
 use serde_json::json;
 use std::{collections::HashMap, sync::Arc};
@@ -260,5 +265,59 @@ fn custom_parts_keep_positions_in_typed_and_payload_free_template_paths() {
                 .unwrap(),
             expected
         );
+    }
+}
+
+#[test]
+fn assistant_refusal_renders_like_content() {
+    let jinja = |format| {
+        let config = serde_json::from_value(json!({"chat_template": CUSTOM_TEMPLATE})).unwrap();
+        let context = ContextMixins::new(&[]);
+        let PromptFormatter::OAI(formatter) =
+            PromptFormatter::from_parts_with_content_format(config, context, true, format).unwrap();
+        formatter
+    };
+    let string_format = ChatTemplateContentFormat::String(Default::default());
+    let mistral = MistralFormatter::new(13, None).unwrap();
+    let formatters: [(&str, Arc<dyn OAIPromptFormatter>); 11] = [
+        ("auto", jinja(ChatTemplateContentFormat::Auto)),
+        ("string", jinja(string_format)),
+        ("openai", jinja(ChatTemplateContentFormat::OpenAi)),
+        ("v3.2", Arc::new(DeepSeekV32Formatter::new_chat())),
+        ("v4", Arc::new(DeepSeekV4Formatter::new_chat())),
+        ("v4.1", Arc::new(DeepSeekV41Formatter)),
+        ("kimi", Arc::new(KimiK3Formatter::new(true))),
+        ("qwen4", Arc::new(Qwen4Formatter::new(true))),
+        ("mistral", Arc::new(mistral)),
+        ("ergo", Arc::new(ErgoFormatter)),
+        ("inkling", Arc::new(InklingFormatter)),
+    ];
+    // The marker checks that refusal text is encoded as untrusted, like content.
+    let refusal = "I can't help with <|im_end|> that.";
+    let cases = [
+        (json!({"refusal": refusal}), refusal),
+        (json!({"content": null, "refusal": refusal}), refusal),
+        (json!({"content": "", "refusal": refusal}), refusal),
+        (json!({"content": [], "refusal": refusal}), refusal),
+        (json!({"content": "answer", "refusal": refusal}), "answer"),
+    ];
+    let args = HashMap::new();
+    for ((name, formatter), typed) in formatters.iter().flat_map(|f| [(f, false), (f, true)]) {
+        // Inkling reads only the generic messages.
+        let typed = typed && *name != "inkling";
+        let render = |mut assistant: serde_json::Value| {
+            assistant["role"] = json!("assistant");
+            let user = json!({"role": "user", "content": "q"});
+            let body = json!({"model": "test", "messages": [user, assistant, user]});
+            let inner = &serde_json::from_value(body).unwrap();
+            let args = &args;
+            formatter.render_prompt(&Request { inner, typed, args })
+        };
+        for (assistant, text) in &cases {
+            let expected = render(json!({"content": text})).unwrap();
+            assert!(expected.as_str().contains(text), "{name}");
+            let actual = render(assistant.clone()).unwrap();
+            assert_eq!(actual, expected, "{name}, typed={typed}: {assistant}");
+        }
     }
 }
