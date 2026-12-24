@@ -99,6 +99,10 @@ const FORMATTERS: &[(&str, &str)] = &[
     ("Qwen4Formatter", "native: call order"),
     ("ErgoFormatter", "not applicable: rejects non-text content"),
     (
+        "Intellect4Formatter",
+        "not applicable: rejects non-text content",
+    ),
+    (
         "InklingFormatter",
         "not applicable: rejects images in tool results",
     ),
