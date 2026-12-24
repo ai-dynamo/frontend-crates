@@ -11367,3 +11367,18 @@ records:
         - kind: text
           text: '{"note":"</mm:think>"}'
       - expected: []
+  m3_typed_prefix_items:
+    case_key: UNIFIED.minimax_m3-typed_prefix_items
+    request: 394b0f5e72ab2aa005ba63e0ef8e60d3cc51b0c2400d8bb2a2947e864cd05654
+    output:
+      assembled:
+      - kind: tool_call
+        name: save_tally
+        arguments: '{"row":["003",3,false]}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: save_tally
+          arguments: '{"row":["003",3,false]}'
+          complete: true
+      - expected: []

@@ -2943,6 +2943,24 @@ for _scenario, _description, _invokes, _golden in [
         _M3_CLOSER_TOOLS,
     ))
 
+EDGE.append((
+    "m3_typed_prefix_items",
+    "Each untyped M3 item tag takes its scalar type from the corresponding prefixItems entry.",
+    ["I7"], [{"kind": "tool_call", "name": "save_tally", "arguments": {"row": ["003", 3, False]}}],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop", "single_chunk": True},
+    OnlyFamilies({"minimax_m3": (
+        _m3_closer_block(("save_tally", "<row><item>003</item><item>3</item><item>false</item></row>")),
+        D("UNSUPPORTED", "No peer capture recorded."), M,
+    )}),
+    [{"name": "save_tally", "parameters": {"type": "object", "properties": {
+        "row": {"type": "array", "prefixItems": [
+            {"type": "string"}, {"type": "integer"}, {"type": "boolean"},
+        ], "items": False},
+    }}}],
+))
+
+
 # A control marker in a response that the prompt already opened is text, not structure.
 # Muse exercises this through its unframed recipient headers; marker-pair families use
 # their reasoning envelope. The bytes differ, but each variant tests the same request

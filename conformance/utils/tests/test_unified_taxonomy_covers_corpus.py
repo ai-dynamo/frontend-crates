@@ -1739,7 +1739,15 @@ def _m3_input_calls(raw, tools, *, exact_numbers=False):
                 child_match = opener.match(raw, at)
                 if child_match is None:
                     return None
-                child_schema = schema.get("items", {}) if declared == "array" else _fixture_property_schema(schema, child_match[1])
+                if declared == "array":
+                    prefix = schema.get("prefixItems", [])
+                    child_schema = prefix[len(items)] if len(items) < len(prefix) else schema.get("items", {})
+                    if child_schema is False:
+                        return None
+                    if child_schema is True:
+                        child_schema = {}
+                else:
+                    child_schema = _fixture_property_schema(schema, child_match[1])
                 child = node(at, child_schema, root)
                 if child is None:
                     return None

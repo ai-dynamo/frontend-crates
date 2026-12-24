@@ -510,6 +510,18 @@ tools:
         Literal:
           const: '  spaced  '
     strict: true
+  tools_d712f1d68f9738b6:
+  - name: save_tally
+    parameters:
+      type: object
+      properties:
+        row:
+          type: array
+          prefixItems:
+          - type: string
+          - type: integer
+          - type: boolean
+          items: false
   tools_d1fedfe44119e682:
   - name: get_weather
     parameters:
@@ -3406,6 +3418,9 @@ requests:
     - 1
     - 12
     finish_step: true
+  394b0f5e72ab2aa005ba63e0ef8e60d3cc51b0c2400d8bb2a2947e864cd05654:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="save_tally">]<]minimax[>[<row>]<]minimax[>[<item>003]<]minimax[>[</item>]<]minimax[>[<item>3]<]minimax[>[</item>]<]minimax[>[<item>false]<]minimax[>[</item>]<]minimax[>[</row>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    tools: tools_d712f1d68f9738b6
   3ab40fe85ff95f480021e71cb9ffa97b38eae54730879a27a06915855fff04d9:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<value>42.0]<]minimax[>[</value>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_d1fedfe44119e682
@@ -5804,7 +5819,6 @@ requests:
     - 56
     finish_step: true
   99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59:
-    input: Plan.</mm:think>{"note":"</mm:think>"}
     init:
       starting_state: Reasoning
       tool_output_mode: Native
@@ -5824,6 +5838,7 @@ requests:
         - Plan.</mm:think>{"note":1}
         - Plan.</mm:think>{}
         - Plan.</mm:think>{"note":"x","analysis":"leaked"}
+    input: Plan.</mm:think>{"note":"</mm:think>"}
     tools: tools_9db8284c68087826
   9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a:
     init:
@@ -6320,7 +6335,6 @@ requests:
     - 12
     finish_step: true
   ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab:
-    input: '{"note":"</mm:think>"}'
     init:
       starting_state: None
       tool_output_mode: Native
@@ -6340,6 +6354,7 @@ requests:
         - '{"note":1}'
         - '{}'
         - '{"note":"x","analysis":"leaked"}'
+    input: '{"note":"</mm:think>"}'
     tools: tools_9db8284c68087826
   afc0233c34e044aafac1333d4fc5de4904f1a520e27260c637570153af591558:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="log">]<]minimax[>[<note><mm:think>reconsider</mm:think>]<]minimax[>[</note>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
@@ -13489,9 +13504,9 @@ cases:
     - kind: text
       text: Answer
   m3_closer_camel_case_closes_snake_case_opener:
-    description: A camelCase closer `</timeoutMs>` ends its snake_case opener `<timeout_ms>`, so the declared integer and the following `workdir` argument are both kept.
     policy:
     - I7
+    description: A camelCase closer `</timeoutMs>` ends its snake_case opener `<timeout_ms>`, so the declared integer and the following `workdir` argument are both kept.
     display_id: UNIFIED.minimax_m3-closer_camel_case_closes_snake_case_opener
     request: a09a756eddb7e2937b9c2a5b34b91fe820e4aa6fc9fc6c3f7cbb9cdc7c7f3f94
     golden:
@@ -13501,9 +13516,9 @@ cases:
         timeout_ms: 10800000
         workdir: /tmp
   m3_closer_camel_case_string_in_object:
-    description: A string child of an object parameter ends at its camelCase closer `</workDir>`, leaving a clean nested `work_dir` value.
     policy:
     - I7
+    description: A string child of an object parameter ends at its camelCase closer `</workDir>`, leaving a clean nested `work_dir` value.
     display_id: UNIFIED.minimax_m3-closer_camel_case_string_in_object
     request: 89ebb0345d2574c7580c4c310760d2623cea35777ce2758ada17b66e99ed2472
     golden:
@@ -13513,9 +13528,9 @@ cases:
         cfg:
           work_dir: /tmp
   m3_closer_camel_case_string_then_second_call:
-    description: A string value ends at its first equivalent closer `</workDir>`, so the following invoke is a second call instead of part of the first value.
     policy:
     - I7
+    description: A string value ends at its first equivalent closer `</workDir>`, so the following invoke is a second call instead of part of the first value.
     display_id: UNIFIED.minimax_m3-closer_camel_case_string_then_second_call
     request: 7cc39a6b3d33d6f6f2adff2f02ac078e748df648a38949964b18d2e1c9051013
     golden:
@@ -13528,9 +13543,9 @@ cases:
       arguments:
         work_dir: /var
   m3_closer_declared_spelling_names_the_argument:
-    description: When only the closer's spelling is declared, `<timeout_ms>1</timeoutMs>` becomes the `timeoutMs` argument, typed by that property's integer schema.
     policy:
     - I7
+    description: When only the closer's spelling is declared, `<timeout_ms>1</timeoutMs>` becomes the `timeoutMs` argument, typed by that property's integer schema.
     display_id: UNIFIED.minimax_m3-closer_declared_spelling_names_the_argument
     request: 59007af4cfa534eee753f8cdeca1add763013a7e8f9b3f0704a1e00c57c795ca
     golden:
@@ -13539,9 +13554,9 @@ cases:
       arguments:
         timeoutMs: 1
   m3_closer_snake_case_closes_camel_case_opener:
-    description: A snake_case closer `</timeout_ms>` ends its camelCase opener `<timeoutMs>`, and the declared `timeout_ms` spelling names and types the argument.
     policy:
     - I7
+    description: A snake_case closer `</timeout_ms>` ends its camelCase opener `<timeoutMs>`, and the declared `timeout_ms` spelling names and types the argument.
     display_id: UNIFIED.minimax_m3-closer_snake_case_closes_camel_case_opener
     request: e5008ad577ffc08e6e4bc390b234961eaee1f4cf0756a561b6e450b63fb4744a
     golden:
@@ -13551,16 +13566,16 @@ cases:
         timeout_ms: 1
         workdir: /tmp
   m3_closer_unknown_nested_closer_alone:
-    description: 'A nested closer `</wrong>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.'
     policy:
     - I7
+    description: 'A nested closer `</wrong>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.'
     display_id: UNIFIED.minimax_m3-closer_unknown_nested_closer_alone
     request: 8a021f3a5c4c19b082c4b0273fbcb207415e2a2c81108b6398f109afdcb52929
     golden: []
   m3_closer_unknown_nested_closer_then_valid_call:
-    description: An invoke made malformed by the nested closer `</wrong>` is dropped once the following invoke parses, and that invoke is the only call.
     policy:
     - I7
+    description: An invoke made malformed by the nested closer `</wrong>` is dropped once the following invoke parses, and that invoke is the only call.
     display_id: UNIFIED.minimax_m3-closer_unknown_nested_closer_then_valid_call
     request: 86504750db38e95c5cd22418ba0324814e0a574d2e97d2d79f014ea8b2e08992
     golden:
@@ -13569,27 +13584,27 @@ cases:
       arguments:
         workdir: /tmp
   m3_closer_unknown_top_level_closer_alone:
-    description: 'A top-level closer `</timeout>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.'
     policy:
     - I7
+    description: 'A top-level closer `</timeout>` names no open tag, so the only invoke is malformed and dropped: the turn emits nothing and raises no error.'
     display_id: UNIFIED.minimax_m3-closer_unknown_top_level_closer_alone
     request: 3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044
     golden: []
   structured_response_reasoning_closer_in_string:
-    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
     request: ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab
     golden:
     - kind: text
       text: '{"note":"</mm:think>"}'
   structured_response_reasoning_closer_in_string_after_reasoning:
-    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
     request: 99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59
     golden:
@@ -13597,3 +13612,17 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</mm:think>"}'
+  m3_typed_prefix_items:
+    description: Each untyped M3 item tag takes its scalar type from the corresponding prefixItems entry.
+    policy:
+    - I7
+    display_id: UNIFIED.minimax_m3-typed_prefix_items
+    request: 394b0f5e72ab2aa005ba63e0ef8e60d3cc51b0c2400d8bb2a2947e864cd05654
+    golden:
+    - kind: tool_call
+      name: save_tally
+      arguments:
+        row:
+        - '003'
+        - 3
+        - false

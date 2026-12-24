@@ -730,11 +730,12 @@ fn parse_nested_in<'a>(
             if tag.is_empty() {
                 continue;
             }
-            let child_schemas = child_schemas(
-                scope,
-                &stack.last().expect("stack has current item").schema,
-                tag.as_str(),
-            );
+            let parent = stack.last().expect("stack has current item");
+            let prefix = parent.prefix_item().filter(|_| tag == "item");
+            let child_schemas = match prefix {
+                Some(schema) => vec![schema],
+                None => child_schemas(scope, &parent.schema, &tag),
+            };
             let child_value = if SchemaFacts::shared(scope)
                 .may_describe_array_constraints(&child_schemas)
                 && chunks
@@ -750,8 +751,9 @@ fn parse_nested_in<'a>(
             let closes_leaf = chunks
                 .get(chunk_index + 1)
                 .is_none_or(|next| next.starts_with("</"));
-            let array_parent_schemas = if tag == "item" {
-                Some(stack.last().expect("stack has current item").schema.clone())
+            // The tail's items constraints do not apply to a positional item.
+            let array_parent_schemas = if tag == "item" && prefix.is_none() {
+                Some(parent.schema.clone())
             } else {
                 None
             };
@@ -868,9 +870,25 @@ impl<'a> StackItem<'a> {
         }
     }
 
+    // Only a single, directly declared tuple has an unambiguous position here.
+    fn prefix_item(&self) -> Option<&'a Value> {
+        let [schema] = self.schema.as_slice() else {
+            return None;
+        };
+        let Some(StackValue::Array(values)) = &self.value else {
+            return None;
+        };
+        schema.get("prefixItems")?.as_array()?.get(values.len())
+    }
+
     // Adds text to the current node, coercing array items through item schema when available.
     fn append_text(&mut self, text: &str) {
+        let prefix = self.prefix_item();
         if let Some(StackValue::Array(values)) = self.value.as_mut() {
+            if let Some(schema) = prefix {
+                values.push(convert_scalar_value_in(text, Some(schema), &self.scope));
+                return;
+            }
             let item_schemas = self
                 .schema
                 .iter()
@@ -1945,6 +1963,30 @@ mod tests {
             obj.keys().all(|k| !k.contains("$text")),
             "unexpected whitespace $text key in {parsed}"
         );
+    }
+
+    #[test]
+    fn positional_items_use_their_own_schema_before_the_tail() {
+        let schema = json!({
+            "type": "array",
+            "prefixItems": [
+                {"type": "string"}, {"type": "integer"}, {"type": "null"},
+                {"type": "array", "prefixItems": [{"type": "boolean"}]}
+            ],
+            "items": {"type": "string"}
+        });
+        let raw = concat!(
+            "<item>003</item><item>3</item><item>null</item>",
+            "<item><item>false</item></item><item>4</item>"
+        )
+        .replace('<', &format!("{TOK}<"));
+        let parsed = parse_nested_minimax_xml(
+            &raw,
+            Some(&schema),
+            &schema,
+            &MiniMaxM3ParserConfig::default(),
+        );
+        assert_eq!(parsed, json!(["003", 3, null, [false], "4"]));
     }
 
     #[test]
