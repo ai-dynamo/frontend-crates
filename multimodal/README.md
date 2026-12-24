@@ -672,9 +672,10 @@ the flat image-processor object or the nested
 `processor_class`). Knobs that only shape pixel values are ignored; `do_resize`
 must stay on, crop/pad must stay off, unknown knobs are refused, and processor
 `patch_size` / `merge_size` / `temporal_patch_size` must agree with
-`vision_config`. A `video_processor` block that the pipeline can honor fills
-`Glm5NextSpec.video`; any other block leaves it `None` and never fails the
-resolve.
+`vision_config`, whose `in_channels` must be 3. A `configuration_files` list
+that names a versioned config is refused. A `video_processor` block that the
+pipeline can honor fills `Glm5NextSpec.video`; any other block leaves it `None`
+and never fails the resolve.
 
 `registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives the
 pixel spec (`Glm5NextImageSpec`, images and video) from the same files, for
@@ -744,9 +745,10 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
 - `layout_with_text` replaces `<|video|>` with, per group,
   `<|begin_of_image|>`, `<|image|>` × `grid_h * grid_w / merge²`,
   `<|end_of_image|>` and the host-encoded `"{t:.1f} seconds"`, where `t` is
-  the time of the group's first frame. Video frames take the image token. The
-  layout is `Unsupported` when the host's tokenizer gives one of these three
-  tokens another id than the spec has.
+  the time of the group's first frame. Video frames take the image token.
+  The host encodes the text of all groups in one call, with one `<|image|>` per
+  group. The layout is `Unsupported` when a group does not start with the
+  spec's three image token ids.
 - `positions_with_features` gives `get_rope_index_glm4v`'s positions. GLM-5.4
   reads them. GLM-5.3-Flash's `config.json` has no `mrope_section`, so that model
   reads 1-D positions for images and video alike.

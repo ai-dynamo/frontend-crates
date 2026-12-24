@@ -567,7 +567,23 @@ fn optional_token_id(config: &Value, key: &str) -> Result<Option<i32>> {
     }
 }
 
+/// transformers loads the versioned config that `configuration_files` names for its own
+/// version, which the resolver cannot know.
+fn refuse_versioned_config(config: &Value, family: &str) -> Result<()> {
+    if (config.get("configuration_files")).is_some_and(|files| {
+        files
+            .as_array()
+            .is_none_or(|files| files.iter().any(|file| *file != "config.json"))
+    }) {
+        return Err(MmError::unsupported(format!(
+            "{family}: configuration_files cannot be honored"
+        )));
+    }
+    Ok(())
+}
+
 fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5NextSpec> {
+    refuse_versioned_config(config, "glm5_next")?;
     if let Some((name, _)) = sources.processor.iter().find(|(name, value)| {
         !matches!(
             name.as_str(),
@@ -638,6 +654,7 @@ fn check_glm5_next_vision(
             2,
             geometry.temporal_patch_size,
         ),
+        ("RGB channels", "in_channels", 3, 3),
     ] {
         let tower = (config["vision_config"].get(field).cloned()).unwrap_or(json!(default));
         if tower != value {
@@ -952,17 +969,7 @@ fn resolve_inkling2(
             "inkling2: added_tokens.json cannot be honored",
         ));
     }
-    // transformers loads the versioned config that `configuration_files` names for its own
-    // version, which the resolver cannot know.
-    if (config.get("configuration_files")).is_some_and(|files| {
-        files
-            .as_array()
-            .is_none_or(|files| files.iter().any(|file| *file != "config.json"))
-    }) {
-        return Err(MmError::unsupported(
-            "inkling2: configuration_files cannot be honored",
-        ));
-    }
+    refuse_versioned_config(config, "inkling2")?;
     // transformers reads each tokenizer file that it loads as an object.
     for (file, doc) in [
         ("tokenizer_config.json", &tokenizer_config),

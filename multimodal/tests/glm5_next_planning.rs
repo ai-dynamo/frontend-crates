@@ -4,7 +4,7 @@
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::glm5_next::Glm5NextSpec;
 use dynamo_multimodal::models::qwen_vl::Resampler;
-use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, Modality};
+use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, Modality, TextEncoder};
 use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, glm5_next_pixel_spec, processor_from_spec,
     spec_from_hf_configs, spec_from_model_dir,
@@ -317,6 +317,16 @@ fn refuses_missing_geometry_bad_ids_and_vision_config_drift() {
     let mut config: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
     config["vision_config"]["spatial_merge_size"] = 1.into();
     invalid(&config.to_string(), &pre);
+    let mut config: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
+    config["vision_config"]["in_channels"] = 4.into();
+    invalid(&config.to_string(), &pre);
+
+    let mut config: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
+    config["configuration_files"] = serde_json::json!(["config.5.19.0.json"]);
+    assert!(matches!(
+        glm_spec(&config.to_string(), GLM53_PROCESSOR_CONFIG),
+        Err(MmError::Unsupported { .. })
+    ));
 
     let mut renamed: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
     renamed["model_type"] = "glm4v".into();
@@ -509,4 +519,66 @@ fn an_unhonored_video_block_leaves_video_off() {
             .video,
         None
     );
+}
+
+/// A tokenizer that gives these ids for the text of a video.
+struct Ids(Vec<i32>);
+
+impl TextEncoder for Ids {
+    fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
+        assert_eq!(
+            text,
+            "<|begin_of_image|><|image|><|end_of_image|>0.0 seconds\
+             <|begin_of_image|><|image|><|end_of_image|>1.0 seconds"
+        );
+        Ok(self.0.clone())
+    }
+}
+
+#[test]
+fn a_video_layout_refuses_a_tokenizer_that_differs_from_the_spec() {
+    let pixels = glm5_next_pixel_spec(GLM53_CONFIG, GLM53_PROCESSOR_CONFIG).unwrap();
+    let family = build_processor(ProcessorSpec::Glm5NextImage(pixels)).unwrap();
+    let video = DecodedMedia::Video {
+        rgb: vec![0; 4 * 112 * 112 * 3],
+        height: 112,
+        width: 112,
+        frame_indices: vec![0, 2, 4, 6],
+        fps: 4.0,
+    };
+    let prompt = [154855];
+    let items = family.process_items(&prompt, &[video]).unwrap();
+    let layout = |ids: &[i32]| family.layout_with_text(&prompt, &items, &Ids(ids.to_vec()));
+
+    let (zero, one) = ([15, 13, 15, 6486], [16, 13, 15, 6486]);
+    let group = [BEGIN_OF_IMAGE, IMAGE, END_OF_IMAGE];
+    let shipped = [&group[..], &zero, &group, &one].concat();
+    let expanded = apply_layout(&prompt, &layout(&shipped).unwrap(), &[32], usize::MAX).unwrap();
+    let frame = [&[BEGIN_OF_IMAGE][..], &[IMAGE; 16], &[END_OF_IMAGE]].concat();
+    assert_eq!(
+        expanded.input_ids,
+        [&frame[..], &zero, &frame, &one].concat()
+    );
+    assert_eq!(expanded.feature_ranges, vec![vec![1..17, 23..39]]);
+
+    let swap = |from: i32| -> Vec<i32> {
+        let other = |&id: &i32| if id == from { 154840 } else { id };
+        shipped.iter().map(other).collect()
+    };
+    // Id 154856 is one token for `<|end_of_image|>0`, then for ` seconds<|begin_of_image|>`.
+    let end_and_digit = [&group[..2], &[154856, 13, 15, 6486], &group, &one].concat();
+    let label_and_start = [&group[..], &zero[..3], &[154856], &group[1..], &one].concat();
+    for ids in [
+        swap(BEGIN_OF_IMAGE),
+        swap(IMAGE),
+        swap(END_OF_IMAGE),
+        end_and_digit,
+        label_and_start,
+        vec![],
+    ] {
+        assert!(
+            matches!(layout(&ids), Err(MmError::Unsupported { .. })),
+            "{ids:?}"
+        );
+    }
 }

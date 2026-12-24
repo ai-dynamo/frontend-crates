@@ -107,18 +107,20 @@ struct Case {
 }
 
 /// The tokenizer's ids for each timestamp text, as the generator recorded them,
-/// and for the image tokens, from the checkpoint's `tokenizer.json`.
+/// after the ids of the three image tokens in `tokenizer.json`.
 struct Recorded(HashMap<String, Vec<i32>>);
 
 impl TextEncoder for Recorded {
     fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
-        match text {
-            "<|begin_of_image|>" => Ok(vec![154830]),
-            "<|end_of_image|>" => Ok(vec![154831]),
-            "<|image|>" => Ok(vec![154854]),
-            _ => (self.0.get(text).cloned())
-                .ok_or_else(|| MmError::invalid_input(format!("no recorded ids for {text:?}"))),
+        let mut ids = Vec::new();
+        for group in text.split_inclusive(" seconds") {
+            let recorded = (group.strip_prefix("<|begin_of_image|><|image|><|end_of_image|>"))
+                .and_then(|timestamp| self.0.get(timestamp))
+                .ok_or_else(|| MmError::invalid_input(format!("no recorded ids for {group:?}")))?;
+            ids.extend([154830, 154854, 154831]);
+            ids.extend(recorded);
         }
+        Ok(ids)
     }
 }
 
@@ -264,17 +266,13 @@ fn check(
     Ok(())
 }
 
-fn load(name: &str) -> Case {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/glm5_next_video");
-    let json = std::fs::read(root.join(name).join("case.json")).unwrap();
-    serde_json::from_slice(&json).unwrap()
-}
-
 #[test]
 fn video_pipeline_matches_sglang_and_hf() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/glm5_next_video");
     for (name, gaps) in KNOWN_GAPS {
-        let case = load(name);
+        let json = std::fs::read(root.join(name).join("case.json")).unwrap();
+        let case: Case = serde_json::from_slice(&json).unwrap();
         assert_eq!(case.sglang_differs, gaps, "{name}: SGLang versus HF");
         let (config, pre) = (
             case.checkpoint.config.to_string(),
@@ -309,28 +307,5 @@ fn video_pipeline_matches_sglang_and_hf() {
                 "{name} (hf): HF rejects ({rejects}); the crate did not"
             ),
         }
-    }
-}
-
-/// SGLang inserts the tokenizer's ids, whatever `config.json` declares.
-#[test]
-fn refuses_a_video_token_id_that_the_tokenizer_does_not_give() {
-    let case = load("fps30_3s");
-    let pre = case.checkpoint.processor_config.to_string();
-    for field in [
-        "image_start_token_id",
-        "image_end_token_id",
-        "image_token_id",
-    ] {
-        let mut config = case.checkpoint.config.clone();
-        config[field] = 154840.into();
-        let pixels = glm5_next_pixel_spec(&config.to_string(), &pre).unwrap();
-        assert!(
-            matches!(
-                check(field, &case, pixels, SparseClip::Walk, &case.sglang),
-                Err(MmError::Unsupported { .. })
-            ),
-            "{field}"
-        );
     }
 }

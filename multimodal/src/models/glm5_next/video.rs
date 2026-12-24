@@ -135,8 +135,8 @@ pub(super) fn process(
 }
 
 /// `<|begin_of_image|>` + `<|image|>` x N + `<|end_of_image|>` +
-/// `"{t:.1f} seconds"` per temporal group. The processor tokenizes all of it,
-/// so an id that the tokenizer does not give is refused.
+/// `"{t:.1f} seconds"` per temporal group. The processor tokenizes the groups
+/// as one text, in which an added token can span two of these parts.
 pub(super) fn expansion(
     stage: &VideoStage<'_>,
     grid: &[u32; 3],
@@ -144,31 +144,38 @@ pub(super) fn expansion(
     text: &dyn TextEncoder,
 ) -> Result<Vec<ExpansionPart>> {
     let video = stage.video;
-    for (token, id) in [
-        ("<|begin_of_image|>", video.image_start_token_id),
-        ("<|image|>", stage.image_token_id),
-        ("<|end_of_image|>", video.image_end_token_id),
-    ] {
-        let ids = text.encode(token)?;
-        if ids != [id] {
-            return Err(MmError::unsupported(format!(
-                "glm5_next: the tokenizer encodes {token} as {ids:?}, but the spec has {id}"
-            )));
-        }
-    }
+    let (start, image, end) = (
+        video.image_start_token_id,
+        stage.image_token_id,
+        video.image_end_token_id,
+    );
     let m = video.geometry.merge_size as usize;
     let per_group = grid[1] as usize * grid[2] as usize / (m * m);
-    let mut parts = Vec::with_capacity(4 * timestamps.len());
-    for seconds in timestamps {
-        parts.push(ExpansionPart::Literal(vec![video.image_start_token_id]));
-        parts.push(ExpansionPart::Feature {
-            id: stage.image_token_id,
-            n: per_group,
-        });
-        parts.push(ExpansionPart::Literal(vec![video.image_end_token_id]));
-        parts.push(ExpansionPart::Literal(
-            text.encode(&format!("{seconds:.1} seconds"))?,
-        ));
+    let ids = text.encode(
+        &(timestamps.iter())
+            .map(|seconds| {
+                format!("<|begin_of_image|><|image|><|end_of_image|>{seconds:.1} seconds")
+            })
+            .collect::<String>(),
+    )?;
+    let groups: Vec<&[i32]> = (ids.strip_prefix(&[start]).unwrap_or_default())
+        .split(|&id| id == start)
+        .collect();
+    if groups.len() != timestamps.len() || !groups.iter().all(|g| g.starts_with(&[image, end])) {
+        return Err(MmError::unsupported(format!(
+            "glm5_next: the tokenizer does not give a video's frames the ids {start}, {image} and {end}"
+        )));
     }
-    Ok(parts)
+    Ok((groups.iter())
+        .flat_map(|group| {
+            [
+                ExpansionPart::Literal(vec![start]),
+                ExpansionPart::Feature {
+                    id: image,
+                    n: per_group,
+                },
+                ExpansionPart::Literal(group[1..].to_vec()),
+            ]
+        })
+        .collect())
 }
