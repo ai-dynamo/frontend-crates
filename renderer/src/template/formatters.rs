@@ -482,6 +482,19 @@ fn detect_passthrough_template(env: &Environment) -> bool {
 /// Only executable tags are normalized; comments, raw blocks, and quoted strings
 /// can contain tag-shaped text that must remain literal.
 fn normalize_jinja_syntax(template: &str) -> (String, Option<EffortTemplate>) {
+    // GPT-OSS consumes the leading instruction before loop_messages, then
+    // silently skips any further instructions. Match the stock loop tail
+    // at an executable tag so customized role dispatch stays in control.
+    const HARMONY_USER_TAIL: &str = r#"{%- elif message.role == 'user' -%}
+        {{- "<|start|>user<|message|>" + message.content + "<|end|>" }}
+    {%- endif -%}
+{%- endfor -%}"#;
+    let harmony_history = template
+        .contains(r#"{%- if messages[0].role == "developer" or messages[0].role == "system" %}"#)
+        && template.contains("<|start|>developer<|message|>")
+        && template.contains("{%- for message in loop_messages -%}")
+        && !template.contains("message.role == 'system'")
+        && !template.contains("message.role == 'developer'");
     let profile = EffortTemplate::detect(template);
     let mut adapted_effort = None;
     let mut out = String::with_capacity(template.len());
@@ -528,6 +541,14 @@ fn normalize_jinja_syntax(template: &str) -> (String, Option<EffortTemplate>) {
                     break;
                 }
             } else {
+                if harmony_history && template[i..].starts_with(HARMONY_USER_TAIL) {
+                    // Use the same instruction framing as the leading turn,
+                    // without moving it to the prefix or repeating the tools.
+                    out.push_str(r#"{%- elif message.role == 'system' or message.role == 'developer' -%}
+        {%- if message.content -%}
+            {{- "<|start|>developer<|message|># Instructions\n\n" + message.content + "\n\n<|end|>" }}
+        {%- endif -%}"#);
+                }
                 out.push_str("{%");
                 out.push_str(&normalize_jinja_block(inner));
                 out.push_str("%}");
