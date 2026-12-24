@@ -77,6 +77,11 @@ pub struct StopGate {
     cut: Option<VisibleStop>,
 }
 
+enum MatchPolicy {
+    FirstCompleted,
+    Leftmost { include_stop: bool },
+}
+
 impl StopGate {
     pub fn new(stops: impl IntoIterator<Item = impl Into<String>>) -> anyhow::Result<Self> {
         Ok(Self {
@@ -98,47 +103,77 @@ impl StopGate {
         &mut self,
         tokens: impl IntoIterator<Item = (Option<u32>, String)>,
     ) -> StopGateStep {
+        self.admit(tokens, MatchPolicy::FirstCompleted).0
+    }
+
+    /// Match a serving batch by earliest start, breaking ties in stop list order.
+    /// Returns the matched stop's index on the cutting step. When included, the
+    /// match stays visible and the cut points just past it.
+    pub fn push_batch(
+        &mut self,
+        tokens: impl IntoIterator<Item = (Option<u32>, String)>,
+        include_stop: bool,
+    ) -> (StopGateStep, Option<usize>) {
+        self.admit(tokens, MatchPolicy::Leftmost { include_stop })
+    }
+
+    fn admit(
+        &mut self,
+        tokens: impl IntoIterator<Item = (Option<u32>, String)>,
+        policy: MatchPolicy,
+    ) -> (StopGateStep, Option<usize>) {
         let start = self.released;
         let mut pieces = Vec::new();
         if self.cut.is_some() {
-            return self.step(start, pieces);
+            return (self.step(start, pieces), None);
         }
+        let mut hit = None;
         for (control, text) in tokens {
-            let mut hit = 0;
             for byte in text.bytes() {
                 self.bytes += 1;
-                for stop in &mut self.stops {
+                for (index, stop) in self.stops.iter_mut().enumerate() {
                     stop.advance(byte);
                     if stop.matched == stop.pattern.len() {
-                        hit = hit.max(stop.matched);
+                        let candidate = (self.bytes - stop.matched, index);
+                        if hit.is_none_or(|best| candidate < best) {
+                            hit = Some(candidate);
+                        }
+                        stop.matched = stop.fallback[stop.matched - 1];
                     }
                 }
-                if hit > 0 {
+                if hit.is_some() && matches!(policy, MatchPolicy::FirstCompleted) {
                     break;
                 }
             }
             self.pending.push_back((control, text));
-            if hit > 0 {
-                let boundary = self.bytes - hit;
-                self.release_through(boundary, &mut pieces);
-                let offset = boundary - self.start_byte;
-                self.cut = Some(VisibleStop {
-                    token_idx: self.released,
-                    byte_offset: offset,
-                });
-                if offset > 0 {
-                    let (_, mut prefix) = self.pending.pop_front().unwrap();
-                    prefix.truncate(offset);
-                    pieces.push(AdmittedPiece::Text(prefix));
-                    self.released += 1;
+            if hit.is_some() {
+                if matches!(policy, MatchPolicy::FirstCompleted) {
+                    break;
                 }
-                self.pending.clear();
-                break;
+            } else {
+                let keep = self.stops.iter().map(|s| s.matched).max().unwrap_or(0);
+                self.release_through(self.bytes - keep, &mut pieces);
             }
-            let keep = self.stops.iter().map(|s| s.matched).max().unwrap_or(0);
-            self.release_through(self.bytes - keep, &mut pieces);
         }
-        self.step(start, pieces)
+        if let Some((mut boundary, index)) = hit {
+            if matches!(policy, MatchPolicy::Leftmost { include_stop: true }) {
+                boundary += self.stops[index].pattern.len();
+            }
+            self.release_through(boundary, &mut pieces);
+            let offset = boundary - self.start_byte;
+            self.cut = Some(VisibleStop {
+                token_idx: self.released,
+                byte_offset: offset,
+            });
+            if offset > 0 {
+                let (_, mut prefix) = self.pending.pop_front().unwrap();
+                prefix.truncate(offset);
+                pieces.push(AdmittedPiece::Text(prefix));
+                self.released += 1;
+            }
+            self.pending.clear();
+        }
+        (self.step(start, pieces), hit.map(|(_, index)| index))
     }
 
     /// Release an unmatched suffix after the host has flushed its decoder.
@@ -182,6 +217,16 @@ mod tests {
 
     fn ordinary(text: &str) -> (Option<u32>, String) {
         (None, text.into())
+    }
+
+    #[test]
+    fn batch_uses_leftmost_stop_in_request_order() {
+        let mut gate = StopGate::new(["bc", "abcd", "abc"]).unwrap();
+        let tokens = [(Some(7), "abcd".into()), ordinary("e")];
+        let (step, matched) = gate.push_batch(tokens, true);
+        assert_eq!(matched, Some(1));
+        assert_eq!(step.pieces, [AdmittedPiece::Control(7)]);
+        assert_eq!(step.token_range, 0..1);
     }
 
     #[test]

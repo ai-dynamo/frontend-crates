@@ -7,11 +7,16 @@ use dynamo_parsers_v2::unified::{
     NativeToolCompletion, ToolCallPolicy, UnifiedEvent, UnifiedParser, UnifiedParserEvent,
     UnifiedParserInit, UnifiedParserOutput, UnifiedToolOutputMode, gemma4, kimi_k3,
 };
+use dynamo_server::{
+    EngineInfo, FinishReason, FrontendState, GenerateOutput, GenerateRequest, ParsedEvent,
+    SchedulerBridge, StopMatch,
+};
 use dynamo_tokenizers::{
     AdmittedPiece, DecodeResult, DecodeStream, Encoding, StopGate, StopGateDecision, StopGateStep,
     VisibleStop,
     traits::{Decoder, Encoder, Tokenizer},
 };
+use futures::StreamExt;
 use std::sync::Arc;
 
 fn metaspace(id: u32) -> &'static str {
@@ -28,9 +33,11 @@ fn metaspace(id: u32) -> &'static str {
         10 => "echo▁hi",
         11 => "!\n",
         12 => "\nmore",
-        13 => "<|tool_call>",
-        14 => "<tool_call|>",
-        15 => "<|\"|>",
+        13 | 148 => "<|tool_call>",
+        14 | 149 => "<tool_call|>",
+        15 | 152 => "<|\"|>",
+        200 => "<|channel>",
+        201 => "<channel|>",
         _ => panic!("unexpected Gemma ID {id}"),
     }
 }
@@ -87,7 +94,18 @@ impl Decoder for Family {
         })
     }
 }
-impl Tokenizer for Family {}
+impl Tokenizer for Family {
+    fn token_to_id(&self, marker: &str) -> Result<Option<u32>> {
+        Ok(self
+            .special_token_ids()?
+            .into_iter()
+            .find(|&id| metaspace(id) == marker))
+    }
+
+    fn special_token_ids(&self) -> Result<Vec<u32>> {
+        Ok(vec![148, 149, 152, 200, 201])
+    }
+}
 
 impl Family {
     fn parser(self) -> Box<dyn UnifiedParser> {
@@ -154,6 +172,104 @@ fn parse(family: Family, mode: UnifiedToolOutputMode, ids: &[u32]) -> Vec<Unifie
     }
     out.append(&mut parser.finish().unwrap());
     out.assembled()
+}
+
+#[tokio::test]
+async fn serving_control_identity_and_stop_visibility() {
+    let (engine, mut rx, _) = SchedulerBridge::new(EngineInfo::new("test", "gemma", 128), 1);
+    let tk = Arc::new(dynamo_tokenizers::Tokenizer::from(Arc::new(Family::Gemma4)));
+    let state = FrontendState::new(engine, Some(tk), None, Some("gemma-4".into()));
+    let literal = "<|channel>thought\nhello<channel|>hello";
+    for (ids, stop, include, reasoning, content) in [
+        (&[200, 1, 2, 201, 4][..], "", false, "hello", "hello"),
+        (&[5, 6, 2, 5, 7], "", false, "", literal),
+        (&[200, 1, 2][..], "chan", false, "", "<|"),
+        (&[200, 1, 2][..], "chan", true, "", "<|chan"),
+        (&[2, 3][..], "lo wo", false, "", "hel"),
+        (&[2, 3][..], "lo wo", true, "", "hello wo"),
+    ] {
+        let mut req = GenerateRequest::from_tokens("test", "gemma", vec![]);
+        req.stopping.stop_strings = vec![stop.into()];
+        req.stopping.include_stop_in_output = include;
+        let mut stream = state.generate_parsed("chat", req, &[], true).await.unwrap();
+        let scheduled = rx.recv().await.unwrap();
+        for &id in ids {
+            assert!(scheduled.send_token(id));
+        }
+        scheduled.finish(FinishReason::Stop, None);
+        let (mut thought, mut text) = (String::new(), String::new());
+        let matched = loop {
+            match stream.next().await.unwrap() {
+                ParsedEvent::Reasoning(s) => thought.push_str(&s),
+                ParsedEvent::Text(s) => text.push_str(&s),
+                ParsedEvent::Finished {
+                    finish_reason: FinishReason::Stop,
+                    stop_match,
+                    ..
+                } => break stop_match,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            matched,
+            (!stop.is_empty()).then(|| StopMatch::Text(stop.into()))
+        );
+        assert_eq!((thought.as_str(), text.as_str()), (reasoning, content));
+    }
+
+    for cut in [true, false] {
+        let mut req = GenerateRequest::from_tokens("test", "gemma", vec![]);
+        if cut {
+            req.stopping.stop_strings.push("\n\n".into());
+        }
+        let mut stream = state.generate_parsed("chat", req, &[], true).await.unwrap();
+        let scheduled = rx.recv().await.unwrap();
+        for batch in [vec![148, 8, 152], vec![10, 11], vec![12, 152, 9, 149]] {
+            scheduled.send_chunk(GenerateOutput::tokens(batch));
+        }
+        scheduled.finish(FinishReason::Stop, None);
+        if !cut {
+            let Some(ParsedEvent::ToolCall(call)) = stream.next().await else {
+                panic!("expected run");
+            };
+            assert!(call.complete);
+            assert_eq!(call.name.as_deref(), Some("run"));
+            assert_eq!(call.arguments, r#"{"cmd":"echo hi!\n\nmore"}"#);
+        }
+        assert!(matches!(
+            stream.next().await,
+            Some(ParsedEvent::Finished { finish_reason: FinishReason::Stop, had_tool_calls, .. }) if had_tool_calls != cut
+        ));
+    }
+
+    let mut req = GenerateRequest::from_tokens("test", "gemma", vec![]);
+    req.stopping.stop_strings = vec!["hello world".into()];
+    let mut stream = state.generate_parsed("chat", req, &[], true).await.unwrap();
+    let scheduled = rx.recv().await.unwrap();
+    scheduled.send_token(2);
+    scheduled.send_chunk(
+        GenerateOutput::finished(FinishReason::Stop, None).with_stop_match(StopMatch::Eos(1)),
+    );
+    assert!(matches!(stream.next().await, Some(ParsedEvent::Text(s)) if s == "hello"));
+}
+
+#[tokio::test]
+async fn completion_matches_a_stop_from_the_decoder_tail() {
+    let (engine, mut rx, _) = SchedulerBridge::new(EngineInfo::new("test", "kimi", 128), 1);
+    let tk = Arc::new(dynamo_tokenizers::Tokenizer::from(Arc::new(Family::KimiK3)));
+    let state = FrontendState::new(engine, Some(tk), None, None);
+    let mut req = GenerateRequest::from_tokens("test", "kimi", vec![]);
+    req.stopping.stop_strings = vec!["\u{fffd}".into()];
+    let mut stream = state
+        .generate_parsed("completions", req, &[], false)
+        .await
+        .unwrap();
+    let scheduled = rx.recv().await.unwrap();
+    scheduled.send_token(2);
+    scheduled.finish(FinishReason::Stop, None);
+    assert!(
+        matches!(stream.next().await, Some(ParsedEvent::Finished { stop_match: Some(StopMatch::Text(s)), .. }) if s == "\u{fffd}")
+    );
 }
 
 #[test]
