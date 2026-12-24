@@ -567,6 +567,10 @@ const GLM5_NEXT_TOKENIZER_KEYS: &[&str] = &[
     "unk_token",
 ];
 
+/// `tokenizer.json` of both checkpoints without its added tokens, vocabulary and merges.
+/// Another component can change a prompt that an engine decodes and tokenizes again.
+const GLM5_NEXT_TOKENIZER: &str = r#"{"version":"1.0","truncation":null,"padding":null,"normalizer":null,"pre_tokenizer":{"type":"Sequence","pretokenizers":[{"type":"Split","pattern":{"Regex":"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"},"behavior":"Isolated","invert":false},{"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}]},"post_processor":{"type":"ByteLevel","add_prefix_space":true,"trim_offsets":false,"use_regex":true},"decoder":{"type":"ByteLevel","add_prefix_space":true,"trim_offsets":true,"use_regex":true},"model":{"type":"BPE","dropout":null,"unk_token":null,"continuing_subword_prefix":null,"end_of_word_suffix":null,"fuse_unk":false,"byte_fallback":false,"ignore_merges":true}}"#;
+
 /// Whether transformers tokenizes an expanded video as `tokenizer.json` alone does. Refuses
 /// a `tokenizer_config.json` setting that `ProcessorMixin` applies to images.
 fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
@@ -604,14 +608,21 @@ fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
     {
         return Ok(false);
     }
-    let Some(tokenizer) = read_optional_json(dir, "tokenizer.json")? else {
+    let Some(mut tokenizer) = read_optional_json(dir, "tokenizer.json")? else {
         return Ok(true);
     };
+    let mut rows = Value::Null;
+    if let Some(tokenizer) = tokenizer.as_object_mut() {
+        rows = tokenizer.remove("added_tokens").unwrap_or_default();
+        if let Some(model) = tokenizer.get_mut("model").and_then(Value::as_object_mut) {
+            model.remove("vocab");
+            model.remove("merges");
+        }
+    }
     // Transformers adds a special token that tokenizer.json does not hold.
     let added = |token: &Value| {
         let content = token.get("content").unwrap_or(token);
-        (tokenizer["added_tokens"].as_array().into_iter().flatten())
-            .any(|row| row["content"] == *content)
+        (rows.as_array().into_iter().flatten()).any(|row| row["content"] == *content)
     };
     let mut special = (settings["extra_special_tokens"]
         .as_array()
@@ -622,12 +633,8 @@ fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
             .filter(|(key, _)| key.ends_with("_token"))
             .map(|(_, token)| token),
     );
-    Ok(tokenizer["truncation"].is_null()
-        && tokenizer["padding"].is_null()
-        && matches!(
-            tokenizer["post_processor"]["type"].as_str(),
-            None | Some("ByteLevel")
-        )
+    let shipped = serde_json::from_str::<Value>(GLM5_NEXT_TOKENIZER);
+    Ok(shipped.is_ok_and(|shipped| tokenizer == shipped)
         && special.all(|token| token.is_null() || added(token)))
 }
 
@@ -2163,7 +2170,7 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
 /// the image token and `tokenizer.json` for its id. A `glm5_next` or `glm_loop` directory
 /// gives the pixel spec of [`glm5_next_pixel_spec`] when its files allow one, else the
 /// count-only planner. It has no video when `tokenizer_config.json` or `tokenizer.json`
-/// changes the expanded prompt, for example with truncation or an added first token; the
+/// can change the expanded prompt, for example with truncation or an added first token; the
 /// loaders without a directory cannot check this. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
