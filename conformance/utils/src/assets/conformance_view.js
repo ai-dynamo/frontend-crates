@@ -187,7 +187,7 @@
     }
     if (b.error != null) {
       var e = (typeof b.error === 'string') ? b.error : window.__formatConformanceValue(b.error, 0);
-      return 'error: ' + escapeHtml(e);
+      return (b.expected_rejection ? 'expected error: ' : 'error: ') + escapeHtml(e);
     }
     if (b.batch_final != null) {
       const fields = b.batch_final;

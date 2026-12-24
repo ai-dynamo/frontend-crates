@@ -4341,3 +4341,48 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  reject_native_tool_complete:
+    case_key: UNIFIED.5-reject_native_tool_complete
+    request: 482d438dd0bc73e65d8a0f9b15a1b100ed96798bed63744f67c29ffaa0d99ce4
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+  reject_native_tool_confirmed_eos:
+    case_key: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: ccd03c61656a14beafc7a7c989c44f80553938424594811c0b1a97b15e31b5c6
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_incomplete_body_at_eos:
+    case_key: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: f0895c27ddcdbe21e166320d82377f4398ad80b5c7ac0033f16ff9ad468a77f0
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_invalid_json:
+    case_key: UNIFIED.5-reject_native_tool_invalid_json
+    request: 13b9b54fe24226e28f61f4caded741984c4495223b9b4b2083e1d7df49c8d381
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: malformed tool-call body: expected value at line 1 column 9'
+  reject_native_tool_trailing_json_text:
+    case_key: UNIFIED.5-reject_native_tool_trailing_json_text
+    request: a861615f01b32606e716fe9b841f3c2a0f5232dccffc17c3b36afd1383c49f7d
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: malformed tool-call body: trailing characters at line 1 column 18'
+  reject_native_tool_truncated:
+    case_key: UNIFIED.5-reject_native_tool_truncated
+    request: e0383e06ddc0374dac367a8fca70a7221d933879e998d4b2644ced145c20ca3b
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: unterminated tool call'

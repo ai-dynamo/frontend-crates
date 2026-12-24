@@ -7079,3 +7079,61 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  reject_native_tool_complete:
+    case_key: UNIFIED.5-reject_native_tool_complete
+    request: 59bc11872f391bef4474add9817049351b48041ca89d78ded1187bbc5e698a9b
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+      - expected: []
+  reject_native_tool_confirmed_eos:
+    case_key: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 1a0a0b8f4c6a367a491a286965f373b891b06f87ba13dc233a009024a0a5ce0e
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: false
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: ''
+          complete: true
+  reject_native_tool_incomplete_body_at_eos:
+    case_key: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: 8a3f72048201faa53d2b272874d97b207cc0d745654025ccd5c04c3d67ef6154
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_invalid_json:
+    case_key: UNIFIED.5-reject_native_tool_invalid_json
+    request: 88b96cb758b2ec0b8fab113ba5adc67681ef2a840b379e5012ec1787301d0dec
+    error:
+      code: malformed_tool_call
+      detail: 'native push: malformed tool call: malformed tool-call body'
+  reject_native_tool_trailing_json_text:
+    case_key: UNIFIED.5-reject_native_tool_trailing_json_text
+    request: 6c74c44457066fbc62da16d99155be97a2696fd9aa864e6138fc047f0b9201b2
+    error:
+      code: malformed_tool_call
+      detail: 'native push: malformed tool call: unterminated tool call'
+  reject_native_tool_truncated:
+    case_key: UNIFIED.5-reject_native_tool_truncated
+    request: b8463185d2dcb849d94400c7872e92b459a57ac716e037e325a96c6777c7ef83
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: unterminated tool call'

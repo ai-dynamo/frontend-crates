@@ -12123,3 +12123,67 @@ records:
         - kind: text
           text: '{"note":"</think>"}'
       - expected: []
+  reject_native_tool_complete:
+    case_key: UNIFIED.5-reject_native_tool_complete
+    request: 2ea55c4939e0d19df94b87569c6b28c402d6f3de2791ba29c6d0a1e1e3191544
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+      - expected: []
+  reject_native_tool_confirmed_eos:
+    case_key: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: a663c3bb192ffa225d4dff9e4b26bd11fe95cd3e6f9eecca991c3ecdf99b2c7c
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: false
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: ''
+          complete: true
+  reject_native_tool_incomplete_body_at_eos:
+    case_key: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: a313bdfdbe353e5de0f4a2c02c84fe4ecc428b62e5e31621c61a59c7d9817c81
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_invalid_json:
+    case_key: UNIFIED.5-reject_native_tool_invalid_json
+    request: fc96d5c03b38495581be44d5c2a9a7fb9460375fe4a4ac262b155b10978066c7
+    error:
+      code: malformed_tool_call
+      detail: 'native push: malformed tool call: malformed tool-call body: expected value at line 1 column 9'
+  reject_native_tool_trailing_json_text:
+    case_key: UNIFIED.5-reject_native_tool_trailing_json_text
+    request: 3155a58da36550bc70f0c968425663c07ce65e8b2c2fc3f19073ee78fde1020a
+    error:
+      code: malformed_tool_call
+      detail: 'native push: malformed tool call: malformed tool-call body: trailing characters at line 1 column 18'
+  reject_native_tool_truncated:
+    case_key: UNIFIED.5-reject_native_tool_truncated
+    request: 005d1bd0f40151082efd14458f4272350ec06dd6ec9ff6b6e9deb4ba098da135
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: unterminated tool call'
+  reject_native_tool_wrapper_text:
+    case_key: UNIFIED.5-reject_native_tool_wrapper_text
+    request: 2e7b7d398d17a809aebd25a272ec3909c62ceca4eae2b3deff364eaf2272df57
+    error:
+      code: malformed_tool_call
+      detail: 'native push: malformed tool call: unexpected text in tool-call block'

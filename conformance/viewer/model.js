@@ -462,6 +462,7 @@ function captureIssue(cell, key) {
     if (code === 'source_unavailable' || /source unavailable|source blocked|historical source/i.test(reason)) return 'blocked';
     return /\bno(?: [\w.-]+)* parser\b|\bnot (?:yet )?implemented\b|unsupported (?:family|request|mode)|cannot apply/i.test(reason) ? 'unsupported' : 'missing';
   }
+  if (block?.expected_rejection === true && entry.err !== 1) return null;
   if (entry.err === 1 || (block && (block.exception || (block.error && typeof block.error === 'object')))) return 'error';
   if (block && typeof block.error === 'string') return 'expected';
   if (entry.leak === 1 || candidateTip?.leak) return 'leak';
