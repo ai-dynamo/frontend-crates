@@ -4882,6 +4882,17 @@ EDGE.append((
     _DSML_INIT,
     OnlyFamilies({f: (r_reason(f, "Check weather.") + "\n\n" + r_dsml_template_call(f), M, M) for f in _DSML_FAMILIES}),
 ))
+EDGE.append((
+    "dsml_narrated_header_then_call",
+    "An unfinished invoke in reasoning cannot take the name or arguments of the wrapped call after the separator.",
+    ["I3", "I7"],
+    [{"kind": "reasoning", "text": "Check weather."}, _DSML_CALL],
+    {**_DSML_INIT, "starting_state": "Reasoning"},
+    OnlyFamilies({f: (
+        f'<｜DSML｜{_DSML_TEMPLATE_DIALECTS[f][0]}invoke name="turn_left">Check weather.</think>\n\n'
+        + r_dsml_template_call(f), M, M,
+    ) for f in _DSML_FAMILIES}),
+))
 
 
 # Native M3 spellings for shared edge scenarios. These are authored alongside

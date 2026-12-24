@@ -126,6 +126,56 @@ fn assert_every_split(
 }
 
 #[test]
+fn reasoning_header_cannot_borrow_the_following_call_at_any_split() {
+    for family in FAMILIES {
+        let gap = if family == "deepseek_v41" { " " } else { "" };
+        let header = format!("<｜DSML｜{gap}invoke name=\"turn_left\">");
+        let call = native_call(family, true, &header);
+        let mut expected = vec![UnifiedEvent::Reasoning {
+            text: "Example: ``. Check x < y [again].".into(),
+        }];
+        expected.extend(text_and_call("", &header));
+        assert_every_split(
+            family,
+            &format!("{header}Check weather.</think>\n\n{call}"),
+            UnifiedParserStartingState::Response,
+            &text_and_call("Check weather.</think>", &header),
+        );
+        for (start, state) in [
+            ("<think>", UnifiedParserStartingState::None),
+            ("", UnifiedParserStartingState::Reasoning),
+        ] {
+            assert_every_split(
+                family,
+                &format!("{start}Example: `{header}`. Check x < y [again].</think>\n\n{call}"),
+                state,
+                &expected,
+            );
+        }
+    }
+}
+
+#[test]
+fn complete_bare_invoke_keeps_reasoning_closers_in_its_value() {
+    for family in FAMILIES {
+        let value = "before </think> after </think>";
+        let gap = if family == "deepseek_v41" { " " } else { "" };
+        let json = serde_json::json!({"value": value});
+        for call in [
+            native_call(family, false, value),
+            format!("<｜DSML｜{gap}invoke name=\"run\">{json}</｜DSML｜{gap}invoke>"),
+        ] {
+            assert_every_split(
+                family,
+                &format!("<think>{call}</think>"),
+                UnifiedParserStartingState::None,
+                &text_and_call("", value),
+            );
+        }
+    }
+}
+
+#[test]
 fn wrapped_and_bare_calls_consume_exactly_one_separator_at_every_split() {
     for family in FAMILIES {
         for wrapped in [true, false] {

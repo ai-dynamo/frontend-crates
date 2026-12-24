@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::tool_calling::arguments::{
     ParsedObject, ParsedValue, parsed_json_literal, parsed_json_object,
 };
-use crate::tool_calling::dsml::{BLOCK_SEPARATOR, DsmlInvokeFollower};
+use crate::tool_calling::dsml::{BLOCK_SEPARATOR, DsmlInvokeFollower, DsmlReasoningHeader};
 use crate::tool_calling::scan::{
     BareRecoveryLatch, InvokeBoundary, InvokeBoundaryFactory, InvokeEmitter, ReasoningSpec,
     WrappedBlockScanner, WrappedBlockSpec,
@@ -116,6 +116,7 @@ enum InvocationPosition {
 
 #[derive(Default)]
 struct DeepSeekV41InvocationBoundary {
+    reasoning_header: DsmlReasoningHeader,
     position: InvocationPosition,
     scan_from: usize,
     json: JsonPrefixState,
@@ -135,6 +136,10 @@ impl DeepSeekV41InvocationBoundary {
 }
 
 impl InvokeBoundary for DeepSeekV41InvocationBoundary {
+    fn narrated_header_len(&mut self, candidate: &str, closer: &str) -> Option<usize> {
+        self.reasoning_header.interrupted(candidate, closer)
+    }
+
     fn owns_guided_prefix(&self) -> bool {
         true
     }

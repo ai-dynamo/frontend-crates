@@ -1507,6 +1507,12 @@ pub(crate) trait InvokeBoundary: Send {
         false
     }
 
+    /// Bytes of a bare header that the thought closed before its arguments began.
+    /// Only the family grammar can distinguish this from a closer in a value.
+    fn narrated_header_len(&mut self, _candidate: &str, _closer: &str) -> Option<usize> {
+        None
+    }
+
     /// Locate an opener-less invoke owned by this family.
     fn bare_invoke_start(&self, _text: &str) -> Option<usize> {
         None
@@ -4395,6 +4401,17 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                     self.suppress_normal_text = false;
                 }
                 Marker::BareInvoke => {
+                    if let Some(reasoning) = self.reasoning
+                        && let Some(boundary) = self.invoke_boundary.as_mut()
+                        && let Some(len) = boundary.narrated_header_len(&self.buffer, reasoning.end)
+                    {
+                        // Strip only the header. Resume the original channel so the
+                        // tool-only adapter still passes the thought closer through.
+                        self.consume_buffer_prefix(len);
+                        self.abandon_invoke();
+                        self.in_reasoning = std::mem::take(&mut self.resume_reasoning);
+                        continue;
+                    }
                     // A bare invoke (no wrapper) is recovered only once its close
                     // has streamed; otherwise wait for more input.
                     // A bare invoke already lacks its opener, so it may recover

@@ -2016,6 +2016,14 @@ def _native_input_calls(family, raw, tools=(), *, exact_numbers=False):
                     calls.append({"kind": "tool_call", "name": name, "arguments": value})
                     continue
 
+            # An example in the thought cannot supply the name for a later call.
+            # Leave literal reasoning markers inside parameter values untouched.
+            thought_end = raw.find("</think>", body_start)
+            if (thought_end >= 0 and invocation_end not in raw[body_start:thought_end]
+                    and f"<｜DSML｜{gap}parameter " not in raw[body_start:thought_end]):
+                cursor = thought_end + len("</think>")
+                continue
+
             arguments = {}
             body_cursor = body_start
             while True:

@@ -2805,6 +2805,24 @@ requests:
   700f324390ba91ec7efb81ecfa7df5f3dee03895b74089900b8831f5df8a10cb:
     input: <｜DSML｜function_calls><｜DSML｜invoke name="capture_payload"><｜DSML｜parameter name="count" string="false">-2500</｜DSML｜parameter><｜DSML｜parameter name="text" string="true">42</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>
     tools: tools_05f2125f365df522
+  70de212baa03ebcd4a99f642ffc9abe7948b24f0fb6ed314817c31f697c5311d:
+    input: '<｜DSML｜invoke name="turn_left">Check weather.</think>
+
+
+      <｜DSML｜function_calls>
+
+      <｜DSML｜invoke name="get_weather">
+
+      <｜DSML｜parameter name="location" string="true">NYC</｜DSML｜parameter>
+
+      </｜DSML｜invoke>
+
+      </｜DSML｜function_calls>'
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+    tools: tools_cbf47ccf5fd2ef00
   730aa56b99495f5203081371ffcd8e2a04b7db5077a88e8a1d9f300a0471f4d6:
     init:
       starting_state: Reasoning
@@ -7784,3 +7802,17 @@ cases:
     - kind: text
       text: '".'
     display_id: UNIFIED.8-native_quoted_complete_call_default
+  dsml_narrated_header_then_call:
+    description: An unfinished invoke in reasoning cannot take the name or arguments of the wrapped call after the separator.
+    policy:
+    - I3
+    - I7
+    display_id: UNIFIED.dsml-narrated_header_then_call
+    request: 70de212baa03ebcd4a99f642ffc9abe7948b24f0fb6ed314817c31f697c5311d
+    golden:
+    - kind: reasoning
+      text: Check weather.
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        location: NYC

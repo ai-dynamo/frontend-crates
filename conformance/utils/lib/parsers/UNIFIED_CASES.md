@@ -474,6 +474,7 @@ The DeepSeek encoders render an assistant tool turn as `content + "\n\n" + calls
 - **`dsml-empty_content_separator`** and **`dsml-reasoning_then_separator`**: a tool-only turn, with and without reasoning, emits no content. The reasoning variant is the common production shape `</think>\n\n<｜DSML｜tool_calls>`.
 - **`dsml-bare_invoke_two_lf`** and **`dsml-bare_invoke_four_lf`**: a recovered bare invocation follows the same rule as a wrapped block.
 - **`dsml-whitespace_content_separator`**: whitespace-only content keeps its own two newlines.
+- **`dsml-narrated_header_then_call`** keeps the prose after an unfinished DSML header in reasoning. Only the wrapped call after `</think>` and the two newlines supplies a name and arguments. This case covers both DSML dialects and the V3.2 template with its own wrapper.
 
 Historical chunk-boundary observations remain in the legacy stream corpus (`TOOLCALLING.streamv1.50.b` and `.50.c`). Author new chunk-boundary regressions in Unified with explicit chunk schedules and preserve those schedules in every capture job.
 
