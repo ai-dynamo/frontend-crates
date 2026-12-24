@@ -246,6 +246,15 @@ pub(crate) trait NativeUnified {
     /// conflation is what kept Muse Glimmer off this path.
     fn guided_reasoning(&self) -> Option<GuidedReasoning>;
 
+    /// Whether generated output can continue a reasoning channel the prompt opened.
+    ///
+    /// Every family with a guided reasoning reader has one. A family whose reasoning
+    /// has no marker or header for that reader, such as INTELLECT-4's untagged
+    /// reasoning, still has one, and says so here while refusing guided output.
+    fn has_reasoning_channel(&self) -> bool {
+        self.guided_reasoning().is_some()
+    }
+
     /// The tool-grammar markers the guided reader strips as stray markup.
     fn guided_grammar(&self) -> GuidedGrammar;
 
@@ -409,7 +418,10 @@ impl<N: NativeUnified> GuidedRouted<N> {
         // prompt already opened a thought: the model then closes a channel that was
         // never open, and its private reasoning is emitted as VISIBLE TEXT. Rejecting
         // is the only honest answer.
-        if starting_state == UnifiedParserStartingState::Reasoning && reasoning.is_none() {
+        if starting_state == UnifiedParserStartingState::Reasoning
+            && reasoning.is_none()
+            && !self.native.has_reasoning_channel()
+        {
             anyhow::bail!(
                 "starting_state=Reasoning was requested, but this family has no reasoning \
                  channel to continue; its private reasoning would be emitted as visible text"

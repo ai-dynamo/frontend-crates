@@ -153,7 +153,7 @@ def test_latest_v1_replay_registry_matches_the_authored_corpus():
     authored = {path.parent.name for path in (root / capture_sources.STORE / "families").glob("*/inputs_and_golden.yaml")}
     registered = yaml.safe_load(replay_latest.parser_families_path().read_bytes())["unified"]
     assert authored == set(registered)
-    assert replay_latest.V1_UNAVAILABLE_FAMILIES == {"beam", "mistral_4", "muse_glimmer", "muse_spark", "solar_open2"}
+    assert replay_latest.V1_UNAVAILABLE_FAMILIES == {"beam", "intellect4", "mistral_4", "muse_glimmer", "muse_spark", "solar_open2"}
     catalog = capture_sources.current(root)
     rows = [row for row in catalog["captures"]
             if row["surface"] == "unified" and row["implementation"] in {"dynamo_v1", "dynamo_v1_jail"}]
@@ -242,5 +242,5 @@ def test_latest_v1_replay_matches_committed_yaml(tmp_path):
         pytest.skip(reason)
     root = Path(__file__).resolve().parents[3]
     result = replay_latest.replay(root, tmp_path / "latest-v1-replay", pin_test_release=True)
-    assert len(result) == 64
+    assert len(result) == 66
     assert all(sum(counts.values()) > 0 for counts in result.values())

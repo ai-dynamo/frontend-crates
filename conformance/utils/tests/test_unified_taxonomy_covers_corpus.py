@@ -77,7 +77,11 @@ NATIVE_FAMILIES = tuple(family for family in FAMILIES if family in G.UNIFIED_FAM
                              or G._MANIFEST[family].get("shared_scenarios")
                              or G._MANIFEST[family].get("input_mode") == "admitted_pieces"))
 V1_SPLIT_SCENARIOS = frozenset(G.V1_SPLIT_SCENARIOS)
-NATIVE_UNIFIED_TAX = {scenario: entry for scenario, entry in UNIFIED_TAX.items() if scenario not in V1_SPLIT_SCENARIOS and scenario not in taxonomy.RETIRED_SCENARIOS}
+# INTELLECT-4 uses the family-native profile, so the cross-family corpus does not
+# build its `intellect4_*` cases; its Unified golden replay covers them.
+NATIVE_PROFILE_ONLY_SCENARIO_PREFIXES = ("intellect4_",)
+NATIVE_UNIFIED_TAX = {scenario: entry for scenario, entry in UNIFIED_TAX.items() if scenario not in V1_SPLIT_SCENARIOS and scenario not in taxonomy.RETIRED_SCENARIOS
+                      and not scenario.startswith(NATIVE_PROFILE_ONLY_SCENARIO_PREFIXES)}
 # Native families that also accept guided tool output (Mistral refuses it).
 GUIDED_NATIVE_FAMILIES = tuple(family for family in NATIVE_FAMILIES if family in G.GUIDED_FAMILIES)
 
@@ -2694,6 +2698,11 @@ def _assert_structural_quoted_json_call(family: str, case: dict) -> None:
         arguments = {"q": "x" if family == "glm47" else r"\nx\n"}
     elif family in {"gemma4", "kimi_k2"}:
         arguments = {}
+    elif family == "intellect4":
+        # A content field reads only `</｜content｜>`: the quoted call's tags are
+        # text up to its first value closer, and the rest is message-header text.
+        assert case["golden"] == [{"kind": "text", "text": literal[:literal.index("</｜content｜>")]}]
+        return
     else:
         assert case["golden"] == [{"kind": "text", "text": '"" trailing'}]
         return
