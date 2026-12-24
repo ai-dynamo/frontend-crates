@@ -12,17 +12,13 @@
 //! suppression) is owned by the shared [`scan::WrappedBlockScanner`]. The
 //! per-block value typing is delegated to the vendored batch XML parser via
 //! `parse_qwen_invoke`, which retains Qwen literal parameter text while reusing
-//! schema-directed value typing. Arguments are re-serialized in the
-//! source parameter order because the v1 parser builds them from a `HashMap`
-//! whose key order is non-deterministic; streaming fixtures store the arguments
-//! as an exact JSON string, so order has to be pinned to the model-emitted
-//! order (the order vLLM's Rust parser also preserves).
+//! schema-directed value typing. The parsed object preserves source order.
 
 use crate::tool_calling::scan::{
     BareRecoveryLatch, InvokeBoundary, InvokeBoundaryFactory, InvokeEmitter, InvokeLatch,
-    WrappedBlockScanner, WrappedBlockSpec, marker_prefix_suffix_len, reorder_arguments,
+    WrappedBlockScanner, WrappedBlockSpec, marker_prefix_suffix_len,
 };
-use crate::tool_calling::v1core::{ToolDefinition, parse_qwen_invoke};
+use crate::tool_calling::v1core::{ToolDefinition, parse_qwen_invoke, xml::qwen_parameter_name};
 
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
 use std::collections::HashSet;
@@ -286,8 +282,7 @@ impl InvokeBoundary for QwenInvokeBoundary {
     }
 }
 
-/// Value-typing hook: types one complete `<function=...></function>` block and
-/// re-orders the arguments to source order.
+/// Types a complete `<function=...></function>` block in source order.
 pub(crate) struct Qwen3Emitter {
     tools: Vec<ToolDefinition>,
     partial: Option<PartialStringArgument>,
@@ -419,25 +414,25 @@ impl InvokeEmitter for Qwen3Emitter {
                 break;
             };
             let parameter_end = parameter_header + relative_end;
-            let parameter = invoke[parameter_header..parameter_end]
-                .trim()
-                .trim_matches('"')
-                .trim();
+            let raw = &invoke[parameter_header..parameter_end];
+            let properties = self
+                .tools
+                .iter()
+                .find(|tool| tool.name == partial.name)
+                .and_then(|tool| tool.parameters.as_ref())
+                .and_then(|schema| schema.get("properties"));
+            let declared = properties.and_then(|fields| fields.get(raw));
+            let Some(parameter) = qwen_parameter_name(raw, declared.is_some()) else {
+                partial.blocked = true;
+                break;
+            };
             if partial.seen_parameters.contains(parameter) {
                 partial.blocked = true;
                 break;
             }
             let value_start = parameter_end + 1;
-            let closed = invoke[value_start..]
-                .find("</parameter>")
-                .map(|relative| value_start + relative + "</parameter>".len());
-            let streamable = self
-                .tools
-                .iter()
-                .find(|tool| tool.name == partial.name)
-                .and_then(|tool| tool.parameters.as_ref())
-                .and_then(|schema| schema.get("properties"))
-                .and_then(|properties| properties.get(parameter))
+            let streamable = declared
+                .or_else(|| properties.and_then(|fields| fields.get(parameter)))
                 .is_some_and(|schema| {
                     schema.get("type").and_then(serde_json::Value::as_str) == Some("string")
                         && schema.get("$ref").is_none()
@@ -445,13 +440,8 @@ impl InvokeEmitter for Qwen3Emitter {
                         && schema.get("nullable").and_then(serde_json::Value::as_bool) != Some(true)
                 });
             if !streamable {
-                let Some(_) = closed else {
-                    break;
-                };
-                if !partial.emitted_json.is_empty() {
-                    partial.blocked = true;
-                    break;
-                }
+                // An undeclared prefix may still be part of a longer key
+                // containing '>'. Leave it to the completed invoke.
                 partial.blocked = true;
                 break;
             }
@@ -496,8 +486,7 @@ impl InvokeEmitter for Qwen3Emitter {
         let Some(call) = parse_qwen_invoke(invoke, &self.tools)? else {
             return Ok(None);
         };
-        let arguments =
-            reorder_arguments(&call.function.arguments, &source_parameter_order(invoke));
+        let arguments = call.function.arguments;
         let partial = self.partial.take();
         let streamed = partial
             .as_ref()
@@ -645,31 +634,6 @@ impl ToolParser for Qwen3CoderToolStreamParser {
     fn finish(&mut self) -> anyhow::Result<ToolParseResult> {
         self.scanner.finish()
     }
-}
-
-/// Parameter names in the order they appear in a function block.
-fn source_parameter_order(function: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut cursor = 0;
-    while let Some(rel) = function[cursor..].find(PARAMETER_START) {
-        let start = cursor + rel + PARAMETER_START.len();
-        let Some(header_end) = function[start..].find('>') else {
-            break;
-        };
-        let name = function[start..start + header_end]
-            .trim()
-            .trim_matches('"')
-            .trim();
-        if !name.is_empty() {
-            names.push(name.to_string());
-        }
-        let value_start = start + header_end + 1;
-        let Some(close) = function[value_start..].find("</parameter>") else {
-            break;
-        };
-        cursor = value_start + close + "</parameter>".len();
-    }
-    names
 }
 
 #[cfg(test)]
@@ -1267,6 +1231,50 @@ mod tests {
             out.normal_text
         );
         assert_eq!(out.normal_text, "done  ok");
+    }
+
+    #[test]
+    fn declared_parameter_names_survive_every_split() {
+        let mut tools = weather_tools();
+        tools[0].parameters = serde_json::json!({"type":"object", "properties":{
+            "label":{"type":"string"}, "label ":{"type":"string"}, "":{"type":"string"},
+            "'unit'":{"type":"string"}, "origin>hub":{"type":"string"}, "label>part":{"type":"string"}
+        }});
+        for (body, expected) in [
+            (
+                "<parameter=label>front</parameter><parameter=label >back</parameter>",
+                r#"{"label":"front","label ":"back"}"#,
+            ),
+            (
+                "<parameter=>spring</parameter><parameter='unit'>m</parameter>",
+                r#"{"":"spring","'unit'":"m"}"#,
+            ),
+            (
+                "<parameter=origin>hub>\nFRG-N5C\n</parameter>",
+                r#"{"origin>hub":"FRG-N5C"}"#,
+            ),
+            (
+                "<parameter=label>part>\nnext</parameter>",
+                r#"{"label":"part>\nnext"}"#,
+            ),
+            (
+                "<parameter= \"label\" >part>\nnext</parameter>",
+                r#"{"label":"part>\nnext"}"#,
+            ),
+        ] {
+            let input =
+                format!("<tool_call>\n<function=get_weather>\n{body}\n</function>\n</tool_call>");
+            let check = |out: ToolParseResult| {
+                let calls = out.coalesce_calls().calls;
+                assert_eq!(calls.len(), 1, "{input}");
+                assert_eq!(calls[0].arguments, expected, "{input}");
+            };
+            check(parse_chunks(&tools, &[&input]));
+            check(stream_every_char(&tools, &input));
+            for at in input.char_indices().map(|(at, _)| at) {
+                check(parse_chunks(&tools, &[&input[..at], &input[at..]]));
+            }
+        }
     }
 
     #[test]

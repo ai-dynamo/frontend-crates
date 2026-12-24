@@ -5930,3 +5930,23 @@ records:
           arguments: '{"cmd":"Paris"}'
           complete: true
       - expected: []
+  qwen3_distinct_bare_parameter_names:
+    case_key: UNIFIED.qwen3-qwen3_distinct_bare_parameter_names
+    request: bd8dff275ca949cd3334cbfde936b79ede3513b74a8b6284b03b4e77f7d54183
+    output:
+      assembled:
+      - kind: tool_call
+        name: print_labels
+        arguments: '{"label":"front","label ":"back"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: print_labels
+          arguments: '{"label":"front"'
+          complete: false
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: ',"label ":"back"}'
+          complete: true
+      - expected: []

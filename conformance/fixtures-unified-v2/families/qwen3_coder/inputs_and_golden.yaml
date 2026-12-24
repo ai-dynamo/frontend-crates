@@ -1478,6 +1478,18 @@ tools:
         Café:
           const: '42'
     strict: true
+  tools_49f0d11d82f6b987:
+  - name: print_labels
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
   tools_68ad90d828650089:
   - name: get_weather
     parameters:
@@ -5656,6 +5668,30 @@ requests:
 
       </tool_call>'
     tools: tools_5215bd16730305ea
+  bd8dff275ca949cd3334cbfde936b79ede3513b74a8b6284b03b4e77f7d54183:
+    input: '<tool_call>
+
+      <function=print_labels>
+
+      <parameter=label>
+
+      front
+
+      </parameter>
+
+      <parameter=label >
+
+      back
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_49f0d11d82f6b987
+    chunk_sizes:
+    - 90
+    - 44
   bdbdb00044984e69ca1938a3947fb32d2a84e2196c1d9793920a7d68edee8de5:
     input: Let me think, I should run this command "grep -v '</think>
     init:
@@ -10809,3 +10845,15 @@ cases:
       arguments:
         cmd: Paris
     display_id: UNIFIED.8-native_quoted_control_then_call_progress
+  qwen3_distinct_bare_parameter_names:
+    description: The final space before '>' distinguishes two declared label fields across a chunk split.
+    policy:
+    - I7
+    display_id: UNIFIED.qwen3-qwen3_distinct_bare_parameter_names
+    request: bd8dff275ca949cd3334cbfde936b79ede3513b74a8b6284b03b4e77f7d54183
+    golden:
+    - kind: tool_call
+      name: print_labels
+      arguments:
+        label: front
+        'label ': back

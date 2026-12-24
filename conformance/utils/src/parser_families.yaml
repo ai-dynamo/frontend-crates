@@ -689,6 +689,8 @@ unified:
     registry: minimax_m2
     native: false
     scenario_profile: native
+    scenario_exclusions:
+      qwen3_distinct_bare_parameter_names: MiniMax quotes the name attribute and has no bare parameter header.
     reasoning_parser: minimax_m2
     tool_parser: minimax_m2
     golden_spec: minimax_m2.yaml

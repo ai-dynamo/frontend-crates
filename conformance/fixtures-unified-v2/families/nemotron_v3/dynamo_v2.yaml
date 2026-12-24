@@ -9006,3 +9006,23 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  qwen3_distinct_bare_parameter_names:
+    case_key: UNIFIED.qwen3-qwen3_distinct_bare_parameter_names
+    request: 3ec3eb37231e4bc56d172eb4f100604aaef2fd2aa7b15bf16deeee32eaa76cb9
+    output:
+      assembled:
+      - kind: tool_call
+        name: print_labels
+        arguments: '{"label":"front","label ":"back"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: print_labels
+          arguments: '{"label":"front"'
+          complete: false
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: ',"label ":"back"}'
+          complete: true
+      - expected: []

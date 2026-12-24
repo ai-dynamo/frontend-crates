@@ -1593,6 +1593,18 @@ tools:
           type: boolean
         text:
           type: string
+  tools_49f0d11d82f6b987:
+  - name: print_labels
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
   tools_1348faa3b84df9fd:
   - name: schema_probe
     parameters:
@@ -8151,6 +8163,30 @@ requests:
     - 1
     - 12
     finish_step: true
+  bd8dff275ca949cd3334cbfde936b79ede3513b74a8b6284b03b4e77f7d54183:
+    input: '<tool_call>
+
+      <function=print_labels>
+
+      <parameter=label>
+
+      front
+
+      </parameter>
+
+      <parameter=label >
+
+      back
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_49f0d11d82f6b987
+    chunk_sizes:
+    - 90
+    - 44
   bdbdb00044984e69ca1938a3947fb32d2a84e2196c1d9793920a7d68edee8de5:
     init:
       starting_state: Reasoning
@@ -14915,3 +14951,15 @@ cases:
 
 
         {"note":"</think>"}'
+  qwen3_distinct_bare_parameter_names:
+    description: The final space before '>' distinguishes two declared label fields across a chunk split.
+    policy:
+    - I7
+    display_id: UNIFIED.qwen3-qwen3_distinct_bare_parameter_names
+    request: bd8dff275ca949cd3334cbfde936b79ede3513b74a8b6284b03b4e77f7d54183
+    golden:
+    - kind: tool_call
+      name: print_labels
+      arguments:
+        label: front
+        'label ': back

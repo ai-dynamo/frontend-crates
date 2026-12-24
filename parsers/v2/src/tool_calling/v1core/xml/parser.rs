@@ -19,8 +19,8 @@ use crate::tool_calling::arguments::schema::types::{
     LiteralTypes, SchemaType, categorize_type, collect_allowed_types, value_category,
 };
 use crate::tool_calling::arguments::{
-    ParsedValue, coerce_integral_number, normalize_decimal_spelling, parsed_json_literal,
-    raw_number_literal,
+    ParsedObject, ParsedValue, coerce_integral_number, normalize_decimal_spelling,
+    parsed_json_literal, raw_number_literal,
 };
 
 /// Build a `<start>name>(body)<end>` regex pattern. When `strict` is false,
@@ -466,6 +466,16 @@ fn parse_tool_call_block(
     Ok(results)
 }
 
+/// A declared Qwen key is literal. Only recover padding or quotes when
+/// the tool has no such key. Undeclared empty headers remain malformed.
+pub(crate) fn qwen_parameter_name(raw: &str, declared: bool) -> Option<&str> {
+    if declared {
+        return Some(raw);
+    }
+    let key = strip_quotes(raw);
+    (!key.is_empty()).then_some(key)
+}
+
 /// Type one Qwen invoke whose boundaries the shared scanner already owns.
 /// Parameter values are literal text with one optional framing newline at each
 /// end, as in Qwen's reference parser. Do not rediscover the function closer
@@ -487,18 +497,30 @@ pub fn parse_qwen_invoke(
     let Some(body) = body.strip_suffix("</function>") else {
         return Ok(None);
     };
-    static PARAMETERS_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
-        Regex::new(&build_block_pattern("<parameter=", "</parameter>", false))
-            .expect("static Qwen parameter pattern compiles")
-    });
     let config = get_arguments_config(name, Some(tools));
-    let mut parameters: HashMap<String, ParsedValue> = HashMap::new();
-    for parameter in PARAMETERS_RE.captures_iter(body) {
-        let key = strip_quotes(parameter.get(1).unwrap().as_str().trim());
-        if key.is_empty() {
+    let mut parameters = ParsedObject::new();
+    let mut rest = body;
+    while let Some((_, parameter)) = rest.split_once("<parameter=") {
+        let (field, tail) = parameter
+            .split_once("</parameter>")
+            .unwrap_or((parameter, ""));
+        rest = tail;
+        let Some((header, mut raw)) = field.split_once('>') else {
             continue;
+        };
+        let mut key = qwen_parameter_name(header, config.contains_key(header));
+        // A framed Qwen header ends in ">\n". Only extend across a literal
+        // '>' for a declared name when the short form is not itself declared.
+        if key.is_none_or(|k| !config.contains_key(k))
+            && let Some((line, _)) = field.split_once('\n')
+            && let Some(full) = line.strip_suffix('>')
+            && !full.contains('<')
+            && config.contains_key(full)
+        {
+            key = Some(full);
+            raw = &field[line.len()..];
         }
-        let raw = parameter.get(2).unwrap().as_str();
+        let Some(key) = key else { continue };
         let raw = raw.strip_prefix('\n').unwrap_or(raw);
         let raw = raw.strip_suffix('\n').unwrap_or(raw);
         parameters.insert(
