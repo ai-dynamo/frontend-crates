@@ -51,8 +51,8 @@ pub use media_settings::{
 /// Built directly or deserialized via [`processor_from_spec`], where the
 /// `family` key selects the variant. [`ProcessorSpec::model_facts`] and
 /// [`ProcessorSpec::frame_rule`] give what a host reads around the processor.
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-#[serde(try_from = "Value", tag = "family", rename_all = "snake_case")]
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(try_from = "Value")]
 #[non_exhaustive]
 pub enum ProcessorSpec {
     QwenVl(QwenVlSpec),
@@ -66,7 +66,6 @@ pub enum ProcessorSpec {
     Glm5Next(Glm5NextSpec),
     /// Full GLM image and video pipeline, selected by `glm5_next` specs with
     /// pixel knobs; [`glm5_next_pixel_spec`] resolves it from a checkpoint.
-    #[serde(rename = "glm5_next")]
     Glm5NextImage(Glm5NextImageSpec),
     /// Inkling and Inkling-Small images: a Lanczos rescale of the long edge, no
     /// EXIF transpose, and bfloat16 patches. Parity reference: SGLang a8f2d96a8f.
@@ -91,7 +90,6 @@ pub enum ProcessorSpec {
     MuseSpark(MuseSparkSpec),
     /// Muse Spark Omni images with video or audio, selected by `muse_spark`
     /// specs with a `video` or `audio` key.
-    #[serde(rename = "muse_spark")]
     MuseSparkOmni(MuseSparkOmniSpec),
     /// LLaVA-1.5 images: HF `LlavaProcessor` with a CLIP image processor.
     Llava(LlavaSpec),
@@ -110,6 +108,76 @@ pub enum ProcessorSpec {
     Step3Vl(Step3VlSpec),
 }
 
+/// The `family` tag of a spec: writing and reading both take it from here.
+/// `glm5_next` and `muse_spark` tag two variants each; the spec's keys select one.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Family {
+    QwenVl,
+    #[cfg(feature = "audio")]
+    Qwen3Asr,
+    DeepseekV41,
+    Glm5Next,
+    Inkling,
+    Inkling2,
+    KimiK3,
+    KimiK25,
+    NemotronVl,
+    Pixtral,
+    MuseSpark,
+    Llava,
+    Llama4,
+    Phi3V,
+    Gemma4,
+    HyV4Vl,
+    LlavaNext,
+    Step3Vl,
+}
+
+impl serde::Serialize for ProcessorSpec {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        #[derive(serde::Serialize)]
+        struct Tagged<'a, T> {
+            family: Family,
+            #[serde(flatten)]
+            spec: &'a T,
+        }
+        fn tagged<S: serde::Serializer>(
+            family: Family,
+            spec: &impl serde::Serialize,
+            serializer: S,
+        ) -> std::result::Result<S::Ok, S::Error> {
+            serde::Serialize::serialize(&Tagged { family, spec }, serializer)
+        }
+        match self {
+            Self::QwenVl(spec) => tagged(Family::QwenVl, spec, serializer),
+            #[cfg(feature = "audio")]
+            Self::Qwen3Asr(spec) => tagged(Family::Qwen3Asr, spec, serializer),
+            Self::DeepseekV41(spec) => tagged(Family::DeepseekV41, spec, serializer),
+            Self::Glm5Next(spec) => tagged(Family::Glm5Next, spec, serializer),
+            Self::Glm5NextImage(spec) => tagged(Family::Glm5Next, spec, serializer),
+            Self::Inkling(spec) => tagged(Family::Inkling, spec, serializer),
+            Self::Inkling2(spec) => tagged(Family::Inkling2, spec, serializer),
+            Self::KimiK3(spec) => tagged(Family::KimiK3, spec, serializer),
+            Self::KimiK25(spec) => tagged(Family::KimiK25, spec, serializer),
+            Self::NemotronVl(spec) => tagged(Family::NemotronVl, spec, serializer),
+            Self::Pixtral(spec) => tagged(Family::Pixtral, spec, serializer),
+            Self::MuseSpark(spec) => tagged(Family::MuseSpark, spec, serializer),
+            Self::MuseSparkOmni(spec) => tagged(Family::MuseSpark, spec, serializer),
+            Self::Llava(spec) => tagged(Family::Llava, spec, serializer),
+            Self::Llama4(spec) => tagged(Family::Llama4, spec, serializer),
+            Self::Phi3V(spec) => tagged(Family::Phi3V, spec, serializer),
+            Self::Gemma4(spec) => tagged(Family::Gemma4, spec, serializer),
+            Self::HyV4Vl(spec) => tagged(Family::HyV4Vl, spec, serializer),
+            Self::LlavaNext(spec) => tagged(Family::LlavaNext, spec, serializer),
+            Self::Step3Vl(spec) => tagged(Family::Step3Vl, spec, serializer),
+        }
+    }
+}
+
 // serde's internally tagged enum buffer treats arbitrary-precision decimals
 // as maps before typed f32 fields can see them. Dispatch from Value instead,
 // preserving numbers until each family's own deserializer consumes them.
@@ -117,77 +185,49 @@ impl TryFrom<Value> for ProcessorSpec {
     type Error = serde_json::Error;
 
     fn try_from(mut value: Value) -> std::result::Result<Self, Self::Error> {
-        match value.get("family").and_then(Value::as_str) {
-            Some("qwen_vl") => serde_json::from_value(value).map(Self::QwenVl),
+        let Some(family) = (value.as_object_mut())
+            .and_then(|spec| spec.remove("family"))
+            .filter(Value::is_string)
+            .and_then(|family| serde_json::from_value(family).ok())
+        else {
+            return Err(serde::de::Error::custom(
+                "unknown or missing processor family",
+            ));
+        };
+        match family {
+            Family::QwenVl => serde_json::from_value(value).map(Self::QwenVl),
             #[cfg(feature = "audio")]
-            Some("qwen3_asr") => {
-                if let Some(spec) = value.as_object_mut() {
-                    spec.remove("family");
-                }
-                serde_json::from_value(value).map(Self::Qwen3Asr)
-            }
-            Some("deepseek_v41") => serde_json::from_value(value).map(Self::DeepseekV41),
-            Some("glm5_next")
+            Family::Qwen3Asr => serde_json::from_value(value).map(Self::Qwen3Asr),
+            Family::DeepseekV41 => serde_json::from_value(value).map(Self::DeepseekV41),
+            Family::Glm5Next
                 if ["image_mean", "image_std", "resample"]
                     .iter()
                     .any(|key| value.get(key).is_some()) =>
             {
                 serde_json::from_value(value).map(Self::Glm5NextImage)
             }
-            Some("glm5_next") => serde_json::from_value(value).map(Self::Glm5Next),
-            Some("inkling") => {
-                // `InklingSpec` refuses unknown keys, the tag included.
-                if let Some(spec) = value.as_object_mut() {
-                    spec.remove("family");
-                }
-                serde_json::from_value(value).map(Self::Inkling)
-            }
-            Some("inkling2") => {
-                // `Inkling2Spec` refuses unknown keys, the tag included.
-                if let Some(spec) = value.as_object_mut() {
-                    spec.remove("family");
-                }
-                serde_json::from_value(value).map(Self::Inkling2)
-            }
-            Some("kimi_k3") => {
-                // `KimiK3Spec` refuses unknown keys, the tag included.
-                if let Some(spec) = value.as_object_mut() {
-                    spec.remove("family");
-                }
-                serde_json::from_value(value).map(Self::KimiK3)
-            }
-            Some("kimi_k25") => {
-                if let Some(spec) = value.as_object_mut() {
-                    spec.remove("family");
-                }
-                serde_json::from_value(value).map(Self::KimiK25)
-            }
-            Some("nemotron_vl") => {
-                // `NemotronVlSpec` refuses unknown keys, the tag included.
-                if let Some(spec) = value.as_object_mut() {
-                    spec.remove("family");
-                }
-                serde_json::from_value(value).map(Self::NemotronVl)
-            }
-            Some("pixtral") => serde_json::from_value(value).map(Self::Pixtral),
-            Some("muse_spark")
+            Family::Glm5Next => serde_json::from_value(value).map(Self::Glm5Next),
+            Family::Inkling => serde_json::from_value(value).map(Self::Inkling),
+            Family::Inkling2 => serde_json::from_value(value).map(Self::Inkling2),
+            Family::KimiK3 => serde_json::from_value(value).map(Self::KimiK3),
+            Family::KimiK25 => serde_json::from_value(value).map(Self::KimiK25),
+            Family::NemotronVl => serde_json::from_value(value).map(Self::NemotronVl),
+            Family::Pixtral => serde_json::from_value(value).map(Self::Pixtral),
+            Family::MuseSpark
                 if ["video", "audio"]
                     .iter()
                     .any(|key| value.get(key).is_some()) =>
             {
                 serde_json::from_value(value).map(Self::MuseSparkOmni)
             }
-            Some("muse_spark") => serde_json::from_value(value).map(Self::MuseSpark),
-            Some("llava") => serde_json::from_value(value).map(Self::Llava),
-            Some("llama4") => serde_json::from_value(value).map(Self::Llama4),
-            Some("phi3_v") => serde_json::from_value(value).map(Self::Phi3V),
-            Some("gemma4") => serde_json::from_value(value).map(Self::Gemma4),
-            Some("hy_v4_vl") => serde_json::from_value(value).map(Self::HyV4Vl),
-            Some("llava_next") => serde_json::from_value(value).map(Self::LlavaNext),
-            Some("step3_vl") => serde_json::from_value(value).map(Self::Step3Vl),
-            _ => Err(serde::de::Error::custom(
-                "unknown or missing processor family",
-            )),
+            Family::MuseSpark => serde_json::from_value(value).map(Self::MuseSpark),
+            Family::Llava => serde_json::from_value(value).map(Self::Llava),
+            Family::Llama4 => serde_json::from_value(value).map(Self::Llama4),
+            Family::Phi3V => serde_json::from_value(value).map(Self::Phi3V),
+            Family::Gemma4 => serde_json::from_value(value).map(Self::Gemma4),
+            Family::HyV4Vl => serde_json::from_value(value).map(Self::HyV4Vl),
+            Family::LlavaNext => serde_json::from_value(value).map(Self::LlavaNext),
+            Family::Step3Vl => serde_json::from_value(value).map(Self::Step3Vl),
         }
     }
 }
@@ -4907,6 +4947,182 @@ fn resolve_gemma4_video(
 mod tests {
     use super::*;
     use crate::models::qwen_vl::Qwen3VlVideo;
+
+    /// One spec of each variant. The match has no wildcard arm, so a new
+    /// variant does not compile until it has a spec here.
+    macro_rules! every_variant {
+        ($($(#[$attr:meta])* $variant:ident: $spec:tt,)*) => {{
+            fn variant(spec: &ProcessorSpec) -> &'static str {
+                match spec {
+                    $($(#[$attr])* ProcessorSpec::$variant(_) => stringify!($variant),)*
+                }
+            }
+            (variant, [$($(#[$attr])* (stringify!($variant), json!($spec)),)*])
+        }};
+    }
+
+    #[test]
+    fn every_variant_reads_the_family_tag_that_it_writes() {
+        let (variant, specs) = every_variant! {
+            QwenVl: {
+                "family": "qwen_vl", "image_token_id": 151655, "patch_size": 16, "merge_size": 2,
+                "temporal_patch_size": 2, "min_pixels": 3136, "max_pixels": 50176,
+                "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5], "resample": "aten_u8"
+            },
+            #[cfg(feature = "audio")]
+            Qwen3Asr: {
+                "family": "qwen3_asr", "audio_token_id": 151676, "audio_start_id": 151669,
+                "audio_end_id": 151670
+            },
+            DeepseekV41: {
+                "family": "deepseek_v41", "image_token_id": 129264, "vision_patch_size": 14,
+                "vision_downsample_ratio": 3, "vision_min_pixels": 0, "vision_max_n_token": 1024
+            },
+            Glm5Next: {
+                "family": "glm5_next", "image_token_id": 154854, "video_token_id": 154855,
+                "patch_size": 14, "merge_size": 2, "temporal_patch_size": 2,
+                "patch_expand_factor": 1, "min_image_tokens": 16, "max_image_tokens": 8000
+            },
+            Glm5NextImage: {
+                "family": "glm5_next", "image_token_id": 154854, "video_token_id": 154855,
+                "patch_size": 14, "merge_size": 2, "temporal_patch_size": 2,
+                "patch_expand_factor": 1, "min_image_tokens": 16, "max_image_tokens": 8000,
+                "image_mean": [0.48145467, 0.4578275, 0.40821072],
+                "image_std": [0.26862955, 0.2613026, 0.2757771], "resample": "pil"
+            },
+            Inkling: {
+                "family": "inkling", "image_token_id": -101, "patch_size": 40,
+                "rescale_image_frac": 2.0, "rescale_image_max_upscaled_long_edge": 2048,
+                "image_mean": [0.48145467, 0.4578275, 0.40821072],
+                "image_std": [0.26862955, 0.2613026, 0.2757771]
+            },
+            Inkling2: {
+                "family": "inkling2", "image_token_id": 200054, "patch_height": 40,
+                "patch_width": 40
+            },
+            KimiK3: {
+                "family": "kimi_k3", "image_token_id": 163605, "patch_size": 14,
+                "merge_kernel_size": 2, "in_patch_limit": 4, "patch_limit_on_one_side": 512,
+                "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+                "transparent_bg_config": {
+                    "pattern": "chessboard", "chessboard_square_size": 8,
+                    "chessboard_square_on_top_left": true, "chessboard_white_value": 255,
+                    "chessboard_gray_value": 180
+                },
+                "transparent_bg_fill_stage": "after_resize"
+            },
+            KimiK25: {
+                "family": "kimi_k25", "image_token_id": 163605, "patch_size": 14,
+                "merge_kernel_size": 2, "in_patch_limit": 4, "patch_limit_on_one_side": 512,
+                "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]
+            },
+            NemotronVl: {
+                "family": "nemotron_vl", "image_token_id": 18, "image_start_token_id": 19,
+                "image_end_token_id": 20, "patch_size": 16, "downsample_factor": 2,
+                "min_num_patches": 1024, "max_num_patches": 13312, "max_model_len": 256,
+                "image_mean": [0.48145467, 0.4578275, 0.40821072],
+                "image_std": [0.26862955, 0.2613026, 0.2757771], "tile_rule": "closest_patch",
+                "request_budget": "strict"
+            },
+            Pixtral: {
+                "family": "pixtral", "image_token_id": 10, "image_break_token_id": 12,
+                "image_end_token_id": 13, "patch_size": 14, "spatial_merge_size": 2,
+                "longest_edge": 1540, "image_mean": [0.48145467, 0.4578275, 0.40821072],
+                "image_std": [0.26862955, 0.2613026, 0.2757771], "resample": "pil"
+            },
+            MuseSpark: {
+                "family": "muse_spark", "image_token_id": 200092, "image_start_token_id": 200080,
+                "image_end_token_id": 200081, "patch_size": 14, "merge_size": 2,
+                "min_image_tokens": 1, "max_image_tokens": 4096, "image_mean": [0.5, 0.5, 0.5],
+                "image_std": [0.5, 0.5, 0.5]
+            },
+            MuseSparkOmni: {
+                "family": "muse_spark", "image_token_id": 200092, "image_start_token_id": 200080,
+                "image_end_token_id": 200081, "patch_size": 14, "merge_size": 2,
+                "min_image_tokens": 1, "max_image_tokens": 4096, "image_mean": [0.5, 0.5, 0.5],
+                "image_std": [0.5, 0.5, 0.5],
+                "video": {
+                    "video_token_id": 200091, "video_start_token_id": 200082,
+                    "video_end_token_id": 200083, "frame_separator_token_id": 200087,
+                    "patch_temporal": 2, "sampling_fps": 2.0, "max_frames": 600,
+                    "max_tokens_per_frame": 256, "timestamp_format": "Time: {timestamp:.2f}s"
+                },
+                "audio": {
+                    "audio_token_id": 200038, "audio_start_token_id": 201463,
+                    "audio_end_token_id": 201464, "samples_per_token": 1920
+                }
+            },
+            Llava: {
+                "family": "llava", "image_token_id": 32000, "patch_size": 14,
+                "num_additional_image_tokens": 1, "vision_feature_select_strategy": "default",
+                "shortest_edge": 336, "crop_size": [336, 336],
+                "image_mean": [0.48145467, 0.4578275, 0.40821072],
+                "image_std": [0.26862955, 0.2613026, 0.2757771], "resample": "pil"
+            },
+            Llama4: {
+                "family": "llama4", "image_start_id": 200080, "image_end_id": 200081,
+                "image_id": 200090, "patch_id": 200092, "tile_x_separator_id": 200084,
+                "tile_y_separator_id": 200085, "tile_size": 336, "max_patches": 4,
+                "resize_to_max_canvas": false, "tokens_per_tile": 144,
+                "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]
+            },
+            Phi3V: {
+                "family": "phi3_v", "image_token_id": 32044, "num_crops": 4,
+                "image_mean": [0.48145467, 0.4578275, 0.40821072],
+                "image_std": [0.26862955, 0.2613026, 0.2757771]
+            },
+            Gemma4: {
+                "family": "gemma4", "image_token_id": 258880, "boi_token_id": 255999,
+                "eoi_token_id": 258882, "patch_size": 16, "pooling_kernel_size": 3,
+                "max_soft_tokens": 280, "merge_patches": false, "resample": "pil"
+            },
+            LlavaNext: {
+                "family": "llava_next", "image_token_id": 32000, "patch_size": 14,
+                "num_additional_image_tokens": 1, "vision_feature_select_strategy": "default",
+                "shortest_edge": 336, "crop_size": [336, 336],
+                "image_grid_pinpoints": [
+                    [336, 672], [672, 336], [672, 672], [1008, 336], [336, 1008]
+                ],
+                "image_mean": [0.48145467, 0.4578275, 0.40821072],
+                "image_std": [0.26862955, 0.2613026, 0.2757771], "resample": "pil"
+            },
+            HyV4Vl: {
+                "family": "hy_v4_vl", "image_token_id": 120120, "image_start_token_id": 120118,
+                "image_end_token_id": 120119, "patch_size": 16, "merge_size": 2, "min_pixels": 4096,
+                "max_pixels": 65536, "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+                "resample": "aten_u8"
+            },
+            Step3Vl: {
+                "family": "step3_vl", "image_token_id": 128001, "image_start_token_id": 128000,
+                "image_end_token_id": 128002, "patch_start_token_id": 128003,
+                "patch_end_token_id": 128005, "patch_newline_token_id": 128004, "sizing": "hf",
+                "enable_patch": true
+            },
+        };
+        for (name, json) in specs {
+            let tag = format!(r#"{{"family":{},"#, json["family"]);
+            let spec = ProcessorSpec::try_from(json).unwrap();
+            let written = serde_json::to_string(&spec).unwrap();
+            let back: ProcessorSpec = serde_json::from_str(&written)
+                .unwrap_or_else(|error| panic!("{name} writes {written}: {error}"));
+            assert_eq!(variant(&spec), name);
+            assert_eq!(format!("{back:?}"), format!("{spec:?}"));
+            assert!(written.starts_with(&tag), "{name} writes {written}");
+        }
+    }
+
+    #[test]
+    fn a_spec_without_a_family_tag_that_the_crate_writes_is_refused() {
+        for json in [
+            json!([]),
+            json!({}),
+            json!({"family": {"qwen_vl": null}}),
+            json!({"family": "QwenVl"}),
+        ] {
+            let error = ProcessorSpec::try_from(json).unwrap_err();
+            assert_eq!(error.to_string(), "unknown or missing processor family");
+        }
+    }
 
     /// The shared reader ignores a repeated key that it does not read, as transformers takes
     /// the last one.

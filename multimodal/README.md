@@ -125,7 +125,7 @@ Resolution is conservative either way: an unknown
 never a silent approximation.
 
 ```rust
-#[serde(tag = "family", rename_all = "snake_case")]
+// JSON: {"family": "qwen_vl", <the QwenVlSpec fields>}
 pub enum ProcessorSpec { QwenVl(QwenVlSpec) }          // one variant per family
 
 pub fn build_processor(spec: ProcessorSpec) -> Result<Box<dyn MmFamilyProcessor>>;
