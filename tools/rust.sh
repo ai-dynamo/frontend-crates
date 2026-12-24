@@ -118,20 +118,29 @@ fi
 run 'Dev-dependency versions' python3 tools/check_dev_dependencies.py
 export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
-run 'Tokenizer minimal features' cargo test -p dynamo-tokenizers --all-targets --no-default-features --locked
 run 'Tokenizer minimal graph has no rayon' tokenizer_minimal_graph
-run 'Tokenizer HF feature' cargo test -p dynamo-tokenizers --all-targets --no-default-features --features hf --locked
 if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   run 'Grammar environment' python3 -m venv "$runtime/structural-tag-venv"
   run 'Grammar dependencies' "$runtime/structural-tag-venv/bin/pip" install --no-deps -r conformance/utils/structural-tag-requirements.in
   export CONFORMANCE_GRAMMAR_PYTHON="$runtime/structural-tag-venv/bin/python"
 fi
+# Each nextest process has its own OnceLock, so per-family guards would
+# rematerialize the snapshot. Keep these selectors in sync with
+# ensure_unified_fixtures and share one root.
+export CONFORMANCE_FIXTURES_ROOT="$runtime/unified-fixtures"
+run 'Unified fixtures' python3 conformance/utils/src/unified_history.py --materialize \
+  --store conformance/fixtures-unified-v2 --output "$CONFORMANCE_FIXTURES_ROOT/unified" \
+  --capture latest:dynamo_v2 --capture latest:vllm_rust
 
 # The report tests read Git provenance or write capture receipts.
 cargo_tests=(-p dynamo-conformance-fixtures-v2
   --test unified_render --test capture_cross_version --test unified_parity)
 if [[ "$mode" == full ]]; then
   run 'Structural-tag contracts' cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+  run 'Tokenizer minimal variant' cargo test -p dynamo-tokenizers --all-targets --no-default-features --locked
+  run 'Tokenizer HF variant' cargo test -p dynamo-tokenizers --all-targets --no-default-features --features hf --locked
+  run 'Parser minimal variant' cargo test -p dynamo-parsers-v2 --no-default-features --all-targets --locked
+  run 'Parser minimal doctests' cargo test -p dynamo-parsers-v2 --no-default-features --doc --locked
   run 'Workspace test build' cargo test --workspace --all-targets --locked --no-run
 else
   run 'Capture test build' cargo test --locked "${cargo_tests[@]}" --no-run
@@ -154,8 +163,6 @@ if [[ "$mode" == all ]]; then
   # Cargo sees what a manifest change does to them.
   run 'Multimodal all features' cargo check --locked -p dynamo-multimodal --all-targets --all-features
   run 'Native TLS fetch has no rustls or ring' native_tls_graph
-  run 'Parser minimal features' cargo test -p dynamo-parsers-v2 --no-default-features --all-targets --locked
-  run 'Parser minimal doctests' cargo test -p dynamo-parsers-v2 --no-default-features --doc --locked
   run 'Parser minimal dependency graph' parser_minimal_graph
   run 'Publishability' cargo publish --workspace --dry-run --locked
   exit 0
@@ -196,8 +203,6 @@ not_run=(
 )
 run 'Ignored tests' cargo nextest run --workspace --all-targets --locked --run-ignored only --no-tests=warn -E "$(IFS='|'; echo "not (${not_run[*]})")"
 multimodal_checks
-run 'Parser minimal features' cargo test -p dynamo-parsers-v2 --no-default-features --all-targets --locked
-run 'Parser minimal doctests' cargo test -p dynamo-parsers-v2 --no-default-features --doc --locked
 run 'Parser minimal dependency graph' parser_minimal_graph
 # Nextest excludes doctests, so they need their own invocation.
 run 'Doctests' cargo test --workspace --doc --locked

@@ -1293,52 +1293,69 @@ mod tests {
         assert_eq!(disabled.chunking(), None);
     }
 
-    #[test]
-    fn chunked_segments_match_inner_on_random_growing_text() {
+    fn assert_chunked_segments_match_inner_on_random_growing_text(seed: u64) {
         let dir = tempfile::tempdir().unwrap();
         let inner = kimi_pattern_tokenizer(dir.path());
-        for seed in 1..=6u64 {
-            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            let (cached, events) = collect_token_usage(
-                CachedTokenizer::new(inner.clone(), vec!["<|ctl|>".into()], 1 << 28).unwrap(),
-            );
-            let mut text = random_text(&mut rng, MIN_CHUNKED_SEGMENT_BYTES);
-            for turn in 0..8 {
-                let expected = inner.encode_segments(&ordinary(&text)).unwrap();
-                for repeat in 0..2 {
-                    let actual = cached.encode_segments(&ordinary(&text)).unwrap();
-                    assert_eq!(
-                        actual.token_ids(),
-                        expected.token_ids(),
-                        "seed {seed} turn {turn} repeat {repeat} len {}",
-                        text.len()
-                    );
-                }
-                // Grow like a conversation held in one message: append a random tail,
-                // sometimes after cutting a few bytes off the end (a junction that
-                // differs from the previous text).
-                if rng.below(3) == 0 {
-                    let mut cut = text.len() - rng.below(64).min(text.len());
-                    while !text.is_char_boundary(cut) {
-                        cut -= 1;
-                    }
-                    text.truncate(cut);
-                }
-                let grow = 1 + rng.below(40_000);
-                text.push_str(&random_text(&mut rng, grow));
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let (cached, events) = collect_token_usage(
+            CachedTokenizer::new(inner.clone(), vec!["<|ctl|>".into()], 1 << 28).unwrap(),
+        );
+        let mut text = random_text(&mut rng, MIN_CHUNKED_SEGMENT_BYTES);
+        for turn in 0..8 {
+            let expected = inner.encode_segments(&ordinary(&text)).unwrap();
+            for repeat in 0..2 {
+                let actual = cached.encode_segments(&ordinary(&text)).unwrap();
+                assert_eq!(
+                    actual.token_ids(),
+                    expected.token_ids(),
+                    "seed {seed} turn {turn} repeat {repeat} len {}",
+                    text.len()
+                );
             }
-            let events = events.lock().unwrap();
-            let cached_total: usize = events.iter().map(|e| e.cached_tokens).sum();
-            let all: usize = events
-                .iter()
-                .map(|e| e.cached_tokens + e.uncached_tokens)
-                .sum();
-            assert!(
-                cached_total * 2 > all,
-                "seed {seed}: growing text must mostly hit ({cached_total} of {all})"
-            );
+            // Grow like a conversation held in one message: append a random tail,
+            // sometimes after cutting a few bytes off the end (a junction that
+            // differs from the previous text).
+            if rng.below(3) == 0 {
+                let mut cut = text.len() - rng.below(64).min(text.len());
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                text.truncate(cut);
+            }
+            let grow = 1 + rng.below(40_000);
+            text.push_str(&random_text(&mut rng, grow));
         }
+        let events = events.lock().unwrap();
+        let cached_total: usize = events.iter().map(|e| e.cached_tokens).sum();
+        let all: usize = events
+            .iter()
+            .map(|e| e.cached_tokens + e.uncached_tokens)
+            .sum();
+        assert!(
+            cached_total * 2 > all,
+            "seed {seed}: growing text must mostly hit ({cached_total} of {all})"
+        );
     }
+
+    macro_rules! chunked_segments_random_growth_test {
+        ($($name:ident => $seed:literal),+ $(,)?) => {
+            $(
+                #[test]
+                fn $name() {
+                    assert_chunked_segments_match_inner_on_random_growing_text($seed);
+                }
+            )+
+        };
+    }
+
+    chunked_segments_random_growth_test!(
+        chunked_segments_match_inner_on_random_growing_text_seed_1 => 1,
+        chunked_segments_match_inner_on_random_growing_text_seed_2 => 2,
+        chunked_segments_match_inner_on_random_growing_text_seed_3 => 3,
+        chunked_segments_match_inner_on_random_growing_text_seed_4 => 4,
+        chunked_segments_match_inner_on_random_growing_text_seed_5 => 5,
+        chunked_segments_match_inner_on_random_growing_text_seed_6 => 6,
+    );
 
     #[test]
     fn chunked_segments_match_inner_past_400k_characters() {

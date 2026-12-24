@@ -107,10 +107,28 @@ def test_required_rust_job_runs_full_checks_on_schedule_and_manual_dispatch():
     assert not (root / ".github/workflows/capture-approval.yml").exists()
 
 
-def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(tmp_path):
+def test_rust_ci_full_mode_runs_release_cargo_set_and_publishes_receipts(tmp_path):
     root = Path(__file__).resolve().parents[3]
     commands = tmp_path / "commands"
     commands.mkdir()
+    python3 = commands / "python3"
+    python3.write_text(f"#!{STUB_PYTHON}\n" + textwrap.dedent("""\
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        args = sys.argv[1:]
+        if args[0].endswith("unified_history.py") and "--materialize" in args:
+            with open(os.environ["RUST_CI_FIXTURE_TRACE"], "a") as trace:
+                trace.write(json.dumps(args) + "\\n")
+            output = Path(args[args.index("--output") + 1])
+            output.mkdir(parents=True, exist_ok=True)
+            (output / "prepared").touch()
+            sys.exit(0)
+        os.execv(sys.executable, [sys.executable, *args])
+    """))
+    python3.chmod(0o755)
     cargo = commands / "cargo"
     cargo.write_text(f"#!{STUB_PYTHON}\n" + textwrap.dedent("""\
         import json
@@ -124,6 +142,8 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         if args[:1] == ["metadata"]:
             print(json.dumps({"workspace_root": "/", "packages": []}))
         if args == ["nextest", "run", "--workspace", "--all-targets", "--locked"]:
+            fixtures = Path(os.environ["CONFORMANCE_FIXTURES_ROOT"], "unified")
+            assert (fixtures / "prepared").is_file()
             directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
             for row in json.loads(os.environ["RUST_CI_RECEIPTS"]):
                 (directory / row["name"]).write_text(json.dumps(row["document"]))
@@ -146,22 +166,35 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         "GITHUB_OUTPUT": str(tmp_path / "outputs"),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
         "RUST_CI_TRACE": str(tmp_path / "trace"),
+        "RUST_CI_FIXTURE_TRACE": str(tmp_path / "fixture-trace"),
         "RUST_CI_RECEIPTS": json.dumps(receipts),
         "CONFORMANCE_GRAMMAR_PYTHON": sys.executable,
     }
     result = subprocess.run([str(root / "tools/rust.sh"), "full"], cwd=root, env=environment,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+    fixture_calls = [json.loads(line) for line in (tmp_path / "fixture-trace").read_text().splitlines()]
+    assert len(fixture_calls) == 1
+    fixture_args = fixture_calls[0]
+    assert fixture_args[:4] == ["conformance/utils/src/unified_history.py", "--materialize", "--store",
+                                "conformance/fixtures-unified-v2"]
+    assert fixture_args[4] == "--output"
+    fixture_output = Path(fixture_args[5])
+    assert fixture_output.name == "unified" and fixture_output.parent.name == "unified-fixtures"
+    assert fixture_output.parent.parent.parent == tmp_path
+    assert fixture_args[6:] == ["--capture", "latest:dynamo_v2", "--capture", "latest:vllm_rust"]
     assert [json.loads(line) for line in (tmp_path / "trace").read_text().splitlines()] == [
         ["machete"],
         ["deny", "--all-features", "check", "bans", "licenses"],
         ["fmt", "--all", "--", "--check"],
         ["metadata", "--no-deps", "--format-version", "1", "--locked"],
-        ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
         ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal", "--target", "all",
          "--prefix", "none", "--format", "{p}"],
-        ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
         ["test", "--locked", "-p", "dynamo-parsers-v2", "--test", "structural_tag_xgrammar", "--", "--ignored", "--nocapture"],
+        ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
+        ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
+        ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--all-targets", "--locked"],
+        ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--doc", "--locked"],
         ["test", "--workspace", "--all-targets", "--locked", "--no-run"],
         ["nextest", "run", "--workspace", "--all-targets", "--locked"],
         ["test", "--workspace", "--locked", "--test", "unified_parity", "structural_response_case_checks_the_schema_before_parsing"],
@@ -176,8 +209,6 @@ def test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts(t
         ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
          "--prefix", "none", "--format", "{p}"],
         ["nextest", "run", "-p", "dynamo-multimodal", "--all-targets", "--all-features", "--locked", "--run-ignored", "only", "--no-tests=warn", "-E", "not test(/^video_decode::/)"],
-        ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--all-targets", "--locked"],
-        ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--doc", "--locked"],
         ["tree", "--locked", "-p", "dynamo-parsers-v2", "--no-default-features", "-e", "normal", "--target", "all",
          "--prefix", "none", "--format", "{p}"],
         ["test", "--workspace", "--doc", "--locked"],
@@ -279,7 +310,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         fault = os.environ["RUST_CI_FAULT"]
         with open(os.environ["RUST_CI_TRACE"], "a") as trace:
             trace.write(json.dumps({{"tool": tool, "args": args, "optimized": os.environ.get("PYTHONOPTIMIZE"),
-                                    "golden_root": os.environ.get("CONFORMANCE_GOLDEN_ROOT")}}) + "\\n")
+                                    "golden_root": os.environ.get("CONFORMANCE_GOLDEN_ROOT"),
+                                    "fixture_root": os.environ.get("CONFORMANCE_FIXTURES_ROOT")}}) + "\\n")
         if tool == "python3":
             if args[:2] == ["-m", "venv"]:
                 if fault == "grammar-setup":
@@ -293,6 +325,11 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             if args[0].endswith("gen_unified_golden.py"):
                 if fault == "oracle-setup":
                     sys.exit(23)
+                output = Path(args[args.index("--output") + 1])
+                output.mkdir(parents=True, exist_ok=True)
+                (output / "prepared").touch()
+                sys.exit(0)
+            if args[0].endswith("unified_history.py") and "--materialize" in args:
                 output = Path(args[args.index("--output") + 1])
                 output.mkdir(parents=True, exist_ok=True)
                 (output / "prepared").touch()
@@ -311,6 +348,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
                 sys.exit(101)
             if args[:2] == ["nextest", "run"] and "--test" in args and "unified_parity" in args:
                 assert Path(os.environ["CONFORMANCE_GOLDEN_ROOT"], "prepared").is_file()
+                fixtures = Path(os.environ["CONFORMANCE_FIXTURES_ROOT"], "unified")
+                assert (fixtures / "prepared").is_file()
                 directory = Path(os.environ["CONFORMANCE_CAPTURE_REPORT_DIR"])
                 for suite, blocking in {report_capture_verification.SUITES!r}.items():
                     families = ({report_capture_verification.EXPECTED_FAMILIES!r}
@@ -363,6 +402,22 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
     outputs = tmp_path / "outputs"
     assert outputs.exists() == started
     trace = list(map(json.loads, (tmp_path / "trace").read_text().splitlines()))
+    fixture_indexes = [index for index, item in enumerate(trace)
+                       if item["tool"] == "python3" and item["args"]
+                       and item["args"][0].endswith("unified_history.py")
+                       and "--materialize" in item["args"]]
+    nextest_indexes = [index for index, item in enumerate(trace)
+                       if item["tool"] == "cargo" and item["args"][:2] == ["nextest", "run"]
+                       and "unified_parity" in item["args"]]
+    early_exit = fault in {"before-tests", "oracle-setup", "grammar-setup", "grammar-deps"}
+    expected_fixture_runs = 2 if fault == "managed-grammar" else 0 if early_exit or fault.startswith("multimodal") else 1
+    assert len(fixture_indexes) == expected_fixture_runs
+    assert len(nextest_indexes) == (0 if early_exit or fault.startswith("multimodal") or fault == "test-build" else expected_fixture_runs)
+    assert all(fixture_index < nextest_index
+               for fixture_index, nextest_index in zip(fixture_indexes, nextest_indexes))
+    for index in nextest_indexes:
+        fixtures = Path(trace[index]["fixture_root"], "unified")
+        assert (fixtures / "prepared").is_file()
     if fault == "managed-grammar":
         virtualenvs = [Path(item["args"][2]) for item in trace if item["args"][:2] == ["-m", "venv"]]
         assert len(virtualenvs) == len(set(virtualenvs)) == 2
@@ -391,10 +446,8 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
         assert [item["args"] for item in cargo] == [
             ["deny", "--all-features", "check", "bans", "licenses"],
             ["metadata", "--no-deps", "--format-version", "1", "--locked"],
-            ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--locked"],
             ["tree", "--locked", "-p", "dynamo-tokenizers", "--no-default-features", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
-            ["test", "-p", "dynamo-tokenizers", "--all-targets", "--no-default-features", "--features", "hf", "--locked"],
             ["test", "--locked", *cargo_tests, "--no-run"],
             ["nextest", "run", "--locked", *cargo_tests,
              "-E", "not binary(unified_parity) or test(/^unified_parser_matches_the_golden_oracle::/)"],
@@ -404,8 +457,6 @@ def test_rust_ci_retains_real_receipts_only_after_tests_start(tmp_path, fault, c
             ["check", "--locked", "-p", "dynamo-multimodal", "--all-targets", "--all-features"],
             ["tree", "--locked", "-p", "dynamo-multimodal", "--features", "fetch-native-tls", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
-            ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--all-targets", "--locked"],
-            ["test", "-p", "dynamo-parsers-v2", "--no-default-features", "--doc", "--locked"],
             ["tree", "--locked", "-p", "dynamo-parsers-v2", "--no-default-features", "-e", "normal", "--target", "all",
              "--prefix", "none", "--format", "{p}"],
             ["publish", "--workspace", "--dry-run", "--locked"],
