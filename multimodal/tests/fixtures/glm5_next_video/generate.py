@@ -21,7 +21,7 @@ where SGLang and HF differ. The Rust test gates on `sglang`.
 
 The directory needs the checkpoint's json and jinja files, not the weights. A run
 writes the cases of the directory's `model_type`: `glm_loop` (GLM-5.4) needs an
-SGLang that has that model.
+engine version that has that model.
 """
 
 import asyncio

@@ -93,6 +93,8 @@ pub struct Glm5NextVideoSpec {
     pub fit: Glm5NextVideoFit,
     #[serde(default)]
     pub budget: Glm5NextVideoBudget,
+    #[serde(default)]
+    pub prompt: Glm5NextVideoPrompt,
 }
 
 /// How each frame of a clip fills the clip's canvas.
@@ -108,8 +110,22 @@ pub enum Glm5NextVideoFit {
     /// bottom. Parity reference: transformers 5.19.0 `Glm5NextVideoProcessor`.
     Pad,
     /// [`Pad`](Self::Pad), with torchvision v1's float bicubic. Parity
-    /// reference: SGLang d02244e9 with `resize_mode` "pad".
+    /// reference: the `glm_loop_pad` golden.
     PadFloat,
+}
+
+/// What the engine does with the prompt that the layout expands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glm5NextVideoPrompt {
+    /// It decodes the ids and tokenizes the expanded text. The layout is
+    /// `Unsupported` for a prompt that does not keep its ids, and
+    /// [`spec_from_model_dir`](crate::registry::spec_from_model_dir) gives no
+    /// video for a tokenizer that can change them.
+    #[default]
+    Retokenize,
+    /// It takes the expanded ids from the host, so any tokenizer works.
+    Splice,
 }
 
 /// How the videos of a request share `max_image_tokens`.

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use dynamo_multimodal::MmError;
-use dynamo_multimodal::models::glm5_next::Glm5NextSpec;
+use dynamo_multimodal::models::glm5_next::{Glm5NextSpec, Glm5NextVideoPrompt};
 use dynamo_multimodal::models::qwen_vl::Resampler;
 use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, Modality, TextEncoder};
 use dynamo_multimodal::registry::{
@@ -336,8 +336,8 @@ fn refuses_missing_geometry_bad_ids_and_vision_config_drift() {
     ));
 }
 
-/// SGLang and transformers build the vision tower with patch 14, merge 2 and
-/// temporal patch 2 when `vision_config` omits them.
+/// The transformers config class builds the vision tower with patch 14, merge 2
+/// and temporal patch 2 when `vision_config` omits them.
 #[test]
 fn an_omitted_vision_field_takes_the_class_default() {
     for model_type in ["glm5_next", "glm_loop"] {
@@ -616,4 +616,14 @@ fn a_video_layout_refuses_a_tokenizer_that_differs_from_the_spec() {
             "{decoded:?}"
         );
     }
+
+    let mut pixels = glm5_next_pixel_spec(GLM53_CONFIG, GLM53_PROCESSOR_CONFIG).unwrap();
+    pixels.planner.video.as_mut().unwrap().prompt = Glm5NextVideoPrompt::Splice;
+    let family = build_processor(ProcessorSpec::Glm5NextImage(pixels)).unwrap();
+    let layout = family
+        .layout_with_text(&prompt, &items, &Ids(shipped.clone(), None))
+        .unwrap();
+    let expanded = apply_layout(&prompt, &layout, &[32], usize::MAX).unwrap();
+    assert_eq!(expanded.input_ids[..2], [154856, 154832]);
+    assert_eq!(expanded.feature_ranges, vec![vec![3..19, 25..41]]);
 }

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::glm5_next::{
-    Glm5NextImageSpec, Glm5NextVideoBudget, Glm5NextVideoFit,
+    Glm5NextImageSpec, Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoPrompt,
 };
 use dynamo_multimodal::processor::{
     DecodedMedia, Modality, PositionOutput, ProcessedItem, TensorData, TextEncoder,
@@ -166,6 +166,7 @@ fn follow_hf(mut pixels: Glm5NextImageSpec) -> Glm5NextImageSpec {
     let video = pixels.planner.video.as_mut().unwrap();
     video.fit = Glm5NextVideoFit::Pad;
     video.budget = Glm5NextVideoBudget::PerVideo;
+    video.prompt = Glm5NextVideoPrompt::Splice;
     pixels
 }
 

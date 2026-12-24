@@ -254,8 +254,8 @@ pub trait TextEncoder {
     fn encode(&self, text: &str) -> crate::Result<Vec<i32>>;
 
     /// The text of `ids`, special tokens kept. Only a family that rewrites the
-    /// prompt text ([`MmFamilyProcessor::rewrite_prompt`]) and the GLM video
-    /// layout call it.
+    /// prompt text ([`MmFamilyProcessor::rewrite_prompt`]) and a GLM video layout
+    /// for an engine that tokenizes the prompt again call it.
     fn decode(&self, ids: &[i32]) -> crate::Result<String> {
         let _ = ids;
         Err(crate::MmError::unsupported(

@@ -328,7 +328,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
 | per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features`; `QwenVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
 | per video, a model with a frame rule | `ProcessorSpec::frame_rule`, `FrameRule::limit`, then `video::sample::plan_frames` | the model's rule (Qwen3-VL: `QWEN3_VL_FRAMES`; GLM-5.3-Flash: `FrameRule::GlmWalk`; Gemma 4: `FrameRule::Stride` or `FrameRule::Linspace` (§16); `None` when the checkpoint sets `do_sample_frames` to `false` or `null`, or for a video model whose processor has none), the request's `VideoOptions` under the host's `RequestFps` (`fps` replaces the rule's rate, or only lowers it under `RequestFps::AtMost`, after the host lowers it to any cap that its worker puts on a request rate; `max_frames` can only lower its cap; `num_frames` sets the count, which must stay within that cap after rounding, and the GLM walk ignores it; the stride rule refuses `fps`), and the source frame count, fps and duration from the decoder (`VideoInfo::frame_count`, `VideoInfo::average_fps`, `VideoInfo::duration`) → the source frames to decode |
-| per video, GLM-5.3-Flash | `plan_frames` (the row above), then `process_items` (`Glm5NextVideoSpec::budget` sets whether several videos split the budget), `layout_with_text`, `positions_with_features` | the decoded frames and a `TextEncoder` that can decode → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
+| per video, GLM-5.3-Flash | `plan_frames` (the row above), then `process_items` (`Glm5NextVideoSpec::budget` sets whether several videos split the budget), `layout_with_text`, `positions_with_features` | the decoded frames and a `TextEncoder`, which must decode under `prompt = retokenize` → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
 | per video, Gemma 4 | `plan_frames` (the row above), then `process_item` or `process_items`, `layout_with_text` | the decoded frames, their source indices and fps, and a `TextEncoder` → `[frames, max_soft_tokens * 9, 768]` features, `video_position_ids` and the expanded prompt; needs a `Gemma4Spec.video` (§16) |
 | per video, a pre-resize that keeps an even frame count | `plan_frames` with `CountRule::FloorToFactor(2)` and `Rounding::TruncF64Unique`, then `models::qwen_vl::VideoPreResize::resize` | the kept frame count and the decoded frame size (after any rotation, not the coded size) → the size that the frames get before the Qwen3-VL processor sizes them again |
 | per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
@@ -482,7 +482,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video::sample::plan_frames` with `QWEN3_VL_FRAMES` | HF `Qwen3VLVideoProcessor.sample_frames` at its class defaults | exact frame indices (transformers 528c2671 goldens in `tests/fixtures/video/qwen3_vl_frames.txt`) |
 | `video::sample::plan_frames` with `FloorToFactor(2)` and `TruncF64Unique`, then `models::qwen_vl::VideoPreResize` | a pre-resize before `Qwen3VLVideoProcessor`: `smart_nframes`, `np.unique(np.linspace(..., dtype=np.int64))`, then `smart_resize` under the clip budget | exact kept frames and frame size (SGLang 1.0.0 `preprocess_video_sync` goldens in `tests/fixtures/video/even_frames_pre_resize.txt`) |
 | `video::sample::plan_frames` with `FrameRule::GlmWalk` and `SparseClip::Walk`, `models::glm5_next::plan_video_grid`, `Glm5NextImageProcessor` video | SGLang's GLM processor (`glm_sample_frame_indices`, the canvas pre-resize, then `Glm5NextVideoProcessor` and `Glm5NextProcessor`) | **bitwise** sampled frames, grids, `pixel_values_videos`, ids, feature spans and M-RoPE (SGLang 25c1c439 goldens in `tests/fixtures/glm5_next_video`, which also record where HF differs) |
-| the same, with `Glm5NextVideoSpec` `keep_all`, `replace`, `pad` and `per_video` | transformers 5.19.0 `Glm5NextProcessor` on the decoded frames | **bitwise** sampled frames, grids, `pixel_values_videos`, ids and feature spans on the same goldens, and `InvalidInput` where transformers keeps no frame; transformers computes no M-RoPE |
+| the same, with `Glm5NextVideoSpec` `keep_all`, `replace`, `pad`, `per_video` and `splice` | transformers 5.19.0 `Glm5NextProcessor` on the decoded frames | **bitwise** sampled frames, grids, `pixel_values_videos`, ids and feature spans on the same goldens, and `InvalidInput` where transformers keeps no frame; transformers computes no M-RoPE |
 | `image::resize::resize_rgb(AtenF32Bicubic)` | torchvision v1 `transforms.functional.resize(BICUBIC, antialias=True)` on a uint8 tensor (f32, then clamp and round) | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide (a 45-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
 | `models::nemotron_vl::NemotronVlProcessor` with the SGLang profile (§8) | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` → `[1, 3, H, W]` bfloat16 features, expanded ids, item offsets (`feature_ranges`) | **bitwise** for a prompt given as token ids, including the request budget |
 | `models::nemotron_vl::NemotronVlProcessor` with the HF profile (§8) | the checkpoint's `image_processing_nemotron_h_omni.py` `_preprocess` sizes and `num_tokens` | exact tile sizes and token counts; no pixel path |
@@ -689,7 +689,9 @@ prompt: another tokenizer class, a `tokenizer.json` that is not byte for byte th
 one that both checkpoints ship, a special token that they do not name, or a
 `tokenizer_config.json` setting that it does not know. It cannot check a
 `tokenizer.json` that the directory lacks. The other loaders do not see these
-files, so their caller must check them.
+files, so their caller must check them. An engine that takes the expanded ids from
+the host sets `{"video": {"prompt": "splice"}}` in its `MediaSettings` spec patch.
+The resolver then keeps the video for every tokenizer.
 
 `registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives the
 pixel spec (`Glm5NextImageSpec`, images and video) from the same files, for
@@ -712,7 +714,7 @@ return `Unsupported`.
 the `video_processor` knobs (`fps`, `max_frames`, the six geometry knobs with
 a budget for the whole clip, `image_mean`, `image_std`) and the
 `<|begin_of_image|>` / `<|end_of_image|>` ids. The video path follows these
-rules. The `Glm5NextVideoSpec` fields `fit` and `budget`, and the frame
+rules. The `Glm5NextVideoSpec` fields `fit`, `budget` and `prompt`, and the frame
 rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
 
 - `video::sample::plan_frames(&rule, total_frames, fps, duration)`, with the
@@ -725,7 +727,7 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
   not null. It merges the video processor's value, which the class sets to
   2048 for both models, then the deployment's `--mm-process-config`, then
   the request. It runs this rule only when the merged value is null. So a host
-  that mirrors SGLang for GLM-5.3-Flash or GLM-5.4 sets `sparse_clip` to
+  that does the same for GLM-5.3-Flash or GLM-5.4 sets `sparse_clip` to
   `SparseClip::Walk`, unless the deployment sets `max_frames` to null and the
   request sets none. SGLang limits a
   request `fps` as `RequestFps::AtMost` does. SGLang takes `total_frames`
@@ -740,9 +742,9 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
   torchvision v1's float bicubic (`Resample::AtenF32Bicubic`); with `pad`, it
   keeps its aspect, is never upscaled above the token minimum, is resized with
   torchvision's uint8 bicubic and is zero-padded right and bottom. `pad_float`
-  is `pad` with the bicubic of `stretch`: SGLang runs it from the release that
-  adds GLM-5.4, so `glm_loop` resolves to it, and a host on that release sets it
-  for `glm5_next` too. The frames are normalized and patchified two per temporal
+  is `pad` with the bicubic of `stretch`, and `glm_loop` resolves to it. A host
+  whose engine pads GLM-5.3-Flash frames in this way sets it for `glm5_next`
+  too. The frames are normalized and patchified two per temporal
   group into `pixel_values_videos` and `video_grid_thw`. With `stretch` or
   `pad_float`, it refuses a
   clip when HF's video processor, run on the resized frames, plans a different
@@ -765,12 +767,13 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
   The layout is `Unsupported` when the delimiters do not get the ids beside
   `<|video|>` in the prompt, or a group does not start with the spec's three
   image token ids.
-  HF's processor expands the text of the prompt, which SGLang decodes from the
-  request's ids. The layout thus decodes and encodes the prompt with the host's
-  `TextEncoder`, and is `Unsupported` when the ids change or the host cannot
-  decode. This does not replace the check of `tokenizer.json` in
+  With `prompt = retokenize`, the default, the engine decodes the request's ids
+  and tokenizes the expanded text. The layout thus decodes and encodes the prompt
+  with the host's `TextEncoder`, and is `Unsupported` when the ids change or the
+  host cannot decode. This does not replace the check of `tokenizer.json` in
   `spec_from_model_dir`: the worker's version of `tokenizers` can decode an added
-  token to other text than the host's.
+  token to other text than the host's. With `prompt = splice`, the engine takes
+  the expanded ids from the host, so the layout decodes nothing.
 - `positions_with_features` gives `get_rope_index_glm4v`'s positions. GLM-5.4
   reads them. GLM-5.3-Flash's `config.json` has no `mrope_section`, so that model
   reads 1-D positions for images and video alike.

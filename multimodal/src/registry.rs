@@ -751,7 +751,7 @@ fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5N
 }
 
 /// Refuses a processor that disagrees with the vision tower. A field that `vision_config`
-/// omits has the default of SGLang's and transformers' config classes.
+/// omits has the default of transformers' config class.
 fn check_glm5_next_vision(
     config: &Value,
     modality: &str,
@@ -876,6 +876,7 @@ fn resolve_glm5_next_video(
             Default::default()
         },
         budget: Default::default(),
+        prompt: Default::default(),
     };
     check_glm5_next_vision(config, "video", &spec.geometry)?;
     Glm5NextImageProcessor::new(Glm5NextImageSpec {
@@ -2180,7 +2181,9 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
 /// gives the pixel spec of [`glm5_next_pixel_spec`] when its files allow one, else the
 /// count-only planner. It has no video when `tokenizer_config.json` or `tokenizer.json`
 /// can change the expanded prompt, for example with truncation or an added first token; the
-/// loaders without a directory cannot check this. A `llava` or `llava_next` directory takes the
+/// loaders without a directory cannot check this. A [`MediaSettings`] spec patch with
+/// `Glm5NextVideoPrompt::Splice` turns this check off, for an engine that takes the
+/// expanded ids. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
 /// selects when that class belongs to another family, and so does a `glm5_next`,
@@ -2227,7 +2230,9 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             check_auto_processor_class(dir, &config, &sources)?;
             let video_tokenizer = glm5_next_video_tokenizer(dir, &config)?;
             let mut planner = resolve_glm5_next(&config, &sources)?;
-            if !video_tokenizer {
+            let video_patch = dir.spec_patch.and_then(|patch| patch.get("video"));
+            let splices = video_patch.is_some_and(|video| video["prompt"] == "splice");
+            if !video_tokenizer && !splices {
                 planner.video = None;
             }
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
@@ -3590,6 +3595,8 @@ fn resolve_muse_spark_video(
 struct ModelDir<'a> {
     path: &'a std::path::Path,
     patches: &'a BTreeMap<String, Value>,
+    /// The patch that the engine puts on the resolved spec.
+    spec_patch: Option<&'a Map<String, Value>>,
     applied: RefCell<BTreeSet<String>>,
 }
 
@@ -3598,6 +3605,7 @@ impl<'a> ModelDir<'a> {
         Self {
             path,
             patches,
+            spec_patch: None,
             applied: RefCell::default(),
         }
     }

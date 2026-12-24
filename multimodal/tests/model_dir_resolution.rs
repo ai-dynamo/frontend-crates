@@ -8,14 +8,17 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::MmError;
+use dynamo_multimodal::models::glm5_next::{
+    Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoPrompt,
+};
 use dynamo_multimodal::models::qwen_vl::Resampler;
 use dynamo_multimodal::models::step3_vl::Step3VlSizing;
 use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, PositionOutput};
 use dynamo_multimodal::registry::PositionKind::{self, MRope, Rope1D};
 use dynamo_multimodal::registry::ResizeOwner::{self, Family, ImageProcessor};
 use dynamo_multimodal::registry::{
-    MediaTokenIds, ProcessorSpec, build_processor, glm5_next_pixel_spec, spec_from_hf_configs,
-    spec_from_model_dir,
+    MediaSettings, MediaTokenIds, ProcessorSpec, build_processor, glm5_next_pixel_spec,
+    spec_from_hf_configs, spec_from_model_dir,
 };
 use serde_json::{Value, json};
 
@@ -1102,6 +1105,25 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
         ] {
             let spec = resolve(&settings, Some(file));
             assert_eq!(pixels(spec), without_video, "{file}");
+        }
+        let served = |rules: Value| {
+            let mut files = shipped().files;
+            files.push(("tokenizer.json", json!({})));
+            let settings = json!({"video": {"spec_patch": {"video": rules}}});
+            let settings: MediaSettings = serde_json::from_value(settings).unwrap();
+            let specs = settings.specs(&ModelDir::new(&files).0);
+            specs.video.map(|served| served.spec)
+        };
+        let mut spliced = with_video.clone();
+        let video = spliced.planner.video.as_mut().unwrap();
+        video.fit = Glm5NextVideoFit::Pad;
+        video.budget = Glm5NextVideoBudget::PerVideo;
+        video.prompt = Glm5NextVideoPrompt::Splice;
+        let rules = json!({"fit": "pad", "budget": "per_video", "prompt": "splice"});
+        assert_eq!(pixels(served(rules)), spliced);
+        for rules in [json!({}), json!({"prompt": "retokenize"})] {
+            let spec = served(rules.clone());
+            assert!(matches!(spec, Err(MmError::Unsupported { .. })), "{rules}");
         }
         for fields in [
             json!({"min_image_tokens": 64}),
