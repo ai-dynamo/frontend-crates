@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.9](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.8...dynamo-parsers-v2-v0.11.9) - 2026-12-24
+
+### Bug fixes
+
+- *(parsers-v2)* Honor rejection of incomplete native tool calls ([#804](https://github.com/ai-dynamo/frontend-crates/pull/804))
+
 ## [0.11.8](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.7...dynamo-parsers-v2-v0.11.8) - 2026-12-24
 
 ### Features
