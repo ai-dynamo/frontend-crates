@@ -680,6 +680,16 @@ family's class is refused there too. A `video_processor` block that
 the pipeline can honor fills `Glm5NextSpec.video`; any other block leaves it
 `None` and never fails the resolve.
 
+Transformers also takes processor settings from `tokenizer_config.json`, and
+tokenizes the whole prompt after it expands a video. `spec_from_model_dir` thus
+reads the tokenizer files. It refuses a `tokenizer_config.json` that changes how
+an image is resized or normalized, and one that sets `split_special_tokens`. It
+leaves `Glm5NextSpec.video` `None` for a setting that can change the expanded
+prompt: truncation, padding, a post-processor that adds tokens, another tokenizer
+class, a special token that `tokenizer.json` does not hold, or a setting that it
+does not know. The other loaders do not see these files, so their caller must
+check them.
+
 `registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives the
 pixel spec (`Glm5NextImageSpec`, images and video) from the same files, for
 `ProcessorSpec::Glm5NextImage`. It is stricter than the planner: `image_mean`

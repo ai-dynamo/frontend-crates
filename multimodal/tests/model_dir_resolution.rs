@@ -1043,6 +1043,92 @@ fn glm_refuses_another_image_or_video_class_that_config_json_selects() {
     }
 }
 
+/// transformers takes settings for images and for the expanded prompt from the tokenizer files.
+#[test]
+fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
+    let settings = json!({
+        "backend": "tokenizers", "eos_token": "<|endoftext|>", "padding_side": "left",
+        "extra_special_tokens": ["<|endoftext|>", "<|system|>"], "model_max_length": 1048576,
+        "model_specific_special_tokens": {}, "tokenizer_class": "TokenizersBackend"
+    });
+    let tokenizer = json!({
+        "truncation": null, "padding": null, "post_processor": {"type": "ByteLevel"},
+        "added_tokens": [
+            {"id": 154820, "content": "<|endoftext|>"}, {"id": 154826, "content": "<|system|>"}
+        ]
+    });
+    let with = |base: &Value, fields: Value| {
+        let mut json = base.clone();
+        let fields = fields.as_object().unwrap().clone();
+        json.as_object_mut().unwrap().extend(fields);
+        json
+    };
+    for shipped in [glm5_next, glm_loop] {
+        let resolve = |settings: &Value, tokenizer: &Value, file: Option<&'static str>| {
+            let mut files = shipped().files;
+            files.push(("tokenizer_config.json", settings.clone()));
+            files.push(("tokenizer.json", tokenizer.clone()));
+            files.extend(file.map(|file| (file, json!({}))));
+            spec_from_model_dir(&ModelDir::new(&files).0)
+        };
+        let pixels = |spec| match spec {
+            Ok(ProcessorSpec::Glm5NextImage(pixels)) => pixels,
+            other => panic!("{other:?}"),
+        };
+        let with_video = pixels(resolve(&settings, &tokenizer, None));
+        assert!(with_video.planner.video.is_some());
+        let mut without_video = with_video.clone();
+        without_video.planner.video = None;
+
+        for fields in [
+            json!({"max_length": 57}),
+            json!({"processor_class": "Glm5NextProcessor", "split_special_tokens": false}),
+            json!({"pad_token": {"content": "<|endoftext|>"}, "bos_token": null}),
+        ] {
+            let spec = resolve(&with(&settings, fields.clone()), &tokenizer, None);
+            assert_eq!(pixels(spec), with_video, "{fields}");
+        }
+        for fields in [
+            json!({"truncation": true, "truncation_side": "left", "max_length": 57}),
+            json!({"pad_to_multiple_of": 64}),
+            json!({"tokenizer_class": "LlamaTokenizerFast"}),
+            json!({"image_token": "<|system|>"}),
+            json!({"extra_special_tokens": {"image_token": "<|system|>"}}),
+            json!({"extra_special_tokens": ["0.0 seconds"]}),
+            json!({"pad_token": "0.0 seconds"}),
+            json!({"added_tokens_decoder": {"154856": {"content": "0.0 seconds"}}}),
+        ] {
+            let spec = resolve(&with(&settings, fields.clone()), &tokenizer, None);
+            assert_eq!(pixels(spec), without_video, "{fields}");
+        }
+        for fields in [
+            json!({"truncation": {"max_length": 57}}),
+            json!({"padding": {"pad_to_multiple_of": 64}}),
+            json!({"post_processor": {"type": "TemplateProcessing"}}),
+            json!({"post_processor": {"type": "Sequence"}}),
+        ] {
+            let spec = resolve(&settings, &with(&tokenizer, fields.clone()), None);
+            assert_eq!(pixels(spec), without_video, "{fields}");
+        }
+        for file in ["special_tokens_map.json", "added_tokens.json"] {
+            let spec = resolve(&settings, &tokenizer, Some(file));
+            assert_eq!(pixels(spec), without_video, "{file}");
+        }
+        for fields in [
+            json!({"min_image_tokens": 64}),
+            json!({"do_resize": false}),
+            json!({"image_mean": [0, 0, 0]}),
+            json!({"split_special_tokens": true}),
+        ] {
+            let spec = resolve(&with(&settings, fields.clone()), &tokenizer, None);
+            assert!(
+                matches!(spec, Err(MmError::Unsupported { .. })),
+                "{fields}: {spec:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_malformed_id_or_an_unknown_processor_knob_is_refused() {
     let mut malformed = qwen25_vl();

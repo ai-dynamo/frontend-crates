@@ -543,6 +543,94 @@ const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
 /// and `max_image_size` is a sentinel.
 const GLM5_NEXT_VIDEO_INERT: &[&str] = &["num_frames", "max_image_size", "return_metadata"];
 
+/// The `tokenizer_config.json` settings that leave the tokens of an expanded video to
+/// `tokenizer.json`. Transformers passes most others to the call or to the tokenizer.
+const GLM5_NEXT_TOKENIZER_KEYS: &[&str] = &[
+    "backend",
+    "bos_token",
+    "chat_template",
+    "clean_up_tokenization_spaces",
+    "do_lower_case",
+    "eos_token",
+    "extra_special_tokens",
+    "is_local",
+    "max_length",
+    "model_max_length",
+    "model_specific_special_tokens",
+    "pad_token",
+    "padding_side",
+    "processor_class",
+    "remove_space",
+    "response_template",
+    "split_special_tokens",
+    "tokenizer_class",
+    "unk_token",
+];
+
+/// Whether transformers tokenizes an expanded video as `tokenizer.json` alone does. Refuses
+/// a `tokenizer_config.json` setting that `ProcessorMixin` applies to images.
+fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
+    let settings = read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
+    let fields = || settings.as_object().into_iter().flatten();
+    for (key, value) in fields() {
+        let name = key.as_str();
+        let image = GLM5_NEXT_GEOMETRY.contains(&name)
+            || GLM5_NEXT_PINNED.iter().any(|(knob, _)| *knob == name)
+            || (GLM5_NEXT_INERT.contains(&name) && name != "processor_class");
+        if image || (name == "split_special_tokens" && *value != false) {
+            return Err(MmError::unsupported(format!(
+                "glm5_next: tokenizer_config.json {name} = {value} cannot be honored"
+            )));
+        }
+    }
+    let class = (settings.get("tokenizer_class")).or_else(|| config.get("tokenizer_class"));
+    let own_class = class.is_some_and(|class| {
+        !matches!(
+            class.as_str(),
+            Some("TokenizersBackend" | "PreTrainedTokenizerFast")
+        )
+    });
+    // An object names tokenizer attributes, which can replace the processor's image token.
+    let names_attributes = ["extra_special_tokens", "model_specific_special_tokens"]
+        .iter()
+        .any(|key| (settings[key].as_object()).is_some_and(|tokens| !tokens.is_empty()));
+    let legacy_file = ["special_tokens_map.json", "added_tokens.json"]
+        .iter()
+        .any(|file| dir.join(file).is_file());
+    if own_class
+        || names_attributes
+        || legacy_file
+        || fields().any(|(key, _)| !GLM5_NEXT_TOKENIZER_KEYS.contains(&key.as_str()))
+    {
+        return Ok(false);
+    }
+    let Some(tokenizer) = read_optional_json(dir, "tokenizer.json")? else {
+        return Ok(true);
+    };
+    // Transformers adds a special token that tokenizer.json does not hold.
+    let added = |token: &Value| {
+        let content = token.get("content").unwrap_or(token);
+        (tokenizer["added_tokens"].as_array().into_iter().flatten())
+            .any(|row| row["content"] == *content)
+    };
+    let mut special = (settings["extra_special_tokens"]
+        .as_array()
+        .into_iter()
+        .flatten())
+    .chain(
+        fields()
+            .filter(|(key, _)| key.ends_with("_token"))
+            .map(|(_, token)| token),
+    );
+    Ok(tokenizer["truncation"].is_null()
+        && tokenizer["padding"].is_null()
+        && matches!(
+            tokenizer["post_processor"]["type"].as_str(),
+            None | Some("ByteLevel")
+        )
+        && special.all(|token| token.is_null() || added(token)))
+}
+
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
     let read = |name: &str| {
         serde_json::from_value::<[f32; 3]>(knobs.get(name).cloned().unwrap_or(Value::Null)).map_err(
@@ -791,7 +879,9 @@ fn resolve_glm5_next_video(
 /// processor's normalization and resampler. Stricter than the planner: knobs
 /// that shape pixel values must keep the values the pipeline mirrors,
 /// `image_mean` and `image_std` are required, and a `video_processor` block
-/// the pipeline cannot honor is an `Err` rather than video left off.
+/// the pipeline cannot honor is an `Err` rather than video left off. The caller must know
+/// that the tokenizer files change neither the processor settings nor the expanded prompt.
+/// [`spec_from_model_dir`] checks this.
 pub fn glm5_next_pixel_spec(
     config_json: &str,
     processor_config_json: &str,
@@ -2072,7 +2162,9 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
 /// directory reads the processor files, `tokenizer_config.json` for the name of
 /// the image token and `tokenizer.json` for its id. A `glm5_next` or `glm_loop` directory
 /// gives the pixel spec of [`glm5_next_pixel_spec`] when its files allow one, else the
-/// count-only planner. A `llava` or `llava_next` directory takes the
+/// count-only planner. It has no video when `tokenizer_config.json` or `tokenizer.json`
+/// changes the expanded prompt, for example with truncation or an added first token; the
+/// loaders without a directory cannot check this. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
 /// selects when that class belongs to another family, and so does a `glm5_next`,
@@ -2117,7 +2209,11 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
         Some("glm5_next" | "glm_loop") => {
             let sources = processor_sources_in(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
-            let planner = resolve_glm5_next(&config, &sources)?;
+            let video_tokenizer = glm5_next_video_tokenizer(dir, &config)?;
+            let mut planner = resolve_glm5_next(&config, &sources)?;
+            if !video_tokenizer {
+                planner.video = None;
+            }
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
                 ProcessorSpec::Glm5Next(planner),
                 ProcessorSpec::Glm5NextImage,
