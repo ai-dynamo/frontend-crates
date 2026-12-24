@@ -899,6 +899,7 @@ def test_scenario_families_matches_declared_scope():
         "arg_string_null_ref": set(FAMILIES) - {"gpt_oss"},
         "arg_null_mixed_labels": set(FAMILIES),
         "glm_ref_object": set(FAMILIES),
+        "local_anchor_parameter_types": set(FAMILIES),
         "glm_ref_encoded_targets": set(FAMILIES),
         "glm_ref_json_looking_strings": set(FAMILIES),
         "glm_ref_scalar_types": set(FAMILIES),

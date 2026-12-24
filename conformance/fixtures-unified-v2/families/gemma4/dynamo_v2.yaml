@@ -7021,3 +7021,18 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  local_anchor_parameter_types:
+    case_key: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 0328ef1911b93c5788ace1924929a21892ceb82a89fe81a9917fdd938e29fd9a
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"batch_size":2,"label":"2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"batch_size":2,"label":"2"}'
+          complete: true
+      - expected: []

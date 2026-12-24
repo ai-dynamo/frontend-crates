@@ -75,6 +75,25 @@ tools:
         Literal:
           const: '42'
     strict: true
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_be922244cdee705c:
   - name: get_weather
     parameters:
@@ -1892,6 +1911,13 @@ requests:
     - 1
     - 45
     - 41
+  0453d731386ba72fd14d4e49100552b01fc992cc1312e3b25964b8c4a441c1d7:
+    input: <tool_call>{"name":"capture_payload","arguments":{"batch_size":2,"label":"2"}}</tool_call>
+    tools: tools_18e2e35c71b504b2
+    chunk_sizes:
+    - 11
+    - 67
+    - 12
   05459ddeb7950a84ef171d818b971454d130ab08d05da2cea30b0af0a69d6d0e:
     input: <tool_call>{"name":"get_weather","arguments":{"city":"Paris"}}</tool_call>The forecast shows clear skies for the rest of the week.
     tools: tools_cbf47ccf5fd2ef00
@@ -9235,3 +9261,15 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 0453d731386ba72fd14d4e49100552b01fc992cc1312e3b25964b8c4a441c1d7
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

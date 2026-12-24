@@ -48,6 +48,19 @@ fn object(property: Value) -> Value {
     json!({"type": "object", "properties": {"value": property}})
 }
 
+#[test]
+fn named_anchors_preserve_native_argument_types() {
+    for (kind, expected) in [("integer", json!(2)), ("string", json!("2"))] {
+        let schema = json!({
+            "type": "object", "properties": {"value": {"$ref": "#batchSize"}},
+            "$defs": {"count": {"$anchor": "batchSize", "type": kind}}
+        });
+        let args = json!({"value": expected});
+        assert_eq!(glm47(schema.clone(), "2"), args);
+        assert_eq!(minimax_m3(schema, "<value>2</value>"), args);
+    }
+}
+
 // Many `$defs` models must not stop references from resolving: the `$id`
 // resources are found by one pass over the whole schema.
 #[test]

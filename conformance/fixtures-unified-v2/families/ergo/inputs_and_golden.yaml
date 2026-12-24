@@ -899,6 +899,25 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_84d891e8e63c96d4:
   - name: schema_probe
     parameters:
@@ -3341,6 +3360,21 @@ requests:
       - done
       - null
       - '{"name":"get_weather","arguments":{"city":"Paris"}}'
+      - null
+      - null
+  6cf1049dea4c864e21ce95b3d1cf5bbbe7f3cc7327d6382ca7eba45ce8c94d76:
+    input: '{"name":"capture_payload","arguments":{"batch_size":2,"label":"2"}}'
+    tools: tools_18e2e35c71b504b2
+    chunks:
+    - delta_text: '{"name":"capture_payload","arguments":{"batch_size":2,"label":"2"}}'
+      token_ids:
+      - 10
+      - 1000
+      - 11
+      - 248
+      admitted_pieces:
+      - null
+      - '{"name":"capture_payload","arguments":{"batch_size":2,"label":"2"}}'
       - null
       - null
   6ef44dac5a4d47226435698a76ebfdf5ad6fa73987df076c7d7c1491af7bf814:
@@ -7729,3 +7763,15 @@ cases:
       name: echo
       arguments:
         value: Café
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 6cf1049dea4c864e21ce95b3d1cf5bbbe7f3cc7327d6382ca7eba45ce8c94d76
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

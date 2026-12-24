@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use serde_json::Value;
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ops::Deref;
@@ -36,6 +37,8 @@ pub(crate) struct SchemaIndex {
     pointers: Vec<String>,
     // `$id` values as written, including the root's, mapped to their resources.
     ids: HashMap<String, usize>,
+    // Absolute JSON pointers by resource and plain name. None marks a duplicate.
+    anchors: Anchors,
     // The enclosing resource of each schema-position node, by address, recorded
     // only when the root embeds another resource; otherwise every node belongs
     // to the root.
@@ -43,6 +46,7 @@ pub(crate) struct SchemaIndex {
 }
 
 type Resources = SchemaIndex;
+type Anchors = HashMap<usize, HashMap<String, Option<String>>>;
 
 fn address(node: &Value) -> usize {
     std::ptr::from_ref(node) as usize
@@ -90,7 +94,12 @@ impl<'a> RefScope<'a> {
         } else {
             0
         };
-        resolve_pointer(self.root.pointer(&resources.pointers[resource])?, fragment)
+        let fragment = decode_fragment(fragment)?;
+        if fragment.is_empty() || fragment.starts_with('/') {
+            return resolve_pointer(self.root.pointer(&resources.pointers[resource])?, &fragment);
+        }
+        let pointer = resources.anchors.get(&resource)?.get(fragment.as_ref())?;
+        self.root.pointer(pointer.as_deref()?)
     }
 
     // `{keyword: [copies of schemas]}`, whose nodes resolve references against
@@ -106,8 +115,8 @@ impl<'a> RefScope<'a> {
                 // A copy has the original's structure, so both walks visit
                 // corresponding nodes in the same order.
                 let mut originals = Vec::new();
-                visit_schemas(original, |node, _| originals.push(node));
-                visit_schemas(copy, |node, _| nodes.push(std::ptr::from_ref(node)));
+                visit_schemas(original, None, |node, _| originals.push(node));
+                visit_schemas(copy, None, |node, _| nodes.push(std::ptr::from_ref(node)));
                 let start = nodes.len() - originals.len();
                 for (node, original) in nodes[start..].iter().zip(originals) {
                     if let Some(resource) = self.resource_of(resources, original) {
@@ -146,7 +155,8 @@ impl<'a> RefScope<'a> {
     }
 
     fn build(&self) -> SchemaIndex {
-        let pointers = visit_schemas(self.root, |_, _| {});
+        let mut anchors = HashMap::new();
+        let pointers = visit_schemas(self.root, Some(&mut anchors), |_, _| {});
         let mut ids = HashMap::new();
         for (index, pointer) in pointers.iter().enumerate() {
             if let Some(id) = self
@@ -160,7 +170,7 @@ impl<'a> RefScope<'a> {
         }
         let mut enclosing = HashMap::new();
         if pointers.len() > 1 {
-            visit_schemas(self.root, |node, resource| {
+            visit_schemas(self.root, None, |node, resource| {
                 enclosing.insert(address(node), resource);
             });
         }
@@ -168,6 +178,7 @@ impl<'a> RefScope<'a> {
             root: address(self.root),
             pointers,
             ids,
+            anchors,
             enclosing,
         }
     }
@@ -214,7 +225,11 @@ enum Member<'v> {
 // Calls `visit` with every object schema reachable through schema keywords and
 // the index of the resource enclosing it, and returns each resource's JSON
 // Pointer, the root's first. Iterative, so deep schemas cannot exhaust the stack.
-fn visit_schemas<'v>(root: &'v Value, mut visit: impl FnMut(&'v Value, usize)) -> Vec<String> {
+fn visit_schemas<'v>(
+    root: &'v Value,
+    mut anchors: Option<&mut Anchors>,
+    mut visit: impl FnMut(&'v Value, usize),
+) -> Vec<String> {
     let mut pointers = vec![String::new()];
     let mut steps: Vec<Step<'v>> = Vec::new();
     // Each pending schema, its enclosing resource, and the step that reached it.
@@ -230,6 +245,17 @@ fn visit_schemas<'v>(root: &'v Value, mut visit: impl FnMut(&'v Value, usize)) -
             }
             _ => resource,
         };
+        if let Some(index) = anchors.as_deref_mut()
+            && let Some(name) = node.get("$anchor").and_then(Value::as_str)
+            && valid_anchor(name)
+        {
+            index
+                .entry(resource)
+                .or_default()
+                .entry(name.to_owned())
+                .and_modify(|target| *target = None)
+                .or_insert_with(|| Some(step.map_or_else(String::new, |at| pointer(&steps, at))));
+        }
         visit(schema, resource);
         for (keyword, value) in node {
             let mut child = |member, schema| {
@@ -303,28 +329,35 @@ fn escape(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
 }
 
+// JSON Schema 2020-12 plain-name fragments.
+fn valid_anchor(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+// URI percent-decoding precedes both anchor lookup and JSON Pointer decoding.
+fn decode_fragment(fragment: &str) -> Option<Cow<'_, str>> {
+    if !fragment.contains('%') {
+        return Some(Cow::Borrowed(fragment));
+    }
+    let mut bytes = fragment.bytes();
+    let mut result = Vec::with_capacity(fragment.len());
+    while let Some(byte) = bytes.next() {
+        result.push(if byte == b'%' {
+            let high = char::from(bytes.next()?).to_digit(16)?;
+            let low = char::from(bytes.next()?).to_digit(16)?;
+            ((high << 4) | low) as u8
+        } else {
+            byte
+        });
+    }
+    String::from_utf8(result).ok().map(Cow::Owned)
+}
+
 // Resolves a JSON Pointer fragment inside one resource. A pointer that passes
 // through an embedded resource or a dynamic reference scope is left unresolved.
-fn resolve_pointer<'a>(resource: &'a Value, fragment: &str) -> Option<&'a Value> {
-    // URI percent-decoding precedes JSON Pointer's ~0/~1 decoding.
-    let decoded;
-    let pointer = if fragment.contains('%') {
-        let mut bytes = fragment.bytes();
-        let mut result = Vec::with_capacity(fragment.len());
-        while let Some(byte) = bytes.next() {
-            result.push(if byte == b'%' {
-                let high = char::from(bytes.next()?).to_digit(16)?;
-                let low = char::from(bytes.next()?).to_digit(16)?;
-                ((high << 4) | low) as u8
-            } else {
-                byte
-            });
-        }
-        decoded = String::from_utf8(result).ok()?;
-        decoded.as_str()
-    } else {
-        fragment
-    };
+fn resolve_pointer<'a>(resource: &'a Value, pointer: &str) -> Option<&'a Value> {
     let mut bytes = pointer.bytes();
     while let Some(byte) = bytes.next() {
         if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
@@ -348,6 +381,53 @@ fn resolve_pointer<'a>(resource: &'a Value, fragment: &str) -> Option<&'a Value>
 mod tests {
     use super::RefScope;
     use serde_json::json;
+
+    #[test]
+    fn anchors_are_local_to_the_selected_resource() {
+        let root = json!({
+            "$defs": {
+                "count": {"$anchor": "batchSize", "type": "integer"},
+                "inner": {"$id": "urn:inner", "$defs": {
+                    "size": {"$anchor": "batchSize", "type": "string"},
+                    "other": {"$anchor": "private", "type": "boolean"}
+                }}
+            },
+            "properties": {"batch_size": {"$ref": "#batchSize"}}
+        });
+        let scope = RefScope::new(&root);
+        let inner = &root["$defs"]["inner"];
+        let target = &inner["$defs"]["size"];
+        assert_eq!(
+            scope.resolve(&root, "#batch%53ize"),
+            Some(&root["$defs"]["count"])
+        );
+        assert_eq!(scope.resolve(inner, "#batchSize"), Some(target));
+        assert_eq!(scope.resolve(&root, "urn:inner#batchSize"), Some(target));
+        assert_eq!(scope.resolve(&root, "#private"), None);
+        assert_eq!(scope.resolve(&root, "urn:missing#batchSize"), None);
+        assert_eq!(scope.resolve(&root, "#batchsize"), None);
+        let copy = scope.compose("anyOf", &[inner]);
+        assert_eq!(scope.resolve(&copy["anyOf"][0], "#batchSize"), Some(target));
+    }
+
+    #[test]
+    fn unresolved_anchors_never_guess_a_target() {
+        let root = json!({
+            "$anchor": "root",
+            "examples": [{"$anchor": "example"}],
+            "default": {"$anchor": "data"},
+            "$defs": {
+                "one": {"$anchor": "same", "type": "string"},
+                "two": {"$anchor": "same", "type": "number"},
+                "bad": {"$anchor": "1bad", "type": "integer"}
+            }
+        });
+        let scope = RefScope::new(&root);
+        assert_eq!(scope.resolve(&root, "#root"), Some(&root));
+        for name in ["#same", "#example", "#data", "#1bad", "#root%", "#root%FF"] {
+            assert_eq!(scope.resolve(&root, name), None, "{name}");
+        }
+    }
 
     #[test]
     fn fragments_resolve_against_the_enclosing_resource() {

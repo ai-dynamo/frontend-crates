@@ -36,7 +36,13 @@ def _local_reference(root_schema: dict, reference: str) -> dict:
     assert isinstance(reference, str) and reference.startswith("#"), reference
     fragment = unquote(reference[1:], errors="strict")
     assert not re.search(r"%(?![0-9a-fA-F]{2})", reference[1:]), reference
-    assert not fragment or fragment.startswith("/"), reference
+    if fragment and not fragment.startswith("/"):
+        # Only direct local definitions are used by the named-anchor fixtures.
+        assert re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", fragment), reference
+        targets = [node for node in root_schema.get("$defs", {}).values()
+                   if isinstance(node, dict) and "$id" not in node and node.get("$anchor") == fragment]
+        assert len(targets) == 1, reference
+        return targets[0]
     target = root_schema
     for part in fragment.split("/")[1:]:
         assert not re.search(r"~(?![01])", part), reference
@@ -65,7 +71,7 @@ def matches_schema(
     root_schema = schema if root_schema is None else root_schema
     nullable = _inherited_nullable or schema.get("nullable") is True
     assert schema.keys() <= {
-        "$id", "type", "properties", "items", "anyOf", "oneOf", "const", "enum",
+        "$id", "$anchor", "type", "properties", "items", "anyOf", "oneOf", "const", "enum",
         "nullable", "minLength", "required", "$ref", "$defs", "definitions",
         "allOf", "minimum", "additionalProperties", "not", "if", "then", "else",
         "description",

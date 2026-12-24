@@ -1529,6 +1529,25 @@ tools:
           oneOf:
           - type: string
           - type: integer
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_84d891e8e63c96d4:
   - name: schema_probe
     parameters:
@@ -6737,6 +6756,17 @@ requests:
     - 16
     - 8
     finish_step: true
+  c7b6313b43ba03e013d83e9a8c31bfee95abf71c433b539d322a305ecd56462b:
+    input: '<|start|>assistant to=capture_payload<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="batch_size">
+
+      2
+
+      </rfl:parameter><rfl:parameter name="label">
+
+      2
+
+      </rfl:parameter><|call|>'
+    tools: tools_18e2e35c71b504b2
   c81a2428132a777e876058012adc99aa6e5137a6c3a05b3ee0b6d74237ace7a2:
     input: '<|start|>assistant<|channel|>analysis<|message|>Check weather.<|end|><|start|>assistant<|channel|>final<|message|>
 
@@ -12527,3 +12557,15 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|end|>"}'
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: c7b6313b43ba03e013d83e9a8c31bfee95abf71c433b539d322a305ecd56462b
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

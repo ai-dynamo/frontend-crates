@@ -9684,3 +9684,18 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  local_anchor_parameter_types:
+    case_key: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 0c1a81aeb312f3fb1abb39cf4f4e6b54e6a71bf5a4334c7345bc9f82935a482f
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"batch_size":2,"label":"2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"batch_size":2,"label":"2"}'
+          complete: true
+      - expected: []

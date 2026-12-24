@@ -1308,6 +1308,25 @@ tools:
         Literal:
           const: 'null'
     strict: true
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_e4f3ce0956c11ca0:
   - name: get_weather
     parameters:
@@ -6511,6 +6530,9 @@ requests:
     - 5
     - 7
     finish_step: true
+  8c26e7240c02bd0684b044b930b9c653294134aa770093e02756b41bb2d0f76e:
+    input: <|open|>tools<|sep|><|open|>call tool="capture_payload" index="1"<|sep|><|open|>argument key="batch_size" type="integer"<|sep|>2<|close|>argument<|sep|><|open|>argument key="label" type="string"<|sep|>2<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
+    tools: tools_18e2e35c71b504b2
   8eeee6a1153be7798ec1c1bbe65af9fc0c4b2d8cdec34ec6f6c891598738ee04:
     input: <|open|>tools<|sep|><|open|>call tool="get_weather" index="1"<|sep|><|open|>argument key="city" type="string"<|sep|>null<|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>
     tools: tools_e4f3ce0956c11ca0
@@ -17930,3 +17952,15 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|close|>think<|sep|>"}'
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 8c26e7240c02bd0684b044b930b9c653294134aa770093e02756b41bb2d0f76e
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

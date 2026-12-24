@@ -1305,6 +1305,25 @@ tools:
           type: string
       required:
       - x
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_dc2ae18fede7bc39:
   - name: schema_probe
     parameters:
@@ -3456,6 +3475,9 @@ requests:
     chunk_sizes:
     - 57
     finish_step: true
+  9c8124377b1f9638f2ad0816c6af7996f865ad512216ebf6e3d5ea3e448628e1:
+    input: <|channel|>commentary to=functions.capture_payload <|constrain|>json<|message|>{"batch_size":2,"label":"2"}<|call|>
+    tools: tools_18e2e35c71b504b2
   9cf6415d1d9673619add68b7a89612a388d8556d25461ca82d2278a5d2a7884c:
     input: <|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value":"auto"}<|call|>
     tools: tools_dc2ae18fede7bc39
@@ -9045,3 +9067,15 @@ cases:
     - kind: text
       text: '".'
     display_id: UNIFIED.8-native_quoted_complete_call_default
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 9c8124377b1f9638f2ad0816c6af7996f865ad512216ebf6e3d5ea3e448628e1
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

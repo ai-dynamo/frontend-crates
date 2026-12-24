@@ -194,6 +194,25 @@ tools:
           type:
           - integer
           - string
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_8de7a56dafcceaa4:
   - name: schema_probe
     parameters:
@@ -2446,6 +2465,27 @@ requests:
     - 22
     - 8
     - 33
+  1237c9a42ab375d2b90614fe6364f609766c5a259d7f8909e7d0ed2cb2bc57e2:
+    input: '</think><tool_call>
+
+      <function=capture_payload>
+
+      <parameter=batch_size>
+
+      2
+
+      </parameter>
+
+      <parameter=label>
+
+      2
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_18e2e35c71b504b2
   129b3d9a4b5ca865fd685add68c079950e1f4a71652185503008e525fa25a2c7:
     input: '</think><tool_call>
 
@@ -14328,3 +14368,15 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: 1237c9a42ab375d2b90614fe6364f609766c5a259d7f8909e7d0ed2cb2bc57e2
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

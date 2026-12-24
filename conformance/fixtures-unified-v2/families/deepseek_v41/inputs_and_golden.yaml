@@ -1260,6 +1260,25 @@ tools:
           type: string
       required:
       - location
+  tools_18e2e35c71b504b2:
+  - name: capture_payload
+    parameters:
+      type: object
+      $defs:
+        count:
+          $anchor: batchSize
+          type: integer
+        label:
+          $anchor: batchLabel
+          type: string
+      properties:
+        batch_size:
+          $ref: '#batchSize'
+        label:
+          $ref: '#batchLabel'
+      required:
+      - batch_size
+      - label
   tools_eb27882cf50cbcb6:
   - name: schema_probe
     parameters:
@@ -4620,6 +4639,9 @@ requests:
     - 14
     - 36
     finish_step: true
+  a18c7f5407dfe4bf54f95debdca478935a356614af5756127bad11e5cd4c02ec:
+    input: <｜DSML｜ calls><｜DSML｜ invoke name="capture_payload"><｜DSML｜ parameter name="batch_size" string="false">2</｜DSML｜ parameter><｜DSML｜ parameter name="label" string="true">2</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+    tools: tools_18e2e35c71b504b2
   a18e3d12277c6e233190e207c3a17f494a495ad98dadc6ce5fd5804f290b6a1f:
     init:
       starting_state: Response
@@ -11082,3 +11104,15 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  local_anchor_parameter_types:
+    description: The batch size references a local integer anchor. The label references a string anchor with the same raw digits. GLM and Qwen exercise schema-driven typing; explicitly typed grammars preserve native values with unresolved refs in the request, without proving reference resolution.
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-schema-references-local_anchor_parameter_types
+    request: a18c7f5407dfe4bf54f95debdca478935a356614af5756127bad11e5cd4c02ec
+    golden:
+    - kind: tool_call
+      name: capture_payload
+      arguments:
+        batch_size: 2
+        label: '2'

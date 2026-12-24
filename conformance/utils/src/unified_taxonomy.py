@@ -116,6 +116,7 @@ UNIFIED_TAX = {
     "arg_string_null_ref": (7, "5.ref"),
     "arg_null_mixed_labels": (7, "4.mixed_labels"),
     "glm_ref_object": (7, "9"),
+    "local_anchor_parameter_types": (7, "11.anchor"),
     "glm_ref_encoded_targets": (7, "11"),
     "glm_ref_json_looking_strings": (7, "12"),
     "glm_ref_scalar_types": (7, "13"),
