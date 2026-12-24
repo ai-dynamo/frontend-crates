@@ -691,7 +691,9 @@ one that both checkpoints ship, a special token that they do not name, or a
 `tokenizer.json` that the directory lacks. The other loaders do not see these
 files, so their caller must check them. An engine that takes the expanded ids from
 the host sets `{"video": {"prompt": "splice"}}` in its `MediaSettings` spec patch.
-The resolver then keeps the video for every tokenizer.
+The resolver then does not check the special tokens or the bytes of
+`tokenizer.json`. It still leaves the video `None` for the other settings, because
+transformers can sample other frames for them, for example for `fps`.
 
 `registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives the
 pixel spec (`Glm5NextImageSpec`, images and video) from the same files, for

@@ -124,7 +124,7 @@ pub enum Glm5NextVideoPrompt {
     /// video for a tokenizer that can change them.
     #[default]
     Retokenize,
-    /// It takes the expanded ids from the host, so any tokenizer works.
+    /// It takes the expanded ids from the host, so any `tokenizer.json` works.
     Splice,
 }
 

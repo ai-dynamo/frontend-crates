@@ -595,7 +595,8 @@ const GLM5_NEXT_SPECIAL_TOKENS: &[&str] = &[
 const GLM5_NEXT_TOKENIZER: &str =
     "95875d64ad7f0287b7c4c3ac262475aff876301b4d71c31a939496f92d0a4836";
 
-/// Whether transformers tokenizes an expanded video as `tokenizer.json` alone does. Refuses
+/// Whether transformers samples a video as the `video_processor` settings say and, unless
+/// the engine takes the expanded ids, tokenizes it as `tokenizer.json` alone does. Refuses
 /// a `tokenizer_config.json` setting that `ProcessorMixin` applies to images.
 fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
     let settings = read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
@@ -631,6 +632,10 @@ fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
         || fields().any(|(key, _)| !GLM5_NEXT_TOKENIZER_KEYS.contains(&key.as_str()))
     {
         return Ok(false);
+    }
+    let video_patch = dir.spec_patch.and_then(|patch| patch.get("video"));
+    if video_patch.is_some_and(|video| video["prompt"] == "splice") {
+        return Ok(true);
     }
     // Transformers adds a special token that tokenizer.json does not hold.
     let mut special = (settings["extra_special_tokens"].as_array())
@@ -2181,9 +2186,9 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
 /// gives the pixel spec of [`glm5_next_pixel_spec`] when its files allow one, else the
 /// count-only planner. It has no video when `tokenizer_config.json` or `tokenizer.json`
 /// can change the expanded prompt, for example with truncation or an added first token; the
-/// loaders without a directory cannot check this. A [`MediaSettings`] spec patch with
-/// `Glm5NextVideoPrompt::Splice` turns this check off, for an engine that takes the
-/// expanded ids. A `llava` or `llava_next` directory takes the
+/// loaders without a directory cannot check this. With
+/// `Glm5NextVideoPrompt::Splice` in a [`MediaSettings`] spec patch, the special tokens and
+/// the bytes of `tokenizer.json` are not checked. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
 /// selects when that class belongs to another family, and so does a `glm5_next`,
@@ -2230,9 +2235,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             check_auto_processor_class(dir, &config, &sources)?;
             let video_tokenizer = glm5_next_video_tokenizer(dir, &config)?;
             let mut planner = resolve_glm5_next(&config, &sources)?;
-            let video_patch = dir.spec_patch.and_then(|patch| patch.get("video"));
-            let splices = video_patch.is_some_and(|video| video["prompt"] == "splice");
-            if !video_tokenizer && !splices {
+            if !video_tokenizer {
                 planner.video = None;
             }
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(

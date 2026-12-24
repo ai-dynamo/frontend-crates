@@ -1106,9 +1106,9 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             let spec = resolve(&settings, Some(file));
             assert_eq!(pixels(spec), without_video, "{file}");
         }
-        let served = |rules: Value| {
+        let served = |rules: &Value, file: (&'static str, Value)| {
             let mut files = shipped().files;
-            files.push(("tokenizer.json", json!({})));
+            files.push(file);
             let settings = json!({"video": {"spec_patch": {"video": rules}}});
             let settings: MediaSettings = serde_json::from_value(settings).unwrap();
             let specs = settings.specs(&ModelDir::new(&files).0);
@@ -1119,11 +1119,24 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
         video.fit = Glm5NextVideoFit::Pad;
         video.budget = Glm5NextVideoBudget::PerVideo;
         video.prompt = Glm5NextVideoPrompt::Splice;
-        let rules = json!({"fit": "pad", "budget": "per_video", "prompt": "splice"});
-        assert_eq!(pixels(served(rules)), spliced);
-        for rules in [json!({}), json!({"prompt": "retokenize"})] {
-            let spec = served(rules.clone());
-            assert!(matches!(spec, Err(MmError::Unsupported { .. })), "{rules}");
+        let splice = json!({"fit": "pad", "budget": "per_video", "prompt": "splice"});
+        let tokenizer = ("tokenizer.json", json!({}));
+        let config = |fields: Value| ("tokenizer_config.json", with(&fields));
+        for file in [tokenizer.clone(), config(json!({"pad_token": "<pad>"}))] {
+            assert_eq!(pixels(served(&splice, file)), spliced);
+        }
+        for (rules, file) in [
+            (&json!({}), tokenizer.clone()),
+            (&json!({"prompt": "retokenize"}), tokenizer),
+            (&splice, config(json!({"fps": 1}))),
+            (&splice, config(json!({"do_sample_frames": false}))),
+            (&splice, ("special_tokens_map.json", json!({"fps": 1}))),
+        ] {
+            let spec = served(rules, file.clone());
+            assert!(
+                matches!(spec, Err(MmError::Unsupported { .. })),
+                "{rules} {file:?}"
+            );
         }
         for fields in [
             json!({"min_image_tokens": 64}),
