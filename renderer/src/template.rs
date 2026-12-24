@@ -12,12 +12,14 @@ use super::kimi_k3::KimiVersion;
 mod context;
 mod effort;
 mod formatters;
+mod hf_jinja;
 mod minimax_m2;
 mod oai;
 mod tokcfg;
 mod tool_result_order;
 
 use super::{OAIPromptFormatter, PromptFormatter};
+pub use hf_jinja::HfJinjaRenderer;
 pub use oai::may_be_fix_tool_schema;
 pub(crate) use oai::tools_before_schema_backfill;
 pub use tokcfg::{ChatTemplate, ChatTemplateValue};
