@@ -334,12 +334,16 @@ fn extract_responses_input(req: &Value) -> String {
             .iter()
             .filter_map(|item| {
                 let content = item.get("content")?;
+                let is_assistant = item["role"] == "assistant";
                 match content {
                     Value::String(s) => Some(s.clone()),
                     Value::Array(parts) => Some(
                         parts
                             .iter()
-                            .filter_map(|p| p.get("text").or_else(|| p.get("refusal"))?.as_str())
+                            .filter_map(|p| match p.get("text") {
+                                None if is_assistant => p.get("refusal")?.as_str(),
+                                text => text?.as_str(),
+                            })
                             .collect::<Vec<_>>()
                             .join(" "),
                     ),
@@ -394,11 +398,14 @@ mod tests {
         let request = json!({"input": [
             {"role": "user", "content": "q1"},
             {"role": "assistant", "content": [
-                {"type": "output_text", "text": "Sorry."},
                 {"type": "refusal", "refusal": "I can't."},
+                {"type": "output_text", "text": "Sorry."},
             ]},
-            {"role": "user", "content": [{"type": "input_text", "text": "q2"}]},
+            {"role": "user", "content": [
+                {"type": "input_text", "text": "q2"},
+                {"type": "refusal", "refusal": "ignored"},
+            ]},
         ]});
-        assert_eq!(extract_responses_input(&request), "q1\nSorry. I can't.\nq2");
+        assert_eq!(extract_responses_input(&request), "q1\nI can't. Sorry.\nq2");
     }
 }
