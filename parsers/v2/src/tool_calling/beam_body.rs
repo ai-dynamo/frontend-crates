@@ -22,8 +22,9 @@
 use crate::tool_calling::arguments::schema::types::{
     LiteralTypes, SchemaType, categorize_type, collect_allowed_types,
 };
+use crate::tool_calling::arguments::schema::{Candidate, Fit, SchemaFacts};
 use crate::tool_calling::arguments::{
-    coerce_integral_number, is_integer_literal, normalize_decimal_spelling,
+    coerce_integral_number, is_integer_literal, normalize_decimal_spelling, raw_number_literal,
 };
 use crate::tool_calling::beam_py::{self, PyDict, PyValue};
 use crate::tool_calling::scan::JsonStringState;
@@ -1030,7 +1031,28 @@ pub(crate) fn typed_value(schema: Option<&ParameterSchema>, raw: &str) -> PyValu
     {
         types.retain(|kind| kind != "number");
     }
-    coerce(raw, &types)
+    let value = coerce(raw, &types);
+    // Mixed slots initially classify a decimal as a number, never an integer.
+    // Override the text fallback only when the schema proves it is invalid and
+    // an exact integer fits. Preserve identifiers and ambiguous strings.
+    if matches!(value, PyValue::Str(_))
+        && let Some(schema) = schema
+        && types.iter().any(|kind| kind == "integer")
+        && types.iter().any(|kind| kind == "string")
+        && raw_number_literal(raw).is_some()
+        && let Some(integer) = coerce_integral_number(raw)
+    {
+        let integer = integer.to_value();
+        let mut facts = SchemaFacts::new(&schema.schema);
+        if (integer.is_i64() || integer.is_u64())
+            && facts.value_fit(&schema.schema, Candidate::Text(raw)) == Fit::Rejects
+            && facts.value_fit(&schema.schema, Candidate::Json(&integer)) == Fit::Fits
+            && !facts.exhausted
+        {
+            return PyValue::from_json(&integer);
+        }
+    }
+    value
 }
 
 /// Whether [`typed_value`] serves this parameter's text verbatim as a JSON string: no
@@ -1638,6 +1660,32 @@ mod tests {
                 super::typed_value(Some(&super::ParameterSchema::new(&schema, &schema)), "3.0")
                     .dumps(),
                 expected
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_decimal_requires_a_proven_integer_and_rejected_text() {
+        let mixed = json!({"oneOf": [
+            {"type": "integer", "maximum": 9007199254740993_u64},
+            {"type": "string", "enum": ["auto", "3.0"]}
+        ]});
+        let schema = super::ParameterSchema::new(&mixed, &mixed);
+        for (raw, expected) in [
+            ("-4.2e1", "-42"),
+            ("9007199254740993.0", "9007199254740993"),
+            ("9007199254740994.0", r#""9007199254740994.0""#),
+            ("3.0", r#""3.0""#),
+            ("3.0000000000000001", r#""3.0000000000000001""#),
+            ("007", r#""007""#),
+            ("07.0", r#""07.0""#),
+            (" 7.0", r#"" 7.0""#),
+            ("1e400", r#""1e400""#),
+        ] {
+            assert_eq!(
+                super::typed_value(Some(&schema), raw).dumps(),
+                expected,
+                "{raw}"
             );
         }
     }

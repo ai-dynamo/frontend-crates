@@ -625,6 +625,7 @@ Beam (`<|start|>assistant[ to=NAME]<|channel|>analysis|final[ <|constrain|>xml]<
 
 - **`beam-empty_args_no_close`** (`empty_args_no_close`) A header for a strict tool with no properties, then EOS (no parameter tags, no `<|call|>`). Beam's serving grammar makes the parameter body optional for such a tool and lets EOS stand for the closer, so the parser emits `noop({})`. Beam-specific: the other grammars need an argument body or an inner closing marker.
 - **`beam-optional_args_no_close`** (`optional_args_no_close`) The same bare header for a tool whose only property is optional. Nothing is required, so it is the call `noop({})`; a required argument keeps a bare header a truncation.
+- **`beam-implicit_integer_or_literal`** Only Beam lets the next `<rfl:parameter>` opener terminate an untyped value. The first value `3.0` must become integer `3` because the string branch permits only `auto` and `max`. The second value `auto` stays a string.
 
 ## Authoring a case: what to check BEFORE adding one
 

@@ -10072,3 +10072,18 @@ records:
         - kind: text
           text: '{"note":"<|end|>"}'
       - expected: []
+  implicit_integer_or_literal:
+    case_key: UNIFIED.beam-implicit_integer_or_literal
+    request: ce18b12dbc66ce7957de4dc34e45c83fafc591721e2584aa1a720c13de0bd89f
+    output:
+      assembled:
+      - kind: tool_call
+        name: vent
+        arguments: '{"intake": 3, "exhaust": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: vent
+          arguments: '{"intake": 3, "exhaust": "auto"}'
+          complete: true
+      - expected: []
