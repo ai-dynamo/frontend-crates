@@ -116,7 +116,7 @@ impl MediaSettings {
     ///
     /// A modality is `Err` when it is `inexact`, when it patches a file that
     /// the directory lacks or that the resolver does not read, when its spec
-    /// patch does not take effect or changes the [`ProcessorSpec`] variant, when it has
+    /// patch does not take effect or changes the processor, when it has
     /// another stage, another param or a second `select` or `token_pruning`
     /// stage, or when [`build_processor`] refuses its spec or gives a
     /// processor that does not take that modality.
@@ -151,22 +151,38 @@ impl ModalitySettings {
 impl ProcessorSpec {
     /// The spec under `patch`, an RFC 7396 JSON merge patch on the serialized
     /// spec, except that a patch object whose target is null does not merge.
-    /// `InvalidInput` when the patched JSON is no spec or another
-    /// [`ProcessorSpec`] variant, or when a value of the patch does not appear at its path in
-    /// the patched spec, as for a key that the spec does not have.
+    /// `InvalidInput` when the patch is not empty and the spec does not read
+    /// back from its JSON, as for a non-finite value, when the patched JSON is
+    /// no spec or selects another processor, or when a value of the patch does
+    /// not appear at its path in the patched spec, as for a key that the spec
+    /// does not have. `Err` when the patched spec fails
+    /// [`ProcessorSpec::validate`].
     pub fn merge_patch(self, patch: &Map<String, Value>) -> Result<Self> {
         if patch.is_empty() {
-            return Ok(self);
+            return self.validate().map(|()| self);
         }
         let invalid =
             |error| MmError::invalid_input_with_source("the spec patch gives no spec", error);
         let mut value = serde_json::to_value(&self).map_err(invalid)?;
+        // JSON writes a non-finite float as null, which reads back as another spec.
+        if (Self::try_from(value.clone()).map(|spec| format!("{spec:?}"))).ok()
+            != Some(format!("{self:?}"))
+        {
+            return Err(MmError::invalid_input(
+                "the spec does not read back from its JSON",
+            ));
+        }
         let mut leaves = Vec::new();
         if let Value::Object(spec) = &mut value {
             merge_present(spec, patch, "", &mut leaves);
         }
         let spec = Self::try_from(value).map_err(invalid)?;
-        if std::mem::discriminant(&spec) != std::mem::discriminant(&self) {
+        // `merge_patches` selects `Gemma4UnifiedProcessor`, which the resolver
+        // reads from `config.json` `model_type`.
+        let unified = |spec: &Self| matches!(spec, Self::Gemma4(gemma) if gemma.merge_patches);
+        if std::mem::discriminant(&spec) != std::mem::discriminant(&self)
+            || unified(&spec) != unified(&self)
+        {
             return Err(MmError::invalid_input(
                 "the spec patch changes the processor",
             ));
@@ -179,6 +195,7 @@ impl ProcessorSpec {
                 )));
             }
         }
+        spec.validate()?;
         Ok(spec)
     }
 }
@@ -411,6 +428,24 @@ mod tests {
         .unwrap()
     }
 
+    fn gemma4(merge_patches: bool) -> ProcessorSpec {
+        serde_json::from_value(json!({
+            "family": "gemma4", "image_token_id": 258880, "boi_token_id": 255999,
+            "eoi_token_id": 258882, "patch_size": 16, "pooling_kernel_size": 3,
+            "max_soft_tokens": 280, "merge_patches": merge_patches
+        }))
+        .unwrap()
+    }
+
+    /// `qwen()` with `max_pixels` below its `min_pixels`.
+    fn narrow_qwen() -> ProcessorSpec {
+        let ProcessorSpec::QwenVl(mut spec) = qwen() else {
+            unreachable!("qwen() is a qwen_vl spec");
+        };
+        spec.max_pixels = 65_535;
+        ProcessorSpec::QwenVl(spec)
+    }
+
     fn stage(kind: &str, rule: &str, params: Value) -> MediaStage {
         serde_json::from_value(json!({"kind": kind, "rule": rule, "params": params})).unwrap()
     }
@@ -504,12 +539,42 @@ mod tests {
                 json!({"image_mean": null, "image_std": null, "resample": null}),
                 other,
             ),
+            (gemma4(false), json!({"merge_patches": true}), other),
+            (gemma4(true), json!({"merge_patches": false}), other),
+            (
+                qwen(),
+                json!({"max_pixels": 65_535}),
+                "qwen_vl spec: min_pixels must be positive and no greater than max_pixels",
+            ),
+            (
+                narrow_qwen(),
+                json!({}),
+                "qwen_vl spec: min_pixels must be positive and no greater than max_pixels",
+            ),
         ] {
             assert_eq!(
                 refusal(spec.merge_patch(&patch(value.clone()))),
                 error,
                 "{value}"
             );
+        }
+    }
+
+    #[test]
+    fn a_spec_patch_value_that_the_processor_does_not_support_fails_the_patch() {
+        let patched =
+            nemotron("per_image").merge_patch(&patch(json!({"video": {"pruning_rate": 0.5}})));
+        assert_eq!(
+            patched.unwrap_err().to_string(),
+            "nemotron_vl: the selected profile writes every video token, so pruning_rate must be 0"
+        );
+    }
+
+    #[test]
+    fn a_spec_patch_keeps_the_gemma4_processor_that_the_checkpoint_names() {
+        for unified in [false, true] {
+            let keep = json!({"merge_patches": unified});
+            assert!(gemma4(unified).merge_patch(&patch(keep)).is_ok());
         }
     }
 
