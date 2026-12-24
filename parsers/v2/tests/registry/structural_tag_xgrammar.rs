@@ -407,6 +407,47 @@ fn cases() -> Vec<Case> {
             one.replace("Paris", "London"),
             Some(events(family, "London", &["weather"])),
         );
+        if matches!(family, "qwen3_coder" | "glm47") {
+            let mut renamed = loose_tools.clone();
+            renamed[0].parameters = json!({
+                "type": "object",
+                "properties": {"valves/bank": {"type":"string"}, "2-温度": {"type":"integer"}},
+                "required": ["valves/bank", "2-温度"],
+                "additionalProperties": false
+            });
+            let context = StructuralTagContext {
+                tools: &renamed,
+                tool_choice: StructuralTagToolChoice::Auto,
+                ..loose
+            };
+            let input = one
+                .replace("city", "valves/bank")
+                .replace("count", "2-温度");
+            add(
+                "loose-xml-names",
+                context,
+                options,
+                input.clone(),
+                Some(vec![UnifiedEvent::ToolCall {
+                    name: "weather".into(),
+                    arguments: json!({"valves/bank":"Paris", "2-温度":2}),
+                }]),
+            );
+            for (label, key) in [
+                ("loose-xml-empty", ""),
+                ("loose-xml-tag", "valves<bank"),
+                ("loose-xml-line", "valves\nbank"),
+                ("loose-xml-padded", "valves "),
+            ] {
+                add(
+                    label,
+                    context,
+                    options,
+                    input.replace("valves/bank", key),
+                    None,
+                );
+            }
+        }
         add(
             "forced-strict",
             StructuralTagContext {

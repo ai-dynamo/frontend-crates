@@ -5,12 +5,13 @@ use super::{ToolCallGrammar, triggered_calls_format};
 use crate::Tool;
 use crate::structural_tag::policy::{
     ResolvedToolCallingPolicy, ToolCallingMode, declared_tool_schema, resolve_tool_schema,
+    uses_declared_tool_schema,
 };
 use crate::structural_tag::wire::{
     ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, SequenceFormat, TagFormat,
     TagsWithSeparatorFormat,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Structural-tag grammar for flat, repeated tool-call formats.
 ///
@@ -133,6 +134,20 @@ fn is_closed_empty_object(schema: &Value) -> bool {
         })
 }
 
+// XGrammar limits the names in an unconstrained XML schema to
+// [a-zA-Z_][a-zA-Z0-9_]* (mlc-ai/xgrammar#1174).
+fn needs_open_xml_names(tool: &Tool) -> bool {
+    tool.parameters
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|properties| {
+            properties.keys().any(|key| {
+                key.starts_with(|c: char| c.is_ascii_digit())
+                    || key.bytes().any(|b| !b.is_ascii_alphanumeric() && b != b'_')
+            })
+        })
+}
+
 impl TemplatedToolCallFormat {
     fn tool_tag(
         &self,
@@ -152,7 +167,20 @@ impl TemplatedToolCallFormat {
         begin.push_str(&tool.name);
         begin.push_str(self.tool_call_begin_suffix);
 
-        let json_schema = resolve_tool_schema(tool, policy.schema_mode);
+        // Keep values unconstrained, but exclude markup and line breaks in keys.
+        // Edge spaces and quotes are ambiguous in the native parsers.
+        let json_schema = if matches!(
+            self.arguments_style,
+            JsonSchemaStyle::QwenXml | JsonSchemaStyle::GlmXml
+        ) && !uses_declared_tool_schema(tool, policy.schema_mode)
+            && needs_open_xml_names(tool)
+        {
+            json!({"type": "object", "propertyNames": {
+                "pattern": r#"^[^<>"'\s]([^<>\r\n]*[^<>"'\s])?$"#
+            }})
+        } else {
+            resolve_tool_schema(tool, policy.schema_mode)
+        };
         if matches!(self.arguments_style, JsonSchemaStyle::QwenXml) {
             use dynamo_structural_tag::format as native;
             let content = if is_closed_empty_object(&json_schema) {
