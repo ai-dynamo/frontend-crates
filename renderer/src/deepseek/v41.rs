@@ -303,14 +303,15 @@ impl crate::OAIPromptFormatter for DeepSeekV41Formatter {
                     thinking_mode = ThinkingMode::Chat;
                     75
                 }
-                Some("low") => 50,
+                // DeepSeek-V4.1-Flash-1214's template also maps `minimal` and `xhigh`.
+                Some("minimal" | "low") => 50,
                 Some("medium") => 62,
-                Some("high") => 75,
+                Some("high" | "xhigh") => 75,
                 Some("max") => 100,
                 _ => value
                     .as_u64()
                     .filter(|v| (1..=100).contains(v))
-                    .context("DeepSeek V4.1 reasoning effort must be low, medium, high, max, none, or an integer within 1–100")?
+                    .context("DeepSeek V4.1 reasoning effort must be minimal, low, medium, high, xhigh, max, none, or an integer within 1–100")?
                     as u8,
             },
         };
