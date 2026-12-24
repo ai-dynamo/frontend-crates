@@ -11,15 +11,16 @@
 //! follows. Each `<|image|>` expands to the tiles' `<|patch|>` runs between
 //! separators, then `<|image|>` and the global tile's run.
 
+use crate::buffers;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
-use crate::image::resize::{Resample, resize_rgb};
+use crate::image::resize::resize_rgb_aten_u8_bilinear;
 use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
-    TensorData, TokenLayout,
+    TensorData, TokenLayout, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
-use crate::{MmError, Result};
+use crate::{MmError, Result, execution};
 
 /// Resolved processor params: token ids from `tokenizer.json`, knobs from
 /// `preprocessor_config.json`.
@@ -95,16 +96,14 @@ impl Llama4Processor {
     /// torch divides an int64 tensor.
     fn canvas(&self, height: usize, width: usize) -> (usize, usize) {
         let tile = self.tile as f32;
-        let scales: Vec<f32> = (self.resolutions.iter())
-            .map(|&(rows, cols)| {
-                let (sh, sw) = (
-                    rows as f32 * tile / height as f32,
-                    cols as f32 * tile / width as f32,
-                );
-                if sh > sw { sw } else { sh }
-            })
-            .collect();
-        let up = scales.iter().copied().filter(|scale| *scale >= 1.0);
+        let scales = self.resolutions.iter().map(|&(rows, cols)| {
+            let (sh, sw) = (
+                rows as f32 * tile / height as f32,
+                cols as f32 * tile / width as f32,
+            );
+            if sh > sw { sw } else { sh }
+        });
+        let up = scales.clone().filter(|scale| *scale >= 1.0);
         let selected = if up.clone().next().is_some() {
             if self.spec.resize_to_max_canvas {
                 up.fold(f32::MIN, f32::max)
@@ -112,11 +111,11 @@ impl Llama4Processor {
                 up.fold(f32::MAX, f32::min)
             }
         } else {
-            scales.iter().copied().fold(f32::MIN, f32::max)
+            scales.clone().fold(f32::MIN, f32::max)
         };
         let mut best: Option<(usize, usize)> = None;
-        for (&(rows, cols), scale) in self.resolutions.iter().zip(&scales) {
-            if *scale == selected && best.is_none_or(|(r, c)| rows * cols < r * c) {
+        for (&(rows, cols), scale) in self.resolutions.iter().zip(scales) {
+            if scale == selected && best.is_none_or(|(r, c)| rows * cols < r * c) {
                 best = Some((rows, cols));
             }
         }
@@ -205,16 +204,37 @@ impl Llama4Processor {
         })
     }
 
-    /// One planar `[3, tile, tile]` bfloat16 tile from an HWC canvas of `width` pixels.
-    fn normalize_tile(&self, canvas: &[u8], width: usize, y0: usize, x0: usize, out: &mut [u16]) {
+    /// One planar `[3, tile, tile]` bfloat16 tile at `(y0, x0)` of an HWC
+    /// image of `(height, width)`, zero past its right and bottom edges.
+    fn normalize_tile(
+        &self,
+        rgb: &[u8],
+        (height, width): (usize, usize),
+        (y0, x0): (usize, usize),
+        out: &mut [u16],
+    ) {
         let tile = self.tile;
-        for (c, plane) in out.chunks_exact_mut(tile * tile).enumerate() {
-            for (y, line) in plane.chunks_exact_mut(tile).enumerate() {
-                let row = ((y0 + y) * width + x0) * 3 + c;
-                for (x, value) in line.iter_mut().enumerate() {
-                    *value = self.lut[c][canvas[row + x * 3] as usize];
+        let (red, rest) = out.split_at_mut(tile * tile);
+        let (green, blue) = rest.split_at_mut(tile * tile);
+        let [r, g, b] = &self.lut;
+        let cols = width.saturating_sub(x0).min(tile);
+        let rows = height.saturating_sub(y0).min(tile);
+        let lines = (red.chunks_exact_mut(tile).zip(green.chunks_exact_mut(tile)))
+            .zip(blue.chunks_exact_mut(tile));
+        for (y, ((red, green), blue)) in lines.enumerate() {
+            let inside = if y < rows { cols } else { 0 };
+            if inside > 0 {
+                let src = ((y0 + y) * width + x0) * 3;
+                let pixels = rgb[src..src + inside * 3].chunks_exact(3);
+                let planes = (red.iter_mut()).zip(green.iter_mut()).zip(blue.iter_mut());
+                for (((red, green), blue), px) in planes.zip(pixels) {
+                    (*red, *green, *blue) =
+                        (r[px[0] as usize], g[px[1] as usize], b[px[2] as usize]);
                 }
             }
+            red[inside..].fill(r[0]);
+            green[inside..].fill(g[0]);
+            blue[inside..].fill(b[0]);
         }
     }
 }
@@ -312,32 +332,36 @@ impl MmFamilyProcessor for Llama4Processor {
         }
         let (rows, cols, nh, nw) = self.plan(h, w)?;
         let tile = self.tile;
-        let (ch, cw) = (rows * tile, cols * tile);
-        let resized = resize_rgb(rgb, h, w, nh, nw, Resample::AtenU8Bilinear);
-        let mut canvas = vec![0u8; ch * cw * 3];
-        for (y, line) in resized.chunks_exact(nw * 3).enumerate() {
-            canvas[y * cw * 3..y * cw * 3 + nw * 3].copy_from_slice(line);
-        }
+        let resize = |out_h, out_w| {
+            execution::on_caller_below(h * w, || {
+                resize_rgb_aten_u8_bilinear(rgb, h, w, out_h, out_w)
+            })
+        };
+        let resized = resize(nh, nw)?;
         let tiles = self.tiles(rows as u32, cols as u32);
         let size = 3 * tile * tile;
-        let mut pixel_values = vec![0u16; tiles * size];
+        let mut pixel_values = buffers::try_dirty::<u16>(tiles * size)
+            .map_err(|_| MmError::allocation_failed("llama4: feature allocation failed"))?;
         for (t, out) in pixel_values
             .chunks_exact_mut(size)
             .take(rows * cols)
             .enumerate()
         {
-            self.normalize_tile(&canvas, cw, t / cols * tile, t % cols * tile, out);
+            self.normalize_tile(&resized, (nh, nw), (t / cols * tile, t % cols * tile), out);
         }
+        buffers::give_back(resized);
         if tiles > 1 {
-            let global = resize_rgb(rgb, h, w, tile, tile, Resample::AtenU8Bilinear);
-            self.normalize_tile(&global, tile, 0, 0, &mut pixel_values[(tiles - 1) * size..]);
+            let global = resize(tile, tile)?;
+            let out = &mut pixel_values[(tiles - 1) * size..];
+            self.normalize_tile(&global, (tile, tile), (0, 0), out);
+            buffers::give_back(global);
         }
         let n = self.spec.tokens_per_tile as usize;
         Ok(ProcessedItem {
             modality: media.modality(),
             feature_token_count: if tiles > 1 { tiles * n } else { n },
             feature: Tensor {
-                shape: vec![tiles, 3, tile, tile],
+                shape: try_vec([tiles, 3, tile, tile])?,
                 data: TensorData::Bf16(pixel_values),
             },
             aux: Vec::new(),

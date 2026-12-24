@@ -8,8 +8,11 @@
 //! zero pad, numpy's f64-through normalize, and patchify to
 //! `(n_patches, 3, ps, ps)`.
 
-use crate::processor::{Geometry, Modality, ProcessedItem, Tensor, TensorData};
-use crate::{MmError, Result, execution};
+use crate::image::transforms;
+use crate::processor::{
+    Geometry, Modality, ProcessedItem, Tensor, TensorData, grid_tensor, try_vec,
+};
+use crate::{MmError, Result, buffers};
 
 /// f64 holds every integer below this exactly.
 const EXACT_F64: u64 = 1 << 53;
@@ -162,16 +165,10 @@ impl Navit {
             modality: Modality::Image,
             feature_token_count: plan.num_tokens,
             feature: Tensor {
-                shape: vec![gh * gw, 3, ps, ps],
+                shape: try_vec([gh * gw, 3, ps, ps])?,
                 data: TensorData::F32(self.patchify(rgb, nh, nw, gh, gw)?),
             },
-            aux: vec![(
-                grid_name.to_string(),
-                Tensor {
-                    shape: vec![3],
-                    data: TensorData::I64(grid.iter().map(|&g| i64::from(g)).collect()),
-                },
-            )],
+            aux: try_vec([grid_tensor(grid_name, grid)?])?,
             geometry: Some(Geometry::SourceSize { width, height }),
         })
     }
@@ -184,30 +181,10 @@ impl Navit {
             .ok_or_else(|| {
                 MmError::limit_exceeded(format!("{}: feature size overflows usize", self.family))
             })?;
-        let mut out = Vec::new();
-        out.try_reserve_exact(len).map_err(|_| {
-            MmError::limit_exceeded(format!("{}: feature allocation failed", self.family))
-        })?;
-        out.resize(len, 0f32);
-        let elems = 3 * ps * ps;
-        execution::for_chunks_mut(&mut out, gw * elems, |i, row| {
-            for (j, patch) in row.chunks_exact_mut(elems).enumerate() {
-                for (c, plane) in patch.chunks_exact_mut(ps * ps).enumerate() {
-                    for py in 0..ps {
-                        let y = i * ps + py;
-                        for px in 0..ps {
-                            let x = j * ps + px;
-                            let v = if y < nh && x < nw {
-                                rgb[(y * nw + x) * 3 + c]
-                            } else {
-                                0
-                            };
-                            plane[py * ps + px] = self.lut[c][usize::from(v)];
-                        }
-                    }
-                }
-            }
-        });
+        let mut out = buffers::try_dirty(len)
+            .map_err(|_| MmError::allocation_failed("moonvit: feature allocation failed"))?;
+        let [r, g, b] = &self.lut;
+        transforms::lut_patches(rgb, (nh, nw), (0, 0), ps, gw, [r, g, b], 0, &mut out);
         Ok(out)
     }
 }

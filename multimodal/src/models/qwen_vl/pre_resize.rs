@@ -7,7 +7,7 @@
 
 use super::MAX_RATIO;
 use crate::video::sample::EXACT_F64;
-use crate::{MmError, Result};
+use crate::{MmError, Result, error_text};
 
 /// `smart_resize` on one frame under a clip budget: each side a multiple of
 /// `factor`, scaled into a pixel range. The range starts at `min_pixels`. It
@@ -90,9 +90,9 @@ impl VideoPreResize {
         let (h, w, f) = (height as f64, width as f64, factor as f64);
         let ratio = h.max(w) / h.min(w);
         if ratio > MAX_RATIO {
-            return Err(MmError::invalid_input(format!(
+            return Err(MmError::invalid_input(error_text(format_args!(
                 "absolute aspect ratio must be smaller than {MAX_RATIO}, got {ratio}"
-            )));
+            ))));
         }
         let min_pixels = self.min_pixels as f64;
         let max_pixels = (self.max_pixels as f64)
