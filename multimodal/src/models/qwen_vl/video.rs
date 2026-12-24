@@ -9,11 +9,11 @@ use super::{MAX_RATIO, QwenVlProcessor, grid_tensor, patchify};
 use crate::execution;
 use crate::image::resize;
 use crate::processor::{
-    ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder,
+    ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder, try_vec,
 };
 use crate::video::VideoPixelBudget;
 use crate::video::sample::{CountRule, Rounding, UniformFrames};
-use crate::{MmError, Result};
+use crate::{MmError, Result, error_text};
 
 /// The frames that HF's `Qwen3VLVideoProcessor.sample_frames` keeps at its
 /// class defaults. The registry resolves video only for a checkpoint that keeps
@@ -72,7 +72,7 @@ impl QwenVlProcessor {
         Ok(VideoPlan {
             size: (th, tw),
             grid: [dim(num_frames.div_ceil(tps))?, dim(th / ps)?, dim(tw / ps)?],
-            timestamps: frame_timestamps(frame_indices, fps, tps),
+            timestamps: frame_timestamps(frame_indices, fps, tps)?,
         })
     }
 
@@ -102,9 +102,9 @@ impl QwenVlProcessor {
             grid,
             timestamps,
         } = self.plan_video((h, w), frame_indices, fps)?;
-        let frames: Vec<&[u8]> = rgb.chunks_exact(h * w * 3).collect();
-        let frames: Vec<std::borrow::Cow<[u8]>> = execution::try_map(&frames, |&frame| {
-            Ok::<_, crate::MmError>(if (th, tw) == (h, w) {
+        let frames = try_vec(rgb.chunks_exact(h * w * 3))?;
+        let frames: Vec<std::borrow::Cow<[u8]>> = execution::try_map_items(&frames, |&frame| {
+            Ok(if (th, tw) == (h, w) {
                 frame.into()
             } else {
                 resize::try_resize_rgb(frame, h, w, th, tw, resize::Resample::AtenU8)?.into()
@@ -117,18 +117,16 @@ impl QwenVlProcessor {
             sizing.temporal_patch_size,
         );
         let padded = num_frames.div_ceil(tps) * tps;
-        let padded_frames: Vec<&[u8]> = (0..padded)
-            .map(|t| &*frames[t.min(num_frames - 1)])
-            .collect();
+        let padded_frames = try_vec((0..padded).map(|t| &*frames[t.min(num_frames - 1)]))?;
         let num_patches = grid.iter().map(|&g| g as usize).product::<usize>();
         Ok(ProcessedItem {
             modality: Modality::Video,
             feature_token_count: num_patches / (m * m),
             feature: Tensor {
-                shape: vec![num_patches, 3 * tps * ps * ps],
-                data: TensorData::F32(patchify(&padded_frames, (th, tw), (ps, m, tps), lut)),
+                shape: try_vec([num_patches, 3 * tps * ps * ps])?,
+                data: TensorData::F32(patchify(&padded_frames, (th, tw), (ps, m, tps), lut)?),
             },
-            aux: vec![grid_tensor("video_grid_thw", grid)],
+            aux: try_vec([grid_tensor("video_grid_thw", grid)?])?,
             geometry: Some(Geometry::TimedGrid { grid, timestamps }),
         })
     }
@@ -169,12 +167,11 @@ pub(super) struct VideoPlan {
 }
 
 /// `Qwen3VLProcessor._calculate_timestamps`.
-fn frame_timestamps(frame_indices: &[u64], fps: f64, tps: usize) -> Vec<f64> {
+fn frame_timestamps(frame_indices: &[u64], fps: f64, tps: usize) -> Result<Vec<f64>> {
     let last = frame_indices.len() - 1;
     let seconds = |i: usize| frame_indices[i.min(last)] as f64 / fps;
-    (0..frame_indices.len().div_ceil(tps))
-        .map(|g| (seconds(g * tps) + seconds(g * tps + tps - 1)) / 2.0)
-        .collect()
+    let groups = 0..frame_indices.len().div_ceil(tps);
+    try_vec(groups.map(|g| (seconds(g * tps) + seconds(g * tps + tps - 1)) / 2.0))
 }
 /// HF's video `smart_resize` (`Qwen3VLVideoProcessor`): like [`smart_resize`](super::smart_resize)
 /// but the pixel budget bounds the whole clip, `t_bar * h_bar * w_bar`, where
@@ -224,9 +221,9 @@ pub fn smart_video_resize(
     }
     let ratio = h.max(w) / h.min(w);
     if ratio > MAX_RATIO {
-        return Err(MmError::invalid_input(format!(
+        return Err(MmError::invalid_input(error_text(format_args!(
             "absolute aspect ratio must be smaller than {MAX_RATIO}, got {ratio}"
-        )));
+        ))));
     }
     let mut h_bar = ((h / f).round_ties_even() * f) as usize;
     let mut w_bar = ((w / f).round_ties_even() * f) as usize;

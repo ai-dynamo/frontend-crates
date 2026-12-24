@@ -16,6 +16,7 @@ use crate::models::qwen_vl::{MropeItem, Resampler, mrope_image_only, normalize_l
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    grid_tensor, try_collect, try_vec,
 };
 
 /// Full image pipeline parameters, including the shared metadata planner.
@@ -109,7 +110,7 @@ impl Glm5NextImageProcessor {
             .ok_or_else(|| MmError::limit_exceeded("glm5_next: feature size overflows usize"))?;
         let mut out = Vec::new();
         out.try_reserve_exact(len)
-            .map_err(|_| MmError::limit_exceeded("glm5_next: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("glm5_next: feature allocation failed"))?;
         for (bh, bw, mh, mw) in (0..gh / m).flat_map(|bh| {
             (0..gw / m).flat_map(move |bw| {
                 (0..m).flat_map(move |mh| (0..m).map(move |mw| (bh, bw, mh, mw)))
@@ -162,10 +163,7 @@ impl MmFamilyProcessor for Glm5NextImageProcessor {
             .iter()
             .filter(|item| item.modality() == Modality::Video)
             .count();
-        media
-            .iter()
-            .map(|item| self.process_media(item, videos))
-            .collect()
+        try_collect(media.iter().map(|item| self.process_media(item, videos)))
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem, MmError> {
@@ -389,16 +387,10 @@ impl Glm5NextImageProcessor {
             modality: Modality::Image,
             feature_token_count: plan.num_image_tokens as usize,
             feature: Tensor {
-                shape: vec![plan.grid_h as usize * plan.grid_w as usize, patch_dim],
+                shape: try_vec([plan.grid_h as usize * plan.grid_w as usize, patch_dim])?,
                 data: TensorData::F32(self.patchify(&canvas, canvas_h, canvas_w)?),
             },
-            aux: vec![(
-                "image_grid_thw".into(),
-                Tensor {
-                    shape: vec![3],
-                    data: TensorData::I64(grid.iter().map(|&g| g as i64).collect()),
-                },
-            )],
+            aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),
         })
     }
@@ -445,7 +437,7 @@ pub(super) fn pad_to_canvas(
     let mut canvas = Vec::new();
     canvas
         .try_reserve_exact(canvas_len)
-        .map_err(|_| MmError::limit_exceeded("glm5_next: canvas allocation failed"))?;
+        .map_err(|_| MmError::allocation_failed("glm5_next: canvas allocation failed"))?;
     canvas.resize(canvas_len, 0u8);
     for (y, row) in content_rgb.chunks_exact(content_w * 3).enumerate() {
         canvas[y * canvas_w * 3..][..content_w * 3].copy_from_slice(row);

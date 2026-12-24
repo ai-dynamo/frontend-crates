@@ -29,6 +29,54 @@ pub struct Tensor {
     pub data: TensorData,
 }
 
+/// A `Vec` of a few values, such as a tensor's shape. `vec!` and `collect`
+/// abort when the heap cannot hold them.
+pub(crate) fn try_vec<T>(
+    values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+) -> crate::Result<Vec<T>> {
+    let values = values.into_iter();
+    let mut out = Vec::new();
+    out.try_reserve_exact(values.len())
+        .map_err(|_| crate::MmError::allocation_failed(METADATA_FAILED))?;
+    out.extend(values);
+    Ok(out)
+}
+
+/// [`try_vec`] of values that can fail.
+pub(crate) fn try_collect<T>(
+    values: impl Iterator<Item = crate::Result<T>>,
+) -> crate::Result<Vec<T>> {
+    let mut out = Vec::new();
+    for value in values {
+        let value = value?;
+        // Grows as `collect` does: a full reservation up front leaves the values less heap.
+        out.try_reserve(1)
+            .map_err(|_| crate::MmError::allocation_failed(METADATA_FAILED))?;
+        out.push(value);
+    }
+    Ok(out)
+}
+
+/// The name of an auxiliary tensor.
+pub(crate) fn try_name(name: &str) -> crate::Result<String> {
+    let mut out = String::new();
+    out.try_reserve_exact(name.len())
+        .map_err(|_| crate::MmError::allocation_failed(METADATA_FAILED))?;
+    out.push_str(name);
+    Ok(out)
+}
+
+/// The auxiliary tensor of a `[t, h, w]` patch grid.
+pub(crate) fn grid_tensor(name: &str, grid: [u32; 3]) -> crate::Result<(String, Tensor)> {
+    let tensor = Tensor {
+        shape: try_vec([3])?,
+        data: TensorData::I64(try_vec(grid.map(i64::from))?),
+    };
+    Ok((try_name(name)?, tensor))
+}
+
+const METADATA_FAILED: &str = "item metadata: allocation failed";
+
 /// Named auxiliary tensors that reach the model runner as kwargs — e.g.
 /// qwen's `image_grid_thw`.
 pub type NamedTensors = Vec<(String, Tensor)>;
@@ -351,7 +399,7 @@ pub trait MmFamilyProcessor: Send + Sync {
         media: &[DecodedMedia],
     ) -> crate::Result<Vec<ProcessedItem>> {
         let _ = input_ids;
-        media.iter().map(|item| self.process_item(item)).collect()
+        try_collect(media.iter().map(|item| self.process_item(item)))
     }
 
     /// Describe how the prompt expands around the processed items (in prompt

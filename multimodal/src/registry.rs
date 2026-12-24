@@ -197,6 +197,7 @@ impl TryFrom<Value> for ProcessorSpec {
 pub fn build_processor(
     spec: ProcessorSpec,
 ) -> Result<Box<dyn crate::processor::MmFamilyProcessor>> {
+    crate::buffers::limit();
     match spec {
         #[cfg(feature = "audio")]
         ProcessorSpec::Qwen3Asr(spec) => Ok(Box::new(Qwen3AsrProcessor::new(spec)?)),

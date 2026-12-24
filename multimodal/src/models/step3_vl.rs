@@ -19,17 +19,18 @@
 
 use std::borrow::Cow;
 
+use crate::buffers;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
-use crate::image::resize::{Filter, Resample, resize_rgb_f32_bilinear, try_resize_rgb};
+use crate::image::resize::{Filter, Resample, resize_rgb_planes_f32_bilinear, try_resize_rgb};
 use crate::image::try_filled;
 use crate::models::clip::MAX_RESIZED_PIXELS;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
-    TensorData, TokenLayout,
+    TensorData, TokenLayout, try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
-use crate::{MmError, Result};
+use crate::{MmError, Result, error_text};
 
 /// The remote code's literals: the side of the global view and of a patch,
 /// the features of each, and the longest side before the window plan.
@@ -41,6 +42,10 @@ const MAX_SIDE: usize = 3024;
 const MEAN: [f32; 3] = [0.481_454_66, 0.457_827_5, 0.408_210_73];
 const STD: [f32; 3] = [0.268_629_54, 0.261_302_6, 0.275_777_1];
 const FAILED: &str = "step3_vl: cannot allocate the pixels";
+
+fn failed() -> MmError {
+    MmError::allocation_failed(FAILED)
+}
 
 /// The token ids of the expansion, from the checkpoint's tokenizer.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -151,9 +156,9 @@ fn crop(
 
 fn plan(width: usize, height: usize, spec: &Step3VlSpec) -> Result<Plan> {
     if width == 0 || height == 0 {
-        return Err(MmError::invalid_input(
-            "step3_vl: image sides must be positive",
-        ));
+        return Err(MmError::invalid_input(error_text(format_args!(
+            "step3_vl: image sides must be positive"
+        ))));
     }
     let ratio = width as f64 / height as f64;
     let (mut w, mut h) = (width, height);
@@ -164,9 +169,9 @@ fn plan(width: usize, height: usize, spec: &Step3VlSpec) -> Result<Plan> {
             .checked_mul(side)
             .is_none_or(|n| n > MAX_RESIZED_PIXELS)
         {
-            return Err(MmError::limit_exceeded(format!(
+            return Err(MmError::limit_exceeded(error_text(format_args!(
                 "step3_vl: a {width}x{height} image pads to more than {MAX_RESIZED_PIXELS} pixels"
-            )));
+            ))));
         }
         (w, h, pad) = (side, side, Some(side));
     }
@@ -175,9 +180,9 @@ fn plan(width: usize, height: usize, spec: &Step3VlSpec) -> Result<Plan> {
         let scale = MAX_SIDE as f64 / long as f64;
         (w, h) = ((w as f64 * scale) as usize, (h as f64 * scale) as usize);
         if w == 0 || h == 0 {
-            return Err(MmError::invalid_input(format!(
+            return Err(MmError::invalid_input(error_text(format_args!(
                 "step3_vl: a {width}x{height} image resizes to a side of 0 pixels"
-            )));
+            ))));
         }
     }
     let window = match spec.enable_patch {
@@ -200,10 +205,10 @@ fn plan(width: usize, height: usize, spec: &Step3VlSpec) -> Result<Plan> {
         grid,
     };
     if plan.patches().saturating_mul(PATCH * PATCH) > MAX_RESIZED_PIXELS {
-        return Err(MmError::limit_exceeded(format!(
+        return Err(MmError::limit_exceeded(error_text(format_args!(
             "step3_vl: a {width}x{height} image cuts {} patches, more than {MAX_RESIZED_PIXELS} pixels",
             plan.patches()
-        )));
+        ))));
     }
     Ok(plan)
 }
@@ -305,20 +310,43 @@ impl Step3VlProcessor {
         })
     }
 
+    /// Normalized planar `[3, PATCH, PATCH]` values of the `PATCH`-pixel window
+    /// at `(x, y)` of an HWC RGB image `w` pixels wide.
+    fn window_planes(&self, rgb: &[u8], w: usize, (x, y): (usize, usize), out: &mut [f32]) {
+        let (r, rest) = out.split_at_mut(PATCH * PATCH);
+        let (g, b) = rest.split_at_mut(PATCH * PATCH);
+        let lines = (r.chunks_exact_mut(PATCH))
+            .zip(g.chunks_exact_mut(PATCH))
+            .zip(b.chunks_exact_mut(PATCH));
+        for (((r, g), b), row) in lines.zip(y..) {
+            self.pixels(&rgb[(row * w + x) * 3..][..PATCH * 3], [r, g, b]);
+        }
+    }
+
+    /// The HWC pixels of `rgb` through the table into the planar `out`.
+    fn planes(&self, rgb: &[u8], out: &mut [f32]) {
+        let (r, rest) = out.split_at_mut(out.len() / 3);
+        let (g, b) = rest.split_at_mut(r.len());
+        self.pixels(rgb, [r, g, b]);
+    }
+
+    fn pixels(&self, rgb: &[u8], [r, g, b]: [&mut [f32]; 3]) {
+        let [lr, lg, lb] = &self.lut;
+        for (((r, g), b), pixel) in r.iter_mut().zip(g).zip(b).zip(rgb.chunks_exact(3)) {
+            *r = lr[usize::from(pixel[0])];
+            *g = lg[usize::from(pixel[1])];
+            *b = lb[usize::from(pixel[2])];
+        }
+    }
+
     /// Normalized planar `[3, side, side]` values of an HWC RGB image, resized
     /// on its floats.
     fn view(&self, rgb: &[u8], (w, h): (usize, usize), side: usize, out: &mut [f32]) -> Result<()> {
-        let mut normalized = try_filled(Some(rgb.len()), 0f32, FAILED)?;
-        for (i, (value, &v)) in normalized.iter_mut().zip(rgb).enumerate() {
-            *value = self.lut[i % 3][v as usize];
+        if (w, h) == (side, side) {
+            self.planes(rgb, out);
+            return Ok(());
         }
-        let resized = resize_rgb_f32_bilinear(normalized, h, w, side, side)?;
-        for (i, pixel) in resized.chunks_exact(3).enumerate() {
-            for (c, value) in pixel.iter().enumerate() {
-                out[c * side * side + i] = *value;
-            }
-        }
-        Ok(())
+        resize_rgb_planes_f32_bilinear(rgb, (h, w), (side, side), &self.lut, out)
     }
 }
 
@@ -350,13 +378,15 @@ impl MmFamilyProcessor for Step3VlProcessor {
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
         let DecodedMedia::Image { rgb, height, width } = media else {
-            return Err(MmError::unsupported("step3_vl: expects an RGB image"));
+            return Err(MmError::unsupported(error_text(format_args!(
+                "step3_vl: expects an RGB image"
+            ))));
         };
         let (height, width) = (*height, *width);
         if height.checked_mul(width).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
-            return Err(MmError::invalid_input(
-                "step3_vl: rgb length does not match height * width * 3",
-            ));
+            return Err(MmError::invalid_input(error_text(format_args!(
+                "step3_vl: rgb length does not match height * width * 3"
+            ))));
         }
         let plan = plan(width, height, &self.spec)?;
         let (source, side) = match plan.pad {
@@ -374,59 +404,65 @@ impl MmFamilyProcessor for Step3VlProcessor {
         } else {
             stretch(&source, side, plan.size)?
         };
-        let mut pixel_values = try_filled(Some(3 * GLOBAL * GLOBAL), 0f32, FAILED)?;
+        let mut pixel_values = buffers::try_dirty(3 * GLOBAL * GLOBAL).map_err(|_| failed())?;
         self.view(&image, plan.size, GLOBAL, &mut pixel_values)?;
 
         let ((columns, rows), window, patches) = (plan.grid, plan.window, plan.patches());
         let cut = if plan.crop == plan.size {
             image
         } else {
-            stretch(&image, plan.size, plan.crop)?
+            let cut = stretch(&image, plan.size, plan.crop)?;
+            if let Cow::Owned(image) = image {
+                buffers::give_back(image);
+            }
+            cut
         };
-        let mut patch_values = try_filled(Some(patches * 3 * PATCH * PATCH), 0f32, FAILED)?;
+        let mut patch_values =
+            buffers::try_dirty(patches * 3 * PATCH * PATCH).map_err(|_| failed())?;
         let corners = (0..rows).flat_map(|row| (0..columns).map(move |column| (column, row)));
         for ((column, row), out) in corners.zip(patch_values.chunks_exact_mut(3 * PATCH * PATCH)) {
-            let tile = crop(
-                &cut,
-                plan.crop,
-                (column * window, row * window),
-                (window, window),
-            )?;
+            let (x, y) = (column * window, row * window);
+            if window == PATCH && x + window <= plan.crop.0 && y + window <= plan.crop.1 {
+                self.window_planes(&cut, plan.crop.0, (x, y), out);
+                continue;
+            }
+            let tile = crop(&cut, plan.crop, (x, y), (window, window))?;
             self.view(&tile, (window, window), PATCH, out)?;
         }
-        let newlines = (1..=patches)
-            .map(|n| i64::from(n % columns == 0 && n < patches))
-            .collect();
+        if let Cow::Owned(cut) = cut {
+            buffers::give_back(cut);
+        }
+        let newlines = (0..patches).map(|n| i64::from((n + 1) % columns == 0 && n + 1 < patches));
         Ok(ProcessedItem {
             modality: media.modality(),
             feature_token_count: plan.patches() * PATCH_TOKENS + GLOBAL_TOKENS,
             feature: Tensor {
-                shape: vec![1, 3, GLOBAL, GLOBAL],
+                shape: try_vec([1, 3, GLOBAL, GLOBAL])?,
                 data: TensorData::F32(pixel_values),
             },
-            aux: vec![
+            aux: try_vec([
                 (
-                    "patch_pixel_values".to_string(),
+                    try_name("patch_pixel_values")?,
                     Tensor {
-                        shape: vec![patches, 3, PATCH, PATCH],
+                        shape: try_vec([patches, 3, PATCH, PATCH])?,
                         data: TensorData::F32(patch_values),
                     },
                 ),
                 (
-                    "num_patches".to_string(),
+                    try_name("num_patches")?,
                     Tensor {
-                        shape: vec![1],
-                        data: TensorData::I64(vec![patches as i64]),
+                        shape: try_vec([1])?,
+                        data: TensorData::I64(try_vec([patches as i64])?),
                     },
                 ),
                 (
-                    "patch_newline_mask".to_string(),
+                    try_name("patch_newline_mask")?,
                     Tensor {
-                        shape: vec![patches],
-                        data: TensorData::I64(newlines),
+                        shape: try_vec([patches])?,
+                        data: TensorData::I64(try_vec(newlines)?),
                     },
                 ),
-            ],
+            ])?,
             geometry: Some(Geometry::Grid([1, rows as u32, columns as u32])),
         })
     }

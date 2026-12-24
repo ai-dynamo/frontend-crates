@@ -17,12 +17,14 @@
 
 use std::borrow::Cow;
 
+use crate::buffers::zeroed;
 use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    grid_tensor, try_vec,
 };
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, error_text, execution};
 
 mod pre_resize;
 mod video;
@@ -379,15 +381,15 @@ impl QwenVlProcessor {
             modality: Modality::Image,
             feature_token_count,
             feature: Tensor {
-                shape: vec![num_patches, self.patch_dim()],
+                shape: try_vec([num_patches, self.patch_dim()])?,
                 data: TensorData::F32(patchify(
-                    &vec![data; tps],
+                    &try_vec(std::iter::repeat_n(data, tps))?,
                     (th, tw),
                     (ps, m, tps),
                     &self.lut,
-                )),
+                )?),
             },
-            aux: vec![grid_tensor("image_grid_thw", grid)],
+            aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),
         })
     }
@@ -417,16 +419,6 @@ fn check_mean_std(mean: &[f32; 3], std: &[f32; 3]) -> Result<()> {
     Ok(())
 }
 
-fn grid_tensor(name: &str, grid: [u32; 3]) -> (String, Tensor) {
-    (
-        name.to_string(),
-        Tensor {
-            shape: vec![3],
-            data: TensorData::I64(grid.iter().map(|&g| g as i64).collect()),
-        },
-    )
-}
-
 /// HF flatten of `frames` (`tps` per temporal patch, each HWC u8 RGB `h` x
 /// `w`): patches ordered `(t, gh/m, gw/m, m, m)`, features `(C, tps, ps,
 /// ps)`; parallel over merged-block rows. A frame repeated within a patch
@@ -436,12 +428,13 @@ pub(crate) fn patchify(
     (h, w): (usize, usize),
     (ps, m, tps): (usize, usize, usize),
     lut: &[[f32; 256]; 3],
-) -> Vec<f32> {
+) -> Result<Vec<f32>> {
     let (gh, gw) = (h / ps, w / ps);
     let dim = 3 * tps * ps * ps;
     let block_row = gw * m * dim; // one merged-block row of patches
     let block_rows = gh / m; // per temporal patch
-    let mut out = vec![0.0f32; frames.len() / tps * gh * gw * dim];
+    let mut out = zeroed(frames.len() / tps * gh * gw * dim)
+        .map_err(|_| MmError::allocation_failed("patchify: feature allocation failed"))?;
 
     execution::for_chunks_mut(&mut out, block_row, |i, chunk| {
         let (t, i) = (i / block_rows, i % block_rows);
@@ -474,7 +467,7 @@ pub(crate) fn patchify(
             }
         }
     });
-    out
+    Ok(out)
 }
 
 impl MmFamilyProcessor for QwenVlProcessor {
@@ -657,9 +650,9 @@ pub fn smart_resize(
     }
     let ratio = h.max(w) / h.min(w);
     if ratio > MAX_RATIO {
-        return Err(MmError::invalid_input(format!(
+        return Err(MmError::invalid_input(error_text(format_args!(
             "absolute aspect ratio must be smaller than {MAX_RATIO}, got {ratio}"
-        )));
+        ))));
     }
     let f = factor as f64;
     // HF multiplies by the integer factor; f64 cannot hold one past 2^53.
@@ -1106,7 +1099,7 @@ mod tests {
             }
         }
         let proc = QwenVlProcessor::new(tiny_spec()).unwrap();
-        let pv = patchify(&[&rgb, &rgb], (h, w), (2, 2, 2), &proc.lut);
+        let pv = patchify(&[&rgb, &rgb], (h, w), (2, 2, 2), &proc.lut).unwrap();
         let dim = 24; // 3 * tps * ps * ps
         assert_eq!(pv.len(), 2 * 4 * dim);
 

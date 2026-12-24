@@ -17,6 +17,7 @@ use crate::image::resize::{scaled_dims, try_resize_lanczos_rgb};
 use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
+    try_vec,
 };
 use crate::token_layout::layout_by_placeholder;
 use crate::{MmError, Result, execution};
@@ -197,7 +198,7 @@ impl MmFamilyProcessor for InklingProcessor {
         let mut feature = Vec::new();
         feature
             .try_reserve_exact(len)
-            .map_err(|_| MmError::limit_exceeded("inkling: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("inkling: feature allocation failed"))?;
         feature.resize(len, 0u16);
         let resized;
         let pixels = if (sw, sh) != (w, h) {
@@ -239,7 +240,7 @@ impl MmFamilyProcessor for InklingProcessor {
             modality: media.modality(),
             feature_token_count: count,
             feature: Tensor {
-                shape: vec![count, TIME, patch, patch, 3],
+                shape: try_vec([count, TIME, patch, patch, 3])?,
                 data: TensorData::Bf16(feature),
             },
             aux: Vec::new(),

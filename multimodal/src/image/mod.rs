@@ -25,10 +25,10 @@ pub(crate) fn try_filled<T: Clone>(
     value: T,
     failed: &'static str,
 ) -> Result<Vec<T>> {
-    let len = len.ok_or_else(|| MmError::limit_exceeded(failed))?;
+    let len = len.ok_or_else(|| MmError::allocation_failed(failed))?;
     let mut out = Vec::new();
     out.try_reserve_exact(len)
-        .map_err(|_| MmError::limit_exceeded(failed))?;
+        .map_err(|_| MmError::allocation_failed(failed))?;
     out.resize(len, value);
     Ok(out)
 }

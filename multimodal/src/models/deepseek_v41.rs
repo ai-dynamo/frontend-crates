@@ -16,7 +16,7 @@ use crate::image::resize::{self, Filter, Resample};
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, ProcessedItem, Tensor, TensorData,
-    TokenLayout,
+    TokenLayout, try_name, try_vec,
 };
 use crate::{MmError, Result};
 
@@ -151,7 +151,7 @@ impl MmFamilyProcessor for DeepseekV41Processor {
         let mut feature = Vec::new();
         feature
             .try_reserve_exact(len)
-            .map_err(|_| MmError::limit_exceeded("deepseek_v41: feature allocation failed"))?;
+            .map_err(|_| MmError::allocation_failed("deepseek_v41: feature allocation failed"))?;
         feature.resize(len, 0);
         let resized;
         let pixels = if (at.height, at.width) != (height, width) {
@@ -168,21 +168,22 @@ impl MmFamilyProcessor for DeepseekV41Processor {
             rgb.as_slice()
         };
         self.patchify(pixels, &at, plan.vit_width, &mut feature);
-        let scalar = |value: u32| Tensor {
-            shape: vec![],
-            data: TensorData::I64(vec![i64::from(value)]),
+        let scalar = |name, value: u32| -> Result<_> {
+            let data = TensorData::I64(try_vec([i64::from(value)])?);
+            let shape = Vec::new();
+            Ok((try_name(name)?, Tensor { shape, data }))
         };
         Ok(ProcessedItem {
             modality: Modality::Image,
             feature_token_count: plan.num_image_tokens as usize,
             feature: Tensor {
-                shape: vec![patches, 3, p, p],
+                shape: try_vec([patches, 3, p, p])?,
                 data: TensorData::Bf16(feature),
             },
-            aux: vec![
-                ("n_vit_h".into(), scalar(plan.vit_height)),
-                ("n_vit_w".into(), scalar(plan.vit_width)),
-            ],
+            aux: try_vec([
+                scalar("n_vit_h", plan.vit_height)?,
+                scalar("n_vit_w", plan.vit_width)?,
+            ])?,
             geometry: None,
         })
     }
