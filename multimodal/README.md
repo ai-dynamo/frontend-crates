@@ -746,9 +746,11 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
   `<|begin_of_image|>`, `<|image|>` × `grid_h * grid_w / merge²`,
   `<|end_of_image|>` and the host-encoded `"{t:.1f} seconds"`, where `t` is
   the time of the group's first frame. Video frames take the image token.
-  The host encodes the text of all groups in one call, with one `<|image|>` per
-  group. The layout is `Unsupported` when a group does not start with the
-  spec's three image token ids.
+  The host encodes the text of all groups in one call, between
+  `<|begin_of_video|>` and `<|end_of_video|>` and with one `<|image|>` per group.
+  The layout is `Unsupported` when the delimiters do not get the ids beside
+  `<|video|>` in the prompt, or a group does not start with the spec's three
+  image token ids.
 - `positions_with_features` gives `get_rope_index_glm4v`'s positions. GLM-5.4
   reads them. GLM-5.3-Flash's `config.json` has no `mrope_section`, so that model
   reads 1-D positions for images and video alike.

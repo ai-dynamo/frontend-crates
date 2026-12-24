@@ -107,19 +107,23 @@ struct Case {
 }
 
 /// The tokenizer's ids for each timestamp text, as the generator recorded them,
-/// after the ids of the three image tokens in `tokenizer.json`.
+/// between the ids of the video and image tokens in `tokenizer.json`.
 struct Recorded(HashMap<String, Vec<i32>>);
 
 impl TextEncoder for Recorded {
     fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
-        let mut ids = Vec::new();
-        for group in text.split_inclusive(" seconds") {
+        let groups = (text.strip_prefix("<|begin_of_video|>"))
+            .and_then(|text| text.strip_suffix("<|end_of_video|>"))
+            .unwrap();
+        let mut ids = vec![154832];
+        for group in groups.split_inclusive(" seconds") {
             let recorded = (group.strip_prefix("<|begin_of_image|><|image|><|end_of_image|>"))
                 .and_then(|timestamp| self.0.get(timestamp))
                 .ok_or_else(|| MmError::invalid_input(format!("no recorded ids for {group:?}")))?;
             ids.extend([154830, 154854, 154831]);
             ids.extend(recorded);
         }
+        ids.push(154833);
         Ok(ids)
     }
 }

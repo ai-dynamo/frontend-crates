@@ -233,7 +233,7 @@ impl MmFamilyProcessor for Glm5NextImageProcessor {
                     let stage = self.video_stage().ok_or_else(|| {
                         MmError::invalid_input("glm5_next: video item for a spec without video")
                     })?;
-                    video::expansion(&stage, grid, timestamps, text)?
+                    video::expansion(&stage, (input_ids, pos), grid, timestamps, text)?
                 }
                 _ => vec![ExpansionPart::Feature {
                     id,

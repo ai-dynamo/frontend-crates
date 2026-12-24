@@ -521,15 +521,14 @@ fn an_unhonored_video_block_leaves_video_off() {
     );
 }
 
-/// A tokenizer that gives these ids for the text of a video.
 struct Ids(Vec<i32>);
 
 impl TextEncoder for Ids {
     fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
         assert_eq!(
             text,
-            "<|begin_of_image|><|image|><|end_of_image|>0.0 seconds\
-             <|begin_of_image|><|image|><|end_of_image|>1.0 seconds"
+            "<|begin_of_video|><|begin_of_image|><|image|><|end_of_image|>0.0 seconds\
+             <|begin_of_image|><|image|><|end_of_image|>1.0 seconds<|end_of_video|>"
         );
         Ok(self.0.clone())
     }
@@ -546,39 +545,50 @@ fn a_video_layout_refuses_a_tokenizer_that_differs_from_the_spec() {
         frame_indices: vec![0, 2, 4, 6],
         fps: 4.0,
     };
-    let prompt = [154855];
+    let prompt = [154832, 154855, 154833];
     let items = family.process_items(&prompt, &[video]).unwrap();
-    let layout = |ids: &[i32]| family.layout_with_text(&prompt, &items, &Ids(ids.to_vec()));
+    let layout =
+        |prompt: &[i32], ids: &[i32]| family.layout_with_text(prompt, &items, &Ids(ids.to_vec()));
 
     let (zero, one) = ([15, 13, 15, 6486], [16, 13, 15, 6486]);
     let group = [BEGIN_OF_IMAGE, IMAGE, END_OF_IMAGE];
-    let shipped = [&group[..], &zero, &group, &one].concat();
-    let expanded = apply_layout(&prompt, &layout(&shipped).unwrap(), &[32], usize::MAX).unwrap();
+    let shipped = [&[154832][..], &group, &zero, &group, &one, &[154833]].concat();
+    let layout_of_shipped = layout(&prompt, &shipped).unwrap();
+    let expanded = apply_layout(&prompt, &layout_of_shipped, &[32], usize::MAX).unwrap();
     let frame = [&[BEGIN_OF_IMAGE][..], &[IMAGE; 16], &[END_OF_IMAGE]].concat();
     assert_eq!(
         expanded.input_ids,
-        [&frame[..], &zero, &frame, &one].concat()
+        [&[154832][..], &frame, &zero, &frame, &one, &[154833]].concat()
     );
-    assert_eq!(expanded.feature_ranges, vec![vec![1..17, 23..39]]);
+    assert_eq!(expanded.feature_ranges, vec![vec![2..18, 24..40]]);
 
     let swap = |from: i32| -> Vec<i32> {
         let other = |&id: &i32| if id == from { 154840 } else { id };
         shipped.iter().map(other).collect()
     };
-    // Id 154856 is one token for `<|end_of_image|>0`, then for ` seconds<|begin_of_image|>`.
-    let end_and_digit = [&group[..2], &[154856, 13, 15, 6486], &group, &one].concat();
-    let label_and_start = [&group[..], &zero[..3], &[154856], &group[1..], &one].concat();
+    // One token for `<|end_of_image|>0`, ` seconds<|begin_of_image|>`,
+    // `<|begin_of_video|><|begin_of_image|>` and ` seconds<|end_of_video|>`.
+    let merge = |at: usize, id: i32| [&shipped[..at], &[id], &shipped[at + 2..]].concat();
+    let refused = |prompt: &[i32], ids: &[i32]| {
+        assert!(
+            matches!(layout(prompt, ids), Err(MmError::Unsupported { .. })),
+            "{prompt:?} {ids:?}"
+        );
+    };
     for ids in [
         swap(BEGIN_OF_IMAGE),
         swap(IMAGE),
         swap(END_OF_IMAGE),
-        end_and_digit,
-        label_and_start,
+        merge(3, 154856),
+        merge(7, 154856),
+        merge(0, 154856),
+        merge(14, 154856),
         vec![],
     ] {
-        assert!(
-            matches!(layout(&ids), Err(MmError::Unsupported { .. })),
-            "{ids:?}"
-        );
+        refused(&prompt, &ids);
     }
+    // The prompt has the delimiter's other id when a merged token takes its id.
+    refused(&[154856, 154855, 154833], &merge(0, 154832));
+    refused(&[154832, 154855, 154856], &merge(14, 154833));
+    refused(&[154855], &shipped);
 }

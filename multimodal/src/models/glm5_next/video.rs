@@ -135,10 +135,12 @@ pub(super) fn process(
 }
 
 /// `<|begin_of_image|>` + `<|image|>` x N + `<|end_of_image|>` +
-/// `"{t:.1f} seconds"` per temporal group. The processor tokenizes the groups
-/// as one text, in which an added token can span two of these parts.
+/// `"{t:.1f} seconds"` per temporal group, for the `<|video|>` at `pos`. The
+/// processor tokenizes the expanded prompt, in which an added token can span
+/// two of these parts, or one of them and a video delimiter.
 pub(super) fn expansion(
     stage: &VideoStage<'_>,
+    (input_ids, pos): (&[i32], usize),
     grid: &[u32; 3],
     timestamps: &[f64],
     text: &dyn TextEncoder,
@@ -151,19 +153,18 @@ pub(super) fn expansion(
     );
     let m = video.geometry.merge_size as usize;
     let per_group = grid[1] as usize * grid[2] as usize / (m * m);
-    let ids = text.encode(
-        &(timestamps.iter())
-            .map(|seconds| {
-                format!("<|begin_of_image|><|image|><|end_of_image|>{seconds:.1} seconds")
-            })
-            .collect::<String>(),
-    )?;
-    let groups: Vec<&[i32]> = (ids.strip_prefix(&[start]).unwrap_or_default())
+    let groups: String = (timestamps.iter())
+        .map(|seconds| format!("<|begin_of_image|><|image|><|end_of_image|>{seconds:.1} seconds"))
+        .collect();
+    let ids = text.encode(&format!("<|begin_of_video|>{groups}<|end_of_video|>"))?;
+    let groups: Vec<&[i32]> = (input_ids[..pos].last().zip(input_ids.get(pos + 1)))
+        .and_then(|(&before, &after)| ids.strip_prefix(&[before, start])?.strip_suffix(&[after]))
+        .unwrap_or_default()
         .split(|&id| id == start)
         .collect();
     if groups.len() != timestamps.len() || !groups.iter().all(|g| g.starts_with(&[image, end])) {
         return Err(MmError::unsupported(format!(
-            "glm5_next: the tokenizer does not give a video's frames the ids {start}, {image} and {end}"
+            "glm5_next: the tokenizer does not give a video the delimiters of the prompt and the image tokens {start}, {image} and {end}"
         )));
     }
     Ok((groups.iter())
