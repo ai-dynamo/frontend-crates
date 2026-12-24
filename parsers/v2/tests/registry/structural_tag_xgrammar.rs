@@ -1240,6 +1240,46 @@ fn escaped_local_ref_xml_xgrammar() {
 
 #[test]
 #[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn beam_fractional_integer_bounds_xgrammar() {
+    let tool = Tool {
+        name: "retry".into(),
+        description: None,
+        strict: Some(false),
+        parameters: json!({
+            "type": "object",
+            "properties": {"count": {"type": "integer", "minimum": 0.5, "maximum": 3.5}},
+            "required": ["count"]
+        }),
+    };
+    let grammar = structural_tag_builder_for_family("beam")
+        .unwrap()
+        .build(&StructuralTagContext {
+            tools: &[tool],
+            tool_choice: StructuralTagToolChoice::Auto,
+            parallel_tool_calls: None,
+            schema_mode: StructuralTagSchemaMode::Auto,
+            structured_output_schema: None,
+            starts_in_reasoning: false,
+        })
+        .unwrap()
+        .unwrap();
+    let mut requests = Vec::new();
+    let mut expected = Vec::new();
+    for count in ["0", "1", "2", "2.5", "3", "4"] {
+        let id = format!("beam/retry/{count}");
+        let input = format!(
+            "<|channel|>analysis<|message|>ok<|end|><|start|>assistant to=retry<|channel|>analysis <|constrain|>xml<|message|>\
+             <rfl:parameter name=\"count\">\n{count}\n</rfl:parameter><|call|>"
+        );
+        let valid = matches!(count, "1" | "2" | "3");
+        requests.push(json!({"id": id, "grammar": grammar, "input": input}));
+        expected.push((id, valid, valid));
+    }
+    check_cases(&run_xgrammar(requests), &expected);
+}
+
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
 fn beam_dictionary_tool_parameter_with_inherited_definitions() {
     let builder = structural_tag_builder_for_family("beam").unwrap();
     let dictionary = json!({"type": "object"});
