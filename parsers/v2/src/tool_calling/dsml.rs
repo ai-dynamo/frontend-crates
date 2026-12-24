@@ -318,12 +318,21 @@ impl InvokeBoundary for DsmlInvokeBoundary {
                     count_boundary_bytes(ch.len_utf8());
                     if ch == '"' {
                         *in_quote = !*in_quote;
-                    } else if ch == '>' && !*in_quote {
+                    } else if ch == '>'
+                        && (!*in_quote || string_flag(&candidate[..self.cursor]).is_some())
+                    {
                         self.mode = DsmlLexMode::ParameterValue;
                     }
                     self.cursor += ch.len_utf8();
                 }
                 DsmlLexMode::ParameterValue => {
+                    // Only a '<' can begin a parameter or invocation boundary.
+                    if !rest.starts_with('<') {
+                        let n = rest.find('<').unwrap_or(rest.len());
+                        count_boundary_bytes(n);
+                        self.cursor += n;
+                        continue;
+                    }
                     for marker in [PARAMETER_END, INVOKE_END, BLOCK_END] {
                         if marker.starts_with(rest) && rest.len() < marker.len() {
                             count_boundary_bytes(rest.len());
@@ -569,6 +578,19 @@ fn parse_invoke_header(s: &str) -> Option<(String, usize)> {
     Some((name, header_len))
 }
 
+// DSML renders parameter names verbatim. A literal quote in a name can
+// leave the lexer inside a quote at the encoder's final string flag.
+pub(crate) fn string_flag(header: &str) -> Option<(&str, bool)> {
+    header
+        .strip_suffix(r#"" string="true""#)
+        .map(|name| (name, true))
+        .or_else(|| {
+            header
+                .strip_suffix(r#"" string="false""#)
+                .map(|name| (name, false))
+        })
+}
+
 fn parse_parameters(body: &str) -> anyhow::Result<ParsedValue> {
     let mut params = ParsedObject::new();
     let mut cursor = 0;
@@ -581,18 +603,32 @@ fn parse_parameters(body: &str) -> anyhow::Result<ParsedValue> {
         let Some(name_end) = after_name_quote.find('"') else {
             break;
         };
-        let name = after_name_quote[..name_end].trim();
         let attrs_start = start + 1 + name_end + 1;
         let Some(header_end_rel) = body[attrs_start..].find('>') else {
             break;
         };
         let attrs = &body[attrs_start..attrs_start + header_end_rel];
+        let header = &body[start + 1..attrs_start + header_end_rel];
+        let (name, string) = string_flag(header)
+            // Preserve the legacy path for extra XML-style attributes.
+            .filter(|(name, _)| {
+                !name
+                    .split_once("\" ")
+                    .is_some_and(|(_, rest)| rest.contains("=\""))
+            })
+            .unwrap_or_else(|| {
+                (
+                    &after_name_quote[..name_end],
+                    attrs.contains(r#"string="true""#),
+                )
+            });
+        let name = name.trim();
         let value_start = attrs_start + header_end_rel + 1;
         let Some(value_end_rel) = body[value_start..].find(PARAMETER_END) else {
             break;
         };
         let raw_value = &body[value_start..value_start + value_end_rel];
-        let value = if attrs.contains(r#"string="true""#) {
+        let value = if string {
             ParsedValue::from(Value::String(raw_value.to_string()))
         } else {
             let raw_value = raw_value.trim();
@@ -832,6 +868,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn parameter_quotes_do_not_truncate_the_name_or_change_value_types() {
+        let args = parse_parameters(concat!(
+            r#"<｜DSML｜parameter name="lot"A"id" string="false">42</｜DSML｜parameter>"#,
+            r#"<｜DSML｜parameter name="room" west" string="true">42</｜DSML｜parameter>"#,
+            r#"<｜DSML｜parameter name="a>b" string="true">42</｜DSML｜parameter>"#,
+            r#"<｜DSML｜parameter name="extra" other="ok" string="true">42</｜DSML｜parameter>"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&args.json_text().unwrap()).unwrap(),
+            serde_json::json!({r#"lot"A"id"#: 42, r#"room" west"#: "42", "a>b": "42", "extra": "42"})
+        );
     }
 
     #[test]

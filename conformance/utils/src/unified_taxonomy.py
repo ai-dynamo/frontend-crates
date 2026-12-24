@@ -433,6 +433,7 @@ UNIFIED_TAX = {
     "blank_framing_prose_after_call": (8, "15"),
     "blank_framing_incomplete_call": (5, "5"),
     # DeepSeek V4 and V4.1 — DSML tool-call separator framing.
+    "dsml_quote_in_parameter_name": ("dsml", "9"),
     **{scenario: ("dsml", str(index)) for index, scenario in enumerate([
         "dsml_separator_two_lf", "dsml_separator_four_lf", "dsml_no_separator",
         "dsml_empty_content_separator", "dsml_bare_invoke_two_lf", "dsml_bare_invoke_four_lf",
