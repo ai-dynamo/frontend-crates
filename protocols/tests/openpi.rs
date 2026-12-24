@@ -10,7 +10,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use dynamo_protocols::experimental::openpi::{
     Actions, DType, Endpoint, Error, ErrorReply, MAX_NESTING, MAX_PAYLOAD_BYTES, NdArray,
@@ -236,39 +236,40 @@ fn peek_on_a_full_size_observation_does_not_allocate() {
         assert_eq!(image.shape, [540, 640, 3]);
         assert_eq!(image.dtype.to_string(), "|u1");
         assert!(frame.as_ptr_range().contains(&image.data.as_ptr()));
+    }
+}
 
-        let time = |iterations: u32, mut f: Box<dyn FnMut()>| {
-            let start = Instant::now();
-            for _ in 0..iterations {
-                f();
-            }
-            start.elapsed() / iterations
-        };
-        let per_peek = time(
-            20_000,
-            Box::new(|| {
-                black_box(RequestEnvelope::peek(black_box(&frame)).unwrap());
-            }),
-        );
-        let per_decode = time(
-            2_000,
-            Box::new(|| {
-                black_box(RequestEnvelope::decode(black_box(&frame)).unwrap());
-            }),
-        );
-        let per_copy = time(
-            200,
-            Box::new(|| {
-                black_box(black_box(&frame).to_vec());
-            }),
-        );
+// cargo test --release -p dynamo-protocols --features experimental-openpi --test openpi -- --ignored --exact benchmark_peek_latency --nocapture
+#[test]
+#[ignore = "wall-clock benchmark for an idle machine"]
+fn benchmark_peek_latency() {
+    fn time(iterations: u32, mut f: impl FnMut()) -> Duration {
+        let start = Instant::now();
+        for _ in 0..iterations {
+            f();
+        }
+        start.elapsed() / iterations
+    }
+
+    for legacy in [false, true] {
+        let frame = request(legacy, 540, 640);
+        let per_peek = time(20_000, || {
+            black_box(RequestEnvelope::peek(black_box(&frame)).unwrap());
+        });
+        let per_decode = time(2_000, || {
+            black_box(RequestEnvelope::decode(black_box(&frame)).unwrap());
+        });
+        let per_copy = time(200, || {
+            black_box(black_box(&frame).to_vec());
+        });
         println!(
-            "legacy={legacy}: {} byte frame: peek {per_peek:?} with 0 allocations, full decode \
-             {per_decode:?} with {bytes} bytes allocated, copying the frame {per_copy:?}",
+            "legacy={legacy}: {} byte frame: peek {per_peek:?}, full decode {per_decode:?}, copy {per_copy:?}",
             frame.len()
         );
-        // A peek that touched the payload would take at least a copy's time.
-        assert!(per_peek.as_micros() < 50, "{per_peek:?}");
+        assert!(
+            per_peek < Duration::from_micros(50),
+            "legacy={legacy}: peek took {per_peek:?}"
+        );
     }
 }
 

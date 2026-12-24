@@ -171,6 +171,8 @@ not_run=(
   # Other steps run these.
   'binary_id(dynamo-parsers-v2::structural_tag_xgrammar)'
   'package(dynamo-multimodal)'
+  # Run the OpenPI latency benchmark on an idle machine.
+  'binary_id(dynamo-protocols::openpi) & test(=benchmark_peek_latency)'
   # The parser still fails these cases.
   'binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_ibm_granite_40_tiny_preview_simple)'
   'binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_salesforce_llama_xlam_2_8b_fc_r_simple)'
