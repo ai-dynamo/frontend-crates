@@ -685,11 +685,11 @@ tokenizes the whole prompt after it expands a video. `spec_from_model_dir` thus
 reads the tokenizer files. It refuses a `tokenizer_config.json` that changes how
 an image is resized or normalized, and one that sets `split_special_tokens`. It
 leaves `Glm5NextSpec.video` `None` for a setting that can change the expanded
-prompt: another tokenizer class, a `tokenizer.json` that differs from the shipped
-one in more than its vocabulary, merges and added tokens, a special token that
-`tokenizer.json` does not hold, or a `tokenizer_config.json` setting that it does
-not know. The other loaders do not see these files, so their caller must check
-them.
+prompt: another tokenizer class, a `tokenizer.json` that is not byte for byte the
+one that both checkpoints ship, a special token that they do not name, or a
+`tokenizer_config.json` setting that it does not know. It cannot check a
+`tokenizer.json` that the directory lacks. The other loaders do not see these
+files, so their caller must check them.
 
 `registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives the
 pixel spec (`Glm5NextImageSpec`, images and video) from the same files, for
@@ -768,7 +768,9 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
   HF's processor expands the text of the prompt, which SGLang decodes from the
   request's ids. The layout thus decodes and encodes the prompt with the host's
   `TextEncoder`, and is `Unsupported` when the ids change or the host cannot
-  decode. A custom vocabulary, merge list or added token can cause this.
+  decode. This does not replace the check of `tokenizer.json` in
+  `spec_from_model_dir`: the worker's version of `tokenizers` can decode an added
+  token to other text than the host's.
 - `positions_with_features` gives `get_rope_index_glm4v`'s positions. GLM-5.4
   reads them. GLM-5.3-Flash's `config.json` has no `mrope_section`, so that model
   reads 1-D positions for images and video alike.

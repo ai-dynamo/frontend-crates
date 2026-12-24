@@ -1043,9 +1043,6 @@ fn glm_refuses_another_image_or_video_class_that_config_json_selects() {
     }
 }
 
-/// GLM's `tokenizer.json` without its added tokens, vocabulary and merges.
-const GLM_TOKENIZER: &str = r#"{"version":"1.0","truncation":null,"padding":null,"normalizer":null,"pre_tokenizer":{"type":"Sequence","pretokenizers":[{"type":"Split","pattern":{"Regex":"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"},"behavior":"Isolated","invert":false},{"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}]},"post_processor":{"type":"ByteLevel","add_prefix_space":true,"trim_offsets":false,"use_regex":true},"decoder":{"type":"ByteLevel","add_prefix_space":true,"trim_offsets":true,"use_regex":true},"model":{"type":"BPE","dropout":null,"unk_token":null,"continuing_subword_prefix":null,"end_of_word_suffix":null,"fuse_unk":false,"byte_fallback":false,"ignore_merges":true}}"#;
-
 /// transformers takes settings for images and for the expanded prompt from the tokenizer files.
 #[test]
 fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
@@ -1054,29 +1051,16 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
         "extra_special_tokens": ["<|endoftext|>", "<|system|>"], "model_max_length": 1048576,
         "model_specific_special_tokens": {}, "tokenizer_class": "TokenizersBackend"
     });
-    let mut tokenizer: Value = serde_json::from_str(GLM_TOKENIZER).unwrap();
-    tokenizer["model"]["vocab"] = json!({"!": 0});
-    tokenizer["model"]["merges"] = json!([]);
-    tokenizer["added_tokens"] = json!([
-        {"id": 154820, "content": "<|endoftext|>"}, {"id": 154826, "content": "<|system|>"}
-    ]);
-    let byte_level = &tokenizer["post_processor"];
-    let mut roberta = byte_level.clone();
-    roberta["cls"] = json!(["<|system|>", 154826]);
-    roberta["sep"] = json!(["<|endoftext|>", 154820]);
-    let strip = json!({"type": "Strip", "content": " ", "start": 1, "stop": 0});
-    let strip = json!({"type": "Sequence", "decoders": [tokenizer["decoder"], strip]});
-    let with = |base: &Value, fields: Value| {
-        let mut json = base.clone();
+    let with = |fields: &Value| {
+        let mut json = settings.clone();
         let fields = fields.as_object().unwrap().clone();
         json.as_object_mut().unwrap().extend(fields);
         json
     };
     for shipped in [glm5_next, glm_loop] {
-        let resolve = |settings: &Value, tokenizer: &Value, file: Option<&'static str>| {
+        let resolve = |settings: &Value, file: Option<&'static str>| {
             let mut files = shipped().files;
             files.push(("tokenizer_config.json", settings.clone()));
-            files.push(("tokenizer.json", tokenizer.clone()));
             files.extend(file.map(|file| (file, json!({}))));
             spec_from_model_dir(&ModelDir::new(&files).0)
         };
@@ -1084,7 +1068,7 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             Ok(ProcessorSpec::Glm5NextImage(pixels)) => pixels,
             other => panic!("{other:?}"),
         };
-        let with_video = pixels(resolve(&settings, &tokenizer, None));
+        let with_video = pixels(resolve(&settings, None));
         assert!(with_video.planner.video.is_some());
         let mut without_video = with_video.clone();
         without_video.planner.video = None;
@@ -1092,9 +1076,9 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
         for fields in [
             json!({"max_length": 57, "local_files_only": false}),
             json!({"processor_class": "Glm5NextProcessor", "split_special_tokens": false}),
-            json!({"pad_token": {"content": "<|endoftext|>"}, "bos_token": null}),
+            json!({"pad_token": "<|system|>", "bos_token": null}),
         ] {
-            let spec = resolve(&with(&settings, fields.clone()), &tokenizer, None);
+            let spec = resolve(&with(&fields), None);
             assert_eq!(pixels(spec), with_video, "{fields}");
         }
         for fields in [
@@ -1105,26 +1089,18 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             json!({"extra_special_tokens": {"image_token": "<|system|>"}}),
             json!({"extra_special_tokens": ["0.0 seconds"]}),
             json!({"pad_token": "0.0 seconds"}),
+            json!({"pad_token": {"content": "<|endoftext|>", "lstrip": true}}),
             json!({"added_tokens_decoder": {"154856": {"content": "0.0 seconds"}}}),
         ] {
-            let spec = resolve(&with(&settings, fields.clone()), &tokenizer, None);
+            let spec = resolve(&with(&fields), None);
             assert_eq!(pixels(spec), without_video, "{fields}");
         }
-        for fields in [
-            json!({"truncation": {"max_length": 57}}),
-            json!({"padding": {"pad_to_multiple_of": 64}}),
-            json!({"post_processor": {"type": "TemplateProcessing"}}),
-            json!({"post_processor": {"single": [], "pair": [], "special_tokens": {}}}),
-            // tokenizers loads these fields as `RobertaProcessing`, whatever the type says.
-            json!({"post_processor": roberta}),
-            json!({"decoder": strip}),
-            json!({"normalizer": {"type": "Prepend", "prepend": " "}}),
+        for file in [
+            "tokenizer.json",
+            "special_tokens_map.json",
+            "added_tokens.json",
         ] {
-            let spec = resolve(&settings, &with(&tokenizer, fields.clone()), None);
-            assert_eq!(pixels(spec), without_video, "{fields}");
-        }
-        for file in ["special_tokens_map.json", "added_tokens.json"] {
-            let spec = resolve(&settings, &tokenizer, Some(file));
+            let spec = resolve(&settings, Some(file));
             assert_eq!(pixels(spec), without_video, "{file}");
         }
         for fields in [
@@ -1133,7 +1109,7 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             json!({"image_mean": [0, 0, 0]}),
             json!({"split_special_tokens": true}),
         ] {
-            let spec = resolve(&with(&settings, fields.clone()), &tokenizer, None);
+            let spec = resolve(&with(&fields), None);
             assert!(
                 matches!(spec, Err(MmError::Unsupported { .. })),
                 "{fields}: {spec:?}"

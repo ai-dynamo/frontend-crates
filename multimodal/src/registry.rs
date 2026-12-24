@@ -568,9 +568,32 @@ const GLM5_NEXT_TOKENIZER_KEYS: &[&str] = &[
     "unk_token",
 ];
 
-/// `tokenizer.json` of both checkpoints without its added tokens, vocabulary and merges.
-/// Another component can change a prompt that an engine decodes and tokenizes again.
-const GLM5_NEXT_TOKENIZER: &str = r#"{"version":"1.0","truncation":null,"padding":null,"normalizer":null,"pre_tokenizer":{"type":"Sequence","pretokenizers":[{"type":"Split","pattern":{"Regex":"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"},"behavior":"Isolated","invert":false},{"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}]},"post_processor":{"type":"ByteLevel","add_prefix_space":true,"trim_offsets":false,"use_regex":true},"decoder":{"type":"ByteLevel","add_prefix_space":true,"trim_offsets":true,"use_regex":true},"model":{"type":"BPE","dropout":null,"unk_token":null,"continuing_subword_prefix":null,"end_of_word_suffix":null,"fuse_unk":false,"byte_fallback":false,"ignore_merges":true}}"#;
+/// The special tokens that both checkpoints name in `tokenizer_config.json`.
+const GLM5_NEXT_SPECIAL_TOKENS: &[&str] = &[
+    "<|endoftext|>",
+    "[MASK]",
+    "[gMASK]",
+    "[sMASK]",
+    "<sop>",
+    "<eop>",
+    "<|system|>",
+    "<|user|>",
+    "<|assistant|>",
+    "<|observation|>",
+    "<|begin_of_image|>",
+    "<|end_of_image|>",
+    "<|begin_of_video|>",
+    "<|end_of_video|>",
+    "<|begin_of_audio|>",
+    "<|end_of_audio|>",
+    "<|begin_of_transcription|>",
+    "<|end_of_transcription|>",
+];
+
+/// blake3 of the `tokenizer.json` of both checkpoints. An engine decodes a video prompt and
+/// tokenizes it again, and versions of `tokenizers` decode a changed vocabulary differently.
+const GLM5_NEXT_TOKENIZER: &str =
+    "95875d64ad7f0287b7c4c3ac262475aff876301b4d71c31a939496f92d0a4836";
 
 /// Whether transformers tokenizes an expanded video as `tokenizer.json` alone does. Refuses
 /// a `tokenizer_config.json` setting that `ProcessorMixin` applies to images.
@@ -609,34 +632,19 @@ fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
     {
         return Ok(false);
     }
-    let Some(mut tokenizer) = read_optional_json(dir, "tokenizer.json")? else {
-        return Ok(true);
-    };
-    let mut rows = Value::Null;
-    if let Some(tokenizer) = tokenizer.as_object_mut() {
-        rows = tokenizer.remove("added_tokens").unwrap_or_default();
-        if let Some(model) = tokenizer.get_mut("model").and_then(Value::as_object_mut) {
-            model.remove("vocab");
-            model.remove("merges");
-        }
-    }
     // Transformers adds a special token that tokenizer.json does not hold.
-    let added = |token: &Value| {
-        let content = token.get("content").unwrap_or(token);
-        (rows.as_array().into_iter().flatten()).any(|row| row["content"] == *content)
-    };
-    let mut special = (settings["extra_special_tokens"]
-        .as_array()
+    let mut special = (settings["extra_special_tokens"].as_array())
         .into_iter()
-        .flatten())
-    .chain(
-        fields()
-            .filter(|(key, _)| key.ends_with("_token"))
-            .map(|(_, token)| token),
-    );
-    let shipped = serde_json::from_str::<Value>(GLM5_NEXT_TOKENIZER);
-    Ok(shipped.is_ok_and(|shipped| tokenizer == shipped)
-        && special.all(|token| token.is_null() || added(token)))
+        .flatten()
+        .chain((fields().filter(|(key, _)| key.ends_with("_token"))).map(|(_, token)| token));
+    let shipped = |token: &Value| {
+        (token.as_str()).map_or(token.is_null(), |t| GLM5_NEXT_SPECIAL_TOKENS.contains(&t))
+    };
+    let tokenizer = dir.join("tokenizer.json");
+    Ok(special.all(shipped)
+        && (!tokenizer.exists()
+            || std::fs::read(tokenizer)
+                .is_ok_and(|json| blake3::hash(&json).to_hex().as_str() == GLM5_NEXT_TOKENIZER)))
 }
 
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
