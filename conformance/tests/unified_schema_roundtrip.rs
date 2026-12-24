@@ -160,7 +160,16 @@ fn every_case_is_well_formed() {
             // every case against the live parser, so an empty golden passes only when
             // the parser genuinely produces no events. Require the description to SAY
             // so, else a reader cannot tell a deliberate no-op from a missing one.
-            if case.golden.is_empty() {
+            let expects_rejection = case
+                .policy
+                .iter()
+                .any(|policy| policy == common::unified_capture::MALFORMED_TOOL_CALL);
+            if expects_rejection {
+                assert!(
+                    case.init.reject_malformed_tool_calls && case.golden.is_empty(),
+                    "{path}: `{id}` needs Reject and an empty event oracle for MalformedToolCall"
+                );
+            } else if case.golden.is_empty() {
                 assert!(
                     case.description
                         .to_ascii_lowercase()

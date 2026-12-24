@@ -819,6 +819,11 @@ async function checkDottedNameContracts(tab, loadedKeys, reader) {
           assert.equal(getField(other.block.unavailable, 'code'), 'unsupported_family', `${family}/${scenario}/${other.key}: declared unsupported`);
           assert.equal(other.block.unavailable_code, catalog.metadata.unavailable_categories?.unsupported_family || 'unsupported_family');
           assert.equal(Object.hasOwn(other.block, 'events'), false);
+        } else if (source?.implementation !== 'dynamo_v2'
+          && (getField(input.request.init, 'reject_malformed_tool_calls') === true
+            || getField(input.request.init, 'finish_at_eos') === true)) {
+          assert.equal(other.block.unavailable_code, 'unsupported_request_mode');
+          assert.equal(Object.hasOwn(other.block, 'events'), false);
         } else {
           assert.equal(other.block.unavailable_code, 'missing_capture', `${family}/${scenario}/${other.key}: unmeasured capture`);
           assert.equal(Object.hasOwn(other.block, 'events'), false);

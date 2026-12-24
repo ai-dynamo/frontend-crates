@@ -7221,6 +7221,71 @@ requests:
     - 17
     - 26
     finish_step: true
+  005d1bd0f40151082efd14458f4272350ec06dd6ec9ff6b6e9deb4ba098da135:
+    input: <|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"city":"Paris"}
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  2e7b7d398d17a809aebd25a272ec3909c62ceca4eae2b3deff364eaf2272df57:
+    input: <|tool_calls_section_begin|>garbage<|tool_calls_section_end|>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  2ea55c4939e0d19df94b87569c6b28c402d6f3de2791ba29c6d0a1e1e3191544:
+    input: <|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"city":"Paris"}<|tool_call_end|><|tool_calls_section_end|>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    tools: tools_cbf47ccf5fd2ef00
+  3155a58da36550bc70f0c968425663c07ce65e8b2c2fc3f19073ee78fde1020a:
+    input: <|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"city":"Paris"} junk<|tool_call_end|><|tool_calls_section_end|>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+    chunk_sizes:
+    - 114
+    - 48
+  a313bdfdbe353e5de0f4a2c02c84fe4ecc428b62e5e31621c61a59c7d9817c81:
+    input: <|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"city":"Par
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  a663c3bb192ffa225d4dff9e4b26bd11fe95cd3e6f9eecca991c3ecdf99b2c7c:
+    input: <|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"city":"Paris"}
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  fc96d5c03b38495581be44d5c2a9a7fb9460375fe4a4ac262b155b10978066c7:
+    input: <|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{"city":}<|tool_call_end|><|tool_calls_section_end|>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
 cases:
   tool_only:
     historical_ids:
@@ -12130,3 +12195,56 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  reject_native_tool_complete:
+    description: A complete native call parses under Reject.
+    display_id: UNIFIED.5-reject_native_tool_complete
+    request: 2ea55c4939e0d19df94b87569c6b28c402d6f3de2791ba29c6d0a1e1e3191544
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_confirmed_eos:
+    description: Confirmed model EOS follows the native grammar's call recovery rule.
+    display_id: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: a663c3bb192ffa225d4dff9e4b26bd11fe95cd3e6f9eecca991c3ecdf99b2c7c
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_incomplete_body_at_eos:
+    description: Confirmed model EOS rejects an argument cut off inside its value.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: a313bdfdbe353e5de0f4a2c02c84fe4ecc428b62e5e31621c61a59c7d9817c81
+    golden: []
+  reject_native_tool_invalid_json:
+    description: A syntactically invalid JSON argument body returns MalformedToolCall.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_invalid_json
+    request: fc96d5c03b38495581be44d5c2a9a7fb9460375fe4a4ac262b155b10978066c7
+    golden: []
+  reject_native_tool_trailing_json_text:
+    description: A later chunk adds junk after a complete JSON argument body.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_trailing_json_text
+    request: 3155a58da36550bc70f0c968425663c07ce65e8b2c2fc3f19073ee78fde1020a
+    golden: []
+  reject_native_tool_truncated:
+    description: Ordinary finish returns MalformedToolCall for a truncated native call.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_truncated
+    request: 005d1bd0f40151082efd14458f4272350ec06dd6ec9ff6b6e9deb4ba098da135
+    golden: []
+  reject_native_tool_wrapper_text:
+    description: A closed wrapper containing stray text returns MalformedToolCall.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_wrapper_text
+    request: 2e7b7d398d17a809aebd25a272ec3909c62ceca4eae2b3deff364eaf2272df57
+    golden: []

@@ -9938,6 +9938,50 @@ requests:
     - 1
     - 12
     finish_step: true
+  09a3a1f7829b83e652d82314bb6613849c798c9247fa3f65e7c51d9ad4d417f7:
+    input: </think><tool_call><function=get_weather><parameter=city>Par
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  0acb53ebd5d76158b038d31e493d312fa924d2017c9a6eb18dcbaac4ad1ad816:
+    input: </think><tool_call><function=get_weather><parameter=city>Paris</parameter>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  0f86c5379331e757368d9892d2a6dd65b46cf08be003d0652aa14a762ebbbebb:
+    input: </think><tool_call><function=get_weather><parameter=city>Paris</parameter>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  62cd904770f62ea328d48b8c4af21c7e0c985fd16de8d3779502ab08f86aed61:
+    input: </think><tool_call><function=get_weather><parameter=city>Paris</parameter></function></tool_call>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    tools: tools_cbf47ccf5fd2ef00
+  e15d7ef39bf5f98b8a47670cee8d788c5206062f9f7fe0ec4ec80fbcf137310a:
+    input: </think><tool_call>garbage</tool_call>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
 cases:
   tool_only:
     description: Single tool call, no reasoning. Must stay green everywhere (the existing tool suite's world).
@@ -14328,3 +14372,40 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  reject_native_tool_complete:
+    description: A complete native call parses under Reject.
+    display_id: UNIFIED.5-reject_native_tool_complete
+    request: 62cd904770f62ea328d48b8c4af21c7e0c985fd16de8d3779502ab08f86aed61
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_confirmed_eos:
+    description: Confirmed model EOS follows the native grammar's call recovery rule.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 0f86c5379331e757368d9892d2a6dd65b46cf08be003d0652aa14a762ebbbebb
+    golden: []
+  reject_native_tool_incomplete_body_at_eos:
+    description: Confirmed model EOS rejects an argument cut off inside its value.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: 09a3a1f7829b83e652d82314bb6613849c798c9247fa3f65e7c51d9ad4d417f7
+    golden: []
+  reject_native_tool_truncated:
+    description: Ordinary finish returns MalformedToolCall for a truncated native call.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_truncated
+    request: 0acb53ebd5d76158b038d31e493d312fa924d2017c9a6eb18dcbaac4ad1ad816
+    golden: []
+  reject_native_tool_wrapper_text:
+    description: A closed wrapper containing stray text returns MalformedToolCall.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_wrapper_text
+    request: e15d7ef39bf5f98b8a47670cee8d788c5206062f9f7fe0ec4ec80fbcf137310a
+    golden: []

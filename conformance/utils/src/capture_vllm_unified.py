@@ -29,7 +29,10 @@ import traceback
 import vllm
 import yaml
 
-from capture_stimulus import batch_final_events, capture_input, unavailable_result, validate_family_scoped_cases
+from capture_stimulus import (
+    batch_final_events, capture_input, requires_native_tool_policy,
+    unavailable_result, validate_family_scoped_cases,
+)
 from unified_tools import openai_tools
 
 from peer_modules import AdapterContractError, resolve_peer_module, vllm_parser_factory, vllm_stream_is_legacy, parser_error_detail
@@ -323,6 +326,10 @@ def main():
         if (case.get("init") or {}).get("structural_tag") is not None:
             results[case["id"]] = unavailable_for(case, "unsupported_request_mode",
                 "Parser-only capture does not execute structural-tag generation constraints")
+            continue
+        if requires_native_tool_policy(case.get("init") or {}):
+            results[case["id"]] = unavailable_for(case, "unsupported_request_mode",
+                "This peer adapter cannot apply native Reject or confirmed EOS")
             continue
         if case.get("finish_reason", "stop") not in {"stop", "length"}:
             results[case["id"]] = unavailable_for(case, "peer_termination_unsupported",
