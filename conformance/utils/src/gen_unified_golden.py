@@ -1469,6 +1469,22 @@ EDGE = [
      OnlyFamilies({"beam": ("<|start|>assistant to=noop<|channel|>analysis <|constrain|>xml<|message|>", VLLM_UNCAPTURABLE["beam"], M)}),
      [{"name": "noop", "parameters": {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": False}, "strict": True}]),
 
+    # Only Beam ends an untyped rfl value at the next parameter opener.
+    ("implicit_integer_or_literal",
+     "Beam: the next rfl opener ends the first parameter. Only the integer branch admits 3.0, while auto stays a string.",
+     ["I7"],
+     [{"kind": "tool_call", "name": "vent", "arguments": {"intake": 3, "exhaust": "auto"}}],
+     {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+     {"finish_reason": "stop"},
+     OnlyFamilies({"beam": (
+         '<|start|>assistant to=vent<|channel|>analysis <|constrain|>xml<|message|>'
+         '<rfl:parameter name="intake">\n3.0\n<rfl:parameter name="exhaust">\nauto\n</rfl:parameter><|call|>',
+         VLLM_UNCAPTURABLE["beam"], M)}),
+     [{"name": "vent", "parameters": {
+         "type": "object", "required": ["intake", "exhaust"],
+         "properties": {key: {"anyOf": [{"type": "integer"}, {"type": "string", "enum": ["auto", "max"]}]}
+                        for key in ("intake", "exhaust")}}}]),
+
     ("tool_no_close",
      "A single tool call whose body is complete but the close marker never arrives before EOF. Most grammars recover the complete call at finish; DSML requires the invoke close, so its malformed turn emits nothing. This is also covered in: TOOLCALLING.streamv1.5.a.",
      [],

@@ -1930,10 +1930,12 @@ def _native_input_calls(family, raw, tools=(), *, exact_numbers=False):
             r'<\|start\|>assistant to=([A-Za-z_][A-Za-z0-9_.\-]*)<\|channel\|>analysis'
             r'(?: <\|constrain\|>[A-Za-z0-9]+)?<\|message\|>'
         )
-        # The reference tag rule: a value runs to the FIRST `</rfl:parameter>`, so an
-        # embedded header is value data. Parameters are read in sequence after the
-        # header; anything else (a terminator, a new header, EOF) ends the body.
-        parameter = re.compile(r'\s*<rfl:parameter name="([^"]+)">(.*?)</rfl:parameter>', re.S)
+        # A newline followed by another parameter opener can also end a value.
+        # Leave the opener for the next match and strip the framing LF once.
+        parameter = re.compile(
+            r'\s*<rfl:parameter name="([^"]+)">(.*?)(?:</rfl:parameter>|(?<=\n)(?=<rfl:parameter name="))',
+            re.S,
+        )
         calls = []
         for match in header.finditer(raw):
             at = match.end()

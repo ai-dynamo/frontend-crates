@@ -2657,6 +2657,25 @@ mod tests {
         format!("{}{body}<|call|>", tool_hdr(name))
     }
 
+    #[test]
+    fn integral_decimal_in_integer_or_literal_union() {
+        let control =
+            json!({"anyOf": [{"type": "integer"}, {"type": "string", "enum": ["auto", "max"]}]});
+        let tools = [declare(
+            "vent",
+            json!({"intake": control, "exhaust": control}),
+            None,
+        )];
+        let want = vec![call("vent", json!({"intake": 3, "exhaust": "auto"}))];
+        let input = echo_call("vent", &[("intake", "3.0"), ("exhaust", "auto")]);
+        expect_streamed(
+            &tools,
+            &input.replacen("</rfl:parameter><", "<", 1),
+            want.clone(),
+        );
+        expect_streamed(&tools, &input, want);
+    }
+
     const OBJECT_WITH_CLOSER: &str = r#"{"text":"a</rfl:parameter>b"}"#;
 
     fn raw_text_call(name: &str, key: &str) -> Vec<UnifiedEvent> {

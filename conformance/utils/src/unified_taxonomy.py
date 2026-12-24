@@ -169,6 +169,7 @@ UNIFIED_TAX = {
     "muse_recovery_second_parameter": ("muse", "recovery_second_parameter"),
     # Beam-specific: only Beam's grammar admits a bare tool header at EOS as a call.
     "empty_args_no_close": ("beam", "1"), "optional_args_no_close": ("beam", "2"),
+    "implicit_integer_or_literal": ("beam", "3"),
     "muse_quoted_reserved_eom_argument": ("muse", "2"),
     "muse_quoted_reserved_eot_argument": ("muse", "3"),
     "muse_quoted_reserved_start_argument": ("muse", "4"),

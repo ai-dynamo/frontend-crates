@@ -1542,6 +1542,28 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_b108c3a3c06f0838:
+  - name: vent
+    parameters:
+      type: object
+      required:
+      - intake
+      - exhaust
+      properties:
+        intake:
+          anyOf:
+          - type: integer
+          - type: string
+            enum:
+            - auto
+            - max
+        exhaust:
+          anyOf:
+          - type: integer
+          - type: string
+            enum:
+            - auto
+            - max
   tools_5c985640d00d3a91:
   - name: schema_probe
     parameters:
@@ -6909,6 +6931,17 @@ requests:
     - 9
     - 60
     finish_step: true
+  ce18b12dbc66ce7957de4dc34e45c83fafc591721e2584aa1a720c13de0bd89f:
+    input: '<|start|>assistant to=vent<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="intake">
+
+      3.0
+
+      <rfl:parameter name="exhaust">
+
+      auto
+
+      </rfl:parameter><|call|>'
+    tools: tools_b108c3a3c06f0838
   ce7428bc88bc975c4535160d56d904c1551ae75d5cfdc6c00dcda827fd269607:
     input: '<|start|>assistant to=schema_probe<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name="value">
 
@@ -12527,3 +12560,15 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"<|end|>"}'
+  implicit_integer_or_literal:
+    description: 'Beam: the next rfl opener ends the first parameter. Only the integer branch admits 3.0, while auto stays a string.'
+    policy:
+    - I7
+    display_id: UNIFIED.beam-implicit_integer_or_literal
+    request: ce18b12dbc66ce7957de4dc34e45c83fafc591721e2584aa1a720c13de0bd89f
+    golden:
+    - kind: tool_call
+      name: vent
+      arguments:
+        intake: 3
+        exhaust: auto
