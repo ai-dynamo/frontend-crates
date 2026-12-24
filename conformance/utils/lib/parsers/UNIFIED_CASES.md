@@ -446,6 +446,8 @@ Qwen's chat template wraps every real call in `<tool_call>…</tool_call>`, so a
 - **`qwen3-narrated_bare_invoke_in_unterminated_thought`** (`narrated_bare_invoke_in_unterminated_thought`) A thought that never closes (`finish_reason: length`) narrates the same bare invoke three times, the shape of a model looping until `max_tokens` ([ai-dynamo/dynamo#17663](https://github.com/ai-dynamo/dynamo/issues/17663)). The `<function=…>` and `</function>` markers are stripped (I3) and nothing dispatches; the regression dispatched 19 duplicate `tool_calls` from one such thought.
 - **`qwen3-narrated_bare_invoke_then_wrapped_call`** (`narrated_bare_invoke_then_wrapped_call`) A bare invoke narrated inside a closed thought, then the real wrapped call after `</think>`. The narration's markers are stripped and exactly one call dispatches, from the wrapped envelope.
 
+The Qwen XML header writes parameter names without quotes. In `qwen3_distinct_bare_parameter_names`, the second header splits after the space in `<parameter=label >`. Both `label` and `label ` are declared, so both values must survive. This applies to Qwen3, Qwen3-Coder, Nemotron v3 and Nano. Other grammars use different name delimiters.
+
 ### GPT-OSS-specific
 
 These cases exercise Harmony message framing, which the other grammars do not use. Shared post-wrapper whitespace coverage stays in group 35.

@@ -652,6 +652,18 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_49f0d11d82f6b987:
+  - name: print_labels
+    parameters:
+      type: object
+      properties:
+        label:
+          type: string
+        'label ':
+          type: string
+      required:
+      - label
+      - 'label '
   tools_56ea48eeba7ec14b:
   - name: schema_probe
     parameters:
@@ -4030,6 +4042,30 @@ requests:
     - 12
     - 6
     finish_step: true
+  3ec3eb37231e4bc56d172eb4f100604aaef2fd2aa7b15bf16deeee32eaa76cb9:
+    input: '</think><tool_call>
+
+      <function=print_labels>
+
+      <parameter=label>
+
+      front
+
+      </parameter>
+
+      <parameter=label >
+
+      back
+
+      </parameter>
+
+      </function>
+
+      </tool_call>'
+    tools: tools_49f0d11d82f6b987
+    chunk_sizes:
+    - 98
+    - 44
   40acc5cfd707e67d774965e1e8f90eddcb83232facde6d3b24b3478ebef59dd7:
     input: </think><tool_call>still thinking about it
     tools: tools_cbf47ccf5fd2ef00
@@ -14328,3 +14364,15 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  qwen3_distinct_bare_parameter_names:
+    description: The final space before '>' distinguishes two declared label fields across a chunk split.
+    policy:
+    - I7
+    display_id: UNIFIED.qwen3-qwen3_distinct_bare_parameter_names
+    request: 3ec3eb37231e4bc56d172eb4f100604aaef2fd2aa7b15bf16deeee32eaa76cb9
+    golden:
+    - kind: tool_call
+      name: print_labels
+      arguments:
+        label: front
+        'label ': back

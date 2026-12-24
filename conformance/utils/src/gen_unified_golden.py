@@ -3915,6 +3915,25 @@ EDGE += [
      )}),
      {"qwen3": _NARRATED_INVOKE_TOOLS}),
 ]
+
+# Only the Qwen header writes a bare parameter name between '=' and '>'.
+_LABEL_CHUNKS = [
+    "<tool_call>\n<function=print_labels>\n<parameter=label>\nfront\n</parameter>\n<parameter=label ",
+    ">\nback\n</parameter>\n</function>\n</tool_call>",
+]
+EDGE.append((
+    "qwen3_distinct_bare_parameter_names",
+    "The final space before '>' distinguishes two declared label fields across a chunk split.",
+    ["I7"], [{"kind": "tool_call", "name": "print_labels", "arguments": {"label": "front", "label ": "back"}}],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop", "input_chunks": {"qwen3": _LABEL_CHUNKS}},
+    OnlyFamilies({"qwen3": ("".join(_LABEL_CHUNKS), D("UNSUPPORTED", "No peer capture recorded."), M)}),
+    [{"name": "print_labels", "parameters": {
+        "type": "object", "properties": {"label": {"type": "string"}, "label ": {"type": "string"}},
+        "required": ["label", "label "],
+    }}],
+))
+
 for scenario, value, value_schema in (
     ("arg_object_quoted_parameter_close", {"s": "</atem:parameter>"},
      {"type": "object", "properties": {"s": {"type": "string"}},
