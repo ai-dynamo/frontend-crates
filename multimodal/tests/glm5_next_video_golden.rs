@@ -264,13 +264,17 @@ fn check(
     Ok(())
 }
 
-#[test]
-fn video_pipeline_matches_sglang_and_hf() {
+fn load(name: &str) -> Case {
     let root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/glm5_next_video");
+    let json = std::fs::read(root.join(name).join("case.json")).unwrap();
+    serde_json::from_slice(&json).unwrap()
+}
+
+#[test]
+fn video_pipeline_matches_sglang_and_hf() {
     for (name, gaps) in KNOWN_GAPS {
-        let json = std::fs::read(root.join(name).join("case.json")).unwrap();
-        let case: Case = serde_json::from_slice(&json).unwrap();
+        let case = load(name);
         assert_eq!(case.sglang_differs, gaps, "{name}: SGLang versus HF");
         let (config, pre) = (
             case.checkpoint.config.to_string(),
@@ -311,8 +315,7 @@ fn video_pipeline_matches_sglang_and_hf() {
 /// SGLang inserts the tokenizer's ids, whatever `config.json` declares.
 #[test]
 fn refuses_a_video_token_id_that_the_tokenizer_does_not_give() {
-    let json = include_str!("fixtures/glm5_next_video/fps30_3s/case.json");
-    let case: Case = serde_json::from_str(json).unwrap();
+    let case = load("fps30_3s");
     let pre = case.checkpoint.processor_config.to_string();
     for field in [
         "image_start_token_id",
