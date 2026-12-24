@@ -133,6 +133,23 @@ tools:
       - value
       additionalProperties: false
     strict: true
+  tools_8d726711ed738253:
+  - name: write
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
+        content:
+          type: string
+        i:
+          type: string
+  - name: read
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
   tools_c74338ba0ea3bd75:
   - name: schema_probe
     parameters:
@@ -2084,6 +2101,9 @@ requests:
     - 16
     - 15
     finish_step: true
+  0b4d4b529f008f9ede5e046201354c710c1075789771ee6ab2d0fda7ef239017:
+    input: <｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true">the close tag is </｜DSML｜ parameter> here</｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+    tools: tools_8d726711ed738253
   0b98d9ea003826c68b37d3ed9503a5992495030bc5bd1a15bc963b89892623d6:
     init:
       starting_state: Response
@@ -3660,6 +3680,16 @@ requests:
     - 23
     - 15
     finish_step: true
+  6444fb393276022fdd1682fdd746ecbf1789e72ee54424c17bb49fc84f93d855:
+    input: '<｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true"># Format
+
+
+      ```
+
+      <｜DSML｜ calls><｜DSML｜ invoke name="read"><｜DSML｜ parameter name="path" string="true">app/main.py</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+
+      ```</｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>'
+    tools: tools_8d726711ed738253
   650fc6d18b09ecda0770925216ed69680a3cf262779f10bc874ee754b6e13e86:
     init:
       starting_state: Reasoning
@@ -4386,7 +4416,6 @@ requests:
     - 7
     finish_step: true
   908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959:
-    input: '{"note":"</think>"}'
     init:
       starting_state: None
       tool_output_mode: Native
@@ -4406,6 +4435,7 @@ requests:
         - '{"note":1}'
         - '{}'
         - '{"note":"x","analysis":"leaked"}'
+    input: '{"note":"</think>"}'
     tools: tools_9db8284c68087826
   90fcf763f190d647168c59a69cd224f480d0b81dd44f53939789cfb5d04f4eb5:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="schema_probe"><｜DSML｜ parameter name="value" string="true">true</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
@@ -5050,6 +5080,36 @@ requests:
     - 16
     - 15
     finish_step: true
+  ba2775ee1a29f203446cdce70ef35e28b6b7366a70b11c8d1b696749dede4996:
+    input: '<｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true"># DeepSeek Tool Call Format
+
+
+      ```
+
+      <｜DSML｜tool_calls>
+
+      <｜DSML｜invoke name="read">
+
+      <｜DSML｜ parameter name="path">app/main.py</｜DSML｜ parameter>
+
+      </｜DSML｜ invoke>
+
+      </｜DSML｜ calls>
+
+      ```
+
+
+      A broken call with only the closing tags:
+
+
+      ```
+
+      </invoke>
+
+      </｜DSML｜ calls>
+
+      ```</｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>'
+    tools: tools_8d726711ed738253
   bcbe41b9a9335c3a254999e6f1386cde8ac20503e1f6588c6914ea7526dbc57d:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="schema_probe"><｜DSML｜ parameter name="value" string="false">42</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     tools: tools_746b20394956becb
@@ -5369,7 +5429,6 @@ requests:
     - 15
     finish_step: true
   d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432:
-    input: Plan.</think>{"note":"</think>"}
     init:
       starting_state: Reasoning
       tool_output_mode: Native
@@ -5389,6 +5448,7 @@ requests:
         - Plan.</think>{"note":1}
         - Plan.</think>{}
         - Plan.</think>{"note":"x","analysis":"leaked"}
+    input: Plan.</think>{"note":"</think>"}
     tools: tools_9db8284c68087826
   d1db72d392eef144ec21b10a3bf346745fe397c0d13f4de746d8398534a0bfdf:
     init:
@@ -11061,20 +11121,20 @@ cases:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
   structured_response_reasoning_closer_in_string:
-    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
     request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
     golden:
     - kind: text
       text: '{"note":"</think>"}'
   structured_response_reasoning_closer_in_string_after_reasoning:
-    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     policy:
     - P5
     - I5
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
     display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
     request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
     golden:
@@ -11082,3 +11142,76 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  arg_string_quoted_call_block:
+    description: 'Native mode, default initialization: the string argument `content` quotes one complete native call, whose markup holds the delimiter that ends an argument, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`; the quoted markup is not dispatched. Family oracle: `</｜DSML｜ parameter>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_own_close quotes a lone closing delimiter; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block
+    request: 6444fb393276022fdd1682fdd746ecbf1789e72ee54424c17bb49fc84f93d855
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: '# Format
+
+
+          ```
+
+          <｜DSML｜ calls><｜DSML｜ invoke name="read"><｜DSML｜ parameter name="path" string="true">app/main.py</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+
+          ```'
+        i: doc
+  arg_string_quoted_own_close:
+    description: 'Native mode, default initialization: the string argument `content` quotes a lone copy of the delimiter that ends it, and the argument `i` follows. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`. Family oracle: `</｜DSML｜ parameter>` has no escaped form. It ends the value only where the rest of the call stays well-formed, so the quoted copy is data. Related: arg_string_quoted_call_block quotes a complete call; arg_marker_in_string quotes a marker that cannot end the value.'
+    policy:
+    - I7
+    display_id: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close
+    request: 0b4d4b529f008f9ede5e046201354c710c1075789771ee6ab2d0fda7ef239017
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: the close tag is </｜DSML｜ parameter> here
+        i: doc
+  dsml_arg_string_quoted_mixed_dialect_block:
+    description: 'Native mode, default initialization: the string argument `content` documents the DSML call syntax. Its first example opens in the other DSML dialect, uses a parameter header without a `string` attribute and closes in the dialect of the call; its second example holds a bare calls close outside any block. Deliver the whole input in one push, then finish. One `write` call carries `path`, the whole `content` and `i`. Only the DSML grammars have a second dialect of their own markers. Related: arg_string_quoted_call_block quotes a well-formed call of the same dialect.'
+    policy:
+    - I7
+    display_id: UNIFIED.dsml-arg_string_quoted_mixed_dialect_block
+    request: ba2775ee1a29f203446cdce70ef35e28b6b7366a70b11c8d1b696749dede4996
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: '# DeepSeek Tool Call Format
+
+
+          ```
+
+          <｜DSML｜tool_calls>
+
+          <｜DSML｜invoke name="read">
+
+          <｜DSML｜ parameter name="path">app/main.py</｜DSML｜ parameter>
+
+          </｜DSML｜ invoke>
+
+          </｜DSML｜ calls>
+
+          ```
+
+
+          A broken call with only the closing tags:
+
+
+          ```
+
+          </invoke>
+
+          </｜DSML｜ calls>
+
+          ```'
+        i: doc

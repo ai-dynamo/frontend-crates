@@ -7021,3 +7021,26 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  arg_string_quoted_call_block:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block
+    request: 043733e63ff26ec9ba7204eaa2ad0c1d1323921bf1ccb2edd287d6ee4281f56d
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write
+          arguments: '{}'
+          complete: true
+      - expected: []
+  arg_string_quoted_own_close:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close
+    request: 4c2352e8a3f77d449c144e2e8373e06b27cdb04f35d024a0b5a5df6494c7edc1
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []

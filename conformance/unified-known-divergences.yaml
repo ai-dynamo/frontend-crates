@@ -6,15 +6,102 @@
 # fails CI. Entries that stop diverging fail as stale and must be removed.
 # Schema: family -> case ID -> check -> note and exact observed output.
 
-beam: {}
+beam:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call ends where the quoted call starts, and the quoted call''s `path` replaces the real one.'
+      actual: 'tool_call(write, {"path": "app/main.py", "content": "# Format\n\n```", "i": "doc"})'
 gpt_oss: {}
 kimi_k3: {}
-muse_glimmer: {}
-gemma4: {}
+muse_glimmer:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call ends at the quoted parameter close; the rest of the value and the argument `i` are dropped.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"# Format\n\n```\n<atem:function_calls>\n<atem:invoke name=\"read\">\n<atem:parameter name=\"path\">app/main.py"})'
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter ends at the quoted copy; the text after it is dropped.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"the close tag is ","i":"doc"})'
+muse_spark:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call ends at the quoted parameter close; the rest of the value and the argument `i` are dropped.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"# Format\n\n```\n<atem:function_calls>\n<atem:invoke name=\"read\">\n<atem:parameter name=\"path\">app/main.py"})'
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter ends at the quoted copy; the text after it is dropped.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"the close tag is ","i":"doc"})'
+gemma4:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call loses every argument of the call.'
+      actual: 'tool_call(write, {})'
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter loses the whole call.'
+      actual: (no events)
 deepseek_v41: {}
-glm47: {}
-deepseek_v4: {}
+glm47:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call ends at the quoted value close; the rest of the value and the argument `i` leak as text.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"# Format\n\n```\n<tool_call>read<arg_key>path</arg_key><arg_value>app/main.py"})  |  text("\n```</arg_value>idoc</arg_value>")'
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter ends at the quoted copy; the text after it is dropped.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"the close tag is ","i":"doc"})'
+deepseek_v4:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call ends at the quoted parameter close; the rest of the value and the argument `i` leak as text.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"# Format\n\n```\n<｜DSML｜tool_calls><｜DSML｜invoke name=\"read\"><｜DSML｜parameter name=\"path\" string=\"true\">app/main.py"})  |  text("\n```</｜DSML｜parameter><｜DSML｜parameter name=\"i\" string=\"true\">doc</｜DSML｜parameter>")'
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter ends at the quoted copy; the text after it is dropped.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"the close tag is ","i":"doc"})'
+  UNIFIED.dsml-arg_string_quoted_mixed_dialect_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that documents the DSML syntax ends at the first quoted parameter close; the rest of the value and the argument `i` leak as text.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"# DeepSeek Tool Call Format\n\n```\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"read\">\n<｜DSML｜parameter name=\"path\">app/main.py"})  |  text("\n```\n\nA broken call with only the closing tags:\n\n```\n</invoke>\n\n```</｜DSML｜parameter><｜DSML｜parameter name=\"i\" string=\"true\">doc</｜DSML｜parameter>")'
 kimi_k2: {}
-nemotron_v3: {}
-qwen3: {}
-minimax_m3: {}
+nemotron_v3:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call ends at the quoted parameter close; the rest of the value and the argument `i` leak as text.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"# Format\n\n```\n<tool_call>\n<function=read>\n<parameter=path>\napp/main.py"})  |  text("\n```\n</parameter>\n<parameter=i>\ndoc\n</parameter>\n</function>\n")'
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter ends at the quoted copy; the text after it is dropped.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"the close tag is ","i":"doc"})'
+qwen3:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call ends at the quoted parameter close; the rest of the value and the argument `i` leak as text.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"# Format\n\n```\n<tool_call>\n<function=read>\n<parameter=path>\napp/main.py"})  |  text("\n```\n</parameter>\n<parameter=i>\ndoc\n</parameter>\n</function>\n")'
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter ends at the quoted copy; the text after it is dropped.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"the close tag is ","i":"doc"})'
+qwen3_coder:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call ends at the quoted parameter close; the rest of the value and the argument `i` leak as text.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"# Format\n\n```\n<tool_call>\n<function=read>\n<parameter=path>\napp/main.py"})  |  text("\n```\n</parameter>\n<parameter=i>\ndoc\n</parameter>\n</function>\n")'
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter ends at the quoted copy; the text after it is dropped.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"the close tag is ","i":"doc"})'
+minimax_m3:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter loses the whole call.'
+      actual: (no events)
+solar_open2:
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_call_block:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes a complete native call ends at the quoted value close; the rest of the value and the argument `i` leak as text.'
+      actual: 'tool_call(write, {"path":"docs/format.md","content":"# Format\n\n```\n<|tool_call:start|>read\n<|tool_arg:start|>path<|tool_arg:value|>app/main.py"})  |  text("\n```<|tool_arg:end|>\n<|tool_arg:start|>i<|tool_arg:value|>doc<|tool_arg:end|>\n")'
+  UNIFIED.7-tool-argument-text-preservation-arg_string_quoted_own_close:
+    golden:
+      note: 'FIXME (v2 defect): a string argument that quotes its own closing delimiter loses the whole call.'
+      actual: (no events)

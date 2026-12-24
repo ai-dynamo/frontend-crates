@@ -1,4 +1,4 @@
-capture_selection: {"family":"minimax_m2","implementation":"dynamo_v1","lineage":[{"family":"minimax_m2","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m2/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"b665f585813b5d2798c51e7d41d2a9ad9ef5a3dc1e8d116cd9b6bd15b31c6e56","source":"conformance/fixtures-unified-v2/families/minimax_m2/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
+capture_selection: {"family":"minimax_m2","implementation":"dynamo_v1","lineage":[{"family":"minimax_m2","implementation":"dynamo_v1","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m2/dynamo_v1-11.0.13.yaml","version":"11.0.13"}],"mode":"unified","payload_sha256":"92bf84f83bbd62d63b3294d43516c5eefc2e137e65a832994fae9551591fc7fb","source":"conformance/fixtures-unified-v2/families/minimax_m2/dynamo_v1-11.0.13.yaml","surface":"unified","version":"11.0.13"}
 document:
   mode: unified
 schema_version: 3
@@ -36,6 +36,11 @@ origins:
     source_sha256: 98c5ce3fda5f4fd4bcc5d83068098c44a91a47a6b07c366be5ed09c183108ce1
     adapter_sha256: 79fc4d40273fef2b14b59052654583eb6c53cf85f72169a9f87d47d436ba4c8b
     job_sha256: 024562407fd4eeb8c60cb42aa6cce5a98955437f60eadb0324c904556096ccc4
+  origin_c754d03b901afb96:
+    crate_version: 11.0.13
+    source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+    adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+    job_sha256: 86b2b866ea719e23919ce73f2cb40c6e7df0008ce42ed703dc533de56b5af43b
 producers:
   producer_290915f5b1bf0298:
     captured_with:
@@ -61,6 +66,10 @@ producers:
     captured_with:
       dynamo_v1: 11.0.7
     capture_origin: origin_af08c1cc24105cac
+  producer_a429b34d46a093e4:
+    captured_with:
+      dynamo_v1: 11.0.13
+    capture_origin: origin_c754d03b901afb96
 contexts:
   context_263e72a04499fadd:
     mode: unified
@@ -38882,6 +38891,56 @@ contexts:
           results_sha256: 4786854ddb75d13aad848f779da00fbf0a10328fddf2c22222212400f2425721
           binary_sha256: ea102ee36871ee11540ba592d9d11760f38dfdc8ab4e145318b3b74cc289f914
         resolution: fresh_execution
+  context_27a3816827f70169:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: write
+          arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<minimax:tool_call>\n<invoke name=\"read\">\n<parameter name=\"path\">\napp/main.py"}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+        adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+        job_sha256: 86b2b866ea719e23919ce73f2cb40c6e7df0008ce42ed703dc533de56b5af43b
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: 685dab676b8ef65b2f6279e4ae115996815fca9f03d489cf852e2cf5e725aa36
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 2f06b03b43fb7e2d0caef8216b86cef0e9d69cbc5ae0bee71de2d3d753bb562c
+        binary_sha256: 4958dba7ff1f17ca7de8b59e91254314102887041c514f5cee7bd53b4f40641b
+  context_0f1e7f23ecddf770:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: write
+          arguments: '{"path":"docs/format.md","content":"the close tag is","i":"doc"}'
+      dynamo_v1_capture_provenance:
+        implementation: dynamo_v1
+        version: 11.0.13
+        source_sha256: 2cb531edeb28801a0552c889cecaa91d0e0c75d6beb70566902c9c0c87557bc5
+        adapter_sha256: 6d57da88736c720c979e560c106d8157602658e273e34f6058a3175cd4554bd7
+        job_sha256: 86b2b866ea719e23919ce73f2cb40c6e7df0008ce42ed703dc533de56b5af43b
+        crate_checksum: 5d539ebe2b7528a53e0b18cc833c7c51dac474172566c1249c82aa0f41705a90
+        cargo_lock_sha256: 685dab676b8ef65b2f6279e4ae115996815fca9f03d489cf852e2cf5e725aa36
+        compatibility_flags:
+        - conformance_async_tool_api
+        - conformance_tool_api_schemas
+        - conformance_gpt_oss_no_reasoning_init
+        - conformance_no_jail
+        - conformance_reasoning_context
+        results_sha256: 2f06b03b43fb7e2d0caef8216b86cef0e9d69cbc5ae0bee71de2d3d753bb562c
+        binary_sha256: 4958dba7ff1f17ca7de8b59e91254314102887041c514f5cee7bd53b4f40641b
 record_defaults:
   member: conformance/fixtures-unified-v2/families/minimax_m2/dynamo_v1-11.0.13.yaml
   producer: producer_46e0bd0482505417
@@ -42060,3 +42119,23 @@ records:
       - kind: tool_call
         name: schema_probe
         arguments: '{"value":"{''a'':1}"}'
+  arg_string_quoted_call_block:
+    case_key: arg_string_quoted_call_block
+    producer: producer_a429b34d46a093e4
+    context: context_27a3816827f70169
+    request: 41684a190523d7f4147e33b7652a564b16439f9803d977ae70171b1c15947949
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<minimax:tool_call>\n<invoke name=\"read\">\n<parameter name=\"path\">\napp/main.py"}'
+  arg_string_quoted_own_close:
+    case_key: arg_string_quoted_own_close
+    producer: producer_a429b34d46a093e4
+    context: context_0f1e7f23ecddf770
+    request: abcd566914468e9f479c551be4c9ea6e6b3b5c93217bb4f23e47c84fc11d4ca3
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"the close tag is","i":"doc"}'
