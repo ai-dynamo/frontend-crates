@@ -51,6 +51,10 @@ impl ParsedObject {
         self.values.remove(key)
     }
 
+    pub(crate) fn get(&self, key: &str) -> Option<&ParsedValue> {
+        self.values.get(key)
+    }
+
     pub(crate) fn contains_key(&self, key: &str) -> bool {
         self.values.contains_key(key)
     }

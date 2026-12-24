@@ -11367,3 +11367,18 @@ records:
         - kind: text
           text: '{"note":"</mm:think>"}'
       - expected: []
+  m3_oneof_nested_scalar:
+    case_key: UNIFIED.minimax_m3-oneof_nested_scalar
+    request: 32b816252849be9abc948815da9a21f56ab8e3167b5ea495f526e9199ec757a4
+    output:
+      assembled:
+      - kind: tool_call
+        name: log_action
+        arguments: '{"action":{"kind":"loan","days":29}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: log_action
+          arguments: '{"action":{"kind":"loan","days":29}}'
+          complete: true
+      - expected: []

@@ -2943,6 +2943,28 @@ for _scenario, _description, _invokes, _golden in [
         _M3_CLOSER_TOOLS,
     ))
 
+# Only M3 renders the members of an object as recursively named, untyped tags.
+EDGE.append((
+    "m3_oneof_nested_scalar",
+    "The nested `kind` tag selects the loan branch of `oneOf`, so `days` is an integer.",
+    ["I7"], [{"kind": "tool_call", "name": "log_action",
+              "arguments": {"action": {"kind": "loan", "days": 29}}}],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop", "single_chunk": True},
+    OnlyFamilies({"minimax_m3": (
+        _m3_closer_block(("log_action", "<action><kind>loan</kind><days>29</days></action>")),
+        D("UNSUPPORTED", "No peer capture recorded."), M,
+    )}),
+    [{"name": "log_action", "parameters": {"type": "object", "properties": {
+        "action": {"oneOf": [
+            {"type": "object", "required": ["kind", "days"], "properties": {
+                "kind": {"type": "string", "const": "loan"}, "days": {"type": "integer"}}},
+            {"type": "object", "required": ["kind", "method"], "properties": {
+                "kind": {"type": "string", "const": "repair"}, "method": {"type": "string"}}},
+        ]},
+    }}}],
+))
+
 # A control marker in a response that the prompt already opened is text, not structure.
 # Muse exercises this through its unframed recipient headers; marker-pair families use
 # their reasoning envelope. The bytes differ, but each variant tests the same request
