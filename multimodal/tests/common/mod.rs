@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What the integration tests share: fixture paths, digests in the fixtures'
-//! byte order, and the per-item counts of a token layout.
+//! What the integration tests share: fixture paths, the generators' noise
+//! media, digests in the fixtures' byte order, and the per-item counts of a
+//! token layout.
 
 // Each test binary compiles this module and uses a part of it.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
+use dynamo_multimodal::models::muse_spark::{MuseSparkAudioSpec, MuseSparkOmniSpec};
 use dynamo_multimodal::models::nemotron_vl::NemotronVlSpec;
 use dynamo_multimodal::processor::{ExpansionPart, Segment, TextEncoder, TokenLayout};
 use dynamo_multimodal::registry::ProcessorSpec;
@@ -27,6 +29,72 @@ pub fn image(name: &str) -> Vec<u8> {
 /// A model table, by file name.
 pub fn table(name: &str) -> Value {
     read_json(&mm_parity().join(name))
+}
+
+/// Every `*.json` in `mm_parity` but the decode stage tables.
+pub fn tables() -> Vec<PathBuf> {
+    let mut tables: Vec<PathBuf> = (std::fs::read_dir(mm_parity()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter(|path| !path.ends_with("decode.json") && !path.ends_with("decode_crate.json"))
+        .collect();
+    tables.sort();
+    tables
+}
+
+/// The spec of a table case: `spec_shared`, which holds the spec fields every
+/// case has, under the case's own fields.
+pub fn case_spec(table: &Value, case: &Value) -> Value {
+    let mut spec = table.get("spec_shared").cloned().unwrap_or(json!({}));
+    (spec.as_object_mut().unwrap()).extend(case["spec"].as_object().unwrap().clone());
+    if spec["family"] == "nemotron_vl" {
+        nemotron_vl_spec(&spec)
+    } else {
+        spec
+    }
+}
+
+pub fn muse_spark_fixture(name: &str) -> Value {
+    read_json(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/muse_spark")
+            .join(name),
+    )
+}
+
+/// The checkpoint's video values, as `generate_video.py` sets them.
+pub fn muse_spark_video_spec() -> MuseSparkOmniSpec {
+    let spec = serde_json::from_value(json!({
+        "family": "muse_spark",
+        "image_token_id": 200092, "image_start_token_id": 200080, "image_end_token_id": 200081,
+        "patch_size": 14, "merge_size": 2, "min_image_tokens": 1, "max_image_tokens": 4096,
+        "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+        "video": {
+            "video_token_id": 200091, "video_start_token_id": 200082, "video_end_token_id": 200083,
+            "frame_separator_token_id": 200087, "patch_temporal": 2, "sampling_fps": 2.0,
+            "max_frames": 600, "max_tokens_per_frame": 256,
+            "timestamp_format": "Time: {timestamp:.2f}s"
+        }
+    }));
+    let Ok(ProcessorSpec::MuseSparkOmni(spec)) = spec else {
+        panic!("a spec with video is ProcessorSpec::MuseSparkOmni");
+    };
+    spec
+}
+
+/// [`muse_spark_video_spec`] with the checkpoint's audio values, as `audio.json` records them.
+pub fn muse_spark_audio_spec() -> MuseSparkOmniSpec {
+    let audio = muse_spark_fixture("audio.json");
+    let id = |key: &str| i32::try_from(audio["ids"][key].as_i64().unwrap()).unwrap();
+    MuseSparkOmniSpec {
+        audio: Some(MuseSparkAudioSpec {
+            audio_token_id: id("audio"),
+            audio_start_token_id: id("audio_start"),
+            audio_end_token_id: id("audio_end"),
+            samples_per_token: u32::try_from(audio["samples_per_token"].as_u64().unwrap()).unwrap(),
+        }),
+        ..muse_spark_video_spec()
+    }
 }
 
 pub fn read_json(path: &Path) -> Value {
@@ -79,6 +147,17 @@ pub fn parse_nemotron_vl_spec(spec: &Value) -> NemotronVlSpec {
     }
 }
 
+/// The generators' `noise`: byte `i` is `(((i + seed) * 2654435761) >> 20) & 255`.
+pub fn noise(len: usize, seed: u64) -> Vec<u8> {
+    (0..len as u64)
+        .map(|i| ((i + seed).wrapping_mul(2_654_435_761) >> 20) as u8)
+        .collect()
+}
+
+pub fn digest(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
 pub fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -98,7 +177,9 @@ pub fn layout_counts(layout: &TokenLayout) -> Vec<(usize, usize)> {
                 (0, 0),
                 |(features, literals), part| match part {
                     ExpansionPart::Feature { n, .. } => (features + n, literals),
-                    ExpansionPart::Literal(ids) => (features, literals + ids.len()),
+                    ExpansionPart::Literal(ids) | ExpansionPart::Embedded(ids) => {
+                        (features, literals + ids.len())
+                    }
                     _ => panic!("an expansion part this helper does not count"),
                 },
             )),

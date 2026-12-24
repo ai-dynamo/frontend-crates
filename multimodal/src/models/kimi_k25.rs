@@ -11,7 +11,8 @@
 //! `<|media_pad|>` and `<|media_end|>` per image, and the model repeats the
 //! pad once per feature token, so the expansion is the pad run alone.
 
-use crate::image::decode::{DecodeLimits, decode_native};
+use crate::engine_fields::EngineField;
+use crate::image::decode::{DecodeLimits, decode_native_image};
 use crate::image::resize::{self, Filter, Resample};
 use crate::models::moonvit::{Navit, NavitPlan};
 use crate::processor::{
@@ -33,6 +34,9 @@ pub struct KimiK25Spec {
     /// Must be null: a fixed token count is not mirrored.
     #[serde(default)]
     pub fixed_output_tokens: Option<u64>,
+    /// Apply the EXIF orientation before `convert("RGB")`.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 impl KimiK25Spec {
@@ -60,6 +64,7 @@ impl KimiK25Spec {
 
 pub struct KimiK25Processor {
     image_token_id: i32,
+    exif_transpose: bool,
     navit: Navit,
 }
 
@@ -68,6 +73,7 @@ impl KimiK25Processor {
         Ok(Self {
             navit: spec.navit()?,
             image_token_id: spec.image_token_id,
+            exif_transpose: spec.exif_transpose,
         })
     }
 
@@ -82,10 +88,14 @@ impl KimiK25Processor {
 }
 
 impl MmFamilyProcessor for KimiK25Processor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        super::moonvit::engine_fields(item, "grid_thws")
+    }
+
     /// `Image.open(...).convert("RGB")`: the native decode with its alpha
     /// dropped, so the forms known to decode otherwise than Pillow are refused.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
-        let image = decode_native(data, limits)?;
+        let image = decode_native_image(data, limits, self.exif_transpose)?;
         let rgb = if image.alpha {
             image
                 .pixels
@@ -170,6 +180,7 @@ mod tests {
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
             fixed_output_tokens: None,
+            exif_transpose: false,
         }
     }
 

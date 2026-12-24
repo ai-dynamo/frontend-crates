@@ -140,14 +140,15 @@ fn parsed() -> [Value; 3] {
 }
 
 #[test]
-fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_four_fields() {
+fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_five_fields() {
     let fixture = sizes_fixture();
     let [config, pre, tokenizer] = parsed();
     let spec = resolve("hf", &config, &pre, &tokenizer).unwrap();
     assert_eq!(spec, with_video(&fixture["hf_spec"], video()));
 
-    // What SGLang's processor resolved under `--context-length 16384`: config.json
-    // has no `video_target_num_patches`, and its `video_pruning_rate` is 0.7.
+    // What SGLang resolved under `--context-length 16384`: config.json has no
+    // `video_target_num_patches`, its `video_pruning_rate` is 0.7, and the loader
+    // applies the EXIF orientation.
     let sglang_video = NemotronVlVideoSpec {
         target_num_patches: 0,
         pruning_rate: 0.7,
@@ -159,6 +160,7 @@ fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_four_fields()
         request_budget: NemotronVlBudget::TextAware,
         max_model_len: 16384,
         video: Some(sglang_video.clone()),
+        exif_transpose: true,
         ..spec.clone()
     };
     assert_eq!(sglang, with_video(&fixture["sglang_spec"], sglang_video));
@@ -770,7 +772,7 @@ fn refuses_the_sizing_key() {
         "unknown field `sizing`, expected one of `image_token_id`, `image_start_token_id`, \
          `image_end_token_id`, `patch_size`, `downsample_factor`, `min_num_patches`, \
          `max_num_patches`, `max_model_len`, `image_mean`, `image_std`, `tile_rule`, \
-         `request_budget`, `video`"
+         `request_budget`, `video`, `exif_transpose`"
     );
     // Without `sizing` and the rule fields, a spec is the HF profile.
     let mut bare = fixture["hf_spec"].clone();
@@ -1273,7 +1275,7 @@ fn context_per_call_matches_a_rebuilt_spec() {
 }
 
 /// A router plans the whole request: `request_budget = strict` has no per-item
-/// count and no pixel path, and plans video only with the spec's video settings.
+/// count, makes image pixels, and plans video only with the spec's video settings.
 #[test]
 fn strict_budget_plans_the_request_from_metadata() {
     let spec = nano_spec();
@@ -1296,10 +1298,9 @@ fn strict_budget_plans_the_request_from_metadata() {
         height: 4,
         width: 4,
     };
-    assert!(matches!(
-        processor.process_items(&[IMAGE], &[pixels]),
-        Err(MmError::Unsupported { .. })
-    ));
+    // 4x4 grows to `min_num_patches`: a 512x512 tile of 1024 patches.
+    let items = processor.process_items(&[IMAGE], &[pixels]).unwrap();
+    assert_eq!(items[0].feature.shape, [1024, 768]);
     let images_only = NemotronVlProcessor::new(NemotronVlSpec {
         video: None,
         ..spec.clone()

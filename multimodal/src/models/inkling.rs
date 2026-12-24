@@ -13,10 +13,13 @@
 //! token per patch. Parity reference: SGLang a8f2d96a8f, `InklingImageProcessor`.
 //! README section 11 compares it with transformers' `InklingImageProcessor`.
 
+use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize::{scaled_dims, try_resize_lanczos_rgb};
 use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
+    decode_rgb_image,
 };
 use crate::token_layout::layout_by_placeholder;
 use crate::{MmError, Result, execution};
@@ -38,6 +41,9 @@ pub struct InklingSpec {
     pub rescale_image_max_upscaled_long_edge: Option<u32>,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+    /// Apply the EXIF orientation before `convert("RGB")`.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// Inkling image processor: SGLang's `InklingImageProcessor` pixels and
@@ -162,6 +168,18 @@ impl InklingProcessor {
 }
 
 impl MmFamilyProcessor for InklingProcessor {
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, rows, scalar};
+        Ok(vec![
+            batched("num_patches", true, scalar(rows(&item.feature))),
+            flat("pixel_values", false, item.feature),
+        ])
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         self.patches(media)
     }
@@ -266,6 +284,7 @@ mod tests {
             rescale_image_max_upscaled_long_edge: Some(2048),
             image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
             image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+            exif_transpose: false,
         }
     }
 
