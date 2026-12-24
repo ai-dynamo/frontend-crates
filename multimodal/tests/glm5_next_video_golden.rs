@@ -107,11 +107,19 @@ struct Case {
 }
 
 /// The tokenizer's ids for each timestamp text, as the generator recorded them,
-/// between the ids of the video and image tokens in `tokenizer.json`.
+/// between the ids of the video and image tokens in `tokenizer.json`. A decoded
+/// prompt is its ids as JSON.
 struct Recorded(HashMap<String, Vec<i32>>);
 
 impl TextEncoder for Recorded {
+    fn decode(&self, ids: &[i32]) -> dynamo_multimodal::Result<String> {
+        Ok(serde_json::json!(ids).to_string())
+    }
+
     fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
+        if let Ok(ids) = serde_json::from_str(text) {
+            return Ok(ids);
+        }
         let groups = (text.strip_prefix("<|begin_of_video|>"))
             .and_then(|text| text.strip_suffix("<|end_of_video|>"))
             .unwrap();

@@ -328,7 +328,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
 | per video, Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe` | `process_item(DecodedMedia::Video)`, `layout_with_text`, `positions_with_features`; `QwenVlProcessor::video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` → features, grid, expanded prompt and M-RoPE; needs a `QwenVlSpec.video` |
 | per video, a model with a frame rule | `ProcessorSpec::frame_rule`, `FrameRule::limit`, then `video::sample::plan_frames` | the model's rule (Qwen3-VL: `QWEN3_VL_FRAMES`; GLM-5.3-Flash: `FrameRule::GlmWalk`; Gemma 4: `FrameRule::Stride` or `FrameRule::Linspace` (§16); `None` when the checkpoint sets `do_sample_frames` to `false` or `null`, or for a video model whose processor has none), the request's `VideoOptions` under the host's `RequestFps` (`fps` replaces the rule's rate, or only lowers it under `RequestFps::AtMost`, after the host lowers it to any cap that its worker puts on a request rate; `max_frames` can only lower its cap; `num_frames` sets the count, which must stay within that cap after rounding, and the GLM walk ignores it; the stride rule refuses `fps`), and the source frame count, fps and duration from the decoder (`VideoInfo::frame_count`, `VideoInfo::average_fps`, `VideoInfo::duration`) → the source frames to decode |
-| per video, GLM-5.3-Flash | `plan_frames` (the row above), then `process_items` (`Glm5NextVideoSpec::budget` sets whether several videos split the budget), `layout_with_text`, `positions_with_features` | the decoded frames → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
+| per video, GLM-5.3-Flash | `plan_frames` (the row above), then `process_items` (`Glm5NextVideoSpec::budget` sets whether several videos split the budget), `layout_with_text`, `positions_with_features` | the decoded frames and a `TextEncoder` that can decode → features, grid, expanded prompt and M-RoPE; needs a `Glm5NextSpec.video` (§6) |
 | per video, Gemma 4 | `plan_frames` (the row above), then `process_item` or `process_items`, `layout_with_text` | the decoded frames, their source indices and fps, and a `TextEncoder` → `[frames, max_soft_tokens * 9, 768]` features, `video_position_ids` and the expanded prompt; needs a `Gemma4Spec.video` (§16) |
 | per video, a pre-resize that keeps an even frame count | `plan_frames` with `CountRule::FloorToFactor(2)` and `Rounding::TruncF64Unique`, then `models::qwen_vl::VideoPreResize::resize` | the kept frame count and the decoded frame size (after any rotation, not the coded size) → the size that the frames get before the Qwen3-VL processor sizes them again |
 | per video, Nemotron 3.5 Super VL | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
@@ -765,6 +765,10 @@ rule's `SparseClip` and `RequestFps` that the host picks, select the variants:
   The layout is `Unsupported` when the delimiters do not get the ids beside
   `<|video|>` in the prompt, or a group does not start with the spec's three
   image token ids.
+  HF's processor expands the text of the prompt, which SGLang decodes from the
+  request's ids. The layout thus decodes and encodes the prompt with the host's
+  `TextEncoder`, and is `Unsupported` when the ids change or the host cannot
+  decode. A custom vocabulary, merge list or added token can cause this.
 - `positions_with_features` gives `get_rope_index_glm4v`'s positions. GLM-5.4
   reads them. GLM-5.3-Flash's `config.json` has no `mrope_section`, so that model
   reads 1-D positions for images and video alike.

@@ -521,10 +521,19 @@ fn an_unhonored_video_block_leaves_video_off() {
     );
 }
 
-struct Ids(Vec<i32>);
+/// The ids of the video text, and those of the decoded prompt when the host can decode.
+struct Ids(Vec<i32>, Option<Vec<i32>>);
 
 impl TextEncoder for Ids {
+    fn decode(&self, _ids: &[i32]) -> dynamo_multimodal::Result<String> {
+        let decoded = self.1.as_ref().map(|_| "decoded prompt".to_string());
+        decoded.ok_or_else(|| MmError::unsupported("cannot decode"))
+    }
+
     fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
+        if text == "decoded prompt" {
+            return Ok(self.1.clone().unwrap());
+        }
         assert_eq!(
             text,
             "<|begin_of_video|><|begin_of_image|><|image|><|end_of_image|>0.0 seconds\
@@ -547,8 +556,10 @@ fn a_video_layout_refuses_a_tokenizer_that_differs_from_the_spec() {
     };
     let prompt = [154832, 154855, 154833];
     let items = family.process_items(&prompt, &[video]).unwrap();
-    let layout =
-        |prompt: &[i32], ids: &[i32]| family.layout_with_text(prompt, &items, &Ids(ids.to_vec()));
+    let layout = |prompt: &[i32], ids: &[i32]| {
+        let text = Ids(ids.to_vec(), Some(prompt.to_vec()));
+        family.layout_with_text(prompt, &items, &text)
+    };
 
     let (zero, one) = ([15, 13, 15, 6486], [16, 13, 15, 6486]);
     let group = [BEGIN_OF_IMAGE, IMAGE, END_OF_IMAGE];
@@ -591,4 +602,18 @@ fn a_video_layout_refuses_a_tokenizer_that_differs_from_the_spec() {
     refused(&[154856, 154855, 154833], &merge(0, 154832));
     refused(&[154832, 154855, 154856], &merge(14, 154833));
     refused(&[154855], &shipped);
+
+    // An added token `café`, whose decoded text encodes to two ids, and no decoder.
+    let prompt = [154856, 154832, 154855, 154833];
+    assert!(layout(&prompt, &shipped).is_ok());
+    for decoded in [Some(vec![68296, 5691, 154832, 154855, 154833]), None] {
+        let text = Ids(shipped.clone(), decoded.clone());
+        assert!(
+            matches!(
+                family.layout_with_text(&prompt, &items, &text),
+                Err(MmError::Unsupported { .. })
+            ),
+            "{decoded:?}"
+        );
+    }
 }

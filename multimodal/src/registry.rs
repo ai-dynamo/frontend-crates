@@ -554,6 +554,7 @@ const GLM5_NEXT_TOKENIZER_KEYS: &[&str] = &[
     "eos_token",
     "extra_special_tokens",
     "is_local",
+    "local_files_only",
     "max_length",
     "model_max_length",
     "model_specific_special_tokens",

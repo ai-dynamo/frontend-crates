@@ -1090,7 +1090,7 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
         without_video.planner.video = None;
 
         for fields in [
-            json!({"max_length": 57}),
+            json!({"max_length": 57, "local_files_only": false}),
             json!({"processor_class": "Glm5NextProcessor", "split_special_tokens": false}),
             json!({"pad_token": {"content": "<|endoftext|>"}, "bos_token": null}),
         ] {
