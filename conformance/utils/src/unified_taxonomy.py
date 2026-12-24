@@ -332,6 +332,7 @@ UNIFIED_TAX = {
     "glm47_parameterless_call_shape_inside_argument": ("glm5", "1"),
     "glm47_duplicate_argument_key_progress": ("glm5", "3"),
     "glm47_missing_middle_argument_value_progress": ("glm5", "4"),
+    "glm47_less_than_in_declared_key": ("glm5", "6"),
     "glm47_ambiguous_outer_close_holdback": ("glm5", "5"),
 
     'guided_json_noncall_before_native_array_before_payload': (35, "8"),

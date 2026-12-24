@@ -5,7 +5,6 @@
 // Format: <tool_call>function_name<arg_key>param1</arg_key><arg_value>value1</arg_value></tool_call>
 // Reference: https://huggingface.co/zai-org/GLM-4.7/blob/main/chat_template.jinja
 
-use regex::Regex;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -556,34 +555,15 @@ pub(crate) fn parse_glm47_invoke_with(
     let mut arguments = HashMap::new();
     let args_section = &content[args_start..];
 
-    // Build regex patterns
-    let arg_key_start_escaped = regex::escape(&config.arg_key_start);
-    let arg_key_end_escaped = regex::escape(&config.arg_key_end);
-    let arg_value_start_escaped = regex::escape(&config.arg_value_start);
-    let arg_value_end_escaped = regex::escape(&config.arg_value_end);
-
-    // Pattern: <arg_key>key</arg_key> whitespace* <arg_value>value(</arg_value> | end-of-block)
-    // The `</arg_value>` close is treated as OPTIONAL. A final value whose close
-    // tag was dropped (mismatched/missing fences — batch case 4.d
-    // `<arg_value>NYC</tool_call>`, whose trailing `</tool_call>` is stripped
-    // before this regex, leaving the value at end-of-block) is recovered by
-    // terminating at `\z` instead of being dropped to empty args. `</arg_value>`
-    // is listed first so a well-formed value (including a multi-line one) still
-    // terminates exactly there; `\z` only applies when the close tag is absent.
-    // (The `regex` crate has no lookahead, so the terminator is a plain
-    // alternation of the close tag and the end-of-text anchor.)
-    // (?s) enables dotall mode so (.*?) matches across newlines — required
-    // because models often emit multi-line content in arg values.
-    let pattern = format!(
-        r"(?s){}([^<]+){}\s*{}(.*?)(?:{}|\z)",
-        arg_key_start_escaped, arg_key_end_escaped, arg_value_start_escaped, arg_value_end_escaped
-    );
-
-    let regex = Regex::new(&pattern)?;
-
-    for cap in regex.captures_iter(args_section) {
-        let key = literal(cap.get(1).map(|m| m.as_str().trim()).unwrap_or(""));
-        let raw_value = literal(cap.get(2).map(|m| m.as_str()).unwrap_or(""));
+    for (key, raw_value) in crate::tool_calling::glm47::argument_pairs(
+        args_section,
+        config,
+        tools.unwrap_or_default(),
+        &lookup_name,
+        &literal,
+    ) {
+        let key = literal(key);
+        let raw_value = literal(raw_value);
 
         if !key.is_empty() {
             // Look up the expected type from the tool's parameter schema
@@ -626,6 +606,27 @@ pub(crate) fn parse_glm47_invoke_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_declared_less_than_keys_are_data() {
+        let tools = [ToolDefinition {
+            name: "set_alarm".into(),
+            parameters: Some(serde_json::json!({
+                "type": "object", "properties": {"<temp_min": {"type": "integer"}}
+            })),
+        }];
+        let input = concat!(
+            "<tool_call>set_alarm<arg_key><other</arg_key><arg_value>5</arg_value>",
+            "<arg_key><temp_min</arg_key><arg_value>17</arg_value>",
+            "<arg_key><arg_key>next</arg_key><arg_value>ok</arg_value></tool_call>"
+        );
+        let call =
+            parse_tool_call_block(input, &Glm47ParserConfig::default(), Some(&tools)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&call.function.arguments).unwrap(),
+            serde_json::json!({"<temp_min": 17, "next": "ok"})
+        );
+    }
 
     #[test]
     fn nested_openers_recover_only_within_the_function_header() {

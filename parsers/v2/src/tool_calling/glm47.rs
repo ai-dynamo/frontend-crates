@@ -138,6 +138,17 @@ fn literal_text(text: &str, token_input: bool) -> Cow<'_, str> {
     }
 }
 
+fn declared_angle_key(tools: &[ToolDefinition], name: &str, key: &str) -> bool {
+    key.strip_prefix('<')
+        .is_some_and(|rest| !rest.is_empty() && !rest.contains(['<', '>']))
+        && tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .and_then(|tool| tool.parameters.as_ref())
+            .and_then(|schema| schema.get("properties"))
+            .is_some_and(|properties| properties.get(key).is_some())
+}
+
 fn is_unambiguous_string(schema: &serde_json::Value) -> bool {
     schema.get("type").and_then(serde_json::Value::as_str) == Some("string")
         && [
@@ -322,7 +333,14 @@ impl InvokeEmitter for Glm47Emitter {
                 let key_end = header.cursor + relative;
                 let raw_key = &invoke[header.key_start..key_end];
                 let key = raw_key.trim();
-                if key.is_empty() || raw_key.contains('<') {
+                if key.is_empty()
+                    || (raw_key.contains('<')
+                        && !declared_angle_key(
+                            &self.tools,
+                            &literal_text(&partial.name, self.token_input),
+                            &literal_text(raw_key, self.token_input),
+                        ))
+                {
                     partial.blocked = true;
                     break;
                 }
@@ -412,7 +430,7 @@ impl InvokeEmitter for Glm47Emitter {
             arguments: String::new(),
             complete: false,
         };
-        let key_order = source_arg_key_order(invoke);
+        let key_order = source_arg_key_order(invoke, &self.config, &self.tools, self.token_input);
         let mut seen_keys = HashSet::new();
         if key_order.iter().any(|key| !seen_keys.insert(key)) {
             tracing::warn!(
@@ -826,39 +844,63 @@ fn trailing_holdback_len(text: &str) -> usize {
     text.len() - name_start
 }
 
-fn source_arg_key_order(block: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut cursor = 0;
-    while let Some(relative) = block[cursor..].find(ARG_KEY_START) {
-        let start = cursor + relative + ARG_KEY_START.len();
-        let Some(end) = block[start..].find(ARG_KEY_END) else {
-            break;
-        };
-        let raw_key = &block[start..start + end];
-        if let Some(nested) = raw_key.rfind(ARG_KEY_START) {
-            // The batch regex recovers the inner key after a malformed opener.
-            cursor = start + nested;
-            continue;
+// Keep value boundaries identical for source order, duplicate detection and
+// batch typing. Skip a malformed opener without consuming a later valid pair.
+pub(crate) fn argument_pairs<'a>(
+    mut block: &'a str,
+    config: &'a Glm47ParserConfig,
+    tools: &'a [ToolDefinition],
+    function: &'a str,
+    literal: impl Fn(&str) -> Cow<'_, str> + 'a,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    std::iter::from_fn(move || {
+        loop {
+            let start = config.arg_key_start.as_str();
+            if start.is_empty() {
+                return None;
+            }
+            let (_, after_start) = block.split_once(start)?;
+            let (key, after_key) = after_start.split_once(&config.arg_key_end)?;
+            block = after_key;
+            let key = key.rsplit(start).next()?;
+            if key.is_empty()
+                || (key.contains('<') && !declared_angle_key(tools, function, &literal(key)))
+            {
+                continue;
+            }
+            let Some(value) = after_key.trim_start().strip_prefix(&config.arg_value_start) else {
+                continue;
+            };
+            // A missing value closer at EOF consumes the remaining bytes.
+            let (raw, rest) = value
+                .split_once(&config.arg_value_end)
+                .unwrap_or((value, ""));
+            block = rest;
+            return Some((key.trim(), raw));
         }
-        let name = raw_key.trim();
-        cursor = start + end + ARG_KEY_END.len();
-        if raw_key.is_empty() || raw_key.contains('<') {
-            // Invalid keys cannot hide valid pairs inside their apparent value.
-            continue;
-        }
-        let value_header = block[cursor..].trim_start();
-        if !value_header.starts_with(ARG_VALUE_START) {
-            continue;
-        }
-        if !name.is_empty() {
-            names.push(name.to_string());
-        }
-        let value_start = block.len() - value_header.len() + ARG_VALUE_START.len();
-        cursor = block[value_start..]
-            .find(ARG_VALUE_END)
-            .map_or(block.len(), |end| value_start + end + ARG_VALUE_END.len());
-    }
-    names
+    })
+}
+
+fn source_arg_key_order(
+    block: &str,
+    config: &Glm47ParserConfig,
+    tools: &[ToolDefinition],
+    token_input: bool,
+) -> Vec<String> {
+    let header = block
+        .split_once(ARG_KEY_START)
+        .map_or(block, |(header, _)| header);
+    let function = header.rsplit(BLOCK_START).next().unwrap_or_default().trim();
+    argument_pairs(
+        block,
+        config,
+        tools,
+        &literal_text(function, token_input),
+        |s| literal_text(s, token_input),
+    )
+    .filter(|(key, _)| !key.is_empty())
+    .map(|(key, _)| key.to_string())
+    .collect()
 }
 
 #[cfg(test)]
@@ -1051,7 +1093,10 @@ mod tests {
         let invoke = input.strip_prefix(BLOCK_START).unwrap_or(input);
         let call = parse_glm47_invoke(invoke, &Glm47ParserConfig::default(), Some(&definitions))
             .expect("batch parse");
-        reorder_arguments(&call.function.arguments, &source_arg_key_order(invoke))
+        reorder_arguments(
+            &call.function.arguments,
+            &source_arg_key_order(invoke, &Glm47ParserConfig::default(), &definitions, false),
+        )
     }
 
     fn assert_append_only(output: ToolParseResult, expected: &str) {
@@ -1494,6 +1539,23 @@ mod tests {
             assert_append_only(output, &batch_arguments(&tools, fresh));
             scanner.reset();
         }
+    }
+
+    #[test]
+    fn declared_angle_key_preserves_stream_order_and_duplicate_detection() {
+        let mut tools = file_tools();
+        tools[0].parameters["properties"]["<min"] = serde_json::json!({"type":"integer"});
+        let first = "<tool_call>write_file<arg_key><min</arg_key><arg_value>17</arg_value>";
+        let last = "<arg_key>path</arg_key><arg_value>P</arg_value></tool_call>";
+        let expected = r#"{"<min":17,"path":"P"}"#;
+        assert_append_only(legacy(&tools, &[first, last]), expected);
+        let duplicate = "<arg_key><min</arg_key><arg_value>18</arg_value></tool_call>";
+        assert!(
+            legacy(&tools, &[first, duplicate])
+                .coalesce_calls()
+                .calls
+                .is_empty()
+        );
     }
 
     #[test]

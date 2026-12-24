@@ -2943,6 +2943,21 @@ for _scenario, _description, _invokes, _golden in [
         _M3_CLOSER_TOOLS,
     ))
 
+EDGE.append((
+    "glm47_less_than_in_declared_key",
+    "The less-than sign is part of the declared GLM argument key.",
+    ["I7"], [{"kind": "tool_call", "name": "set_alarm", "arguments": {"<temp_min": 17}}],
+    {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None},
+    {"finish_reason": "stop", "single_chunk": True},
+    OnlyFamilies({"glm47": (
+        "<tool_call>set_alarm<arg_key><temp_min</arg_key><arg_value>17</arg_value></tool_call>",
+        D("UNSUPPORTED", "No peer capture recorded."), M,
+    )}),
+    [{"name": "set_alarm", "parameters": {"type": "object", "required": ["<temp_min"],
+        "properties": {"<temp_min": {"type": "integer"}}}}],
+))
+
+
 # A control marker in a response that the prompt already opened is text, not structure.
 # Muse exercises this through its unframed recipient headers; marker-pair families use
 # their reasoning envelope. The bytes differ, but each variant tests the same request
