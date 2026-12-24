@@ -1121,6 +1121,7 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
         video.prompt = Glm5NextVideoPrompt::Splice;
         let splice = json!({"fit": "pad", "budget": "per_video", "prompt": "splice"});
         let tokenizer = ("tokenizer.json", json!({}));
+        let map = |fields: Value| ("special_tokens_map.json", fields);
         let config = |fields: Value| ("tokenizer_config.json", with(&fields));
         for file in [tokenizer.clone(), config(json!({"pad_token": "<pad>"}))] {
             assert_eq!(pixels(served(&splice, file)), spliced);
@@ -1130,7 +1131,7 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             (&json!({"prompt": "retokenize"}), tokenizer),
             (&splice, config(json!({"fps": 1}))),
             (&splice, config(json!({"do_sample_frames": false}))),
-            (&splice, ("special_tokens_map.json", json!({"fps": 1}))),
+            (&splice, map(json!({"fps": 1}))),
         ] {
             let spec = served(rules, file.clone());
             assert!(
@@ -1144,11 +1145,28 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             json!({"image_mean": [0, 0, 0]}),
             json!({"split_special_tokens": true}),
         ] {
-            let spec = resolve(&with(&fields), None);
-            assert!(
-                matches!(spec, Err(MmError::Unsupported { .. })),
-                "{fields}: {spec:?}"
-            );
+            for file in [config(fields.clone()), map(fields)] {
+                let mut files = shipped().files;
+                files.push(file.clone());
+                let spec = spec_from_model_dir(&ModelDir::new(&files).0);
+                assert!(
+                    matches!(spec, Err(MmError::Unsupported { .. })),
+                    "{file:?}: {spec:?}"
+                );
+            }
+        }
+        // Transformers does not read the map when the config has `added_tokens_decoder`.
+        for (fields, legacy) in [
+            (json!({}), json!({"fps": 1})),
+            (
+                json!({"added_tokens_decoder": {}}),
+                json!({"min_image_tokens": 64}),
+            ),
+        ] {
+            let mut files = shipped().files;
+            files.extend([config(fields), map(legacy.clone())]);
+            let spec = spec_from_model_dir(&ModelDir::new(&files).0);
+            assert_eq!(pixels(spec), without_video, "{legacy}");
         }
     }
 }

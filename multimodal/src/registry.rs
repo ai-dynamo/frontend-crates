@@ -597,10 +597,20 @@ const GLM5_NEXT_TOKENIZER: &str =
 
 /// Whether transformers samples a video as the `video_processor` settings say and, unless
 /// the engine takes the expanded ids, tokenizes it as `tokenizer.json` alone does. Refuses
-/// a `tokenizer_config.json` setting that `ProcessorMixin` applies to images.
+/// a tokenizer setting that `ProcessorMixin` applies to images.
 fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
     let settings = read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
-    let fields = || settings.as_object().into_iter().flatten();
+    // Transformers merges this file into the settings that have no `added_tokens_decoder`.
+    let legacy_settings = match settings.get("added_tokens_decoder") {
+        None => read_optional_json(dir, "special_tokens_map.json")?.unwrap_or_default(),
+        Some(_) => Value::Null,
+    };
+    let fields = || {
+        [&settings, &legacy_settings]
+            .into_iter()
+            .filter_map(Value::as_object)
+            .flatten()
+    };
     for (key, value) in fields() {
         let name = key.as_str();
         let image = GLM5_NEXT_GEOMETRY.contains(&name)
@@ -608,7 +618,7 @@ fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
             || (GLM5_NEXT_INERT.contains(&name) && name != "processor_class");
         if image || (name == "split_special_tokens" && *value != false) {
             return Err(MmError::unsupported(format!(
-                "glm5_next: tokenizer_config.json {name} = {value} cannot be honored"
+                "glm5_next: tokenizer setting {name} = {value} cannot be honored"
             )));
         }
     }
