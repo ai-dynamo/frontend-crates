@@ -946,6 +946,103 @@ fn glm_refuses_another_processor_class_that_auto_processor_selects() {
     }
 }
 
+/// transformers takes the image or video class that the settings omit from `config.json`.
+#[test]
+fn glm_refuses_another_image_or_video_class_that_config_json_selects() {
+    for shipped in [glm5_next, glm_loop] {
+        let edited = |part: &str, block: Value, model: Value| {
+            let [mut config, mut processor] = [0, 1].map(|file| shipped().files[file].1.clone());
+            let settings = processor[part].as_object_mut().unwrap();
+            settings.remove(&format!("{part}_type"));
+            settings.extend(block.as_object().unwrap().clone());
+            let config_fields = config.as_object_mut().unwrap();
+            config_fields.extend(model.as_object().unwrap().clone());
+            (config, processor)
+        };
+        let pixels = |(config, processor): &(Value, Value)| {
+            glm5_next_pixel_spec(&config.to_string(), &processor.to_string())
+        };
+        let shipped_pixels = pixels(&edited("image_processor", json!({}), json!({}))).unwrap();
+        assert!(shipped_pixels.planner.video.is_some());
+
+        let image = "image_processor";
+        let own = json!({"image_processor_type": "Glm5NextImageProcessor"});
+        let other = json!({"image_processor_type": "Glm4vImageProcessor"});
+        for (block, model) in [(json!({}), &own), (own.clone(), &other)] {
+            assert_eq!(
+                pixels(&edited(image, block, model.clone())).unwrap(),
+                shipped_pixels
+            );
+        }
+        for model in [
+            other,
+            json!({"auto_map": {"AutoImageProcessor": "x.XImageProcessor"}}),
+            json!({"auto_map": {"AutoConfig": "x.XConfig"}}),
+        ] {
+            let (config, processor) = edited(image, json!({}), model);
+            let flat = processor[image].clone();
+            let nested = ModelDir::new(&[
+                ("config.json", config.clone()),
+                ("processor_config.json", processor.clone()),
+            ]);
+            let split = ModelDir::new(&[
+                ("config.json", config.clone()),
+                ("preprocessor_config.json", flat.clone()),
+            ]);
+            for error in [
+                spec_from_hf_configs(&config.to_string(), &processor.to_string()).err(),
+                spec_from_hf_configs(&config.to_string(), &flat.to_string()).err(),
+                pixels(&(config.clone(), processor)).err(),
+                spec_from_model_dir(&nested.0).err(),
+                spec_from_model_dir(&split.0).err(),
+            ] {
+                assert!(
+                    matches!(error, Some(MmError::Unsupported { .. })),
+                    "{config}: {error:?}"
+                );
+            }
+        }
+
+        // The image class of the video block selects before config.json does.
+        let video = "video_processor";
+        let own = json!({"video_processor_type": "Glm5NextVideoProcessor"});
+        let other = json!({"video_processor_type": "Glm4vVideoProcessor"});
+        let image_class = |class: &str| json!({"image_processor_type": class});
+        for (block, model) in [
+            (json!({}), &own),
+            (own.clone(), &other),
+            (image_class("Glm5NextImageProcessor"), &other),
+        ] {
+            assert_eq!(
+                pixels(&edited(video, block, model.clone())).unwrap(),
+                shipped_pixels
+            );
+        }
+        for (block, model) in [
+            (json!({}), other.clone()),
+            (image_class("Glm5NextImageProcessorPil"), other),
+            (
+                json!({}),
+                json!({"auto_map": {"AutoVideoProcessor": "x.XVideoProcessor"}}),
+            ),
+        ] {
+            let files = edited(video, block, model);
+            let error = pixels(&files).err();
+            assert!(
+                matches!(error, Some(MmError::Unsupported { .. })),
+                "{files:?}: {error:?}"
+            );
+            let planner = spec_from_hf_configs(&files.0.to_string(), &files.1.to_string());
+            let Ok(ProcessorSpec::Glm5Next(planner)) = planner else {
+                panic!("{files:?}: {planner:?}");
+            };
+            let mut without_video = shipped_pixels.planner.clone();
+            without_video.video = None;
+            assert_eq!(planner, without_video, "{files:?}");
+        }
+    }
+}
+
 #[test]
 fn a_malformed_id_or_an_unknown_processor_knob_is_refused() {
     let mut malformed = qwen25_vl();

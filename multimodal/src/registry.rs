@@ -482,13 +482,19 @@ const GLM5_NEXT_PINNED: &[(&str, Predicate)] = &[
         v.is_null() || v.as_bool() == Some(false)
     }),
     ("do_pad", |v| v.is_null() || v.as_bool() == Some(false)),
-    ("image_processor_type", |v| {
-        matches!(
-            v.as_str(),
-            Some("Glm5NextImageProcessor" | "Glm5NextImageProcessorPil")
-        )
-    }),
+    ("image_processor_type", glm5_next_image_class),
 ];
+
+fn glm5_next_image_class(class: &Value) -> bool {
+    matches!(
+        class.as_str(),
+        Some("Glm5NextImageProcessor" | "Glm5NextImageProcessorPil")
+    )
+}
+
+fn glm5_next_video_class(class: &Value) -> bool {
+    class == "Glm5NextVideoProcessor"
+}
 
 /// Knobs that only shape pixel values or output packaging, never the canvas,
 /// so a metadata-only planner can ignore them. `size` is declared by the HF
@@ -529,9 +535,7 @@ const GLM5_NEXT_PIXEL_PINNED: &[(&str, Predicate)] = &[
 /// `Glm5NextVideoProcessor` knobs with one honored value. The host samples
 /// the frames, so HF's `max_duration` cap must stay off.
 const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
-    ("video_processor_type", |v| {
-        v.as_str() == Some("Glm5NextVideoProcessor")
-    }),
+    ("video_processor_type", glm5_next_video_class),
     ("max_duration", |v| v.is_null() || v.as_f64() == Some(0.0)),
 ];
 
@@ -614,6 +618,10 @@ fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5N
                 )));
             }
         }
+    }
+    if !knobs.contains_key("image_processor_type") {
+        let model = auto_config("glm5_next", config)?;
+        check_model_class("glm5_next", model, IMAGE_CLASS, glm5_next_image_class)?;
     }
     // Every geometry knob must be present and non-null: no serving defaults.
     let geometry: Glm5NextGeometrySpec = serde_json::from_value(Value::Object(knobs.clone()))
@@ -710,6 +718,14 @@ fn resolve_glm5_next_video(
                 )));
             }
         }
+    }
+    // AutoVideoProcessor infers the video class from this image class before it reads
+    // config.json. No video class has the `Pil` suffix.
+    if !knobs.contains_key("video_processor_type")
+        && (knobs.get("image_processor_type")).is_none_or(|class| class != "Glm5NextImageProcessor")
+    {
+        let model = auto_config("glm5_next", config)?;
+        check_model_class("glm5_next", model, VIDEO_CLASS, glm5_next_video_class)?;
     }
     let geometry: Glm5NextGeometrySpec =
         serde_json::from_value(video.clone()).map_err(|error| {
@@ -4013,6 +4029,25 @@ fn auto_config<'a>(model_type: &str, config: &'a Value) -> Result<&'a Value> {
     }
 }
 
+/// The `config.json` key and the `auto_map` key of a class that the settings omit.
+const IMAGE_CLASS: [&str; 2] = ["image_processor_type", "AutoImageProcessor"];
+const VIDEO_CLASS: [&str; 2] = ["video_processor_type", "AutoVideoProcessor"];
+
+/// Refuses the class that transformers takes from `config.json` when the settings name none.
+fn check_model_class(
+    family: &str,
+    config: &Value,
+    [knob, auto]: [&str; 2],
+    honored: Predicate,
+) -> Result<()> {
+    match (&config[knob], &config["auto_map"][auto]) {
+        (class, Value::Null) if class.is_null() || honored(class) => Ok(()),
+        (class, Value::Null) | (_, class) => Err(MmError::unsupported(format!(
+            "{family}: {auto} class {class} in config.json cannot be honored"
+        ))),
+    }
+}
+
 /// The LLaVA fields of a checkpoint with a CLIP vision tower, and its image
 /// processor knobs. The placeholder count comes from the model config: the
 /// tower's patch size, its CLS and the model's strategy. The HF processor
@@ -4741,19 +4776,8 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
     }
     let knobs = sources.image_knobs()?;
     check_hy_v4_vl_knobs(knobs)?;
-    // `AutoImageProcessor` takes a class that the settings omit from `config.json`.
     if knobs.get("image_processor_type").is_none_or(Value::is_null) {
-        match (
-            &config["image_processor_type"],
-            &config["auto_map"]["AutoImageProcessor"],
-        ) {
-            (class, Value::Null) if class.is_null() || hy_v4_vl_image_class(class) => {}
-            (class, Value::Null) | (_, class) => {
-                return Err(MmError::unsupported(format!(
-                    "hy_v4_vl: image processor class {class} cannot be honored"
-                )));
-            }
-        }
+        check_model_class("hy_v4_vl", config, IMAGE_CLASS, hy_v4_vl_image_class)?;
     }
     // `HYV4VLImageProcessor.__init__`: min_pixels and max_pixels replace the bounds of
     // `size`, and a `size` replaces the class default whole.

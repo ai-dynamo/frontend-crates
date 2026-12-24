@@ -674,7 +674,9 @@ must stay on, crop/pad must stay off, unknown knobs are refused, and processor
 `patch_size` / `merge_size` / `temporal_patch_size` must agree with
 `vision_config`, whose `in_channels` must be 3. A `configuration_files` list
 that names a versioned config is refused, and so is a processor class other than
-`Glm5NextProcessor` that `AutoProcessor` selects. A `video_processor` block that
+`Glm5NextProcessor` that `AutoProcessor` selects. `config.json` gives the class
+of an image or video block that names none, as in transformers, and another
+family's class is refused there too. A `video_processor` block that
 the pipeline can honor fills `Glm5NextSpec.video`; any other block leaves it
 `None` and never fails the resolve.
 
