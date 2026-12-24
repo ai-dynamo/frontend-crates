@@ -17,7 +17,7 @@ use crate::audio::features::{
 use crate::audio::waveform::{self, ResamplePolicy, WaveformConfig, WaveformLimits};
 use crate::processor::{
     Capabilities, DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, PositionOutput,
-    ProcessedItem, Tensor, TensorData, TokenLayout,
+    ProcessedItem, Tensor, TensorData, TokenLayout, try_name, try_vec,
 };
 use crate::{MmError, Result, token_layout::layout_by_placeholder};
 
@@ -163,16 +163,16 @@ impl MmFamilyProcessor for Qwen3AsrProcessor {
             modality: Modality::Audio,
             feature_token_count: encoder_tokens(plan.valid_samples),
             feature: Tensor {
-                shape: vec![1, MELS, frames],
+                shape: try_vec([1, MELS, frames])?,
                 data: TensorData::F32(features.data),
             },
-            aux: vec![(
-                "feature_attention_mask".into(),
+            aux: try_vec([(
+                try_name("feature_attention_mask")?,
                 Tensor {
-                    shape: vec![1, frames],
-                    data: TensorData::I64(features.plan.frame_anchor_mask()),
+                    shape: try_vec([1, frames])?,
+                    data: TensorData::I64(try_vec(features.plan.frame_anchors())?),
                 },
-            )],
+            )])?,
             geometry: None,
         })
     }

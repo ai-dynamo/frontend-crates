@@ -44,7 +44,7 @@ use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout,
+    Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout, try_collect, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_reserving;
 use crate::video::evs_retained_tokens;
@@ -461,14 +461,13 @@ impl NemotronVlProcessor {
         let min_patches = i64::from(self.spec.min_num_patches);
         let patches =
             |plan: &NemotronVlImagePlan| i64::from(plan.num_image_tokens) * self.shuffle();
-        let mut limits = vec![first; sizes.len()];
+        let mut limits = try_vec(std::iter::repeat_n(first, sizes.len()))?;
         let mut plans = Vec::new();
         for _ in 0..10 {
-            plans = sizes
-                .iter()
-                .zip(&limits)
-                .map(|(&(width, height), &limit)| self.plan_image(width, height, limit))
-                .collect::<Result<Vec<_>>>()?;
+            plans = try_collect(
+                (sizes.iter().zip(&limits))
+                    .map(|(&(width, height), &limit)| self.plan_image(width, height, limit)),
+            )?;
             let total: i64 = plans.iter().map(patches).sum();
             if total <= budget {
                 return Ok(plans);
@@ -630,7 +629,7 @@ impl NemotronVlProcessor {
             modality: Modality::Image,
             feature_token_count: plan.num_image_tokens as usize,
             feature: Tensor {
-                shape: vec![1, 3, out_h, out_w],
+                shape: try_vec([1, 3, out_h, out_w])?,
                 data: TensorData::Bf16(feature),
             },
             aux: Vec::new(),
@@ -731,7 +730,7 @@ impl NemotronVlProcessor {
         let mut group_tokens = Vec::new();
         group_tokens
             .try_reserve_exact(groups)
-            .map_err(|_| limit())?;
+            .map_err(|_| MmError::allocation_failed("nemotron_vl: token list allocation failed"))?;
         group_tokens.resize(groups, per_group);
         if video.pruning_rate > 0.0 {
             let kept = evs_retained_tokens(u64::from(per_group), groups as u64, video.pruning_rate);
@@ -763,7 +762,9 @@ impl NemotronVlProcessor {
         }
         if fps == 0.0 {
             match self.video()?.missing_fps {
-                NemotronVlMissingFps::Omit => return Ok(vec![None; frame_indices.len()]),
+                NemotronVlMissingFps::Omit => {
+                    return try_vec(std::iter::repeat_n(None, frame_indices.len()));
+                }
                 NemotronVlMissingFps::Zero => {}
                 NemotronVlMissingFps::Refuse => {
                     return Err(MmError::invalid_input(
@@ -778,19 +779,16 @@ impl NemotronVlProcessor {
         } else {
             0.0
         };
-        frame_indices
-            .iter()
-            .map(|&index| {
-                let total = index as f64 * ms;
-                if exact(index as f64) && exact(ms) && exact(total) {
-                    Ok(Some(total / 1000.0))
-                } else {
-                    Err(MmError::invalid_input(
-                        "nemotron_vl: video frame timestamp is out of range",
-                    ))
-                }
-            })
-            .collect()
+        try_collect(frame_indices.iter().map(|&index| {
+            let total = index as f64 * ms;
+            if exact(index as f64) && exact(ms) && exact(total) {
+                Ok(Some(total / 1000.0))
+            } else {
+                Err(MmError::invalid_input(
+                    "nemotron_vl: video frame timestamp is out of range",
+                ))
+            }
+        }))
     }
 
     /// Per group: the frame label, `<img>`, the `<image>` run, `</img>`.
@@ -869,11 +867,12 @@ impl NemotronVlProcessor {
         };
         let timestamps = self.frame_timestamps(frame_indices, fps)?;
         let (out_w, out_h) = (plan.resized_width, plan.resized_height);
-        let shape = vec![num_frames, 3, out_h as usize, out_w as usize];
+        let shape = try_vec([num_frames, 3, out_h as usize, out_w as usize])?;
         let mut feature = feature_buffer(shape.iter().try_fold(1usize, |n, &d| n.checked_mul(d)))?;
         for frame in rgb.chunks_exact(frame_len) {
             self.append_pixels(frame, (w, h), (out_w, out_h), &mut feature)?;
         }
+        let timestamps = try_collect(timestamps.into_iter().flatten().map(Ok))?;
         Ok(ProcessedItem {
             modality: Modality::Video,
             feature_token_count: plan.group_tokens.iter().map(|&n| n as usize).sum(),
@@ -884,7 +883,7 @@ impl NemotronVlProcessor {
             aux: Vec::new(),
             geometry: Some(Geometry::FrameGroups {
                 tokens: plan.group_tokens,
-                timestamps: timestamps.into_iter().flatten().collect(),
+                timestamps,
             }),
         })
     }
@@ -1208,58 +1207,46 @@ impl MmFamilyProcessor for NemotronVlProcessor {
                 media.len()
             )));
         }
-        let videos: Vec<_> = (media.iter())
-            .filter_map(|item| match item {
+        if media.iter().any(|item| item.modality() == Modality::Video) {
+            let videos = try_collect(media.iter().map(|item| match item {
                 DecodedMedia::Video {
                     rgb,
                     height,
                     width,
                     frame_indices,
                     fps,
-                } => Some((rgb, (*height, *width), frame_indices, *fps)),
-                _ => None,
-            })
-            .collect();
-        if !videos.is_empty() {
-            if videos.len() < media.len() {
-                return Err(MmError::unsupported(
+                } => Ok((rgb, (*height, *width), frame_indices, *fps)),
+                _ => Err(MmError::unsupported(
                     "nemotron_vl: a request with both images and videos is not supported",
-                ));
-            }
-            let sizes: Vec<_> = (videos.iter())
-                .map(|&(_, (height, width), ..)| (width as u32, height as u32))
-                .collect();
+                )),
+            }))?;
+            let sizes = try_vec(
+                (videos.iter()).map(|&(_, (height, width), ..)| (width as u32, height as u32)),
+            )?;
             self.check_video_sizes(&sizes)?;
-            return (videos.into_iter())
-                .map(|(rgb, size, frame_indices, fps)| {
-                    self.process_video(rgb, size, frame_indices, fps)
-                })
-                .collect();
+            return try_collect(videos.into_iter().map(|(rgb, size, frame_indices, fps)| {
+                self.process_video(rgb, size, frame_indices, fps)
+            }));
         }
-        let images = media
-            .iter()
-            .map(|item| {
-                let DecodedMedia::Image { rgb, height, width } = item else {
-                    return Err(MmError::unsupported("nemotron_vl: expects an RGB image"));
-                };
-                let pixels = height.checked_mul(*width).and_then(|n| n.checked_mul(3));
-                match (u32::try_from(*width), u32::try_from(*height)) {
-                    (Ok(width), Ok(height)) if pixels == Some(rgb.len()) => {
-                        Ok((rgb.as_slice(), (width, height)))
-                    }
-                    _ => Err(MmError::invalid_input(
-                        "nemotron_vl: invalid RGB dimensions or buffer length",
-                    )),
+        let images = try_collect(media.iter().map(|item| {
+            let DecodedMedia::Image { rgb, height, width } = item else {
+                return Err(MmError::unsupported("nemotron_vl: expects an RGB image"));
+            };
+            let pixels = height.checked_mul(*width).and_then(|n| n.checked_mul(3));
+            match (u32::try_from(*width), u32::try_from(*height)) {
+                (Ok(width), Ok(height)) if pixels == Some(rgb.len()) => {
+                    Ok((rgb.as_slice(), (width, height)))
                 }
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let sizes: Vec<_> = images.iter().map(|&(_, size)| size).collect();
+                _ => Err(MmError::invalid_input(
+                    "nemotron_vl: invalid RGB dimensions or buffer length",
+                )),
+            }
+        }))?;
+        let sizes = try_vec(images.iter().map(|&(_, size)| size))?;
         let plans = self.plan_images(input_ids, &sizes)?;
-        images
-            .iter()
-            .zip(&plans)
-            .map(|(&(rgb, size), plan)| self.pixels(rgb, size, plan))
-            .collect()
+        try_collect(
+            (images.iter().zip(&plans)).map(|(&(rgb, size), plan)| self.pixels(rgb, size, plan)),
+        )
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
@@ -1346,9 +1333,13 @@ fn hf_video_patches(video: &NemotronVlVideoSpec, aspect: f64) -> (u64, u64) {
 }
 
 fn feature_buffer(len: Option<usize>) -> Result<Vec<u16>> {
+    let failed = || MmError::allocation_failed("nemotron_vl: feature allocation failed");
+    let len = len.ok_or_else(failed)?;
     let mut feature = Vec::new();
-    len.and_then(|len| feature.try_reserve_exact(len).ok())
-        .ok_or_else(|| MmError::limit_exceeded("nemotron_vl: feature allocation failed"))?;
+    if feature.try_reserve_exact(len).is_err() {
+        crate::buffers::release();
+        feature.try_reserve_exact(len).map_err(|_| failed())?;
+    }
     Ok(feature)
 }
 

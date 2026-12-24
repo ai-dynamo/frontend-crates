@@ -19,10 +19,10 @@ use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
-    TensorData, TokenLayout,
+    TensorData, TokenLayout, try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, buffers, execution};
 
 /// Resolved processor params: ids from `params.json` `vision_encoder`, knobs
 /// from the HF `PixtralProcessor` config.
@@ -230,11 +230,8 @@ impl MmFamilyProcessor for PixtralProcessor {
             .checked_mul(tw)
             .filter(|plane| plane.checked_mul(3).is_some())
             .ok_or_else(|| MmError::limit_exceeded("pixtral: feature size overflows usize"))?;
-        let mut pixel_values = Vec::new();
-        pixel_values
-            .try_reserve_exact(3 * plane)
-            .map_err(|_| MmError::limit_exceeded("pixtral: feature allocation failed"))?;
-        pixel_values.resize(3 * plane, 0.0f32);
+        let mut pixel_values = buffers::try_dirty(3 * plane)
+            .map_err(|_| MmError::allocation_failed("pixtral: feature allocation failed"))?;
         let resized;
         let data = if (th, tw) != (h, w) {
             resized = try_resize_rgb(rgb, h, w, th, tw, self.spec.resample.into())?;
@@ -251,16 +248,16 @@ impl MmFamilyProcessor for PixtralProcessor {
             modality: media.modality(),
             feature_token_count: rows as usize * cols as usize,
             feature: Tensor {
-                shape: vec![1, 3, th, tw],
+                shape: try_vec([1, 3, th, tw])?,
                 data: TensorData::F32(pixel_values),
             },
-            aux: vec![(
-                "image_sizes".to_string(),
+            aux: try_vec([(
+                try_name("image_sizes")?,
                 Tensor {
-                    shape: vec![1, 2],
-                    data: TensorData::I64(vec![th as i64, tw as i64]),
+                    shape: try_vec([1, 2])?,
+                    data: TensorData::I64(try_vec([th as i64, tw as i64])?),
                 },
-            )],
+            )])?,
             geometry: Some(Geometry::Grid([1, rows, cols])),
         })
     }

@@ -8,14 +8,16 @@
 //! `Glm4vImageProcessor` over transformers' `Glm5NextImageProcessor`.
 
 use crate::MmError;
+use crate::buffers;
 use crate::image::decode::{DecodeLimits, decode_rgb_smart};
 use crate::image::resize::{Resample, try_resize_rgb};
 use crate::models::glm5_next::video::{self, VideoStage};
 use crate::models::glm5_next::{Glm5NextProcessor, Glm5NextSpec};
-use crate::models::qwen_vl::{MropeItem, Resampler, mrope_image_only, normalize_lut};
+use crate::models::qwen_vl::{MropeItem, Normalize, Resampler, mrope_image_only};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    grid_tensor, try_collect, try_vec,
 };
 
 /// Full image pipeline parameters, including the shared metadata planner.
@@ -36,7 +38,7 @@ pub struct Glm5NextImageProcessor {
     /// Per-channel u8 to normalized f32, as Dynamo's Qwen-VL `normalize_lut`.
     lut: [[f32; 256]; 3],
     /// The video processor's lookup; HF's video processor is torchvision-backed.
-    video_lut: Option<[[f32; 256]; 3]>,
+    video_lut: Option<Normalize>,
 }
 
 fn check_mean_std(mean: &[f32; 3], std: &[f32; 3]) -> Result<(), MmError> {
@@ -68,9 +70,11 @@ impl Glm5NextImageProcessor {
         let video_lut = match &spec.planner.video {
             Some(video) => {
                 check_mean_std(&video.image_mean, &video.image_std)?;
-                Some(core::array::from_fn(|c| {
-                    normalize_lut(Resampler::AtenU8, video.image_mean[c], video.image_std[c])
-                }))
+                Some(Normalize::new(
+                    Resampler::AtenU8,
+                    &video.image_mean,
+                    &video.image_std,
+                ))
             }
             None => None,
         };
@@ -102,28 +106,37 @@ impl Glm5NextImageProcessor {
             geometry.temporal_patch_size as usize,
         );
         let (gh, gw) = (h / ps, w / ps);
-        let len = h
-            .checked_mul(w)
-            .and_then(|n| n.checked_mul(3))
+        let overflow = || MmError::limit_exceeded("glm5_next: feature size overflows usize");
+        let patch = (ps.checked_mul(ps))
             .and_then(|n| n.checked_mul(tps))
-            .ok_or_else(|| MmError::limit_exceeded("glm5_next: feature size overflows usize"))?;
-        let mut out = Vec::new();
-        out.try_reserve_exact(len)
-            .map_err(|_| MmError::limit_exceeded("glm5_next: feature allocation failed"))?;
-        for (bh, bw, mh, mw) in (0..gh / m).flat_map(|bh| {
-            (0..gw / m).flat_map(move |bw| {
-                (0..m).flat_map(move |mh| (0..m).map(move |mw| (bh, bw, mh, mw)))
-            })
-        }) {
-            let (y0, x0) = ((bh * m + mh) * ps, (bw * m + mw) * ps);
-            for (c, lut) in self.lut.iter().enumerate() {
-                let start = out.len();
-                for y in y0..y0 + ps {
-                    let row = &rgb[(y * w + x0) * 3..(y * w + x0 + ps) * 3];
-                    out.extend(row.iter().skip(c).step_by(3).map(|&v| lut[v as usize]));
-                }
-                for _ in 1..tps {
-                    out.extend_from_within(start..start + ps * ps);
+            .and_then(|n| n.checked_mul(3))
+            .ok_or_else(overflow)?;
+        let block_row = ((gw / m).checked_mul(m))
+            .and_then(|n| n.checked_mul(m))
+            .and_then(|n| n.checked_mul(patch))
+            .ok_or_else(overflow)?;
+        let len = (gh / m).checked_mul(block_row).ok_or_else(overflow)?;
+        let mut out = buffers::try_dirty(len)
+            .map_err(|_| MmError::allocation_failed("glm5_next: feature allocation failed"))?;
+        if len == 0 {
+            return Ok(out);
+        }
+        for (bh, part) in out.chunks_exact_mut(block_row).enumerate() {
+            for (i, patch) in part.chunks_exact_mut(patch).enumerate() {
+                let (bw, mh, mw) = (i / (m * m), i / m % m, i % m);
+                let (y0, x0) = ((bh * m + mh) * ps, (bw * m + mw) * ps);
+                let channels = patch.chunks_exact_mut(tps * ps * ps);
+                for (c, (lut, plane)) in self.lut.iter().zip(channels).enumerate() {
+                    let (first, copies) = plane.split_at_mut(ps * ps);
+                    for (y, line) in (y0..).zip(first.chunks_exact_mut(ps)) {
+                        let row = &rgb[(y * w + x0) * 3..][..ps * 3];
+                        for (v, pixel) in line.iter_mut().zip(row.chunks_exact(3)) {
+                            *v = lut[usize::from(pixel[c])];
+                        }
+                    }
+                    for copy in copies.chunks_exact_mut(ps * ps) {
+                        copy.copy_from_slice(first);
+                    }
                 }
             }
         }
@@ -162,10 +175,7 @@ impl MmFamilyProcessor for Glm5NextImageProcessor {
             .iter()
             .filter(|item| item.modality() == Modality::Video)
             .count();
-        media
-            .iter()
-            .map(|item| self.process_media(item, videos))
-            .collect()
+        try_collect(media.iter().map(|item| self.process_media(item, videos)))
     }
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem, MmError> {
@@ -379,6 +389,8 @@ impl Glm5NextImageProcessor {
             self.spec.resample.into(),
         )?;
 
+        let features = self.patchify(&canvas, canvas_h, canvas_w)?;
+        buffers::give_back(canvas);
         let grid = [1, plan.grid_h, plan.grid_w];
         let patch_dim = (geometry.patch_size as usize)
             .checked_mul(geometry.patch_size as usize)
@@ -389,16 +401,10 @@ impl Glm5NextImageProcessor {
             modality: Modality::Image,
             feature_token_count: plan.num_image_tokens as usize,
             feature: Tensor {
-                shape: vec![plan.grid_h as usize * plan.grid_w as usize, patch_dim],
-                data: TensorData::F32(self.patchify(&canvas, canvas_h, canvas_w)?),
+                shape: try_vec([plan.grid_h as usize * plan.grid_w as usize, patch_dim])?,
+                data: TensorData::F32(features),
             },
-            aux: vec![(
-                "image_grid_thw".into(),
-                Tensor {
-                    shape: vec![3],
-                    data: TensorData::I64(grid.iter().map(|&g| g as i64).collect()),
-                },
-            )],
+            aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),
         })
     }
@@ -431,24 +437,64 @@ pub(super) fn pad_to_canvas(
     let content =
         |side: usize, canvas: usize| ((side as f64 * scale).floor() as usize).clamp(1, canvas);
     let (content_h, content_w) = (content(h, canvas_h), content(w, canvas_w));
-    let resized;
-    let content_rgb = if (content_h, content_w) != (h, w) {
-        resized = try_resize_rgb(rgb, h, w, content_h, content_w, resample)?;
-        &resized
-    } else {
-        rgb
+    let resized = ((content_h, content_w) != (h, w))
+        .then(|| try_resize_rgb(rgb, h, w, content_h, content_w, resample))
+        .transpose()?;
+    let resized = match resized {
+        Some(resized) if (content_h, content_w) == (canvas_h, canvas_w) => return Ok(resized),
+        resized => resized,
     };
+    let content_rgb = resized.as_deref().unwrap_or(rgb);
     let canvas_len = canvas_h
         .checked_mul(canvas_w)
         .and_then(|n| n.checked_mul(3))
         .ok_or_else(|| MmError::limit_exceeded("glm5_next: canvas size overflows usize"))?;
-    let mut canvas = Vec::new();
-    canvas
-        .try_reserve_exact(canvas_len)
-        .map_err(|_| MmError::limit_exceeded("glm5_next: canvas allocation failed"))?;
-    canvas.resize(canvas_len, 0u8);
-    for (y, row) in content_rgb.chunks_exact(content_w * 3).enumerate() {
-        canvas[y * canvas_w * 3..][..content_w * 3].copy_from_slice(row);
+    let mut canvas = buffers::try_dirty(canvas_len)
+        .map_err(|_| MmError::allocation_failed("glm5_next: canvas allocation failed"))?;
+    let mut lines = canvas.chunks_exact_mut(canvas_w * 3);
+    for (row, line) in content_rgb.chunks_exact(content_w * 3).zip(lines.by_ref()) {
+        let (content, pad) = line.split_at_mut(content_w * 3);
+        content.copy_from_slice(row);
+        pad.fill(0);
+    }
+    lines.for_each(|line| line.fill(0));
+    if let Some(resized) = resized {
+        buffers::give_back(resized);
     }
     Ok(canvas)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::glm5_next::Glm5NextGeometrySpec;
+
+    #[test]
+    fn patchify_refuses_a_feature_size_that_overflows() {
+        let processor = Glm5NextImageProcessor::new(Glm5NextImageSpec {
+            planner: Glm5NextSpec {
+                image_token_id: 154854,
+                video_token_id: None,
+                image_start_token_id: None,
+                image_end_token_id: None,
+                geometry: Glm5NextGeometrySpec {
+                    patch_size: 1,
+                    merge_size: 40089,
+                    temporal_patch_size: 3826026921,
+                    patch_expand_factor: 1,
+                    min_image_tokens: 0,
+                    max_image_tokens: 8000,
+                },
+                video: None,
+            },
+            image_mean: [0.5; 3],
+            image_std: [0.5; 3],
+            resample: Default::default(),
+        })
+        .unwrap();
+        assert!(matches!(
+            processor.patchify(&[], 40089, 40089),
+            Err(MmError::LimitExceeded { .. })
+        ));
+    }
 }

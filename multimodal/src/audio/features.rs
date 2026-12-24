@@ -9,6 +9,7 @@
 
 use crate::{MmError, Result};
 use realfft::{RealFftPlanner, RealToComplex};
+use rustfft::num_complex::Complex;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
@@ -73,7 +74,8 @@ pub struct LogMelConfig {
 /// PCM nor an FFT plan.
 pub struct ValidatedLogMelConfig {
     config: LogMelConfig,
-    filters: Vec<Vec<(usize, f64)>>,
+    /// Per mel, its first FFT bin and the weights of the bins from there on.
+    filters: Vec<(usize, Vec<f64>)>,
 }
 
 impl ValidatedLogMelConfig {
@@ -117,9 +119,11 @@ pub struct FeaturePlan {
 
 impl FeaturePlan {
     pub fn frame_anchor_mask(&self) -> Vec<i64> {
-        (0..self.num_frames)
-            .map(|i| i64::from(i < self.valid_frames))
-            .collect()
+        self.frame_anchors().collect()
+    }
+
+    pub(crate) fn frame_anchors(self) -> impl ExactSizeIterator<Item = i64> {
+        (0..self.num_frames).map(move |i| i64::from(i < self.valid_frames))
     }
 }
 
@@ -133,8 +137,129 @@ pub struct LogMelFeatures {
 /// is local to an invocation; the extractor reads no environment or files.
 pub struct LogMelExtractor {
     validated: ValidatedLogMelConfig,
-    fft: Arc<dyn RealToComplex<f64>>,
+    fft: PowerSpectrum,
     window: Vec<f64>,
+}
+
+/// The power of each bin of realfft 3.5's forward transform of `n_fft` real values.
+/// An even length runs realfft's algorithm here: the complex FFT of half the length
+/// from the same planner, then the same post-processing arithmetic, fused with the power.
+enum PowerSpectrum {
+    Even {
+        fft: Arc<dyn rustfft::Fft<f64>>,
+        twiddles: Vec<Complex<f64>>,
+    },
+    Odd(Arc<dyn RealToComplex<f64>>),
+}
+
+struct SpectrumScratch {
+    packed: Vec<Complex<f64>>,
+    spectrum: Vec<Complex<f64>>,
+    fft: Vec<Complex<f64>>,
+}
+
+impl PowerSpectrum {
+    fn new(n_fft: usize) -> Self {
+        if n_fft % 2 == 1 {
+            return Self::Odd(RealFftPlanner::<f64>::new().plan_fft_forward(n_fft));
+        }
+        let count = if n_fft.is_multiple_of(4) {
+            n_fft / 4
+        } else {
+            n_fft / 4 + 1
+        };
+        let twiddles = (1..count)
+            .map(|i| {
+                let angle = -2f64 * std::f64::consts::PI / n_fft as f64 * i as f64;
+                Complex::new(angle.cos(), angle.sin()) * 0.5
+            })
+            .collect();
+        Self::Even {
+            fft: rustfft::FftPlanner::new().plan_fft_forward(n_fft / 2),
+            twiddles,
+        }
+    }
+
+    fn scratch(&self) -> Result<SpectrumScratch> {
+        let zeros = |len| filled(len, Complex::default());
+        Ok(match self {
+            Self::Even { fft, .. } => SpectrumScratch {
+                packed: zeros(fft.len())?,
+                spectrum: zeros(fft.len())?,
+                fft: zeros(fft.get_outofplace_scratch_len())?,
+            },
+            Self::Odd(fft) => SpectrumScratch {
+                packed: Vec::new(),
+                spectrum: zeros(fft.complex_len())?,
+                fft: zeros(fft.get_scratch_len())?,
+            },
+        })
+    }
+
+    /// The power of each bin of the transform of `signal` into lane `lane` of `power`,
+    /// with each part rounded to f32 first when `round`.
+    fn power(
+        &self,
+        signal: &mut [f64],
+        scratch: &mut SpectrumScratch,
+        round: bool,
+        power: &mut [[f64; LANES]],
+        lane: usize,
+    ) -> Result<()> {
+        let bin = |re: f64, im: f64| {
+            let (re, im) = if round {
+                (f64::from(re as f32), f64::from(im as f32))
+            } else {
+                (re, im)
+            };
+            re * re + im * im
+        };
+        let (fft, twiddles) = match self {
+            Self::Odd(fft) => {
+                fft.process_with_scratch(signal, &mut scratch.spectrum, &mut scratch.fft)
+                    .map_err(|e| MmError::internal_with_source("audio: real FFT failed", e))?;
+                for (dst, value) in power.iter_mut().zip(&scratch.spectrum) {
+                    dst[lane] = bin(value.re, value.im);
+                }
+                return Ok(());
+            }
+            Self::Even { fft, twiddles } => (fft, twiddles),
+        };
+        for (dst, pair) in scratch.packed.iter_mut().zip(signal.chunks_exact(2)) {
+            *dst = Complex::new(pair[0], pair[1]);
+        }
+        fft.process_outofplace_with_scratch(
+            &mut scratch.packed,
+            &mut scratch.spectrum,
+            &mut scratch.fft,
+        );
+        let x = &scratch.spectrum;
+        let m = x.len();
+        power[0][lane] = bin(x[0].re + x[0].im, 0.0);
+        power[m][lane] = bin(x[0].re - x[0].im, 0.0);
+        #[cfg(target_arch = "x86_64")]
+        let done = if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: this CPU has AVX2.
+            unsafe { avx2::post_power(x, twiddles, round, power, lane) }
+        } else {
+            0
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let done = 0;
+        for (k, twiddle) in twiddles.iter().enumerate().skip(done) {
+            let (i, j) = (k + 1, m - k - 1);
+            let (sum, diff) = (x[i] + x[j], x[i] - x[j]);
+            let twiddled_re = sum.im * twiddle.re + diff.re * twiddle.im;
+            let twiddled_im = sum.im * twiddle.im - diff.re * twiddle.re;
+            let (half_sum_re, half_diff_im) = (0.5 * sum.re, 0.5 * diff.im);
+            power[i][lane] = bin(half_sum_re + twiddled_re, half_diff_im + twiddled_im);
+            power[j][lane] = bin(half_sum_re - twiddled_re, twiddled_im - half_diff_im);
+        }
+        if m.is_multiple_of(2) {
+            power[m / 2][lane] = bin(x[m / 2].re, -x[m / 2].im);
+        }
+        Ok(())
+    }
 }
 
 impl LogMelConfig {
@@ -249,6 +374,18 @@ impl LogMelConfig {
     }
 }
 
+/// `len` copies of `value` for the extractor's scratch; `LimitExceeded` when the allocation fails.
+fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
+    let mut out = Vec::new();
+    if out.try_reserve_exact(len).is_err() {
+        crate::buffers::release();
+        out.try_reserve_exact(len)
+            .map_err(|_| MmError::allocation_failed("audio: cannot allocate log-mel scratch"))?;
+    }
+    out.resize(len, value);
+    Ok(out)
+}
+
 fn hz_to_mel(hz: f64, scale: MelScale) -> f64 {
     match scale {
         MelScale::Htk => 2595.0 * (1.0 + hz / 700.0).log10(),
@@ -274,7 +411,186 @@ fn log10_f32(x: f64) -> f32 {
     if low == high { low } else { x.log10() as f32 }
 }
 
-fn build_mel_filters(config: &LogMelConfig) -> Result<Vec<Vec<(usize, f64)>>> {
+fn log10_f32_all(xs: &[f64], out: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    let done = if std::arch::is_x86_feature_detected!("avx2")
+        && std::arch::is_x86_feature_detected!("fma")
+    {
+        // SAFETY: this CPU has AVX2 and FMA.
+        unsafe { avx2::log10_f32_all(xs, out) }
+    } else {
+        0
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let done = 0;
+    for (out, &x) in out[done..].iter_mut().zip(&xs[done..]) {
+        *out = log10_f32(x);
+    }
+}
+
+/// [`log10_f32`] four values at a time through a vector `ln` within 2^-50
+/// relative error (`vector_log10_matches_log10_f32` sweeps it). As in
+/// [`log10_f32`], a value whose band of 2^-44 relative error crosses an f32
+/// rounding edge, or a value outside the normal range, goes through [`log10_f32`].
+#[cfg(target_arch = "x86_64")]
+mod avx2 {
+    use rustfft::num_complex::Complex;
+    use std::arch::x86_64::*;
+
+    /// `ln(2)` split so that `e * LN2_HI` is exact for any f64 exponent.
+    const LN2_HI: f64 = f64::from_bits(0x3fe6_2e42_fee0_0000);
+    const LN2_LO: f64 = f64::from_bits(0x3dea_39ef_3579_3c76);
+
+    /// `ln(x)` of four positive normal finite lanes: `x = 2^e * m` with `m` in
+    /// `[sqrt(1/2), sqrt(2))`, `ln(m) = 2s(1 + s^2/3 + ... + s^18/19)` with
+    /// `s = (m - 1) / (m + 1)`; the truncated terms stay under 2^-55 of `ln(m)`.
+    #[target_feature(enable = "avx2,fma")]
+    pub(super) fn ln4(x: __m256d) -> __m256d {
+        let bits = _mm256_castpd_si256(x);
+        let mantissa = _mm256_or_si256(
+            _mm256_and_si256(bits, _mm256_set1_epi64x(0x000f_ffff_ffff_ffff)),
+            _mm256_set1_epi64x(0x3ff0_0000_0000_0000),
+        );
+        let m = _mm256_castsi256_pd(mantissa);
+        let big = _mm256_cmp_pd::<_CMP_GT_OQ>(m, _mm256_set1_pd(std::f64::consts::SQRT_2));
+        let m = _mm256_blendv_pd(m, _mm256_mul_pd(m, _mm256_set1_pd(0.5)), big);
+        // The biased exponent as an f64: its 11 bits under 2^52, then minus 2^52 + 1023.
+        let biased = _mm256_or_si256(
+            _mm256_srli_epi64::<52>(bits),
+            _mm256_set1_epi64x(0x4330_0000_0000_0000),
+        );
+        let e = _mm256_sub_pd(
+            _mm256_castsi256_pd(biased),
+            _mm256_set1_pd(4503599627370496.0 + 1023.0),
+        );
+        let e = _mm256_add_pd(e, _mm256_and_pd(big, _mm256_set1_pd(1.0)));
+        let one = _mm256_set1_pd(1.0);
+        let s = _mm256_div_pd(_mm256_sub_pd(m, one), _mm256_add_pd(m, one));
+        let z = _mm256_mul_pd(s, s);
+        let mut p = _mm256_set1_pd(1.0 / 19.0);
+        for k in (0..9).rev() {
+            p = _mm256_fmadd_pd(p, z, _mm256_set1_pd(1.0 / (2 * k + 1) as f64));
+        }
+        let ln_m = _mm256_mul_pd(_mm256_add_pd(s, s), p);
+        _mm256_fmadd_pd(
+            e,
+            _mm256_set1_pd(LN2_HI),
+            _mm256_fmadd_pd(e, _mm256_set1_pd(LN2_LO), ln_m),
+        )
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn pair(values: &[Complex<f64>], index: usize) -> __m256d {
+        let pair = &values[index..index + 2];
+        // SAFETY: `pair` holds four f64 values.
+        unsafe { _mm256_loadu_pd(pair.as_ptr().cast()) }
+    }
+
+    /// [`super::PowerSpectrum::power`]'s post-processing and power for the
+    /// twiddles in whole blocks of four, the same operations on each value in
+    /// vector lanes; returns how many twiddles it took.
+    #[target_feature(enable = "avx2")]
+    pub(super) fn post_power(
+        x: &[Complex<f64>],
+        twiddles: &[Complex<f64>],
+        round: bool,
+        power: &mut [[f64; super::LANES]],
+        lane: usize,
+    ) -> usize {
+        let m = x.len();
+        let half = _mm256_set1_pd(0.5);
+        let blocks = twiddles.len() / 4;
+        for block in 0..blocks {
+            let i = 1 + 4 * block;
+            // Lanes hold bins i, i + 2, i + 1, i + 3 and their mirrors m - i, m - i - 2, ...
+            let (a0, a1) = (pair(x, i), pair(x, i + 2));
+            let (b0, b1) = (pair(x, m - i - 1), pair(x, m - i - 3));
+            let (b0, b1) = (
+                _mm256_permute2f128_pd::<1>(b0, b0),
+                _mm256_permute2f128_pd::<1>(b1, b1),
+            );
+            let (t0, t1) = (pair(twiddles, i - 1), pair(twiddles, i + 1));
+            let (a_re, a_im) = (_mm256_unpacklo_pd(a0, a1), _mm256_unpackhi_pd(a0, a1));
+            let (b_re, b_im) = (_mm256_unpacklo_pd(b0, b1), _mm256_unpackhi_pd(b0, b1));
+            let (t_re, t_im) = (_mm256_unpacklo_pd(t0, t1), _mm256_unpackhi_pd(t0, t1));
+            let (sum_re, sum_im) = (_mm256_add_pd(a_re, b_re), _mm256_add_pd(a_im, b_im));
+            let (diff_re, diff_im) = (_mm256_sub_pd(a_re, b_re), _mm256_sub_pd(a_im, b_im));
+            let twiddled_re =
+                _mm256_add_pd(_mm256_mul_pd(sum_im, t_re), _mm256_mul_pd(diff_re, t_im));
+            let twiddled_im =
+                _mm256_sub_pd(_mm256_mul_pd(sum_im, t_im), _mm256_mul_pd(diff_re, t_re));
+            let half_sum_re = _mm256_mul_pd(half, sum_re);
+            let half_diff_im = _mm256_mul_pd(half, diff_im);
+            let parts = [
+                _mm256_add_pd(half_sum_re, twiddled_re),
+                _mm256_add_pd(half_diff_im, twiddled_im),
+                _mm256_sub_pd(half_sum_re, twiddled_re),
+                _mm256_sub_pd(twiddled_im, half_diff_im),
+            ]
+            .map(|part| {
+                if round {
+                    _mm256_cvtps_pd(_mm256_cvtpd_ps(part))
+                } else {
+                    part
+                }
+            });
+            let squares = |re: __m256d, im: __m256d| {
+                _mm256_add_pd(_mm256_mul_pd(re, re), _mm256_mul_pd(im, im))
+            };
+            let mut values = [[0.0; 4]; 2];
+            // SAFETY: each row of `values` holds four values.
+            unsafe {
+                _mm256_storeu_pd(values[0].as_mut_ptr(), squares(parts[0], parts[1]));
+                _mm256_storeu_pd(values[1].as_mut_ptr(), squares(parts[2], parts[3]));
+            }
+            for (offset, (left, right)) in [0, 2, 1, 3]
+                .into_iter()
+                .zip(values[0].into_iter().zip(values[1]))
+            {
+                power[i + offset][lane] = left;
+                power[m - i - offset][lane] = right;
+            }
+        }
+        blocks * 4
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    pub(super) fn log10_f32_all(xs: &[f64], out: &mut [f32]) -> usize {
+        let blocks = xs.len().min(out.len()) / 4;
+        for i in 0..blocks {
+            let at = &xs[i * 4..][..4];
+            // SAFETY: `at` holds four values.
+            let x = unsafe { _mm256_loadu_pd(at.as_ptr()) };
+            let normal = _mm256_and_pd(
+                _mm256_cmp_pd::<_CMP_GE_OQ>(x, _mm256_set1_pd(f64::MIN_POSITIVE)),
+                _mm256_cmp_pd::<_CMP_LE_OQ>(x, _mm256_set1_pd(f64::MAX)),
+            );
+            let y = _mm256_mul_pd(ln4(x), _mm256_set1_pd(std::f64::consts::LOG10_E));
+            let abs = _mm256_andnot_pd(_mm256_set1_pd(-0.0), y);
+            let tolerance = _mm256_mul_pd(abs, _mm256_set1_pd(f64::powi(2.0, -44)));
+            let low = _mm256_cvtpd_ps(_mm256_sub_pd(y, tolerance));
+            let high = _mm256_cvtpd_ps(_mm256_add_pd(y, tolerance));
+            let same = _mm_movemask_ps(_mm_cmpeq_ps(low, high)) & _mm256_movemask_pd(normal);
+            let mut values = [0.0f32; 4];
+            // SAFETY: `values` holds four values.
+            unsafe { _mm_storeu_ps(values.as_mut_ptr(), low) };
+            for (j, (out, value)) in out[i * 4..][..4].iter_mut().zip(values).enumerate() {
+                *out = if same >> j & 1 == 1 {
+                    value
+                } else {
+                    super::log10_f32(at[j])
+                };
+            }
+        }
+        blocks * 4
+    }
+}
+
+/// Frames whose mel sums run together. Sixteen f32 values fill one cache
+/// line of a mel row, so each line of the features is written once.
+const LANES: usize = 16;
+
+fn build_mel_filters(config: &LogMelConfig) -> Result<Vec<(usize, Vec<f64>)>> {
     let mel_min = hz_to_mel(config.min_frequency, config.mel_scale);
     let mel_max = hz_to_mel(config.max_frequency, config.mel_scale);
     let edges = (0..config.n_mels + 2)
@@ -307,7 +623,16 @@ fn build_mel_filters(config: &LogMelConfig) -> Result<Vec<Vec<(usize, f64)>>> {
             "audio: mel filter has no FFT bins; reduce mel count or increase FFT size",
         ));
     }
-    Ok(filters)
+    // A triangle is positive on one run of consecutive bins.
+    debug_assert!(
+        filters
+            .iter()
+            .all(|f| f.windows(2).all(|w| w[1].0 == w[0].0 + 1))
+    );
+    Ok(filters
+        .into_iter()
+        .map(|f| (f[0].0, f.into_iter().map(|(_, weight)| weight).collect()))
+        .collect())
 }
 
 impl LogMelExtractor {
@@ -317,8 +642,9 @@ impl LogMelExtractor {
 
     /// Build the FFT and window once from a previously validated policy.
     pub fn from_validated(validated: ValidatedLogMelConfig) -> Self {
+        crate::buffers::limit();
         let config = &validated.config;
-        let fft = RealFftPlanner::<f64>::new().plan_fft_forward(config.n_fft);
+        let fft = PowerSpectrum::new(config.n_fft);
         let denominator = match config.window {
             WindowFunction::HannSymmetric => config.n_fft - 1,
             _ => config.n_fft,
@@ -373,13 +699,20 @@ impl LogMelExtractor {
             ));
         }
         super::validate_pcm(mono, sample_rate, 1)?;
-        let mut buffer = self.fft.make_input_vec();
-        let mut spectrum = self.fft.make_output_vec();
-        let mut scratch = self.fft.make_scratch_vec();
-        let mut power = vec![0.0; spectrum.len()];
+        let mut buffer = filled(cfg.n_fft, 0.0)?;
+        let mut scratch = self.fft.scratch()?;
+        let mut power = filled(cfg.n_fft / 2 + 1, [0.0; LANES])?;
         let floor = cfg.log_floor.log10() as f32;
-        let mut features = vec![floor; cfg.n_mels * plan.num_frames];
+        // Every value is written below: computed frames here, skipped ones in the padding fill.
+        let mut features = crate::buffers::try_dirty(cfg.n_mels * plan.num_frames)
+            .map_err(|_| MmError::allocation_failed("audio: cannot allocate features"))?;
+        let mut energies = filled(self.validated.filters.len(), [0.0f64; LANES])?;
+        let mut logs = filled(energies.len() * LANES, 0.0f32)?;
+        let mut lanes = [0; LANES];
+        let mut filled = 0;
         let mut max = f32::NEG_INFINITY;
+        // One running max per lane keeps the max chains independent.
+        let mut lane_max = [f32::NEG_INFINITY; LANES];
         let mut skipped = 0..0;
         let left = match cfg.center {
             CenterPadding::None => 0,
@@ -425,28 +758,34 @@ impl LogMelExtractor {
                     *dst = f64::from(value) * window;
                 }
             }
+            let round = matches!(cfg.fft_output, FftOutputPrecision::F32);
             self.fft
-                .process_with_scratch(&mut buffer, &mut spectrum, &mut scratch)
-                .map_err(|e| MmError::internal_with_source("audio: real FFT failed", e))?;
-            for (dst, value) in power.iter_mut().zip(&spectrum) {
-                let (re, im) = match cfg.fft_output {
-                    FftOutputPrecision::F32 => {
-                        (f64::from(value.re as f32), f64::from(value.im as f32))
-                    }
-                    FftOutputPrecision::F64 => (value.re, value.im),
-                };
-                *dst = re * re + im * im;
-            }
-            for (mel, weights) in self.validated.filters.iter().enumerate() {
-                let energy: f64 = weights
-                    .iter()
-                    .map(|&(bin, weight)| power[bin] * weight)
-                    .sum();
-                let value = log10_f32(energy.max(cfg.log_floor));
-                max = max.max(value);
-                features[mel * plan.num_frames + frame] = value;
+                .power(&mut buffer, &mut scratch, round, &mut power, filled)?;
+            lanes[filled] = frame;
+            filled += 1;
+            if filled == LANES {
+                self.log_mel_lanes(
+                    &power,
+                    &mut energies,
+                    &mut logs,
+                    &lanes,
+                    &mut features,
+                    &mut lane_max,
+                );
+                filled = 0;
             }
         }
+        if filled > 0 {
+            self.log_mel_lanes(
+                &power,
+                &mut energies,
+                &mut logs,
+                &lanes[..filled],
+                &mut features,
+                &mut lane_max,
+            );
+        }
+        let max = lane_max.into_iter().fold(max, f32::max);
         let lower = cfg
             .dynamic_range
             .map_or(f32::NEG_INFINITY, |range| max - range);
@@ -466,12 +805,60 @@ impl LogMelExtractor {
             }
         }
         if !finite {
+            // The error message needs heap; `power` holds at least 128 bytes.
+            drop(power);
             return Err(MmError::invalid_input("audio: non-finite log-mel output"));
         }
         Ok(LogMelFeatures {
             data: features,
             plan,
         })
+    }
+
+    /// The log-mel values of the frames `frames` (lane `i` of `power` holds the
+    /// power spectrum of `frames[i]`) into their feature columns. Each lane sums
+    /// its filter products in bin order from zero, as a scalar sum would.
+    fn log_mel_lanes(
+        &self,
+        power: &[[f64; LANES]],
+        energies: &mut [[f64; LANES]],
+        logs: &mut [f32],
+        frames: &[usize],
+        features: &mut [f32],
+        max: &mut [f32; LANES],
+    ) {
+        let floor = self.validated.config.log_floor;
+        for (energy, (first, weights)) in energies.iter_mut().zip(&self.validated.filters) {
+            let mut sum = [0.0f64; LANES];
+            for (&weight, power) in weights.iter().zip(&power[*first..]) {
+                for (sum, &power) in sum.iter_mut().zip(power) {
+                    *sum += power * weight;
+                }
+            }
+            for (energy, sum) in energy.iter_mut().zip(sum) {
+                *energy = sum.max(floor);
+            }
+        }
+        log10_f32_all(energies.as_flattened(), logs);
+        let num_frames = features.len() / energies.len();
+        let (first, count) = (frames[0], frames.len());
+        let consecutive = frames[count - 1] - first == count - 1;
+        for (row, values) in features
+            .chunks_exact_mut(num_frames)
+            .zip(logs.chunks_exact(LANES))
+        {
+            let values = &values[..count];
+            for (max, &value) in max.iter_mut().zip(values) {
+                *max = max.max(value);
+            }
+            if consecutive {
+                row[first..first + count].copy_from_slice(values);
+            } else {
+                for (&frame, &value) in frames.iter().zip(values) {
+                    row[frame] = value;
+                }
+            }
+        }
     }
 }
 
@@ -645,6 +1032,44 @@ mod tests {
     }
 
     #[test]
+    fn power_spectrum_matches_realfft_bit_for_bit() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for n_fft in [2, 4, 6, 14, 16, 30, 400, 402, 512] {
+            let realfft = RealFftPlanner::<f64>::new().plan_fft_forward(n_fft);
+            let spectrum = PowerSpectrum::new(n_fft);
+            let mut scratch = spectrum.scratch().unwrap();
+            for round in [false, true] {
+                let signal: Vec<f64> = (0..n_fft)
+                    .map(|_| {
+                        state ^= state << 13;
+                        state ^= state >> 7;
+                        state ^= state << 17;
+                        (state >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+                    })
+                    .collect();
+                let mut expected = realfft.make_output_vec();
+                realfft.process(&mut signal.clone(), &mut expected).unwrap();
+                let mut power = vec![[f64::NAN; LANES]; n_fft / 2 + 1];
+                spectrum
+                    .power(&mut signal.clone(), &mut scratch, round, &mut power, 2)
+                    .unwrap();
+                for (value, power) in expected.iter().zip(&power) {
+                    let (re, im) = if round {
+                        (f64::from(value.re as f32), f64::from(value.im as f32))
+                    } else {
+                        (value.re, value.im)
+                    };
+                    assert_eq!(
+                        power[2].to_bits(),
+                        (re * re + im * im).to_bits(),
+                        "n_fft {n_fft}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn log10_f32_matches_log10_at_f32_rounding_edges() {
         let mut shortcut_misses = 0;
         for i in 0..1400 {
@@ -655,5 +1080,65 @@ mod tests {
             shortcut_misses += usize::from((x.ln() * std::f64::consts::LOG10_E) as f32 != expected);
         }
         assert!(shortcut_misses > 0);
+    }
+
+    /// The vector path equals [`log10_f32`] bit for bit on 10^7 random energies
+    /// (log-uniform over 1e-10..1e10, and around 1), the f32 rounding edges and the
+    /// values it must route to the scalar path; its `ln` stays within 2^-50.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn vector_log10_matches_log10_f32() {
+        if !(std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma"))
+        {
+            return;
+        }
+        let mut state = 0x853c_49e6_748f_ea9bu64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut xs: Vec<f64> = (0..10_000_000)
+            .map(|i| match i % 4 {
+                0 => 0.5 + 1.5 * next(),
+                _ => 10f64.powf(-10.0 + 20.0 * next()),
+            })
+            .collect();
+        xs.extend((0..1400).map(|i| {
+            let below = -10.0 + i as f32 / 100.0;
+            10f64.powf((f64::from(below) + f64::from(below.next_up())) / 2.0)
+        }));
+        xs.extend([
+            1.0,
+            2.0,
+            1e-10,
+            f64::MIN_POSITIVE,
+            1e-310,
+            f64::MAX,
+            f64::INFINITY,
+            0.0,
+        ]);
+        assert_eq!(xs.len() % 4, 0);
+        let mut out = vec![0.0f32; xs.len()];
+        log10_f32_all(&xs, &mut out);
+        let mut worst = 0.0f64;
+        for (chunk, out) in xs.chunks_exact(4).zip(out.chunks_exact(4)) {
+            // SAFETY: this CPU has AVX2 and FMA, and `chunk` holds four values.
+            let ln = unsafe {
+                use std::arch::x86_64::*;
+                let mut ln = [0.0f64; 4];
+                _mm256_storeu_pd(ln.as_mut_ptr(), avx2::ln4(_mm256_loadu_pd(chunk.as_ptr())));
+                ln
+            };
+            for ((&x, &value), ln) in chunk.iter().zip(out).zip(ln) {
+                assert_eq!(value.to_bits(), log10_f32(x).to_bits(), "x = {x:e}");
+                if (f64::MIN_POSITIVE..=f64::MAX).contains(&x) && x != 1.0 {
+                    worst = worst.max(((ln - x.ln()) / x.ln()).abs());
+                }
+            }
+        }
+        assert!(worst < f64::powi(2.0, -50), "ln relative error {worst:e}");
     }
 }

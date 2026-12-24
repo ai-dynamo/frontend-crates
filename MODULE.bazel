@@ -60,6 +60,7 @@ crate.spec(package = "ipnet", version = "=2.12.0", repositories = ["multimodal_f
 crate.spec(package = "matroska-demuxer", version = "=0.8.1", repositories = ["multimodal_feature_deps"])
 crate.spec(package = "realfft", version = "=3.5.1", repositories = ["multimodal_feature_deps"])
 crate.spec(package = "rubato", version = "=0.16.2", repositories = ["multimodal_feature_deps"])
+crate.spec(package = "rustfft", version = "=6.4.1", repositories = ["multimodal_feature_deps"])
 crate.spec(
     package = "symphonia",
     version = "=0.6.1",

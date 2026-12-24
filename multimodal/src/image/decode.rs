@@ -312,7 +312,7 @@ pub(crate) fn orient(
     };
     let (out_h, out_w) = oriented_dimensions(h, w, orientation);
     let mut out = buffers::try_dirty(rgb.len())
-        .map_err(|_| MmError::limit_exceeded("image orientation: buffer allocation failed"))?;
+        .map_err(|_| MmError::allocation_failed("image orientation: buffer allocation failed"))?;
     if out_w == 0 {
         return Ok(out);
     }

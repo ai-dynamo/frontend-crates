@@ -31,7 +31,7 @@ use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem,
     TextEncoder, TokenLayout,
 };
-use crate::{MmError, Result, execution, token_layout};
+use crate::{MmError, Result, buffers, execution, token_layout};
 
 pub use crate::models::moonvit::NavitPlan;
 
@@ -61,13 +61,9 @@ pub struct TransparentBgConfig {
 }
 
 impl TransparentBgConfig {
-    fn value_at(&self, y: usize, x: usize) -> u8 {
-        let s = self.chessboard_square_size;
-        if (y / s + x / s) % 2 == usize::from(self.chessboard_square_on_top_left) {
-            self.chessboard_gray_value
-        } else {
-            self.chessboard_white_value
-        }
+    /// Whether chessboard cell `row + column` (in squares) is gray.
+    fn gray(&self, cell: usize) -> bool {
+        cell % 2 == usize::from(self.chessboard_square_on_top_left)
     }
 }
 
@@ -135,31 +131,67 @@ impl KimiK3Spec {
     }
 }
 
-pub struct KimiK3Processor {
-    spec: KimiK3Spec,
-    navit: Navit,
+/// [`composite`]'s blend of each `(background, alpha, channel)` byte triple,
+/// the gray background first.
+struct Blend(Vec<[u8; 256]>);
+
+impl Blend {
+    fn new(bg: &TransparentBgConfig) -> Result<Self> {
+        let mut table = Vec::new();
+        table
+            .try_reserve_exact(2 * 256)
+            .map_err(|_| MmError::allocation_failed("kimi_k3: blend table allocation failed"))?;
+        for back in [bg.chessboard_gray_value, bg.chessboard_white_value] {
+            let back = f32::from(back);
+            table.extend((0..256).map(|a| {
+                let alpha = a as f32 / 255.0;
+                core::array::from_fn(|c| (alpha * c as f32 + (1.0 - alpha) * back) as u8)
+            }));
+        }
+        Ok(Self(table))
+    }
 }
 
 /// `fill_transparent_bg_with` on HWC RGBA: an f32 blend truncated to u8.
-fn composite(rgba: &[u8], h: usize, w: usize, bg: TransparentBgConfig) -> Vec<u8> {
-    let mut out = vec![0u8; h * w * 3];
+fn composite(
+    rgba: &[u8],
+    h: usize,
+    w: usize,
+    bg: TransparentBgConfig,
+    blend: &Blend,
+) -> Result<Vec<u8>> {
+    let mut out = buffers::try_dirty(h * w * 3)
+        .map_err(|_| MmError::allocation_failed("kimi_k3: composite allocation failed"))?;
+    let s = bg.chessboard_square_size;
+    // A square wider than the image covers the row; min keeps 4 * s from wrapping.
+    let run = s.min(w);
     execution::for_chunks_mut(&mut out, w * 3, |y, row| {
         let src = &rgba[y * w * 4..(y + 1) * w * 4];
-        for (x, (o, p)) in row.chunks_exact_mut(3).zip(src.chunks_exact(4)).enumerate() {
-            let alpha = f32::from(p[3]) / 255.0;
-            let back = f32::from(bg.value_at(y, x));
-            for (o, &c) in o.iter_mut().zip(&p[..3]) {
-                *o = (alpha * f32::from(c) + (1.0 - alpha) * back) as u8;
+        for (x, (square, src)) in row.chunks_mut(3 * run).zip(src.chunks(4 * run)).enumerate() {
+            let back = usize::from(!bg.gray(y / s + x)) * 256;
+            let table = &blend.0[back..back + 256];
+            for (o, p) in square.chunks_exact_mut(3).zip(src.chunks_exact(4)) {
+                let t = &table[usize::from(p[3])];
+                o[0] = t[usize::from(p[0])];
+                o[1] = t[usize::from(p[1])];
+                o[2] = t[usize::from(p[2])];
             }
         }
     });
-    out
+    Ok(out)
+}
+
+pub struct KimiK3Processor {
+    spec: KimiK3Spec,
+    navit: Navit,
+    blend: Blend,
 }
 
 impl KimiK3Processor {
     pub fn new(spec: KimiK3Spec) -> Result<Self> {
         let navit = spec.navit()?;
-        Ok(Self { spec, navit })
+        let blend = Blend::new(&spec.transparent_bg_config)?;
+        Ok(Self { spec, navit, blend })
     }
 
     /// `navit_resize_image` from the source size alone.
@@ -302,13 +334,13 @@ impl MmFamilyProcessor for KimiK3Processor {
         let (nh, nw) = (plan.new_height as usize, plan.new_width as usize);
         let bg = self.spec.transparent_bg_config;
         let rgb = match (channels, (nh, nw) == (h, w)) {
-            (4, true) => Cow::Owned(composite(pixels, nh, nw, bg)),
-            (4, false) => Cow::Owned(composite(
-                &resize::try_resize_rgba(pixels, h, w, nh, nw)?,
-                nh,
-                nw,
-                bg,
-            )),
+            (4, true) => Cow::Owned(composite(pixels, nh, nw, bg, &self.blend)?),
+            (4, false) => {
+                let resized = resize::try_resize_rgba(pixels, h, w, nh, nw)?;
+                let rgb = composite(&resized, nh, nw, bg, &self.blend)?;
+                buffers::give_back(resized);
+                Cow::Owned(rgb)
+            }
             (_, true) => Cow::Borrowed(pixels.as_slice()),
             (_, false) => Cow::Owned(resize::try_resize_rgb(
                 pixels,
@@ -319,8 +351,13 @@ impl MmFamilyProcessor for KimiK3Processor {
                 Resample::Pil(Filter::Bicubic),
             )?),
         };
-        self.navit
-            .item(&rgb, &plan, width, height, "image_grid_thw")
+        let item = self
+            .navit
+            .item(&rgb, &plan, width, height, "image_grid_thw");
+        if let Cow::Owned(buf) = rgb {
+            buffers::give_back(buf);
+        }
+        item
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
@@ -584,9 +621,23 @@ mod tests {
             255, 199, 13, 254, 190, 95, 217, 190, 96, 217, 189, 96, 217, 185, 138, 198, 180, 178,
             180, 180, 179, 180, 180, 180, 180,
         ];
+        let bg = spec(512).transparent_bg_config;
         assert_eq!(
-            composite(&rgba, 2, 16, spec(512).transparent_bg_config),
+            composite(&rgba, 2, 16, bg, &Blend::new(&bg).unwrap()).unwrap(),
             expected
+        );
+    }
+
+    #[test]
+    fn a_square_wider_than_the_row_writes_every_pixel() {
+        let rgba: Vec<u8> = (0..32u8).flat_map(|i| [200, 13, 255, i * 8]).collect();
+        let mut bg = spec(512).transparent_bg_config;
+        bg.chessboard_square_size = 16;
+        let one_square = composite(&rgba, 2, 16, bg, &Blend::new(&bg).unwrap()).unwrap();
+        bg.chessboard_square_size = usize::MAX / 4 + 1;
+        assert_eq!(
+            composite(&rgba, 2, 16, bg, &Blend::new(&bg).unwrap()).unwrap(),
+            one_square
         );
     }
 

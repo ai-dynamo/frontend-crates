@@ -17,7 +17,7 @@ use crate::models::moonvit::{Navit, NavitPlan};
 use crate::processor::{
     DecodedMedia, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, TokenLayout,
 };
-use crate::{MmError, Result, token_layout};
+use crate::{MmError, Result, buffers, token_layout};
 
 /// The `media_proc_cfg` image knobs and the pad token id.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -138,7 +138,9 @@ impl MmFamilyProcessor for KimiK25Processor {
             return self.navit.item(rgb, &plan, width, height, "grid_thws");
         }
         let resized = resize::try_resize_rgb(rgb, h, w, nh, nw, Resample::Pil(Filter::Bicubic))?;
-        self.navit.item(&resized, &plan, width, height, "grid_thws")
+        let item = self.navit.item(&resized, &plan, width, height, "grid_thws");
+        buffers::give_back(resized);
+        item
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {
