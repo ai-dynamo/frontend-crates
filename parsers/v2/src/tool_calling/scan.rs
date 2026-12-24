@@ -3156,6 +3156,14 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             .min_by_key(|(pos, _)| *pos)
     }
 
+    fn update_bare_name_holdback(&mut self) {
+        self.holding_bare_name = !self.buffer.is_empty()
+            && self
+                .invoke_boundary
+                .as_ref()
+                .is_some_and(|b| b.extends_bare_name(&self.buffer));
+    }
+
     /// Longest marker prefix held at the end of the current chunk.
     fn holdback_len(&self) -> usize {
         let regular = marker_prefix_suffix_len(
@@ -3397,6 +3405,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 .consume_recovery(&self.buffer[..emit_len], &self.spec.invoke_start);
             self.consume_buffer_prefix(emit_len);
         }
+        self.update_bare_name_holdback();
         if flush {
             // 4.e: the stream ended mid-thought. The open reasoning is promoted
             // as reasoning — not dropped, and not leaked as visible text.
@@ -4378,11 +4387,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         .consume_recovery(&self.buffer[..emit_len], &self.spec.invoke_start);
                     self.consume_buffer_prefix(emit_len);
                 }
-                self.holding_bare_name = !self.buffer.is_empty()
-                    && self
-                        .invoke_boundary
-                        .as_ref()
-                        .is_some_and(|b| b.extends_bare_name(&self.buffer));
+                self.update_bare_name_holdback();
                 break;
             };
 

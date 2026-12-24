@@ -14,10 +14,11 @@ use uuid::Uuid;
 use super::super::ToolDefinition;
 use super::super::config::XmlParserConfig;
 use super::response::{CalledFunction, ToolCallResponse, ToolCallType};
+use crate::tool_calling::arguments::schema::scope::RefScope;
 #[cfg(test)]
 use crate::tool_calling::arguments::schema::types::exact_schema_types;
 use crate::tool_calling::arguments::schema::types::{
-    LiteralTypes, SchemaType, categorize_type, collect_allowed_types, value_category,
+    LiteralTypes, SchemaType, categorize_type, collect_allowed_types_in_scope, value_category,
 };
 use crate::tool_calling::arguments::{
     ParsedObject, ParsedValue, coerce_integral_number, normalize_decimal_spelling,
@@ -611,22 +612,14 @@ fn get_arguments_config(
 
     for tool in tools {
         if tool.name == func_name {
-            if let Some(params) = &tool.parameters {
-                // Try to extract "properties" from the parameters schema
-                if let Some(properties) = params.get("properties") {
-                    if let Some(props_obj) = properties.as_object() {
-                        return props_obj
-                            .iter()
-                            .map(|(k, v)| (k.clone(), SchemaCoercion::new(v, params, &mut 4096)))
-                            .collect();
-                    }
-                } else if let Some(params_obj) = params.as_object() {
-                    // If no "properties" field, treat the whole thing as the config
-                    return params_obj
-                        .iter()
-                        .map(|(k, v)| (k.clone(), SchemaCoercion::new(v, params, &mut 4096)))
-                        .collect();
-                }
+            if let Some(params) = &tool.parameters
+                && let Some(properties) = params.get("properties").unwrap_or(params).as_object()
+            {
+                let scope = RefScope::new(params);
+                return properties
+                    .iter()
+                    .map(|(k, v)| (k.clone(), SchemaCoercion::new(v, &scope, &mut 4096)))
+                    .collect();
             }
             return HashMap::new();
         }
@@ -644,13 +637,13 @@ struct SchemaCoercion {
 }
 
 impl SchemaCoercion {
-    fn new(schema: &Value, root: &Value, remaining: &mut usize) -> Self {
+    fn new(schema: &Value, scope: &RefScope<'_>, remaining: &mut usize) -> Self {
         let direct_type = schema
             .get("type")
             .and_then(Value::as_str)
             .map(str::to_lowercase);
         let (allowed_types, has_type_constraints) =
-            collect_allowed_types(root, schema, LiteralTypes::DeclaredFirst, remaining);
+            collect_allowed_types_in_scope(scope, schema, LiteralTypes::DeclaredFirst, remaining);
         Self {
             direct_type,
             allowed_types,
@@ -660,7 +653,7 @@ impl SchemaCoercion {
 
     #[cfg(test)]
     fn local(schema: &Value) -> Self {
-        Self::new(schema, schema, &mut 4096)
+        Self::new(schema, &RefScope::new(schema), &mut 4096)
     }
 }
 
