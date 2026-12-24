@@ -673,9 +673,10 @@ the flat image-processor object or the nested
 must stay on, crop/pad must stay off, unknown knobs are refused, and processor
 `patch_size` / `merge_size` / `temporal_patch_size` must agree with
 `vision_config`, whose `in_channels` must be 3. A `configuration_files` list
-that names a versioned config is refused. A `video_processor` block that the
-pipeline can honor fills `Glm5NextSpec.video`; any other block leaves it `None`
-and never fails the resolve.
+that names a versioned config is refused, and so is a processor class other than
+`Glm5NextProcessor` that `AutoProcessor` selects. A `video_processor` block that
+the pipeline can honor fills `Glm5NextSpec.video`; any other block leaves it
+`None` and never fails the resolve.
 
 `registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives the
 pixel spec (`Glm5NextImageSpec`, images and video) from the same files, for

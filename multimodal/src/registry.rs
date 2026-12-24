@@ -2059,7 +2059,8 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
 /// count-only planner. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
-/// selects when that class belongs to another family, and so does an `hy_v4_vl` directory.
+/// selects when that class belongs to another family, and so does a `glm5_next`,
+/// `glm_loop` or `hy_v4_vl` directory.
 /// An `hy_v4_vl` directory also needs `tokenizer.json`: the image token that
 /// `HYV4VLProcessor` takes from the tokenizer must have the `config.json` id, which
 /// [`spec_from_hf_configs`] takes as it is.
@@ -2099,6 +2100,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
         }
         Some("glm5_next" | "glm_loop") => {
             let sources = processor_sources_in(dir)?;
+            check_auto_processor_class(dir, &config, &sources)?;
             let planner = resolve_glm5_next(&config, &sources)?;
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
                 ProcessorSpec::Glm5Next(planner),
@@ -3973,6 +3975,8 @@ const PROCESSOR_CLASSES: &[(&str, &str)] = &[
     (LLAVA.model_type, LLAVA.processor),
     (LLAVA_NEXT.model_type, LLAVA_NEXT.processor),
     ("hy_v4_vl", "HYV4VLProcessor"),
+    ("glm5_next", "Glm5NextProcessor"),
+    ("glm_loop", "Glm5NextProcessor"),
 ];
 
 /// Refuses a model of [`PROCESSOR_CLASSES`] whose `AutoProcessor` class belongs to another

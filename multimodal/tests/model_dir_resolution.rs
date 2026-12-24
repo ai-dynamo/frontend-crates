@@ -904,6 +904,48 @@ fn glm5_next_pixel_spec_counts_as_its_count_only_planner() {
     assert_eq!(pixel.planner, planner);
 }
 
+/// `Glm4vProcessor` labels a frame `0`, not `0.0 seconds`.
+#[test]
+fn glm_refuses_another_processor_class_that_auto_processor_selects() {
+    let other = json!("Glm4vProcessor");
+    for shipped in [glm5_next, glm_loop] {
+        let mut in_processor = shipped();
+        in_processor.files[1].1["processor_class"] = other.clone();
+        let mut in_config = shipped();
+        in_config.files[1].1["processor_class"] = Value::Null;
+        in_config.files[0].1["processor_class"] = other.clone();
+        for checkpoint in [in_processor, in_config] {
+            let [config, processor] = [0, 1].map(|file| checkpoint.files[file].1.to_string());
+            for error in [
+                spec_from_hf_configs(&config, &processor).err(),
+                glm5_next_pixel_spec(&config, &processor).err(),
+                spec_from_model_dir(&checkpoint.dir().0).err(),
+            ] {
+                assert!(
+                    matches!(error, Some(MmError::Unsupported { .. })),
+                    "{config} {processor}: {error:?}"
+                );
+            }
+        }
+
+        // AutoProcessor reads tokenizer_config.json only when no processor file names a class.
+        let mut in_tokenizer = shipped();
+        in_tokenizer.files.push((
+            "tokenizer_config.json",
+            json!({"processor_class": other.clone()}),
+        ));
+        let spec = spec_from_model_dir(&in_tokenizer.dir().0).unwrap();
+        let name = in_tokenizer.name;
+        assert_eq!(checked_facts(name, &spec), in_tokenizer.facts, "{name}");
+        in_tokenizer.files[1].1["processor_class"] = Value::Null;
+        let resolved = spec_from_model_dir(&in_tokenizer.dir().0);
+        assert!(
+            matches!(resolved, Err(MmError::Unsupported { .. })),
+            "{resolved:?}"
+        );
+    }
+}
+
 #[test]
 fn a_malformed_id_or_an_unknown_processor_knob_is_refused() {
     let mut malformed = qwen25_vl();
