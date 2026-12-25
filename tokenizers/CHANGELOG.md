@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [5.1.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-tokenizers-v5.0.0...dynamo-tokenizers-v5.1.0) - 2026-12-21
+
+### Features
+
+- *(parsers)* Align Unified token input for Gemma 4 and Kimi K3 ([#826](https://github.com/ai-dynamo/frontend-crates/pull/826))
+
+## [5.0.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-tokenizers-v4.6.0...dynamo-tokenizers-v5.0.0) - 2026-12-15
+
+### Breaking changes
+
+- Use Hugging Face `tokenizers` 1.0.0 for HF encode and decode and for fastokens decode.
+- Replace constructors that take a mutable HF tokenizer with `from_file` and `from_json`.
+  The special-token merge now takes parsed JSON. Saved truncation and padding are ignored.
+- Remove `Encoding::Hf`. All backends now return `Encoding::Sp`, which previously
+  identified SentencePiece-style output. Use `token_ids()` to borrow the IDs.
+
+### Added
+
+- Add `Encoding::into_token_ids()` to take ownership of the token IDs without copying them.
+- Expose `special_tokens()` and `token_id_bound()` on the HF, fastokens and Baseten backends.
+
 ## [4.6.0](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-tokenizers-v4.5.2...dynamo-tokenizers-v4.6.0) - 2026-12-15
 
 ### Features

@@ -9,6 +9,8 @@ pub mod ergo;
 pub mod fastokens;
 #[cfg(feature = "hf")]
 pub mod hf;
+mod stop_gate;
+pub use stop_gate::{AdmittedPiece, StopGate, StopGateDecision, StopGateStep, VisibleStop};
 pub mod tekken;
 pub mod tiktoken;
 
@@ -75,10 +77,15 @@ impl<'a> EncodeSegment<'a> {
 /// request text become a control token. Refusing the encode keeps that
 /// property independent of the vocabulary.
 pub(crate) fn reject_control_ids_in_ordinary_segment(
-    ids: &[TokenIdType],
+    ids: &[impl Copy + Into<TokenIdType>],
     control_ids: &std::collections::HashSet<TokenIdType>,
 ) -> Result<()> {
-    if let Some(id) = ids.iter().find(|id| control_ids.contains(id)) {
+    if let Some(id) = ids
+        .iter()
+        .copied()
+        .map(Into::into)
+        .find(|id| control_ids.contains(id))
+    {
         return Err(Error::msg(format!(
             "ordinary segment encoded to control-token id {id}; this tokenizer cannot keep request text out of the control vocabulary"
         )));
@@ -96,28 +103,36 @@ pub enum TokenizerType {
 /// character offsets in the original text
 pub type Offsets = (usize, usize);
 
-/// Contains the results of tokenizing text: token IDs, string tokens, and their spans
-///
-/// `Hf` exists only with the `hf` feature, which any crate in the build can turn on, so a
-/// match outside this crate needs a wildcard arm.
+/// The result of tokenizing text: its token ids.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Encoding {
-    /// Hugging Face
-    #[cfg(feature = "hf")]
-    Hf(Box<tokenizers::tokenizer::Encoding>),
-    /// Sentence Piece
+    /// Token IDs from any backend.
     Sp(Vec<TokenIdType>),
 }
 
 impl Encoding {
     pub fn token_ids(&self) -> &[u32] {
         match self {
-            #[cfg(feature = "hf")]
-            Encoding::Hf(inner) => inner.get_ids(),
             Encoding::Sp(inner) => inner,
         }
     }
+
+    /// Take ownership of the encoder's token IDs without copying them.
+    pub fn into_token_ids(self) -> Vec<TokenIdType> {
+        match self {
+            Self::Sp(ids) => ids,
+        }
+    }
+}
+
+#[test]
+fn into_token_ids_reuses_the_encoder_buffer() {
+    let ids = vec![1, 2, 3];
+    let buffer = ids.as_ptr();
+    let taken = Encoding::Sp(ids).into_token_ids();
+    assert_eq!(taken, [1, 2, 3]);
+    assert_eq!(taken.as_ptr(), buffer);
 }
 
 impl Hash for Encoding {
@@ -386,6 +401,108 @@ pub fn file_json_field<T: serde::de::DeserializeOwned>(
             field_name, field_value, json_file_path
         )
     })
+}
+
+/// Merge special tokens from the optional tokenizer_config.json before constructing a backend.
+/// For existing entries keep the ID and take the flags from the config.
+#[cfg(any(feature = "hf", feature = "baseten"))]
+pub fn merge_special_tokens_from_config(config: &mut serde_json::Value, model_dir: &Path) {
+    use serde_json::Value;
+
+    const FLAGS: [&str; 4] = ["single_word", "lstrip", "rstrip", "normalized"];
+
+    let cfg_path = model_dir.join("tokenizer_config.json");
+    let Ok(raw) = std::fs::read_to_string(&cfg_path) else {
+        return;
+    };
+    let cfg: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::debug!(
+                target: "tokenizer",
+                path = %cfg_path.display(),
+                error = %e,
+                "tokenizer_config.json parse failed; skipping special-token merge"
+            );
+            return;
+        }
+    };
+    let Some(decoder) = cfg.get("added_tokens_decoder").and_then(Value::as_object) else {
+        return;
+    };
+    let Some(root) = config.as_object_mut() else {
+        return;
+    };
+    let Some(added_tokens) = root
+        .entry("added_tokens")
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+    else {
+        return;
+    };
+
+    let mut promoted: Vec<&str> = Vec::new();
+    for (id, spec) in decoder {
+        let Ok(id) = id.parse::<u32>() else {
+            continue;
+        };
+        let Some(spec) = spec.as_object() else {
+            continue;
+        };
+        if spec.get("special").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let Some(content) = spec
+            .get("content")
+            .and_then(Value::as_str)
+            .filter(|content| !content.is_empty())
+        else {
+            continue;
+        };
+        let mut token = serde_json::Map::from_iter([
+            ("content".to_string(), Value::from(content)),
+            ("special".to_string(), Value::Bool(true)),
+        ]);
+        for flag in FLAGS {
+            let value = spec.get(flag).and_then(Value::as_bool).unwrap_or(false);
+            token.insert(flag.to_string(), Value::Bool(value));
+        }
+
+        let existing = added_tokens
+            .iter_mut()
+            .find(|token| token.get("content").and_then(Value::as_str) == Some(content));
+        match existing.and_then(Value::as_object_mut) {
+            Some(existing) => {
+                let unchanged = token
+                    .iter()
+                    .all(|(key, value)| existing.get(key).unwrap_or(&Value::Bool(false)) == value);
+                if unchanged {
+                    continue;
+                }
+                existing.extend(token);
+            }
+            None => {
+                token.insert("id".to_string(), Value::from(id));
+                added_tokens.push(Value::Object(token));
+            }
+        }
+        promoted.push(content);
+    }
+
+    if !promoted.is_empty() {
+        // Warn (not debug) when the merge actually promotes anything —
+        // intentionally loud so accidental promotion of a previously-
+        // non-special token shows up immediately in worker logs. Lists
+        // the literal token strings so debugging doesn't require a
+        // second pass through `added_tokens_decoder`.
+        tracing::warn!(
+            target: "tokenizer",
+            path = %cfg_path.display(),
+            added = promoted.len(),
+            promoted = ?promoted,
+            "merged additional special tokens from tokenizer_config.json"
+        );
+    }
 }
 
 pub fn log_json_err(filename: &str, json: &str, err: &serde_json::Error) {

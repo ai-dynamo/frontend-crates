@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import unified_archives
 import unified_history
+import capture_sources
 from test_unified_history import _store, _write_capture, _change
 from test_execution_manifests import compact_store
 from test_unified_taxonomy_covers_corpus import retained_unified_snapshots
@@ -89,11 +90,31 @@ def test_selected_original_deduplicates_execution_and_receipt_reads(tmp_path, mo
     assert any(path.parent.name == "receipts" for path in reads)
 
 
-def test_original_stores_validate_all_retained_yaml(historical_unified_sources):
+ROOT = Path(__file__).resolve().parents[3]
+FAMILY_ROOT = ROOT / capture_sources.STORE / "families"
+FAMILY_NAMES = sorted(path.name for path in FAMILY_ROOT.iterdir() if path.is_dir())
+
+
+@pytest.mark.parametrize("family", FAMILY_NAMES)
+def test_original_stores_validate_all_retained_yaml(historical_unified_sources, family):
     root, _ = historical_unified_sources
-    owners = unified_history.original_stores(root.parent.parent)
+    checkout = root.parent.parent
+    datasets_path = checkout / capture_sources.DATASETS
+    datasets = json.loads(datasets_path.read_bytes()) if datasets_path.is_file() else []
+    stores = [checkout / row["root"] / capture_sources.STORE for row in datasets]
+    stores.append(checkout / capture_sources.STORE)
+    selections = {}
+    for store in stores:
+        for path in (store / "families" / family).glob("*.yaml"):
+            identity = unified_history.CAPTURE_DIRECTORY_RE.fullmatch(path.stem)
+            if identity is not None:
+                selections.setdefault((family, identity["implementation"]), set()).add(identity["runtime_version"])
+    if not selections:
+        pytest.skip(f"no retained YAML captures for {family}")
+    owners = unified_history.original_stores(checkout, selections)
     assert owners
     assert sum(len(store.histories) for _, _, store in owners) > 0
+    assert all({name for name, _ in store.histories} <= {family} for _, _, store in owners)
 
 
 def test_retained_loose_history_uses_sparse_documents(history_source: Path) -> None:

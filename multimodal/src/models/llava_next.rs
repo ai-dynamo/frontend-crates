@@ -27,7 +27,7 @@ use crate::{MmError, Result};
 
 /// Resolved processor params: the ids, the vision tower and the pinpoints from
 /// `config.json`, the knobs from `preprocessor_config.json`.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct LlavaNextSpec {
     /// `<image>`: the chat-template placeholder and every feature position.
     pub image_token_id: i32,

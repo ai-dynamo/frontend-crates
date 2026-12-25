@@ -70,10 +70,7 @@ pub(crate) fn decode_native(data: &[u8], limits: &DecodeLimits) -> Result<Native
             let image = if fmt == ImageFormat::WebP {
                 webp::decode(data, height, width, true)?
             } else {
-                decode_8bit(
-                    data,
-                    image::ImageReader::with_format(Cursor::new(data), fmt),
-                )?
+                decode_8bit(data, fmt, image::Limits::default())?
             };
             let (alpha, exact_resize) = png.unwrap_or_else(|| (image.color().has_alpha(), true));
             let pixels = if alpha {

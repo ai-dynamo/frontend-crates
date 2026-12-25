@@ -7,7 +7,9 @@
 
 use regex::Regex;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -518,6 +520,16 @@ pub fn parse_glm47_invoke(
     config: &Glm47ParserConfig,
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<ToolCallResponse> {
+    parse_glm47_invoke_with(invoke, config, tools, |text| Cow::Borrowed(text))
+}
+
+/// `literal` maps each captured key and value to the model's text before typing.
+pub(crate) fn parse_glm47_invoke_with(
+    invoke: &str,
+    config: &Glm47ParserConfig,
+    tools: Option<&[ToolDefinition]>,
+    literal: impl Fn(&str) -> Cow<'_, str>,
+) -> anyhow::Result<ToolCallResponse> {
     let content = invoke
         .strip_suffix(config.tool_call_end.as_str())
         .unwrap_or(invoke);
@@ -539,45 +551,45 @@ pub fn parse_glm47_invoke(
         anyhow::bail!("Empty function name in tool call");
     }
 
+    let lookup_name = literal(&function_name);
+
     // Parse key-value pairs
     let mut arguments = HashMap::new();
     let args_section = &content[args_start..];
 
-    // Build regex patterns
-    let arg_key_start_escaped = regex::escape(&config.arg_key_start);
-    let arg_key_end_escaped = regex::escape(&config.arg_key_end);
-    let arg_value_start_escaped = regex::escape(&config.arg_value_start);
-    let arg_value_end_escaped = regex::escape(&config.arg_value_end);
-
-    // Pattern: <arg_key>key</arg_key> whitespace* <arg_value>value(</arg_value> | end-of-block)
-    // The `</arg_value>` close is treated as OPTIONAL. A final value whose close
-    // tag was dropped (mismatched/missing fences — batch case 4.d
-    // `<arg_value>NYC</tool_call>`, whose trailing `</tool_call>` is stripped
-    // before this regex, leaving the value at end-of-block) is recovered by
-    // terminating at `\z` instead of being dropped to empty args. `</arg_value>`
-    // is listed first so a well-formed value (including a multi-line one) still
-    // terminates exactly there; `\z` only applies when the close tag is absent.
-    // (The `regex` crate has no lookahead, so the terminator is a plain
-    // alternation of the close tag and the end-of-text anchor.)
-    // (?s) enables dotall mode so (.*?) matches across newlines — required
-    // because models often emit multi-line content in arg values.
-    let pattern = format!(
-        r"(?s){}([^<]+){}\s*{}(.*?)(?:{}|\z)",
-        arg_key_start_escaped, arg_key_end_escaped, arg_value_start_escaped, arg_value_end_escaped
-    );
-
-    let regex = Regex::new(&pattern)?;
+    static DEFAULT: OnceLock<Regex> = OnceLock::new();
+    // A missing final value closer recovers the remaining text at EOF.
+    let compile = || {
+        Regex::new(&format!(
+            r"(?s){}([^<]+){}\s*{}(.*?)(?:{}|\z)",
+            regex::escape(&config.arg_key_start),
+            regex::escape(&config.arg_key_end),
+            regex::escape(&config.arg_value_start),
+            regex::escape(&config.arg_value_end),
+        ))
+    };
+    let custom;
+    let regex = if config.arg_key_start == "<arg_key>"
+        && config.arg_key_end == "</arg_key>"
+        && config.arg_value_start == "<arg_value>"
+        && config.arg_value_end == "</arg_value>"
+    {
+        DEFAULT.get_or_init(|| compile().expect("valid GLM argument pattern"))
+    } else {
+        custom = compile()?;
+        &custom
+    };
 
     for cap in regex.captures_iter(args_section) {
-        let key = cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
-        let raw_value = cap.get(2).map(|m| m.as_str()).unwrap_or("");
+        let key = literal(cap.get(1).map(|m| m.as_str().trim()).unwrap_or(""));
+        let raw_value = literal(cap.get(2).map(|m| m.as_str()).unwrap_or(""));
 
         if !key.is_empty() {
             // Look up the expected type from the tool's parameter schema
-            let schema_type = get_param_schema_type(tools, &function_name, key, raw_value);
-            let json_value = coerce_value(raw_value, schema_type);
+            let schema_type = get_param_schema_type(tools, &lookup_name, &key, &raw_value);
+            let json_value = coerce_value(&raw_value, schema_type);
 
-            arguments.insert(key.to_string(), json_value);
+            arguments.insert(key.into_owned(), json_value);
         }
     }
 
@@ -590,10 +602,10 @@ pub fn parse_glm47_invoke(
     // (kimi_k2 / xml / gemma4 already warn-and-pass-through here). We log for
     // visibility only.
     if let Some(tools_list) = tools
-        && !tools_list.iter().any(|t| t.name == function_name)
+        && !tools_list.iter().any(|t| t.name == *lookup_name)
     {
         warn!(
-            function = %function_name,
+            function = %lookup_name,
             why = "tool_not_in_request_tool_list",
             "GLM-4.7 tool call references a function not in the request's tools list; \
              passing it through (serving layer validates)"

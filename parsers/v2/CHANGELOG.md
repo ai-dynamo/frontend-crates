@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.9](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.8...dynamo-parsers-v2-v0.11.9) - 2026-12-24
+
+### Bug fixes
+
+- *(parsers-v2)* Honor rejection of incomplete native tool calls ([#804](https://github.com/ai-dynamo/frontend-crates/pull/804))
+
+## [0.11.8](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.7...dynamo-parsers-v2-v0.11.8) - 2026-12-24
+
+### Features
+
+- *(parsers-v2)* Share Gemma 4 tool marker resolution and stop matching ([#894](https://github.com/ai-dynamo/frontend-crates/pull/894))
+
+## [0.11.7](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.6...dynamo-parsers-v2-v0.11.7) - 2026-12-23
+
+### Bug fixes
+
+- *(parsers)* Tell a literal GLM </think> from the control token ([#883](https://github.com/ai-dynamo/frontend-crates/pull/883))
+
+## [0.11.6](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.5...dynamo-parsers-v2-v0.11.6) - 2026-12-21
+
+### Features
+
+- *(parsers)* Align Unified token input for Gemma 4 and Kimi K3 ([#826](https://github.com/ai-dynamo/frontend-crates/pull/826))
+
+## [0.11.5](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.4...dynamo-parsers-v2-v0.11.5) - 2026-12-16
+
+### Features
+
+- *(parsers-v2)* Gate harmony parser behind default feature ([#824](https://github.com/ai-dynamo/frontend-crates/pull/824))
+
 ## [0.11.4](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.3...dynamo-parsers-v2-v0.11.4) - 2026-12-15
 
 ### Features

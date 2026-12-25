@@ -47,6 +47,30 @@ pub fn report_comparison(
 pub enum CaptureFailure {
     Unavailable(String),
     Error(String),
+    MalformedToolCall(String),
+}
+
+pub const MALFORMED_TOOL_CALL: &str = "malformed_tool_call";
+
+impl CaptureFailure {
+    pub fn error_observation(&self) -> Option<serde_json::Value> {
+        match self {
+            Self::Unavailable(_) => None,
+            Self::Error(detail) => Some(serde_json::json!(detail)),
+            Self::MalformedToolCall(detail) => Some(serde_json::json!({
+                "code": MALFORMED_TOOL_CALL,
+                "detail": detail,
+            })),
+        }
+    }
+
+    pub fn into_detail(self) -> String {
+        match self {
+            Self::Unavailable(detail) | Self::Error(detail) | Self::MalformedToolCall(detail) => {
+                detail
+            }
+        }
+    }
 }
 
 pub fn capture_step<T, E: std::fmt::Display>(
@@ -54,6 +78,18 @@ pub fn capture_step<T, E: std::fmt::Display>(
     stage: &str,
 ) -> Result<T, CaptureFailure> {
     result.map_err(|error| CaptureFailure::Error(format!("{stage}: {error:#}")))
+}
+
+#[cfg(not(conformance_split_only))]
+fn native_step<T>(result: anyhow::Result<T>, stage: &str) -> Result<T, CaptureFailure> {
+    result.map_err(|error| {
+        let detail = format!("{stage}: {error:#}");
+        #[cfg(not(conformance_no_native_tool_policy))]
+        if error.is::<dynamo_parsers_v2::MalformedToolCall>() {
+            return CaptureFailure::MalformedToolCall(detail);
+        }
+        CaptureFailure::Error(detail)
+    })
 }
 
 /// Split a text-native input into streaming chunks: each marker (`<...>`, incl.
@@ -429,8 +465,25 @@ impl NativeParser {
     }
 
     pub fn initialize(&mut self, init: &super::Init) -> Result<(), CaptureFailure> {
+        #[cfg(any(conformance_legacy_init, conformance_no_native_tool_policy))]
+        if init.reject_malformed_tool_calls || init.finish_at_eos {
+            return Err(CaptureFailure::Unavailable(
+                "this build cannot apply the requested native tool-call policy or EOS".into(),
+            ));
+        }
         #[cfg(not(conformance_legacy_init))]
-        return capture_step(init.try_apply_to(self.parser_mut()), "initialize_request");
+        {
+            let applied = init.try_apply_to(self.parser_mut());
+            #[cfg(conformance_versioned_capture)]
+            if init.reject_malformed_tool_calls
+                && let Err(ref error) = applied
+            {
+                return Err(CaptureFailure::Unavailable(format!(
+                    "this released parser cannot apply the native tool-call policy: {error:#}"
+                )));
+            }
+            capture_step(applied, "initialize_request")
+        }
         #[cfg(conformance_legacy_init)]
         {
             if !matches!(init.starting_state.as_str(), "" | "None")
@@ -457,7 +510,7 @@ impl NativeParser {
                         "text parser received token metadata without model context".into(),
                     ));
                 }
-                capture_step(parser.push(&chunk.delta_text), "native push")
+                native_step(parser.push(&chunk.delta_text), "native push")
             }
             #[cfg(not(any(
                 conformance_no_ergo_tokens,
@@ -495,7 +548,27 @@ impl NativeParser {
     }
 
     pub fn finish(&mut self) -> Result<Vec<NativeEvent>, CaptureFailure> {
-        Ok(capture_step(self.parser_mut().finish(), "native finish")?
+        self.finish_request(false)
+    }
+
+    pub fn finish_request(
+        &mut self,
+        confirmed_eos: bool,
+    ) -> Result<Vec<NativeEvent>, CaptureFailure> {
+        #[cfg(not(conformance_no_native_tool_policy))]
+        if confirmed_eos {
+            return Ok(
+                native_step(self.parser_mut().finish_at_eos(), "native finish_at_eos")?
+                    .into_iter()
+                    .collect(),
+            );
+        }
+        #[cfg(conformance_no_native_tool_policy)]
+        assert!(
+            !confirmed_eos,
+            "EOS was not supported during initialization"
+        );
+        Ok(native_step(self.parser_mut().finish(), "native finish")?
             .into_iter()
             .collect())
     }
@@ -503,12 +576,13 @@ impl NativeParser {
     pub fn capture(
         &mut self,
         chunks: &[InputChunk],
+        confirmed_eos: bool,
     ) -> Result<Vec<Vec<NativeEvent>>, CaptureFailure> {
         let mut rows = chunks
             .iter()
             .map(|chunk| self.push(chunk))
             .collect::<Result<Vec<_>, _>>()?;
-        rows.push(self.finish()?);
+        rows.push(self.finish_request(confirmed_eos)?);
         Ok(rows)
     }
 }
@@ -532,7 +606,7 @@ pub fn capture_request(
             .collect::<Vec<_>>(),
     )
     .map_err(|error| CaptureFailure::Unavailable(format!("structural tag: {error:#}")))?;
-    let rows = parser.capture(chunks)?;
+    let rows = parser.capture(chunks, init.finish_at_eos)?;
     check_tool_call_ids(parser.parser(), &rows)?;
     Ok((parser, rows))
 }
@@ -546,10 +620,10 @@ pub fn native_capture(
     use dynamo_parsers_v2::UnifiedParserExt;
     let mut rows = Vec::new();
     for chunk in chunks {
-        rows.push(capture_step(parser.push(chunk), "native push")?);
+        rows.push(native_step(parser.push(chunk), "native push")?);
     }
     rows.push(
-        capture_step(parser.finish(), "native finish")?
+        native_step(parser.finish(), "native finish")?
             .into_iter()
             .collect(),
     );

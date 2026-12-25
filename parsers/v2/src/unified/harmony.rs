@@ -7,6 +7,9 @@ mod encoding;
 mod reader;
 
 use super::shared_input::SharedInput;
+#[cfg(test)]
+use super::token_input::{GUIDED_LITERAL_ESCAPE, restore_guided_literals};
+use super::token_input::{restore_events, shield_guided_literals};
 use reader::DeltaReader;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -40,47 +43,6 @@ const CONTROL_MARKERS: &[&str] = &[
     TURN_END,
     HANDOFF,
 ];
-const GUIDED_LITERAL_ESCAPE: char = '\u{e000}';
-
-// Distinct suffixes keep adjacent '<' and literal escape characters reversible.
-fn shield_guided_literals(text: &str) -> String {
-    let mut shielded = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if ch == GUIDED_LITERAL_ESCAPE {
-            shielded.push(GUIDED_LITERAL_ESCAPE);
-            shielded.push('e');
-        } else if ch == '<' {
-            shielded.push(GUIDED_LITERAL_ESCAPE);
-            shielded.push('l');
-        } else {
-            shielded.push(ch);
-        }
-    }
-    shielded
-}
-
-fn restore_guided_literals(text: &str) -> String {
-    let mut restored = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == GUIDED_LITERAL_ESCAPE {
-            match chars.peek() {
-                Some('e') => {
-                    chars.next();
-                    restored.push(GUIDED_LITERAL_ESCAPE);
-                }
-                Some('l') => {
-                    chars.next();
-                    restored.push('<');
-                }
-                _ => restored.push(ch),
-            }
-        } else {
-            restored.push(ch);
-        }
-    }
-    restored
-}
 
 fn harmony_encoding() -> Result<&'static HarmonyEncoding> {
     harmony_gpt_oss_encoding()
@@ -1417,20 +1379,7 @@ impl NativeUnified for HarmonyNative {
     }
 
     fn restore_guided_token_literals(&self, output: &mut UnifiedParserOutput) {
-        for event in &mut output.events {
-            match event {
-                crate::unified::UnifiedParserEvent::Text(text)
-                | crate::unified::UnifiedParserEvent::Reasoning(text) => {
-                    *text = restore_guided_literals(text);
-                }
-                crate::unified::UnifiedParserEvent::ToolCall(call) => {
-                    call.arguments = restore_guided_literals(&call.arguments);
-                }
-                crate::unified::UnifiedParserEvent::MessageStart(_)
-                | crate::unified::UnifiedParserEvent::MessageEnd
-                | crate::unified::UnifiedParserEvent::ToolCallAbandoned { .. } => {}
-            }
-        }
+        restore_events(output);
     }
 
     fn finish_native(&mut self, output: &mut UnifiedParserOutput) -> Result<()> {
@@ -2854,7 +2803,7 @@ mod tests {
 
     #[test]
     fn guided_literal_shielding_is_reversible_for_adjacent_escape_characters() {
-        let alphabet = ['<', GUIDED_LITERAL_ESCAPE, 'e', 'l'];
+        let alphabet = ['<', GUIDED_LITERAL_ESCAPE, '\u{e001}', 'l'];
         for length in 0..=4 {
             for mut pattern in 0..4usize.pow(length) {
                 let input: String = (0..length)
@@ -2870,6 +2819,9 @@ mod tests {
                 );
             }
         }
+        // JSON decoding of a model's escape sequence can yield an escape that opens no pair.
+        let decoded = format!("{GUIDED_LITERAL_ESCAPE}\"");
+        assert_eq!(restore_guided_literals(&decoded), decoded);
     }
 
     #[test]
@@ -2924,8 +2876,10 @@ mod tests {
             format!("<{GUIDED_LITERAL_ESCAPE}"),
             format!("{GUIDED_LITERAL_ESCAPE}<"),
             format!("{GUIDED_LITERAL_ESCAPE}{GUIDED_LITERAL_ESCAPE}<<"),
+            "\u{e001}<".to_string(),
         ] {
-            let input = format!(r#"[{{"name":"lookup","arguments":{{"value":"{value}"}}}}]"#);
+            let name = format!("look{value}up");
+            let input = format!(r#"[{{"name":"{name}","arguments":{{"value":"{value}"}}}}]"#);
             let ids = harmony_encoding()
                 .unwrap()
                 .tokenizer()
@@ -2958,7 +2912,7 @@ mod tests {
                         }
                     }
                     let expected = vec![UnifiedEvent::ToolCall {
-                        name: "lookup".into(),
+                        name: name.clone(),
                         arguments: serde_json::json!({"value": value}),
                     }];
                     assert_eq!(

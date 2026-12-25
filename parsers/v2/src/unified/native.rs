@@ -10,7 +10,13 @@ use super::guided_channel::GuidedReasoning;
 use super::guided_payload::{GuidedGrammar, GuidedPrefixFactory, GuidedPrefixPolicy, GuidedState};
 use super::output::UnifiedParserOutput;
 use super::parser::{UnifiedParser, UnifiedParserContinuation};
-use crate::tool_calling::scan::{InvokeBoundaryFactory, InvokeEmitter, WrappedBlockScanner};
+use super::token_input::{
+    DecodedPiece, GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT, restore_events,
+    restore_guided_literals, shield_guided_literals,
+};
+use crate::tool_calling::scan::{
+    InvokeBoundaryFactory, InvokeEmitter, ProseControlState, WrappedBlockScanner,
+};
 use crate::tool_calling::traits::Result;
 
 /// A [`UnifiedParser`] backed by the shared marker scanner.
@@ -82,8 +88,7 @@ impl<E: InvokeEmitter + Send> NativeUnified for ScannerUnified<E> {
     }
 
     fn set_tool_policy(&mut self, policy: ToolCallPolicy) -> bool {
-        self.scanner.set_tool_policy(policy);
-        self.scanner.has_envelope()
+        self.scanner.set_tool_policy(policy)
     }
 
     fn set_response_framing(&mut self, framing: ResponseFraming) {
@@ -152,6 +157,7 @@ impl<E: InvokeEmitter + Send> NativeUnified for ScannerUnified<E> {
 /// tool grammar. Muse Glimmer is where the two came apart — its reasoning channel
 /// is routed by a dynamic header, so it has its own state machine, and the only
 /// way to serve it guided output was to copy the overlay beside it.
+#[cfg_attr(not(feature = "harmony"), allow(dead_code))]
 pub(crate) enum GuidedPrefilledHeader {
     Pending,
     Complete {
@@ -284,6 +290,7 @@ pub(crate) trait NativeUnified {
 /// refusal mutates nothing — is stated once instead of per family.
 pub(crate) struct GuidedRouted<N: NativeUnified> {
     pub(super) native: N,
+    pub(super) controls: &'static [(u32, &'static str)],
     /// Some backends return native calls after reasoning despite a JSON grammar.
     /// The family supplies the wrapper stripped by the guided reader so the
     /// existing native scanner can resume, including parallel invocations.
@@ -315,6 +322,7 @@ impl<N: NativeUnified> GuidedRouted<N> {
     pub(crate) fn new(native: N) -> Self {
         Self {
             native,
+            controls: &[],
             native_tool_fallback: None,
             native_fallback_active: false,
             native_named_call: None,
@@ -449,13 +457,24 @@ impl<N: NativeUnified> GuidedRouted<N> {
                         Some(GuidedPrefilledHeader::Pending) | None => None,
                     };
                     let named_tool = named_tool.or(prefilled_tool.clone());
-                    let guided = GuidedState::new(
+                    let mut guided = GuidedState::new(
                         reasoning,
                         self.native.guided_grammar(),
                         named_tool,
                         starting_state,
                         invalid_guided_payload,
                     );
+                    let controls = self.controls;
+                    guided.cursor.literal_input = !controls.is_empty();
+                    // A marker spelled in text, such as Gemma's `call:`, keeps its quote rules.
+                    if !controls.is_empty()
+                        && (guided.grammar.control_markers.iter().map(String::as_str))
+                            .chain(guided.grammar.invoke_starts())
+                            .chain(guided.reasoning.competitors())
+                            .all(|marker| controls.iter().any(|(_, control)| *control == marker))
+                    {
+                        guided.prose = ProseControlState::quote_blind();
+                    }
                     (Some(Box::new(guided)), prefill, prefilled_tool.is_some())
                 }
                 (UnifiedToolOutputMode::GuidedJson { .. }, None) => {
@@ -548,6 +567,32 @@ impl<N: NativeUnified + Send + 'static> UnifiedParserContinuation for NativeCont
 }
 
 impl<N: NativeUnified> GuidedRouted<N> {
+    fn push_text(&mut self, delta: &str, output: &mut UnifiedParserOutput) -> Result<()> {
+        if self.finished {
+            anyhow::bail!("cannot push to a finished unified parser");
+        }
+        self.started = true;
+        if self.native_fallback_active {
+            let mut native_output = UnifiedParserOutput::default();
+            self.native.push_native(delta, &mut native_output)?;
+            self.append_native_fallback(native_output, output);
+            return Ok(());
+        }
+        if self.guided.is_none() {
+            // Native: straight into the caller's output. An event written here is
+            // COMMITTED, so a later error in the same advance cannot retract it.
+            return self.native.push_native(delta, output);
+        }
+        let guided_input = self
+            .prefix_guided_input(delta, false)
+            .unwrap_or_else(|| delta.to_string());
+        self.guided
+            .as_mut()
+            .expect("guided mode was checked above")
+            .push_into(&guided_input, output)?;
+        self.handoff_native(output)
+    }
+
     pub(super) fn fork_native_routed(&self) -> Result<Option<Self>> {
         if self.finished {
             anyhow::bail!("cannot checkpoint a finished unified parser");
@@ -559,6 +604,7 @@ impl<N: NativeUnified> GuidedRouted<N> {
             return Ok(None);
         };
         let mut fork = Self::new(native);
+        fork.controls = self.controls;
         fork.preserve_phases = self.preserve_phases;
         fork.starting_state = self.starting_state;
         fork.started = self.started;
@@ -604,6 +650,9 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         if self.started || self.finished {
             anyhow::bail!("cannot set the tool-call policy after parsing has started");
         }
+        if !self.controls.is_empty() && policy.argument_framing != Default::default() {
+            anyhow::bail!("unsupported argument framing for decoded pieces");
+        }
         if !self.native.set_tool_policy(policy) && policy != ToolCallPolicy::default() {
             anyhow::bail!("this unified parser does not support a tool-call policy");
         }
@@ -619,29 +668,45 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
     }
 
     fn parse_into(&mut self, delta: &str, output: &mut UnifiedParserOutput) -> Result<()> {
-        if self.finished {
-            anyhow::bail!("cannot push to a finished unified parser");
+        if self.controls.is_empty() {
+            return self.push_text(delta, output);
         }
-        self.started = true;
-        if self.native_fallback_active {
-            let mut native_output = UnifiedParserOutput::default();
-            self.native.push_native(delta, &mut native_output)?;
-            self.append_native_fallback(native_output, output);
-            return Ok(());
+        self.parse_decoded_pieces_into(&[DecodedPiece::Text(delta)], output)
+    }
+
+    fn parse_decoded_pieces_into(
+        &mut self,
+        pieces: &[DecodedPiece<'_>],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            !self.controls.is_empty(),
+            "this parser does not support decoded pieces"
+        );
+        let mut projected = String::new();
+        for piece in pieces {
+            match *piece {
+                DecodedPiece::Control(id) => {
+                    let (_, marker) = self
+                        .controls
+                        .iter()
+                        .find(|(key, _)| *key == id)
+                        .ok_or_else(|| anyhow::anyhow!("unknown control ID {id}"))?;
+                    projected.push_str(marker);
+                }
+                DecodedPiece::Text(text)
+                    if text.contains(['<', GUIDED_LITERAL_ESCAPE, GUIDED_LITERAL_LT]) =>
+                {
+                    projected.push_str(&shield_guided_literals(text));
+                }
+                DecodedPiece::Text(text) => projected.push_str(text),
+            }
         }
-        if self.guided.is_none() {
-            // Native: straight into the caller's output. An event written here is
-            // COMMITTED, so a later error in the same advance cannot retract it.
-            return self.native.push_native(delta, output);
-        }
-        let guided_input = self
-            .prefix_guided_input(delta, false)
-            .unwrap_or_else(|| delta.to_string());
-        self.guided
-            .as_mut()
-            .expect("guided mode was checked above")
-            .push_into(&guided_input, output)?;
-        self.handoff_native(output)
+        let mut mine = UnifiedParserOutput::default();
+        let result = self.push_text(&projected, &mut mine);
+        restore_events(&mut mine);
+        output.append(&mut mine);
+        result
     }
 
     fn parse_token_ids_into(
@@ -663,11 +728,9 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         let decoded = self.native.decode_token_ids_for_guided(token_ids)?;
         let guided_input = self.prefix_guided_input(&decoded, true).unwrap_or(decoded);
         let mut mine = UnifiedParserOutput::default();
-        let result = self
-            .guided
-            .as_mut()
-            .expect("guided mode was checked above")
-            .push_into(&guided_input, &mut mine);
+        let guided = self.guided.as_mut().expect("guided mode was checked above");
+        guided.cursor.literal_input = true;
+        let result = guided.push_into(&guided_input, &mut mine);
         self.native.restore_guided_token_literals(&mut mine);
         output.append(&mut mine);
         result
@@ -709,6 +772,9 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
             let mut native_output = UnifiedParserOutput::default();
             self.native.finish_native(&mut native_output)?;
             self.append_native_fallback(native_output, &mut out);
+        }
+        if !self.controls.is_empty() {
+            restore_events(&mut out);
         }
         Ok(out)
     }
@@ -758,6 +824,7 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         if let Some(guided) = self.guided.as_mut() {
             let mut guided_recovered = guided.reset(self.starting_state);
             guided.restore_named_tool(self.initial_guided_tool.clone());
+            guided.cursor.literal_input = !self.controls.is_empty();
             if self.guided_token_input && !guided_recovered.is_empty() {
                 let mut output = UnifiedParserOutput::default();
                 output.push_text(std::mem::take(&mut guided_recovered));
@@ -783,6 +850,9 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         self.guided_token_input = false;
         self.started = false;
         self.finished = false;
+        if !self.controls.is_empty() {
+            return restore_guided_literals(&recovered);
+        }
         recovered
     }
 
@@ -801,5 +871,365 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
             };
         }
         self.native.tool_call_id(tool_index)
+    }
+}
+
+#[cfg(test)]
+mod reject_tests {
+    use super::*;
+    use crate::Tool;
+    use crate::unified::{
+        MalformedToolCall, MalformedToolCallPolicy, UnifiedEvent, assemble,
+        create_unified_parser_for_family,
+    };
+    use serde_json::json;
+
+    fn parser(family: &str) -> Box<dyn UnifiedParser> {
+        let mut parser = create_unified_parser_for_family(family, &[Tool {
+            name: "get_weather".into(), description: None, strict: None,
+            parameters: json!({"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}),
+        }]).unwrap();
+        parser
+            .set_tool_call_policy(ToolCallPolicy {
+                malformed: MalformedToolCallPolicy::Reject,
+                ..Default::default()
+            })
+            .unwrap();
+        parser
+    }
+
+    fn feed(
+        parser: &mut dyn UnifiedParser,
+        input: &str,
+        width: usize,
+        out: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        for chunk in input.chars().collect::<Vec<_>>().chunks(width) {
+            parser.parse_into(&chunk.iter().collect::<String>(), out)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scanner_families_reject_truncation_and_require_explicit_or_eos_terminators() {
+        // Body, call terminator, wrapper closer, and whether native EOS can close the body.
+        let cases = [
+            (
+                "beam",
+                "<|start|>assistant to=get_weather<|channel|>analysis <|constrain|>xml<|message|><rfl:parameter name=\"city\">\nParis\n</rfl:parameter>",
+                "<|call|>",
+                "",
+                true,
+            ),
+            (
+                "deepseek_v4",
+                "<｜DSML｜tool_calls><｜DSML｜invoke name=\"get_weather\"><｜DSML｜parameter name=\"city\" string=\"true\">Paris</｜DSML｜parameter>",
+                "</｜DSML｜invoke>",
+                "</｜DSML｜tool_calls>",
+                false,
+            ),
+            (
+                "deepseek_v41",
+                "<｜DSML｜ calls><｜DSML｜ invoke name=\"get_weather\"><｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter>",
+                "</｜DSML｜ invoke>",
+                "</｜DSML｜ calls>",
+                false,
+            ),
+            (
+                "gemma4",
+                "<|tool_call>call:get_weather{city:<|\"|>Paris<|\"|>}",
+                "<tool_call|>",
+                "",
+                true,
+            ),
+            (
+                "glm47",
+                "<tool_call>get_weather<arg_key>city</arg_key><arg_value>Paris</arg_value>",
+                "</tool_call>",
+                "",
+                true,
+            ),
+            (
+                "hermes",
+                "<tool_call>{\"name\":\"get_weather\",\"arguments\":{\"city\":\"Paris\"}}",
+                "</tool_call>",
+                "",
+                true,
+            ),
+            (
+                "kimi_k2",
+                "<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{\"city\":\"Paris\"}",
+                "<|tool_call_end|>",
+                "<|tool_calls_section_end|>",
+                true,
+            ),
+            (
+                "minimax_m3",
+                "]<]minimax[>[<tool_call>]<]minimax[>[<invoke name=\"get_weather\">]<]minimax[>[<city>Paris]<]minimax[>[</city>",
+                "]<]minimax[>[</invoke>",
+                "]<]minimax[>[</tool_call>",
+                false,
+            ),
+            (
+                "mistral_4",
+                "[TOOL_CALLS]get_weather[ARGS]{\"city\":\"Paris\"",
+                "}",
+                "",
+                false,
+            ),
+            (
+                "qwen3",
+                "<tool_call><function=get_weather><parameter=city>Paris</parameter>",
+                "</function>",
+                "</tool_call>",
+                false,
+            ),
+            (
+                "qwen3_coder",
+                "<tool_call><function=get_weather><parameter=city>Paris</parameter>",
+                "</function>",
+                "</tool_call>",
+                false,
+            ),
+            (
+                "nemotron_v3",
+                "<tool_call><function=get_weather><parameter=city>Paris</parameter>",
+                "</function>",
+                "</tool_call>",
+                false,
+            ),
+            (
+                "solar_open2",
+                "<|tool_call:start|>get_weather\n<|tool_arg:start|>city<|tool_arg:value|>Paris<|tool_arg:end|>",
+                "<|tool_call:end|>",
+                "",
+                false,
+            ),
+        ];
+        for (family, body, terminator, wrapper, implicit_eos) in cases {
+            for width in [1, 3, 7, usize::MAX] {
+                for eos in [false, true] {
+                    for complete in [false, true] {
+                        let input = if complete {
+                            format!("{body}{terminator}{wrapper}")
+                        } else {
+                            body.into()
+                        };
+                        let mut parser = parser(family);
+                        let mut out = UnifiedParserOutput::default();
+                        let result =
+                            feed(parser.as_mut(), &input, width, &mut out).and_then(|()| {
+                                if eos {
+                                    parser.finish_at_eos()
+                                } else {
+                                    parser.finish()
+                                }
+                            });
+                        if complete || (eos && implicit_eos) {
+                            out.append(&mut result.unwrap_or_else(|e| {
+                                panic!(
+                                    "{family} width={width} eos={eos} complete={complete}: {e:#}"
+                                )
+                            }));
+                            assert_eq!(
+                                assemble(&out.events),
+                                vec![UnifiedEvent::ToolCall {
+                                    name: "get_weather".into(),
+                                    arguments: json!({"city":"Paris"}),
+                                }],
+                                "{family}"
+                            );
+                        } else {
+                            let error = result.unwrap_err();
+                            assert!(
+                                error.downcast_ref::<MalformedToolCall>().is_some(),
+                                "{family}: {error:#}"
+                            );
+                            assert_eq!(parser.reset(), input, "{family}");
+                            assert!(assemble(&out.events).is_empty(), "{family}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reject_nonblank_closed_wrappers_preserves_bytes() {
+        for (family, open, close) in [
+            ("qwen3_coder", "<tool_call>", "</tool_call>"),
+            (
+                "kimi_k2",
+                "<|tool_calls_section_begin|>",
+                "<|tool_calls_section_end|>",
+            ),
+        ] {
+            for text in [
+                " \n\t",
+                "garbage",
+                "\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\"}}\n",
+            ] {
+                let input = format!("{open}{text}{close}");
+                for width in [1, 3, 7, usize::MAX] {
+                    let mut parser = parser(family);
+                    let mut out = UnifiedParserOutput::default();
+                    let result = feed(parser.as_mut(), &input, width, &mut out)
+                        .and_then(|()| parser.finish());
+                    if text.trim().is_empty() {
+                        assert!(result.unwrap().events.is_empty());
+                        assert_eq!(parser.reset(), "");
+                    } else {
+                        let error = result.unwrap_err();
+                        assert_eq!(
+                            error.downcast_ref::<MalformedToolCall>().unwrap().reason,
+                            "unexpected text in tool-call block"
+                        );
+                        assert_eq!(parser.reset(), input);
+                    }
+                    assert!(out.events.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reject_allows_whitespace_in_a_block_after_a_tool_separator() {
+        let input = "ok\n\n<｜DSML｜tool_calls>\n</｜DSML｜tool_calls>";
+        for width in [1, 3, 7, usize::MAX] {
+            let mut parser = parser("deepseek_v4");
+            let mut out = UnifiedParserOutput::default();
+            feed(parser.as_mut(), input, width, &mut out).unwrap();
+            out.append(&mut parser.finish().unwrap());
+            assert_eq!(
+                assemble(&out.events),
+                [UnifiedEvent::Text { text: "ok".into() }]
+            );
+            assert_eq!(parser.reset(), "");
+        }
+    }
+
+    #[test]
+    fn reject_reports_stray_text_after_a_completed_invocation() {
+        let input = "<tool_call><function=get_weather><parameter=city>Paris</parameter></function>\ntrailing</tool_call>";
+        for width in [1, 3, 7, usize::MAX] {
+            let mut parser = parser("qwen3_coder");
+            let mut out = UnifiedParserOutput::default();
+            let error = feed(parser.as_mut(), input, width, &mut out).unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<MalformedToolCall>().unwrap().reason,
+                "unexpected text in tool-call block"
+            );
+            assert_eq!(assemble(&out.events).len(), 1);
+            assert_eq!(parser.reset(), "\ntrailing</tool_call>");
+        }
+    }
+
+    #[test]
+    fn reject_malformed_json_bodies_before_completion() {
+        let kimi = |body: &str| {
+            format!(
+                "<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0<|tool_call_argument_begin|>{body}<|tool_call_end|><|tool_calls_section_end|>"
+            )
+        };
+        for (family, input) in [
+            (
+                "mistral_4",
+                r#"[TOOL_CALLS]f[ARGS]{"x": [TOOL_CALLS]g[ARGS]{"y": "2"}"#,
+            ),
+            ("mistral_4", "[TOOL_CALLS]f[ARGS][TOOL_CALLS]g[ARGS]{}"),
+            ("mistral_4", r#"[TOOL_CALLS]f[ARGS]{"x":1} junk"#),
+            ("kimi_k2", &kimi(r#"{"city": }"#)),
+            ("kimi_k2", &kimi("")),
+            ("kimi_k2", &kimi(r#"{"x":1} junk"#)),
+            (
+                "hermes",
+                r#"<tool_call>{"name":"get_weather","arguments":{"city": }}</tool_call>"#,
+            ),
+        ] {
+            for width in [1, 3, 7, usize::MAX] {
+                let mut parser = parser(family);
+                let mut out = UnifiedParserOutput::default();
+                let error = feed(parser.as_mut(), input, width, &mut out)
+                    .and_then(|()| parser.finish())
+                    .unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<MalformedToolCall>().unwrap().reason,
+                    "malformed tool-call body",
+                    "{family} width={width}"
+                );
+                assert!(!out.events.iter().any(
+                    |event| matches!(event, UnifiedParserEvent::ToolCall(call) if call.complete)
+                ));
+                let recovered = parser.reset();
+                assert!(!recovered.is_empty() && input.starts_with(&recovered));
+            }
+        }
+
+        let body = r#"{"n": 1e9999}"#;
+        for (family, input) in [
+            ("mistral_4", format!("[TOOL_CALLS]f[ARGS]{body}")),
+            ("kimi_k2", kimi(body)),
+        ] {
+            for width in [1, 3, 7, usize::MAX] {
+                let mut parser = parser(family);
+                let mut out = UnifiedParserOutput::default();
+                feed(parser.as_mut(), &input, width, &mut out).unwrap();
+                out.append(&mut parser.finish().unwrap());
+                assert_eq!(out.tool_arguments_raw()[&0], body);
+                assert!(out.events.iter().any(
+                    |event| matches!(event, UnifiedParserEvent::ToolCall(call) if call.complete)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn reject_wraps_deepseek_emitter_errors_and_accepts_both_v4_dialects() {
+        for body in [
+            "{",
+            "<｜DSML｜ parameter name=\"city\" string=\"true\">Paris",
+        ] {
+            let input = format!(
+                "<｜DSML｜ calls><｜DSML｜ invoke name=\"get_weather\">{body}</｜DSML｜ invoke>"
+            );
+            for width in [1, 3, 7, usize::MAX] {
+                let mut parser = parser("deepseek_v41");
+                let mut out = UnifiedParserOutput::default();
+                let error = feed(parser.as_mut(), &input, width, &mut out)
+                    .and_then(|()| parser.finish())
+                    .unwrap_err();
+                assert!(
+                    error.downcast_ref::<MalformedToolCall>().is_some(),
+                    "{error:#}"
+                );
+                assert_eq!(parser.reset(), input);
+            }
+        }
+        let mut parser = crate::unified::deepseek_v4::deepseek_dsml_unified(true);
+        parser
+            .set_tool_call_policy(ToolCallPolicy {
+                malformed: MalformedToolCallPolicy::Reject,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut out = UnifiedParserOutput::default();
+        feed(parser.as_mut(), "<｜DSML｜ calls><｜DSML｜ invoke name=\"get_weather\"><｜DSML｜ parameter name=\"city\" string=\"true\">Paris</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>", 1, &mut out).unwrap();
+        out.append(&mut parser.finish().unwrap());
+        assert_eq!(assemble(&out.events).len(), 1);
+    }
+
+    #[test]
+    fn muse_scanners_explicitly_decline_reject_policy() {
+        for family in ["muse_glimmer", "muse_spark"] {
+            let mut parser = create_unified_parser_for_family(family, &[]).unwrap();
+            assert!(
+                parser
+                    .set_tool_call_policy(ToolCallPolicy {
+                        malformed: MalformedToolCallPolicy::Reject,
+                        ..Default::default()
+                    })
+                    .is_err()
+            );
+        }
     }
 }

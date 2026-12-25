@@ -19,7 +19,7 @@ use crate::processor::{
 };
 
 /// Full image pipeline parameters, including the shared metadata planner.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Glm5NextImageSpec {
     #[serde(flatten)]
     pub planner: Glm5NextSpec,
