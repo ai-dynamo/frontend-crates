@@ -132,6 +132,19 @@ impl ToolCallGrammar for KimiK3 {
         &[kimi_k3::TOOLS_OPEN, kimi_k3::CALL_OPEN]
     }
 
+    /// With tool calls disabled (`tool_choice: "none"`) the turn is the answer alone:
+    /// the response channel, then the end of the message. Excluding only the canonical
+    /// `<|open|>tools<|sep|>` and `<|open|>call` from free text is not enough: K3.1
+    /// writes `<|open|>tools<|open|> call ...` or `<|open|>tools tool="..."` past them,
+    /// the parser cannot read those as a call, and the markup reaches `content`. The
+    /// response text itself may not open or close a channel.
+    fn build_without_tools(&self) -> Option<Format> {
+        let text = native::Format::AnyText(native::AnyTextFormat {
+            excludes: vec![kimi_k3::OPEN.to_owned(), kimi_k3::CLOSE.to_owned()],
+        });
+        Some(wire::import_native(kimi_k3::response(text), false))
+    }
+
     fn build_triggered_calls(
         &self,
         policy: &ResolvedToolCallingPolicy<'_>,
