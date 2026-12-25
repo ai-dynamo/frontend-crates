@@ -424,15 +424,6 @@ tools:
         Literal:
           const: '  spaced  '
     strict: true
-  tools_a50401d525f23ddb:
-  - name: save_labels
-    parameters:
-      type: object
-      properties:
-        labels:
-          type: object
-          additionalProperties:
-            type: string
   tools_bc4305bb8be412b3:
   - name: get_weather
     parameters:
@@ -1868,6 +1859,15 @@ tools:
           - const: auto
           - type: integer
     strict: true
+  tools_a50401d525f23ddb:
+  - name: save_labels
+    parameters:
+      type: object
+      properties:
+        labels:
+          type: object
+          additionalProperties:
+            type: string
 requests:
   007c353777be65875f99bcfd6f5036830a81dc7ffb01a30db004d7336370bb86:
     init:
@@ -2499,9 +2499,6 @@ requests:
     - 12
     - 1
     finish_step: true
-  231c485f76af53563c43d5c801f7cc1f50ebf0d5870bdad6d4af41ef06b04b36:
-    input: <|tool_call>call:save_labels{labels:{Zone:<|"|>central<|"|>,Zone :<|"|>harbor<|"|>}}<tool_call|>
-    tools: tools_a50401d525f23ddb
   2402112f0f718570f59b32bffb394c533383b9d54fe9877ce04a39f9567d9ced:
     input: <|tool_call>call:get_weather{city:<|"|>Paris<|"|>}
     tools: tools_cbf47ccf5fd2ef00
@@ -5830,6 +5827,14 @@ requests:
       named_tool: null
       reject_malformed_tool_calls: true
     tools: tools_cbf47ccf5fd2ef00
+  4ca85b60c8332628435c18f66d9bc065795474a22073cf308e3fb2fd149dd7bb:
+    input: <|tool_call>call:save_labels{labels:{Zone:<|"|>central<|"|>,Zone :<|"|>harbor<|"|>}}<tool_call|>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    tools: tools_a50401d525f23ddb
 cases:
   tool_only:
     historical_ids:
@@ -10685,25 +10690,25 @@ cases:
       arguments:
         city: Paris
   reject_native_tool_incomplete_body_at_eos:
+    description: Confirmed model EOS rejects an argument cut off inside its value.
     policy:
     - malformed_tool_call
-    description: Confirmed model EOS rejects an argument cut off inside its value.
     display_id: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
     request: 4c9b332538379d8505ca7a4557a67042e18f30740bd20c3c21d276b0c7352cc7
     golden: []
   reject_native_tool_truncated:
+    description: Ordinary finish returns MalformedToolCall for a truncated native call.
     policy:
     - malformed_tool_call
-    description: Ordinary finish returns MalformedToolCall for a truncated native call.
     display_id: UNIFIED.5-reject_native_tool_truncated
     request: 1c7771539096179785939f7d0dee021d78fe5d5726b57a554ce45561541e6f67
     golden: []
-  gemma4_distinct_padded_keys:
-    description: Keep both zone names when a Gemma map contains a key and its space-suffixed spelling.
+  gemma4_distinct_padded_keys_native_reject:
+    description: Native Reject accepts a complete Gemma map with two distinct keys that differ by trailing whitespace.
     policy:
     - I7
-    display_id: UNIFIED.gemma-distinct_padded_keys
-    request: 231c485f76af53563c43d5c801f7cc1f50ebf0d5870bdad6d4af41ef06b04b36
+    display_id: UNIFIED.gemma-distinct_padded_keys_native_reject
+    request: 4ca85b60c8332628435c18f66d9bc065795474a22073cf308e3fb2fd149dd7bb
     golden:
     - kind: tool_call
       name: save_labels
