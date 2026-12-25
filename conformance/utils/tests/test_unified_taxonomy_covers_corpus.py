@@ -1687,7 +1687,9 @@ def _parse_gemma_value(raw, index=0, *, exact_numbers=False):
             if index < len(raw) and raw[index] == closer:
                 return values, index + 1
             if opener == "{":
-                key = re.match(r"[A-Za-z0-9_.-]+", raw[index:])
+                # Preserve trailing padding in bare keys so the fixture oracle
+                # can distinguish both entries of a map with colliding names.
+                key = re.match(r"[A-Za-z0-9_.-]+[ \t]*", raw[index:])
                 assert key is not None, ("invalid Gemma object key", raw[index:])
                 index += key.end()
                 assert index < len(raw) and raw[index] == ":", ("missing Gemma key separator", raw)

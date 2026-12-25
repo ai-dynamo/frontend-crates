@@ -294,6 +294,82 @@ fn surrounding_unicode_whitespace_is_trimmed_from_argument_keys() {
 }
 
 #[test]
+fn complete_padded_map_survives_both_policies_and_reject_detects_truncation() {
+    use dynamo_parsers_v2::{MalformedToolCall, MalformedToolCallPolicy, ToolCallPolicy};
+
+    let tools = [Tool {
+        name: "save_labels".into(),
+        parameters: serde_json::json!({"type":"object","properties":{
+            "labels":{"type":"object","additionalProperties":{"type":"string"}}
+        }}),
+        description: None,
+        strict: None,
+    }];
+    let input = r#"<|tool_call>call:save_labels{labels:{Zone:<|"|>central<|"|>,Zone :<|"|>harbor<|"|>}}<tool_call|>"#;
+    let args = serde_json::json!({"labels":{"Zone":"central","Zone ":"harbor"}});
+    let rejecting = || {
+        let mut parser =
+            dynamo_parsers_v2::create_unified_parser_for_family("gemma4", &tools).unwrap();
+        parser
+            .initialize_request(UnifiedParserInit::default())
+            .unwrap();
+        parser
+            .set_tool_call_policy(ToolCallPolicy {
+                malformed: MalformedToolCallPolicy::Reject,
+                ..Default::default()
+            })
+            .unwrap();
+        parser
+    };
+    for chunks in chunkings(input) {
+        assert_adapters(
+            "gemma4",
+            &tools,
+            &chunks,
+            "",
+            &[("save_labels", args.clone())],
+        );
+        assert_eq!(
+            drive_unified(rejecting().as_mut(), &chunks),
+            vec![UnifiedEvent::ToolCall {
+                name: "save_labels".into(),
+                arguments: args.clone()
+            }]
+        );
+    }
+    let mut truncated = rejecting();
+    truncated
+        .push(input.split_once("harbor").unwrap().0)
+        .unwrap();
+    assert!(truncated.finish().unwrap_err().is::<MalformedToolCall>());
+}
+
+#[test]
+fn declared_empty_and_multiline_keys_keep_their_siblings() {
+    let mut tools = weather_tools();
+    tools[0].parameters["properties"][""] = serde_json::json!({"type": "null"});
+    tools[0].parameters["properties"]["depth"] = serde_json::json!({
+        "type": "object",
+        "properties": {"offset\nmm": {"type": "integer"}, "": {"type": "integer"}}
+    });
+    let input = "<|tool_call>call:get_weather{city:<|\"|>Oslo<|\"|>,:null,depth:{offset\nmm:2,:-1}}<tool_call|>";
+    for chunks in chunkings(input) {
+        assert_adapters(
+            "gemma4",
+            &tools,
+            &chunks,
+            "",
+            &[(
+                "get_weather",
+                serde_json::json!({
+                    "city": "Oslo", "": null, "depth": {"offset\nmm": 2, "": -1}
+                }),
+            )],
+        );
+    }
+}
+
+#[test]
 fn empty_or_multiline_argument_keys_keep_malformed_object_fallback() {
     for key in ["", " \t\u{3000}", "bad\nkey", "bad\rkey"] {
         let input = format!("<|tool_call>call:get_weather{{{key}:true}}<tool_call|>");
