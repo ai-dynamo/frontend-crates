@@ -294,6 +294,31 @@ fn surrounding_unicode_whitespace_is_trimmed_from_argument_keys() {
 }
 
 #[test]
+fn declared_empty_and_multiline_keys_keep_their_siblings() {
+    let mut tools = weather_tools();
+    tools[0].parameters["properties"][""] = serde_json::json!({"type": "null"});
+    tools[0].parameters["properties"]["depth"] = serde_json::json!({
+        "type": "object",
+        "properties": {"offset\nmm": {"type": "integer"}, "": {"type": "integer"}}
+    });
+    let input = "<|tool_call>call:get_weather{city:<|\"|>Oslo<|\"|>,:null,depth:{offset\nmm:2,:-1}}<tool_call|>";
+    for chunks in chunkings(input) {
+        assert_adapters(
+            "gemma4",
+            &tools,
+            &chunks,
+            "",
+            &[(
+                "get_weather",
+                serde_json::json!({
+                    "city": "Oslo", "": null, "depth": {"offset\nmm": 2, "": -1}
+                }),
+            )],
+        );
+    }
+}
+
+#[test]
 fn empty_or_multiline_argument_keys_keep_malformed_object_fallback() {
     for key in ["", " \t\u{3000}", "bad\nkey", "bad\rkey"] {
         let input = format!("<|tool_call>call:get_weather{{{key}:true}}<tool_call|>");

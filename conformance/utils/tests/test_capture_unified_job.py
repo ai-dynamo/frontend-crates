@@ -30,7 +30,7 @@ def test_batch_cli_emits_bound_requests_and_golden(monkeypatch, capsys):
 def test_existing_family_job_is_stable_and_preserves_request_shape() -> None:
     job = capture_unified_job.build_job(ROOT, "gemma4")
     assert job["family"] == "gemma4"
-    assert len(job["cases"]) == 325
+    assert len(job["cases"]) == 329
     assert {
         f"UNIFIED.{scenario}.gemma4"
         for scenario in (
@@ -56,9 +56,18 @@ def test_existing_family_job_is_stable_and_preserves_request_shape() -> None:
             "native_quoted_reasoning_closer_default",
             "native_raw_string_before_reasoning_closer",
             "native_quoted_complete_call_default",
+            "reject_native_tool_complete",
+            "reject_native_tool_truncated",
+            "reject_native_tool_confirmed_eos",
+            "reject_native_tool_incomplete_body_at_eos",
         )
     } <= {case["id"] for case in job["cases"]}
     assert [case["id"] for case in job["cases"]].count("UNIFIED.tool_only.gemma4") == 1
+    confirmed_eos = next(
+        case for case in job["cases"] if case["id"] == "UNIFIED.reject_native_tool_confirmed_eos.gemma4"
+    )
+    assert confirmed_eos["init"]["reject_malformed_tool_calls"] is True
+    assert confirmed_eos["init"]["finish_at_eos"] is True
     case = next(
         case
         for case in job["cases"]

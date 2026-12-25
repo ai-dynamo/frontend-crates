@@ -298,26 +298,32 @@ fn parse_object_body(
     Ok(ParsedValue::Object(map))
 }
 
-// Bare keys end at a same-line colon and cannot contain Gemma framing tokens.
+// A declared key may be empty or span lines, but cannot contain framing tokens.
 // Prefer literal declared spellings over optional formatting whitespace.
 pub(crate) fn argument_key<'a>(
     input: &'a str,
     schema: Option<&Value>,
 ) -> Option<(&'a str, &'a str, usize)> {
-    // Indentation can precede the key. Restrict key characters to one line.
-    let body = input.trim_start();
-    let end = if body.starts_with(':') {
-        0
-    } else {
-        argument_key_end(body)?
-    };
-    let offset = input.len() - body.len() + end;
-    let raw = input[..offset].rsplit(['\n', '\r']).next()?;
     let props = schema.and_then(|s| s.get("properties"));
+    let offset = input.find(':')?;
+    let literal = &input[..offset];
+    if contains_framing_token(literal) {
+        return None;
+    }
+    if props.is_some_and(|p| p.get(literal).is_some()) {
+        return Some((literal, literal, offset));
+    }
+    // Otherwise treat leading newlines as indentation and keep recovery
+    // for malformed bare keys on the same line.
+    let raw = literal.rsplit(['\n', '\r']).next()?;
+    let body = literal.trim_start();
+    if body.contains(['\n', '\r']) {
+        return None;
+    }
     let key = if !raw.is_empty() && props.is_some_and(|p| p.get(raw).is_some()) {
         raw
-    } else if props.is_some_and(|p| p.get(&body[..end]).is_some()) {
-        &body[..end]
+    } else if !body.is_empty() && props.is_some_and(|p| p.get(body).is_some()) {
+        body
     } else {
         raw.trim()
     };
@@ -327,18 +333,20 @@ pub(crate) fn argument_key<'a>(
 pub(crate) fn argument_key_end(input: &str) -> Option<usize> {
     let end = input.find([':', '\n', '\r'])?;
     let key = &input[..end];
-    (input.as_bytes()[end] == b':'
-        && !key.trim().is_empty()
-        && ![
-            TOOL_CALL_START,
-            TOOL_CALL_END,
-            STRING_DELIM,
-            "<|channel>",
-            "<channel|>",
-        ]
-        .iter()
-        .any(|marker| key.contains(marker)))
-    .then_some(end)
+    (input.as_bytes()[end] == b':' && !key.trim().is_empty() && !contains_framing_token(key))
+        .then_some(end)
+}
+
+fn contains_framing_token(key: &str) -> bool {
+    [
+        TOOL_CALL_START,
+        TOOL_CALL_END,
+        STRING_DELIM,
+        "<|channel>",
+        "<channel|>",
+    ]
+    .iter()
+    .any(|marker| key.contains(marker))
 }
 
 /// Consume `keyword` ASCII-case-insensitively, only when the next byte is not

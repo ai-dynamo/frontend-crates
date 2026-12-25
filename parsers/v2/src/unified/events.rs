@@ -181,8 +181,11 @@ pub enum MalformedToolCallPolicy {
     /// Best effort: discard only the bad region and keep parsing (conformance default).
     #[default]
     Drop,
-    /// Fail the push/finish with a [`MalformedToolCall`] (or the family's typed body
-    /// error); committed output stays readable and `reset` returns every uncommitted byte.
+    /// Fail malformed calls with a [`MalformedToolCall`]; `reset` returns uncommitted
+    /// bytes. Previously returned output and events written to `parse_into` remain
+    /// available. A failing `push` or `finish` returns no output from that advance,
+    /// including events committed before the error. Native grammars may accept an
+    /// omitted final terminator only through `finish_at_eos`.
     Reject,
 }
 

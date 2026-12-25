@@ -159,7 +159,13 @@ def corpus_scenarios() -> list[str]:
         for case in G.build_cases("ergo")
         if case.startswith("UNIFIED.ergo_")
     }
-    return sorted(({spec[0] for spec in (*CLEAN, *EDGE)} | variants | token_scenarios | V1_SPLIT_SCENARIOS) - taxonomy.RETIRED_SCENARIOS)
+    native_policy_scenarios = {
+        case_id.split(".", 2)[1]
+        for family in G.UNIFIED_FAMILIES
+        for case_id in G._native_rejection_cases(family)
+    }
+    return sorted(({spec[0] for spec in (*CLEAN, *EDGE)} | variants | token_scenarios |
+                   native_policy_scenarios | V1_SPLIT_SCENARIOS) - taxonomy.RETIRED_SCENARIOS)
 
 
 def test_every_corpus_scenario_has_a_taxonomy_entry() -> None:
@@ -624,9 +630,9 @@ def test_semantic_inventory_rejects_duplicates_and_reused_ids():
 
 def test_deepseek_v41_follows_declared_scope_including_prefilled_cases() -> None:
     declared = {
-        spec[0]
-        for spec in (*CLEAN, *EDGE)
-        if "deepseek_v41" in G.scenario_families(spec[0])
+        scenario
+        for scenario in UNIFIED_TAX
+        if "deepseek_v41" in G.scenario_families(scenario)
     }
     actual = {case_id.split(".", 2)[1] for case_id in build_cases("deepseek_v41")}
     assert actual == declared
@@ -3314,6 +3320,17 @@ def _assert_cross_family_contract(corpus):
                         if isinstance(call["arguments"]["x"], str):
                             call["arguments"]["x"] = json.loads(call["arguments"]["x"])
             policy = case["policy"]
+            if scenario == "reject_native_tool_confirmed_eos":
+                recovers = family in {"beam", "gemma4", "glm47", "hermes", "kimi_k2"}
+                expected = ([{"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}}]
+                            if recovers else [])
+                assert init["reject_malformed_tool_calls"] is True and init["finish_at_eos"] is True
+                assert events == expected, (family, scenario, "native EOS recovery")
+                assert policy == ([] if recovers else ["malformed_tool_call"]), (
+                    family, scenario, "native EOS error policy",
+                )
+                # Each grammar's oracle is checked above. Compare the shared request policy.
+                events, policy = None, []
             if scenario == "interrupted_reasoning_then_response":
                 assert policy == (["P2"] if family == "kimi_k3" else ["I1", "I3"])
                 policy = []

@@ -7021,6 +7021,48 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  reject_native_tool_complete:
+    case_key: UNIFIED.5-reject_native_tool_complete
+    request: 68c2cfdadefe35c6823314e0aa0e39e8b372afa23e26dda92284af050d7215b1
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+      - expected: []
+  reject_native_tool_confirmed_eos:
+    case_key: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 4a5abc0fae2e9e48991e472c147b3246a650ac6d8529a367603dccfe7f4cb898
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+  reject_native_tool_incomplete_body_at_eos:
+    case_key: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: 4c9b332538379d8505ca7a4557a67042e18f30740bd20c3c21d276b0c7352cc7
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_truncated:
+    case_key: UNIFIED.5-reject_native_tool_truncated
+    request: 1c7771539096179785939f7d0dee021d78fe5d5726b57a554ce45561541e6f67
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: unterminated tool call'
   gemma4_distinct_padded_keys:
     case_key: UNIFIED.gemma-distinct_padded_keys
     request: 231c485f76af53563c43d5c801f7cc1f50ebf0d5870bdad6d4af41ef06b04b36
