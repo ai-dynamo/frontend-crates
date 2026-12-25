@@ -961,6 +961,31 @@ fn json_type_constraint(json_types: &[JsonType]) -> Value {
     }
 }
 
+// True when a schema declares only JSON types and none of its `enum` and `const`
+// values is an instance of any of them. A custom type name may admit any literal.
+fn literals_contradict_declared_type(schema: &Map<String, Value>) -> bool {
+    let names = match schema.get("type") {
+        Some(name @ Value::String(_)) => std::slice::from_ref(name),
+        Some(Value::Array(names)) if !names.is_empty() => names.as_slice(),
+        _ => return false,
+    };
+    let Some(declared) = names
+        .iter()
+        .map(|name| name.as_str().and_then(JsonType::from_name))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let enumerated = schema.get("enum").and_then(Value::as_array);
+    let mut literals = schema
+        .get("const")
+        .into_iter()
+        .chain(enumerated.into_iter().flatten())
+        .peekable();
+    literals.peek().is_some()
+        && !literals.any(|value| declared.iter().any(|json_type| json_type.accepts(value)))
+}
+
 fn narrow_resolved_schema(
     schema: Value,
     root: &Value,
@@ -977,6 +1002,12 @@ fn narrow_resolved_schema(
         Value::Object(object) => object,
         _ => return None,
     };
+    // The declared type wins over literals that are all of another type, as in
+    // Moonshot's API and dynamo-parsers-v2: the type alone then constrains the value.
+    if literals_contradict_declared_type(&narrowed) {
+        narrowed.remove("enum");
+        narrowed.remove("const");
+    }
     for keyword in ["anyOf", "oneOf"] {
         let Some(options) = narrowed.get(keyword).and_then(Value::as_array) else {
             continue;
@@ -1636,6 +1667,51 @@ mod tests {
 
         assert_eq!(narrowed["type"], "integer");
         assert_eq!(narrowed["enum"], json!([1.0]));
+    }
+
+    #[test]
+    fn declared_type_wins_over_literals_of_another_type() {
+        // Kimi Vendor Verifier's `anyof_enum_all_type_conflict`.
+        let parameters = json!({
+            "type": "object",
+            "properties": {"value": {"anyOf": [{"type": ["null"], "enum": [false]}]}},
+            "required": ["value"]
+        });
+        let value = &parameters["properties"]["value"];
+        let narrowed = schema_for_xtml_type(value, &parameters, "null")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            narrowed,
+            json!({"anyOf": [{"type": "null"}], "type": "null"})
+        );
+        let tool = Tool {
+            name: "set_flag",
+            parameters: &parameters,
+        };
+        let block = serde_json::to_string(&arguments_block(&tool, false).unwrap()).unwrap();
+        assert!(block.contains(r#"key=\"value\" type=\"null\""#), "{block}");
+        assert!(!block.contains(r#"type=\"boolean\""#), "{block}");
+
+        let narrowed = |schema: Value, xtml_type| {
+            schema_for_xtml_type(&schema, &schema, xtml_type)
+                .unwrap()
+                .unwrap()
+        };
+        // A `const` goes the same way; literals of the declared type still narrow it.
+        assert_eq!(
+            narrowed(json!({"type": "string", "const": 1}), "string"),
+            json!({"type": "string"})
+        );
+        assert_eq!(
+            narrowed(json!({"type": "string", "enum": ["a", 1]}), "string"),
+            json!({"type": "string", "enum": ["a"]})
+        );
+        // A custom type name says nothing about the values.
+        assert_eq!(
+            narrowed(json!({"type": "int", "enum": [1, 2]}), "number")["enum"],
+            json!([1, 2])
+        );
     }
 
     #[test]
