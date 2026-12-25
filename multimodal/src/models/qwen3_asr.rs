@@ -111,11 +111,48 @@ impl Qwen3AsrProcessor {
     }
 }
 
-/// Each full 100-frame encoder chunk contributes 13 tokens. Three stride-2
-/// convolutions reduce the last partial chunk using ceil division.
-fn encoder_tokens(valid_samples: usize) -> usize {
-    let frames = valid_samples.div_ceil(HOP);
-    (frames / 100) * 13 + (frames % 100).div_ceil(8)
+/// Geometry of one clip under the explicitly selected Qwen3-ASR profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Qwen3AsrPlan {
+    /// Log-mel frames in the feature tensor, including right padding.
+    pub num_frames: usize,
+    /// Frames marked by the feature attention mask.
+    pub valid_frames: usize,
+    /// Audio embedding positions in the prompt, excluding the boundary tokens.
+    pub feature_tokens: usize,
+}
+
+impl Qwen3AsrPlan {
+    fn from_waveform(plan: &waveform::AudioPlan) -> Self {
+        let valid_frames = plan.valid_samples.div_ceil(HOP);
+        // Each full 100-frame chunk gives 13 tokens. Three stride-2
+        // convolutions reduce the last partial chunk using ceil division.
+        Self {
+            // Centered STFT with the last frame dropped.
+            num_frames: plan.output_samples / HOP,
+            valid_frames,
+            feature_tokens: (valid_frames / 100) * 13 + (valid_frames % 100).div_ceil(8),
+        }
+    }
+}
+
+/// Plan one mono clip from its sample count and rate. This needs no PCM,
+/// processor instance, FFT plan or tokenizer. A caller using these counts
+/// as optional hints can skip the call when metadata is missing and use
+/// [`Result::ok`] when the profile cannot plan the clip.
+pub fn plan_audio(media: &MediaMetadata) -> Result<Qwen3AsrPlan> {
+    let MediaMetadata::Audio {
+        num_samples,
+        sample_rate,
+    } = *media
+    else {
+        return Err(MmError::invalid_input("qwen3_asr: expected audio metadata"));
+    };
+    let samples = usize::try_from(num_samples)
+        .map_err(|_| MmError::limit_exceeded("qwen3_asr: sample count overflow"))?;
+    let waveform = waveform::plan(samples, sample_rate, &WAVEFORM, &WAVEFORM_LIMITS)?;
+    Ok(Qwen3AsrPlan::from_waveform(&waveform))
 }
 
 impl MmFamilyProcessor for Qwen3AsrProcessor {
@@ -124,17 +161,7 @@ impl MmFamilyProcessor for Qwen3AsrProcessor {
     }
 
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
-        let MediaMetadata::Audio {
-            num_samples,
-            sample_rate,
-        } = *media
-        else {
-            return Err(MmError::invalid_input("qwen3_asr: expected audio metadata"));
-        };
-        let samples = usize::try_from(num_samples)
-            .map_err(|_| MmError::limit_exceeded("qwen3_asr: sample count overflow"))?;
-        let waveform = waveform::plan(samples, sample_rate, &WAVEFORM, &WAVEFORM_LIMITS)?;
-        Ok(encoder_tokens(waveform.valid_samples))
+        Ok(plan_audio(media)?.feature_tokens)
     }
 
     fn layout_from_metadata(&self, ids: &[i32], media: &[MediaMetadata]) -> Result<TokenLayout> {
@@ -161,7 +188,7 @@ impl MmFamilyProcessor for Qwen3AsrProcessor {
         let frames = features.plan.num_frames;
         Ok(ProcessedItem {
             modality: Modality::Audio,
-            feature_token_count: encoder_tokens(plan.valid_samples),
+            feature_token_count: Qwen3AsrPlan::from_waveform(&plan).feature_tokens,
             feature: Tensor {
                 shape: vec![1, MELS, frames],
                 data: TensorData::F32(features.data),
@@ -201,6 +228,61 @@ impl MmFamilyProcessor for Qwen3AsrProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_plan_matches_tensor_mask_and_embedding_positions() {
+        let processor = Qwen3AsrProcessor::new(Qwen3AsrSpec {
+            audio_token_id: 2,
+            audio_start_id: 1,
+            audio_end_id: 3,
+        })
+        .unwrap();
+        for samples in [1, 100 * HOP, 100 * HOP + 1, MAX_SAMPLES] {
+            let metadata = MediaMetadata::Audio {
+                num_samples: samples as u64,
+                sample_rate: SAMPLE_RATE,
+            };
+            let plan = plan_audio(&metadata).unwrap();
+            let item = processor
+                .process_item(&DecodedMedia::Audio {
+                    samples: vec![0.0; samples],
+                    sample_rate: SAMPLE_RATE,
+                    channels: 1,
+                })
+                .unwrap();
+            let TensorData::I64(mask) = &item.aux[0].1.data else {
+                panic!("expected a feature attention mask")
+            };
+            assert_eq!(plan.num_frames, item.feature.shape[2]);
+            assert_eq!(plan.valid_frames, mask.iter().filter(|&&v| v == 1).count());
+            assert_eq!(plan.feature_tokens, item.feature_token_count);
+        }
+    }
+
+    #[test]
+    fn audio_plan_rejects_unusable_metadata() {
+        assert!(
+            plan_audio(&MediaMetadata::Image {
+                width: 2,
+                height: 2
+            })
+            .is_err()
+        );
+        for (num_samples, sample_rate) in [
+            (0, SAMPLE_RATE),
+            (1, 0),
+            (16000, 8000),
+            (MAX_SAMPLES as u64 + 1, SAMPLE_RATE),
+        ] {
+            assert!(
+                plan_audio(&MediaMetadata::Audio {
+                    num_samples,
+                    sample_rate
+                })
+                .is_err()
+            );
+        }
+    }
 
     #[test]
     fn expands_only_audio_feature_tokens_and_keeps_batch_shapes() {

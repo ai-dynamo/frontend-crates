@@ -2015,6 +2015,13 @@ SGLang's Python processor. Hugging Face `AutoProcessor` with `padding=True` can
 count `floor(samples / 160)` frames for a single clip. For example, 160,096 samples
 give 131 audio tokens with this profile and 130 with that AutoProcessor path.
 
+For an optional encoder hint, call `models::qwen3_asr::plan_audio(&metadata)`
+with the known sample count and rate of a mono clip. No PCM, tokenizer or FFT
+setup is required. For 16,000 samples at 16 kHz the plan gives 100 valid
+frames, 3,000 frames including padding, and 13 feature tokens. These quantities
+have different units. When only a URL is available or the profile rejects the
+metadata, a router can keep using the clip count without decoding the audio.
+
 As in [#607](https://github.com/ai-dynamo/frontend-crates/issues/607), metadata
 planning and decoded media processing share the token count and prompt layout.
 `num_media_tokens` and `layout_from_metadata` need the sample count, rate and
