@@ -1224,12 +1224,13 @@ where
     markers
         .into_iter()
         .filter_map(|marker| {
-            marker
-                .char_indices()
-                .map(|(idx, _)| idx)
-                .filter(|idx| *idx > 0 && *idx < marker.len())
-                .rev()
-                .find(|&len| text.ends_with(&marker[..len]))
+            let bytes = marker.as_bytes();
+            let max = text.len().min(bytes.len().saturating_sub(1));
+            // A matching suffix starts on the same UTF-8 leading byte as the marker.
+            let tail = &text.as_bytes()[text.len() - max..];
+            tail.iter().enumerate().find_map(|(i, &byte)| {
+                (byte == bytes[0] && tail[i..] == bytes[..max - i]).then_some(max - i)
+            })
         })
         .max()
         .unwrap_or(0)
@@ -1519,6 +1520,11 @@ pub(crate) trait InvokeBoundary: Send {
     /// Hold back an undecidable suffix of an opener-less invoke.
     fn bare_invoke_holdback(&self, _text: &str) -> usize {
         0
+    }
+
+    /// True if this entire chunk can extend a held bare name without starting a marker.
+    fn extends_bare_name(&self, _chunk: &str) -> bool {
+        false
     }
 
     /// Whether a syntactically located opener-less invoke is safe to recover.
@@ -2348,6 +2354,7 @@ pub(crate) struct WrappedBlockScanner<E: InvokeEmitter> {
     reasoning_forced_start: bool,
     buffer: String,
     buffer_previous: Option<char>,
+    holding_bare_name: bool,
     prose: ProseControlState,
     /// Every marker outside a block is structural, even inside prose quotation.
     special_token_markers: bool,
@@ -2426,6 +2433,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             reasoning_forced_start: false,
             buffer: String::new(),
             buffer_previous: None,
+            holding_bare_name: false,
             prose: ProseControlState::default(),
             special_token_markers: false,
             reasoning_tail: None,
@@ -2703,6 +2711,14 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         out: &mut S,
     ) -> anyhow::Result<()> {
         self.buffer.push_str(chunk);
+        if self.holding_bare_name
+            && self
+                .invoke_boundary
+                .as_ref()
+                .is_some_and(|b| b.extends_bare_name(chunk))
+        {
+            return Ok(());
+        }
         self.drain_into(false, out)
     }
 
@@ -2756,6 +2772,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         let mut pending = std::mem::take(&mut self.uncommitted_block);
         pending.push_str(&std::mem::take(&mut self.buffer));
         self.buffer_previous = None;
+        self.holding_bare_name = false;
         self.in_block = false;
         self.prose.clear();
         self.in_reasoning = self.reasoning_enabled && self.reasoning_forced_start;
@@ -2791,6 +2808,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         flush: bool,
         out: &mut S,
     ) -> anyhow::Result<()> {
+        self.holding_bare_name = false;
         let Some(mut held) = self.reasoning_tail.take() else {
             return self.drain(flush, out);
         };
@@ -3189,6 +3207,14 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             .min_by_key(|(pos, _)| *pos)
     }
 
+    fn update_bare_name_holdback(&mut self) {
+        self.holding_bare_name = !self.buffer.is_empty()
+            && self
+                .invoke_boundary
+                .as_ref()
+                .is_some_and(|b| b.extends_bare_name(&self.buffer));
+    }
+
     /// Longest marker prefix held at the end of the current chunk.
     fn holdback_len(&self) -> usize {
         let regular = marker_prefix_suffix_len(
@@ -3430,6 +3456,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 .consume_recovery(&self.buffer[..emit_len], &self.spec.invoke_start);
             self.consume_buffer_prefix(emit_len);
         }
+        self.update_bare_name_holdback();
         if flush {
             // 4.e: the stream ended mid-thought. The open reasoning is promoted
             // as reasoning — not dropped, and not leaked as visible text.
@@ -4429,6 +4456,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         .consume_recovery(&self.buffer[..emit_len], &self.spec.invoke_start);
                     self.consume_buffer_prefix(emit_len);
                 }
+                self.update_bare_name_holdback();
                 break;
             };
 
