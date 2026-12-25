@@ -220,6 +220,16 @@ the built processor tells whether it makes tensors or only counts tokens.
 | per image part | `image::decode::dimensions` | bytes → `MediaMetadata::Image` dimensions — header probe, no pixel decode |
 | per media part | `MmFamilyProcessor::num_media_tokens` | typed lightweight metadata → the item's expanded token count: every id the item puts in the prompt, literal ids included. Kimi-K3, whose expansion prints the image size, returns `Unsupported`: its span comes from `layout_from_metadata_with_text` |
 
+When a request layout is already available, an encoder picker can optionally
+read `token_layout::media_token_counts(&ids, &layout, media.len(), max_tokens)`.
+Each item reports `feature_tokens` and `literal_tokens` separately, in prompt
+order. For a video, the former sums the embedding runs across frame groups.
+The latter includes the timestamp labels and delimiters. A shared image budget
+is already reflected in the layout. The call allocates one count pair per item
+and leaves the prompt unexpanded. If planning is unavailable or fails, a picker
+can keep using the number of items. Feature positions alone do not predict
+encoder time.
+
 Token counts give the expanded prompt length for routing (a family that
 sizes media by the whole request needs `layout_from_metadata` for the exact
 length, §8, and Kimi-K3 needs `layout_from_metadata_with_text`, §7); hashes drive
