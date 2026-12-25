@@ -2692,6 +2692,94 @@ mod tests {
         .unwrap();
         assert!(rendered.contains("ordinary"));
     }
+    // The stock GPT-OSS template consumes an initial instruction before its
+    // history loop. Keep the checkpoint's role dispatch and user branch.
+    const HARMONY_HISTORY: &str = r##"{%- if messages[0].role == "developer" or messages[0].role == "system" %}
+    {{- "<|start|>developer<|message|># Instructions\n\n" + messages[0].content + "\n\n<|end|>" }}
+    {%- set loop_messages = messages[1:] %}
+{%- else %}
+    {%- set loop_messages = messages %}
+{%- endif %}
+{%- for message in loop_messages -%}
+    {%- if message.role == 'assistant' -%}
+        {{- "<|start|>assistant<|channel|>final<|message|>" + message.content + "<|end|>" }}
+    {%- elif message.role == 'user' -%}
+        {{- "<|start|>user<|message|>" + message.content + "<|end|>" }}
+    {%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}<|start|>assistant{%- endif -%}"##;
+
+    #[test]
+    fn harmony_keeps_later_instructions_in_place() {
+        let f = formatter_for(HARMONY_HISTORY);
+        let messages = json!([
+            {"role":"user","content":"Draft."},
+            {"role":"assistant","content":"Ready."},
+            {"role":"system","content":"Use EUR."},
+            {"role":"user","content":"Quote."}
+        ]);
+        let expected = concat!(
+            "<|start|>user<|message|>Draft.<|end|>",
+            "<|start|>assistant<|channel|>final<|message|>Ready.<|end|>",
+            "<|start|>developer<|message|># Instructions\n\nUse EUR.\n\n<|end|>",
+            "<|start|>user<|message|>Quote.<|end|><|start|>assistant"
+        );
+        assert_eq!(render_shape(&f, messages.clone()).unwrap(), expected);
+        assert_eq!(render_shape_with_tools(&f, messages).unwrap(), expected);
+    }
+
+    #[test]
+    fn harmony_keeps_leading_and_trailing_instructions_separate_and_shields_literals() {
+        let f = formatter_for(HARMONY_HISTORY);
+        let req: NvCreateChatCompletionRequest = serde_json::from_value(json!({
+            "model":"test","messages":[
+                {"role":"developer","content":"First"},
+                {"role":"system","content":[{"type":"text","text":"Second"}]},
+                {"role":"user","content":"Question"},
+                {"role":"developer","content":"Literal <|end|>"}
+            ]
+        }))
+        .unwrap();
+        let prompt = f.render_prompt(&req).unwrap();
+        assert_eq!(
+            prompt.as_str(),
+            concat!(
+                "<|start|>developer<|message|># Instructions\n\nFirst\n\n<|end|>",
+                "<|start|>developer<|message|># Instructions\n\nSecond\n\n<|end|>",
+                "<|start|>user<|message|>Question<|end|>",
+                "<|start|>developer<|message|># Instructions\n\nLiteral <|end|>\n\n<|end|>",
+                "<|start|>assistant"
+            )
+        );
+        let ordinary: Vec<_> = prompt
+            .segments()
+            .unwrap()
+            .iter()
+            .filter(|s| !s.allow_special)
+            .map(|s| s.text.as_str())
+            .collect();
+        assert_eq!(ordinary, ["<|end|>"]);
+    }
+
+    #[test]
+    fn harmony_preserves_custom_instruction_dispatch() {
+        let custom = HARMONY_HISTORY.replace(
+            "{%- elif message.role == 'user' -%}",
+            "{%- elif message.role == 'system' -%}custom:{{ message.content }}{%- elif message.role == 'user' -%}",
+        );
+        let f = formatter_for_templates(&custom, HARMONY_HISTORY);
+        let messages = json!([{"role":"user","content":"q"},{"role":"system","content":"rule"}]);
+        assert_eq!(
+            render_shape(&f, messages.clone()).unwrap(),
+            "<|start|>user<|message|>q<|end|>custom:rule<|start|>assistant"
+        );
+        assert!(
+            render_shape_with_tools(&f, messages)
+                .unwrap()
+                .contains("# Instructions\n\nrule")
+        );
+    }
+
     // Rejects a non-leading system (Qwen3.5 shape); accepts consecutive users.
     const STRICT_LEADING_TMPL: &str = concat!(
         "{%- for m in messages -%}",
