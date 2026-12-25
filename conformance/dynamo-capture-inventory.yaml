@@ -187,6 +187,13 @@ targets:
   checksum: 38af98a7ebb209f90448ec26f80623d29b390c2da684615cf37b2b512985845f
   yanked: false
   published_at: '2026-12-12T00:24:27.257237Z'
+- implementation: dynamo_v1
+  version: 13.1.2
+  source_kind: crate
+  crate: dynamo-parsers
+  checksum: 865e2d82b1cd01317025732a265fd7d21cc5dbd8feb626e35e5e2198994ceb0b
+  yanked: false
+  published_at: '2026-12-21T22:29:42.996528Z'
 - implementation: dynamo_v2
   version: 0.1.0
   source_kind: crate
@@ -1278,3 +1285,63 @@ targets:
   git_commit: c52bb42f783d10139f131b7917a93369c012b289
   reasoning_version: 13.1.1
   reasoning_source_sha256: c128e25197d3adf91e702b4d37215b9a7c72c3f5c6faf3903fe4d42dca314637
+- implementation: dynamo_v2
+  version: 0.11.5
+  source_kind: crate
+  crate: dynamo-parsers-v2
+  checksum: 7557a3a8799607c6fd53bca8e79ce511ae6444ff6435c328ba293fa0daf6c708
+  yanked: false
+  published_at: '2026-12-16T01:39:42.677504Z'
+  git_commit: 59e27e873c31797f0e368e69c9e6c0af064201ed
+  reasoning_version: 13.1.1
+  reasoning_source_sha256: 4a4cfe515feb30ae753925fa3b3bc9f96ee23431406d96b69fb0d6cefa3d1b86
+- implementation: dynamo_v2
+  version: 0.11.6
+  source_kind: crate
+  crate: dynamo-parsers-v2
+  checksum: 2a3e64cd3a911567bfbfbd522155f4c5c8be582db93fa620937b20ddd071cee7
+  yanked: false
+  published_at: '2026-12-21T18:18:23.108208Z'
+  git_commit: 3c2bde2c18b1cd7bbd92c45e008d4aaddcce5c8a
+  reasoning_version: 13.1.1
+  reasoning_source_sha256: ea86892a7b86db1a615395429fe4b618d2ffca1f9b08dbc90ccd479f9633c5db
+- implementation: dynamo_v2
+  version: 0.11.7
+  source_kind: crate
+  crate: dynamo-parsers-v2
+  checksum: 9681ac91b90bb3dd735999cd61a57c3ccf694400606ee827b2d5e2e2034435d9
+  yanked: false
+  published_at: '2026-12-23T00:06:49.205996Z'
+  git_commit: 7a17c116d4ea8a9b6b02a786df4f9785b3a10c27
+  reasoning_version: 13.1.2
+  reasoning_source_sha256: 5579c740c17a4a15f1bc02e45fdaeadcc7d8ceb5f3801fdb5bc444bc843a668c
+- implementation: dynamo_v2
+  version: 0.11.8
+  source_kind: crate
+  crate: dynamo-parsers-v2
+  checksum: 116e1895897d76d67f6aae8bcb9845acbca40e165b8f335e606e5418019b17fd
+  yanked: false
+  published_at: '2026-12-24T07:39:24.809757Z'
+  git_commit: fe94c06e014201673262296da1644790cdbcebec
+  reasoning_version: 13.1.2
+  reasoning_source_sha256: b23140d231167a646896b8c1a11b0aaf588779ebb1529dea9f6b6c01bca00126
+- implementation: dynamo_v2
+  version: 0.11.9
+  source_kind: crate
+  crate: dynamo-parsers-v2
+  checksum: 65cd059fbd2fa0e5315446516d89ab98f42226a2cf0dda261344692d98e3219d
+  yanked: false
+  published_at: '2026-12-24T19:30:47.175957Z'
+  git_commit: fccf28d9ce6b48209aaa35c56af56f98bf4ea8b4
+  reasoning_version: 13.1.2
+  reasoning_source_sha256: 2f7cb7973683e81d0fd58edf6ee0146d4b703e1145ac95e26c42763b7b8bfaae
+- implementation: dynamo_v2
+  version: 0.11.10
+  source_kind: crate
+  crate: dynamo-parsers-v2
+  checksum: f91bee480e674d91226ea02ec617413620a6cce502e28a5db2bbbd938420500a
+  yanked: false
+  published_at: '2026-12-25T04:09:16.832188Z'
+  git_commit: 32c372be5f69f1478ae6918ef7ed50a1a2cf9b3f
+  reasoning_version: 13.1.2
+  reasoning_source_sha256: ed60c31843e4ba1789960d425540a85d4bb9e70fb49c3cd4dad949ca23da623c
