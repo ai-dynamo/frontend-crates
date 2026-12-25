@@ -397,6 +397,9 @@ struct HfTokenizerConfigJsonFormatter {
     /// A capable default must not opt an older tool-use variant into native tools.
     default_template_handles_native_tools: bool,
     tool_use_template_handles_native_tools: bool,
+    /// The selected GPT-OSS template needs result names resolved by call ID.
+    default_harmony_history: bool,
+    tool_use_harmony_history: bool,
     /// Per selected template variant: true when the template puts each run of
     /// tool results into call order (GLM-5.3-Flash), so media must follow it.
     default_template_sorts_tool_results: bool,
