@@ -9,7 +9,7 @@
 //! tokens as control segments and message and tool text as ordinary segments,
 //! so a special-token spelling in request text stays ordinary text.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, bail};
 use minijinja::Value;
@@ -91,6 +91,7 @@ impl OAIPromptFormatter for InklingFormatter {
         let mut reasoning_effort = resolve_reasoning_effort(effort_value.as_ref());
         let mut tool_call_id_to_name = HashMap::new();
 
+        order_tool_results(messages);
         for message in messages {
             let role = message
                 .get("role")
@@ -369,6 +370,53 @@ fn write_tool_call(
         &payload,
     );
     Ok(())
+}
+
+pub(crate) fn is_inkling_template(source: &str) -> bool {
+    source.contains(CONTENT_INVOKE_TOOL_JSON) && source.contains(MESSAGE_TOOL)
+}
+
+// Inkling drops call IDs, so repeated names can only be paired by position.
+pub(crate) fn order_tool_results(messages: &mut [JsonValue]) {
+    for turn in messages.chunk_by_mut(|_, next| next["role"] == "tool") {
+        if let [assistant, results @ ..] = turn
+            && results.len() > 1
+            && assistant["role"] == "assistant"
+            && let Some(order) = repeated_call_order(assistant, results)
+            && !order.is_sorted()
+        {
+            let mut ordered: Vec<_> = order.into_iter().map(|i| results[i].take()).collect();
+            results.swap_with_slice(&mut ordered);
+        }
+    }
+}
+
+fn repeated_call_order(assistant: &JsonValue, results: &[JsonValue]) -> Option<Vec<usize>> {
+    let calls = assistant["tool_calls"].as_array()?;
+    if calls.len() != results.len() {
+        return None;
+    }
+    let mut by_id = HashMap::new();
+    for (index, result) in results.iter().enumerate() {
+        if !result["content"].is_string() {
+            flatten_text_content(&result["content"]).ok()?;
+        }
+        by_id.insert(result["tool_call_id"].as_str()?, index);
+    }
+    let mut names = HashSet::new();
+    let mut order = Vec::with_capacity(calls.len());
+    for call in calls {
+        let id = call["id"].as_str().filter(|id| !id.is_empty())?;
+        let name = call["function"]["name"].as_str()?;
+        let index = by_id.remove(id)?;
+        let supplied = results[index]["name"].as_str();
+        if name.is_empty() || supplied.is_some_and(|given| given != name) {
+            return None;
+        }
+        names.insert(name);
+        order.push(index);
+    }
+    (names.len() < calls.len()).then_some(order)
 }
 
 fn write_tool_response(
