@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.10](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.9...dynamo-parsers-v2-v0.11.10) - 2026-12-25
+
+### Performance
+
+- *(parsers-v2)* Reduce streaming tool parser CPU time ([#889](https://github.com/ai-dynamo/frontend-crates/pull/889))
+
 ## [0.11.9](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v2-v0.11.8...dynamo-parsers-v2-v0.11.9) - 2026-12-24
 
 ### Bug fixes
