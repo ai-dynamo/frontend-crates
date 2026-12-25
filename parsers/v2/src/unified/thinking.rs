@@ -76,7 +76,10 @@ pub const MINIMAX_SWITCH_KEYS: &[SwitchKey] = &[
 
 pub const EFFORT_SWITCH_KEYS: &[SwitchKey] = &[SwitchKey::new(
     "reasoning_effort",
-    KeyRead::OnUnless { off: &["none"] },
+    // `none` first: it is the spelling written back, the one Tekken accepts.
+    KeyRead::OnUnless {
+        off: &["none", "off"],
+    },
 )];
 
 pub(super) const SOLAR_SWITCH_KEYS: &[SwitchKey] = &[SwitchKey::new(
@@ -531,6 +534,22 @@ mod tests {
 
         assert_eq!(result, Thinking::On);
         assert_eq!(args.get("reasoning_effort"), Some(&json!("high")));
+    }
+
+    #[test]
+    fn mistral_reads_both_spellings_of_effort_off_and_writes_none() {
+        let declaration = super::super::resolve_unified_parser("mistral_4")
+            .unwrap()
+            .descriptor;
+        for effort in ["none", "off"] {
+            let mut args = HashMap::from([("reasoning_effort".to_owned(), json!(effort))]);
+            let thinking = declaration
+                .thinking
+                .prepare(&ThinkingRequest::default(), &mut args)
+                .unwrap();
+            assert_eq!(thinking, Thinking::Off, "{effort}");
+            assert_eq!(args["reasoning_effort"], json!("none"), "{effort}");
+        }
     }
 
     #[test]

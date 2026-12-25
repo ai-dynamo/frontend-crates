@@ -149,6 +149,17 @@ fn request_controls(req: &dyn OAIChatLikeRequest) -> Result<Controls> {
         }
     };
 
+    // `adaptive` leaves thinking to the model and no toggle is written for it,
+    // so a reasoning gate would wait for the `</think>` that `off` prefills.
+    let adaptive = arg("thinking_mode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("adaptive"));
+    if adaptive && enable_thinking.is_none() && effort == Some(Effort::Off) {
+        return Err(invalid(
+            "conflict thinking settings: thinking_mode=\"adaptive\" reasoning_effort=\"off\"",
+        ));
+    }
+
     let preserve_thinking = match arg("preserve_thinking") {
         None => true,
         Some(Value::Bool(preserve_thinking)) => *preserve_thinking,
@@ -1486,5 +1497,74 @@ mod tests {
         assert!(!selected(None));
         // The selector that takes no `tool_choice: "none"` setting must not pick Qwen4.
         assert!(crate::native_formatter_for(&Some("qwen4_moe".to_string()), "qwen4-35b").is_none());
+    }
+
+    /// The shared request rules run before the formatter: a nested `off` must reach
+    /// it beside `thinking: false`, not as a contradicting pair.
+    #[test]
+    fn nested_effort_off_passes_through_the_shared_request_rules() {
+        let nested = [("reasoning_effort".to_string(), json!("off"))];
+        let mut args = Some(HashMap::from(nested));
+        crate::request_rules::fold_reasoning_args(&mut args, None, None);
+        let mut request = Request::new(json!([{"role": "user", "content": "hi"}]));
+        request.args = args.unwrap();
+        assert!(text(&request).ends_with("<|im_start|>assistant\n<think></think>"));
+    }
+
+    /// The `qwen3` gate reads only the toggles, and the shared rules write
+    /// none under `adaptive`: `off` would close the prompt under an open gate.
+    #[test]
+    fn adaptive_thinking_conflicts_with_effort_off() {
+        use crate::request_rules::{ThinkingInput, fold_reasoning_args};
+        use crate::thinking::sglang_reasoning_enabled;
+        let folded = |mode: Option<ThinkingInput>, effort: &str, top_level: bool| {
+            let nested = [("reasoning_effort".to_string(), json!(effort))];
+            let mut args = (!top_level).then(|| HashMap::from(nested));
+            fold_reasoning_args(&mut args, mode, top_level.then(|| json!(effort)));
+            let mut request = Request::new(json!([{"role": "user", "content": "hi"}]));
+            request.args = args.unwrap();
+            request
+        };
+        let gate = |req: &Request| sglang_reasoning_enabled(Some("qwen3"), Some(&req.args));
+        let state = |request: &Request| {
+            Qwen4Formatter::default()
+                .render_prompt(request)
+                .unwrap()
+                .generation_state()
+        };
+
+        let off = folded(None, "off", false);
+        assert_eq!(state(&off), GenerationState::Response);
+        assert!(!gate(&off));
+        let high = folded(Some(ThinkingInput::Adaptive), "high", false);
+        assert_eq!(state(&high), GenerationState::Reasoning);
+        assert!(gate(&high));
+        for (effort, top_level) in [("off", false), ("none", false), ("off", true)] {
+            let request = folded(Some(ThinkingInput::Adaptive), effort, top_level);
+            assert!(gate(&request), "{effort} {top_level}");
+            assert_eq!(
+                error(&request),
+                "conflict thinking settings: thinking_mode=\"adaptive\" reasoning_effort=\"off\""
+            );
+        }
+    }
+
+    #[test]
+    fn shared_selection_passes_the_tool_choice_none_setting() {
+        let mut request = Request::new(json!([{"role": "user", "content": "hi"}]))
+            .with_tools(json!([{"type": "function", "function": {"name": "a"}}]));
+        request.tool_choice = Some(json!("none"));
+        let skip_hf = || panic!("Qwen4 must not read an HF template");
+        for exclude in [false, true] {
+            let selection = crate::model::FormatterSelection {
+                model_type: Some("qwen4_moe"),
+                exclude_tools_when_tool_choice_none: exclude,
+                ..Default::default()
+            };
+            let (crate::PromptFormatter::OAI(formatter), kind) = selection.select(skip_hf).unwrap();
+            assert_eq!(kind, crate::model::FormatterKind::Qwen4);
+            let rendered = formatter.render(&request).unwrap();
+            assert_eq!(rendered.contains("# Tools"), !exclude);
+        }
     }
 }
