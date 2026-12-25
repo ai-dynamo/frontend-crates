@@ -266,6 +266,15 @@ pub(crate) trait NativeUnified {
     fn restore_native_state(&mut self, starting_state: UnifiedParserStartingState);
 
     fn push_native(&mut self, delta: &str, output: &mut UnifiedParserOutput) -> Result<()>;
+
+    /// See [`UnifiedParser::parse_token_texts_into`]. The default parses the joined text.
+    fn push_token_texts_native(
+        &mut self,
+        token_texts: &[&str],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        self.push_native(&token_texts.concat(), output)
+    }
     fn finish_native(&mut self, output: &mut UnifiedParserOutput) -> Result<()>;
 
     fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
@@ -314,6 +323,8 @@ pub(crate) struct GuidedRouted<N: NativeUnified> {
     pub(super) guided_prefilled_tool: bool,
     pub(super) initial_guided_tool: Option<String>,
     pub(super) guided_token_input: bool,
+    guided_reasoning_token_texts: bool,
+    single_guided_reasoning_span: bool,
     pub(super) started: bool,
     pub(super) finished: bool,
 }
@@ -336,9 +347,21 @@ impl<N: NativeUnified> GuidedRouted<N> {
             guided_prefilled_tool: false,
             initial_guided_tool: None,
             guided_token_input: false,
+            guided_reasoning_token_texts: false,
+            single_guided_reasoning_span: false,
             started: false,
             finished: false,
         }
+    }
+
+    pub(crate) fn with_guided_reasoning_token_texts(mut self) -> Self {
+        self.guided_reasoning_token_texts = true;
+        self
+    }
+
+    pub(crate) fn with_single_guided_reasoning_span(mut self) -> Self {
+        self.single_guided_reasoning_span = true;
+        self
     }
 
     pub(crate) fn with_native_tool_fallback(mut self, wrapper: &'static str) -> Self {
@@ -500,6 +523,7 @@ impl<N: NativeUnified> GuidedRouted<N> {
         self.guided_token_input = false;
         if let Some(guided) = &mut self.guided {
             guided.preserve_phases = self.preserve_phases;
+            guided.single_reasoning_span = self.single_guided_reasoning_span;
             guided.native_tool_fallback = self.native_tool_fallback;
         }
         self.finished = false;
@@ -707,6 +731,28 @@ impl<N: NativeUnified + Send + 'static> UnifiedParser for GuidedRouted<N> {
         restore_events(&mut mine);
         output.append(&mut mine);
         result
+    }
+
+    fn parse_token_texts_into(
+        &mut self,
+        token_texts: &[&str],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        if !self.finished
+            && !self.native_fallback_active
+            && !self.guided_prefill_pending
+            && self.guided_reasoning_token_texts
+            && let Some(guided) = self.guided.as_mut()
+        {
+            self.started = true;
+            guided.push_reasoning_token_texts(token_texts, output)?;
+            return self.handoff_native(output);
+        }
+        if self.finished || self.native_fallback_active || self.guided.is_some() {
+            return self.parse_into(&token_texts.concat(), output);
+        }
+        self.started = true;
+        self.native.push_token_texts_native(token_texts, output)
     }
 
     fn parse_token_ids_into(

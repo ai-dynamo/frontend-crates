@@ -351,10 +351,19 @@ pub type NativeEvent = dynamo_parsers_v2::UnifiedDelta;
 #[cfg(all(not(conformance_split_only), not(conformance_legacy_delta)))]
 pub type NativeEvent = dynamo_parsers_v2::UnifiedParserEvent;
 
+/// Use the parser selector for a published corpus family.
+pub fn native_parser_selector(family: &str) -> &str {
+    match family {
+        "nemotron_shortcut" => "nemotron_v4",
+        _ => family,
+    }
+}
+
 pub fn native_family_registered(family: &str) -> bool {
     #[cfg(not(conformance_split_only))]
     {
-        if dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES.contains(&family) {
+        if dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES.contains(&native_parser_selector(family))
+        {
             return true;
         }
         #[cfg(not(conformance_no_ergo_tokens))]
@@ -425,16 +434,18 @@ impl NativeParser {
                 return Ok(parser);
             }
         }
-        let parser = dynamo_parsers_v2::create_unified_parser_for_family(family, tools).map_err(
-            |error| {
-                let reason = format!("native parser construction: {error:#}");
-                if native_family_registered(family) {
-                    CaptureFailure::Error(reason)
-                } else {
-                    CaptureFailure::Unavailable(reason)
-                }
-            },
-        )?;
+        let parser = dynamo_parsers_v2::create_unified_parser_for_family(
+            native_parser_selector(family),
+            tools,
+        )
+        .map_err(|error| {
+            let reason = format!("native parser construction: {error:#}");
+            if native_family_registered(family) {
+                CaptureFailure::Error(reason)
+            } else {
+                CaptureFailure::Unavailable(reason)
+            }
+        })?;
         let mut parser = Self::Text(parser);
         parser.initialize(init)?;
         Ok(parser)
