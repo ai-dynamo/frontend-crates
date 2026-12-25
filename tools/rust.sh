@@ -63,6 +63,12 @@ tokenizer_minimal_graph() {
   ! grep -E '^rayon(-core)? ' <<< "$graph"
 }
 
+renderer_tokenizer_graph() {
+  local graph
+  graph=$(cargo tree --locked -p dynamo-renderer -i dynamo-tokenizers -e normal,features --target all --prefix none) || return
+  ! grep -F 'dynamo-tokenizers feature "parallel"' <<< "$graph"
+}
+
 multimodal_checks() {
   # Video tests use libvpx for CPU decoding on runners without an NVIDIA GPU.
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
@@ -120,6 +126,7 @@ export CONFORMANCE_GOLDEN_ROOT="$runtime/unified-golden"
 run 'Authored oracle preparation' python3 conformance/utils/src/gen_unified_golden.py --output "$CONFORMANCE_GOLDEN_ROOT"
 run 'Tokenizer minimal features' cargo test -p dynamo-tokenizers --all-targets --no-default-features --locked
 run 'Tokenizer minimal graph has no rayon' tokenizer_minimal_graph
+run 'Renderer leaves tokenizer parallel disabled' renderer_tokenizer_graph
 run 'Tokenizer HF feature' cargo test -p dynamo-tokenizers --all-targets --no-default-features --features hf --locked
 if [[ -z "${CONFORMANCE_GRAMMAR_PYTHON:-}" ]]; then
   run 'Grammar environment' python3 -m venv "$runtime/structural-tag-venv"

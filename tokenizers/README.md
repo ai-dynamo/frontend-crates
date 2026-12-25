@@ -22,7 +22,7 @@ all backends and their existing batch behavior.
 
 | Feature | Enables |
 | --- | --- |
-| `parallel` | Rayon batch encoding for TikToken, Tekken, Ergo, and fastokens |
+| `parallel` | Parallel batch encoding for all enabled backends |
 | `hf` | Hugging Face backend |
 | `fastokens` | FastTokenizer and FastTikTokenTokenizer; includes `hf` for decoding |
 | `baseten` | BasetenTokenizer |
@@ -33,11 +33,15 @@ dependency graph contains no Rayon. Loading a Hugging Face JSON tokenizer throug
 the file factory requires `hf`; Tekken JSON files remain supported.
 
 Hugging Face `tokenizers 1.0.0`, `fastokens`, and `basetenkenizer` each depend on
-Rayon independently of `parallel`. Enabling these backend features brings Rayon
-back. Cargo unifies features, so every dependency on `dynamo-tokenizers` in a build
-must disable defaults to retain the minimal graph. `dynamo-renderer` depends on
-`dynamo-tokenizers` with default features, so a build that links `dynamo-renderer`
-gets all four features.
+Rayon independently of `parallel`. Even with `parallel` disabled,
+`BasetenTokenizer::encode_segments()` can use Rayon to encode a single prompt
+when a segment splits into multiple chunks.
+
+`dynamo-renderer` enables `hf`, `fastokens`, and `baseten`. To enable parallel
+batch encoding at runtime, enable the defaults or `parallel` on the same
+`dynamo-tokenizers` package in the normal dependency graph. With Cargo resolvers
+2 and 3, enabling `parallel` only under `[build-dependencies]` has no effect at
+runtime.
 
 ## Hugging Face backend
 
