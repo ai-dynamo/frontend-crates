@@ -1,22 +1,22 @@
-capture_selection: {"family":"minimax_m3","implementation":"vllm_python_batch","lineage":[{"family":"minimax_m3","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/vllm_python_batch-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"1b2d021e97b74b18a3efdc78fd5fc56e3990f5b9d610efa76386317aecc346de","source":"conformance/fixtures-unified-v2/families/minimax_m3/vllm_python_batch-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"minimax_m3","implementation":"vllm_python_batch","lineage":[{"family":"minimax_m3","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/vllm_python_batch-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"f8c02688ed154f31aa936a3b2fde2e900151797af32dadab21163d6fdca95115","source":"conformance/fixtures-unified-v2/families/minimax_m3/vllm_python_batch-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 execution_proof:
   receipt:
     implementation: vllm_python_batch
-    version: 0.34.0
-    artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-    extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+    version: 0.35.0
+    artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+    extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
     status: executed
     parser_apis:
       protocol: entrypoints.openai.chat_completion.protocol
       tools: tool_parsers
       reasoning: reasoning
       combined: parser.parser_manager
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: 6525d2e3cd5f19e4a33639fad456a05f65b348b69ccd98f9f2af41c2a2fd73c8
-    results_sha256: 4e67f80f09c9fd8387155c44bb3113d2ed6bdec361eba6d041974d275480fefb
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: f06f14d4df723d4593b42ece873c032332b348986511efda7baa5d713f4df36e
+    results_sha256: 291fc131b100261124e9e791c156d010bce154bb7ad4fd5322ae8d9c09e84826
   requests:
     tool_only: 486e7227a2ba5a6bcbcc02f4805184f84d263f70eb2123193dd13780413d6803
     reason_only: 26d644d7f617f9818561b3b6d854773d0583a1c8de63661dc7c02405e5b7d32a
@@ -320,45 +320,47 @@ execution_proof:
     dotted_name_shared_prefix: ec1e0ee63f2523f98b01ac7bab2f804b9bcb8f40673b4541cd69aa5a3c0d04c9
     invoke_close_inside_open_parameter_then_call: 5a48dbcffe3d959d53b5252d6884cf667750bbcd0b460e77185a3f4ac7a517f6
     invoke_close_inside_open_parameter_then_empty_call: eedaae0e32015f33744d19c0521c9c4503d70d78e0ecbe6db45322de8d677d67
+    adjacent_calls_partial_header: 2e24c1ff2809ff88ec658e64b27e56824697a5c987cb7982040e2731b24ab902
+    three_calls_partial_header: 64b089617e81de305a8c0fadef8896d5c6be1d690fb449f8878f03fc9b0079b6
     UNIFIED.40-native_quoted_reasoning_closer_default: 2a34070691399c6ec48b2c0879e28d68b3043ff44998c239fdefdae60f9988f2
     UNIFIED.40-native_raw_string_before_reasoning_closer: c7d4b4339d816fd64e7261d25129044d5347b194946938c9bf750f633b01eff7
     UNIFIED.8-native_quoted_complete_call_default: cd9f3f75236aaf938711a574d82650415fa99cf9057fdaaa10f78f6b09b621fd
-    inch_mark_before_reasoning_closer: 811b807de0e19c7e2dcf1c76d83ac0fb2fcf05fbac7d0a2ec4a5546b66bb466a
-    decade_apostrophe_before_reasoning_closer: 1bbced39e70894f372066dea13e78ad29bb4c1e62f7250502f492515bd103e57
-    decade_apostrophe_before_reasoning_closer_mixed_quotes: 3f803fe372bea13ddde0b2d119c2d42962a8f697d91b6daa20a4588d11707157
-    native_unquoted_reasoning_closer_in_sentence_then_closer: ff4f4b8799e7a73cd16afcdea3bed6d93ea6f39190f873be7536540235501d72
-    native_unquoted_reasoning_closer_in_sentence: 2275b6770ddfdc5f236d99d5d91cf85eec65c7f08e0db6522f96147deadc1387
-    native_reasoning_closer_in_quoted_sentence: 7dc8c95ac086c37f0b2a2d3db4ca27eaa7fa701f6290c4f5ee59697858a6d01e
     closed_command_quote_before_reasoning_closer: cdf8e749ead29ac11454a018e566078ded51ca475d5aaca9c4862bcf7db3a266
-    unclosed_command_quote_before_reasoning_closer: e63eeeadc493f06872bb4eb69d606a065650133a43fad37d6858a7a2ca11905b
-    unclosed_command_backtick_before_reasoning_closer: e83172d551ade696d1dcfa780e1d1366d31c3f88811a6061ecefbdaa2cffcbd0
-    sql_fragment_before_reasoning_closer: 9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a
-    quoted_name_possessive_inline_closer: fbbbc65f66e9d53ed77a4c7e61eedf4efc7bc67409e93ab3916ac639611d89ac
-    inch_mark_before_reasoning_closer_quoted_answer: fc45982d6d04969cfa67d0f25a10a57a059dfaa1036503e46381808b8ff0e810
-    unclosed_backtick_before_reasoning_closer: 8cc743eef02c13fc9fbc7970c60d51ca735baa6294e5fcb9cef2346c80c35f89
+    decade_apostrophe_before_reasoning_closer: 1bbced39e70894f372066dea13e78ad29bb4c1e62f7250502f492515bd103e57
     decade_apostrophe_before_reasoning_closer_leading_apostrophe: 66ee03df14ffd850bb723fc9a36d0637ce05d4004a0cf30886660404147b4dcd
-    unclosed_command_backtick_before_reasoning_closer_later_backticks: 2376457ac5c02c68fe14144e1d6298499a97a50de347774ea58ed21f5238457a
+    decade_apostrophe_before_reasoning_closer_mixed_quotes: 3f803fe372bea13ddde0b2d119c2d42962a8f697d91b6daa20a4588d11707157
+    inch_mark_before_reasoning_closer: 811b807de0e19c7e2dcf1c76d83ac0fb2fcf05fbac7d0a2ec4a5546b66bb466a
+    inch_mark_before_reasoning_closer_quoted_answer: fc45982d6d04969cfa67d0f25a10a57a059dfaa1036503e46381808b8ff0e810
     mixed_quotes_before_reasoning_closer: 024915a56ad6504e423badc855eecc99d2f965631cd7975e95facf6d65faa582
-    native_quoted_reasoning_closer_then_answer: de56cf79c5e4d1c2e5ae74ea253dbc8a7521209757aaf06e24db0965b6fab54c
+    native_quoted_control_then_call_progress: 9864170d31d3dfcb51eabe65b222c93d1241d0786b72d67072b32bc6d593d6b2
     native_quoted_reasoning_closer_in_sentence: 37054c355017099c2680098a28e40094bf19cbbb4b3270946028d257bc65b4c5
+    native_quoted_reasoning_closer_then_answer: de56cf79c5e4d1c2e5ae74ea253dbc8a7521209757aaf06e24db0965b6fab54c
+    native_reasoning_closer_in_quoted_sentence: 7dc8c95ac086c37f0b2a2d3db4ca27eaa7fa701f6290c4f5ee59697858a6d01e
+    native_unquoted_reasoning_closer_in_sentence: 2275b6770ddfdc5f236d99d5d91cf85eec65c7f08e0db6522f96147deadc1387
+    native_unquoted_reasoning_closer_in_sentence_then_closer: ff4f4b8799e7a73cd16afcdea3bed6d93ea6f39190f873be7536540235501d72
+    quoted_name_possessive_inline_closer: fbbbc65f66e9d53ed77a4c7e61eedf4efc7bc67409e93ab3916ac639611d89ac
     reason_markup_in_arg_empty_span_then_text: f25d9ec0992384399d8500e43c9bf89dd6a8c966244afb8986130bcd23d00dbc
     reason_markup_in_arg_empty_span_then_text_with_path: f91becea97aa998c55c226e1a125081af1248bb34eb24679c0c3f74d657d6c0b
-    native_quoted_control_then_call_progress: 9864170d31d3dfcb51eabe65b222c93d1241d0786b72d67072b32bc6d593d6b2
+    sql_fragment_before_reasoning_closer: 9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a
+    unclosed_backtick_before_reasoning_closer: 8cc743eef02c13fc9fbc7970c60d51ca735baa6294e5fcb9cef2346c80c35f89
+    unclosed_command_backtick_before_reasoning_closer: e83172d551ade696d1dcfa780e1d1366d31c3f88811a6061ecefbdaa2cffcbd0
+    unclosed_command_backtick_before_reasoning_closer_later_backticks: 2376457ac5c02c68fe14144e1d6298499a97a50de347774ea58ed21f5238457a
+    unclosed_command_quote_before_reasoning_closer: e63eeeadc493f06872bb4eb69d606a065650133a43fad37d6858a7a2ca11905b
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_5768aa9ad7b610eb
+  origin: origin_9e0db00c6fe88523
 origins:
-  origin_5768aa9ad7b610eb:
-    crate_version: 0.34.0
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: 6525d2e3cd5f19e4a33639fad456a05f65b348b69ccd98f9f2af41c2a2fd73c8
+  origin_9e0db00c6fe88523:
+    crate_version: 0.35.0
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: f06f14d4df723d4593b42ece873c032332b348986511efda7baa5d713f4df36e
 producers:
-  producer_b4ab9302c6237977:
+  producer_bedcebd82fac27e9:
     captured_with:
-      vllm_python_batch: 0.34.0
-    capture_origin: origin_5768aa9ad7b610eb
+      vllm_python_batch: 0.35.0
+    capture_origin: origin_9e0db00c6fe88523
 contexts:
   context_707dc69eabc3a207:
     mode: unified
@@ -1389,8 +1391,8 @@ contexts:
           arguments:
             value: '{''a'':1}'
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/minimax_m3/vllm_python_batch-0.34.0.yaml
-  producer: producer_b4ab9302c6237977
+  member: conformance/fixtures-unified-v2/families/minimax_m3/vllm_python_batch-0.35.0.yaml
+  producer: producer_bedcebd82fac27e9
   context: context_707dc69eabc3a207
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
@@ -1408,6 +1410,12 @@ records:
   UNIFIED.8-native_quoted_complete_call_default:
     case_key: UNIFIED.8-native_quoted_complete_call_default
     request: cd9f3f75236aaf938711a574d82650415fa99cf9057fdaaa10f78f6b09b621fd
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
+  adjacent_calls_partial_header:
+    case_key: adjacent_calls_partial_header
+    request: 2e24c1ff2809ff88ec658e64b27e56824697a5c987cb7982040e2731b24ab902
     unavailable:
       code: unsupported_request_mode
       detail: Legacy batch API cannot apply this authored initialization or finish reason
@@ -4199,6 +4207,12 @@ records:
         name: get_weather
         arguments:
           city: Paris
+  three_calls_partial_header:
+    case_key: three_calls_partial_header
+    request: 64b089617e81de305a8c0fadef8896d5c6be1d690fb449f8878f03fc9b0079b6
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
   tool_block_never_closed_then_text:
     case_key: tool_block_never_closed_then_text
     context: context_195eb1b7be445952

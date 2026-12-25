@@ -1,39 +1,39 @@
-capture_selection: {"family":"minimax_m3","implementation":"vllm_python","lineage":[{"family":"minimax_m3","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/vllm_python-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"10f2532c113ec9c41db924f2002db68b79dc163b4713a225e5be0ce386350427","source":"conformance/fixtures-unified-v2/families/minimax_m3/vllm_python-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"minimax_m3","implementation":"vllm_python","lineage":[{"family":"minimax_m3","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/minimax_m3/vllm_python-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"c31f2b89dd0ba497a9f998413b278fcf33d2fe00622e7e4fa5bd84cc41ba14d3","source":"conformance/fixtures-unified-v2/families/minimax_m3/vllm_python-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: legacy
   captured_with:
-    vllm_python: 0.34.0
+    vllm_python: 0.35.0
 origins: {}
 producers:
-  producer_48a18b546ec28556:
+  producer_9cec5326e97d1818:
     captured_with:
-      vllm_python: 0.34.0
+      vllm_python: 0.35.0
 contexts:
-  context_a972412c5f4bba5c:
+  context_a0e8522a2a90f657:
     mode: unified
     record_metadata:
       vllm_capture_provenance:
         implementation: vllm_python
-        version: 0.34.0
-        artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-        extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+        version: 0.35.0
+        artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+        extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
         status: executed
         parser_apis:
           protocol: entrypoints.openai.chat_completion.protocol
           tools: tool_parsers
           reasoning: reasoning
           combined: parser.parser_manager
-        source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-        adapter_sha256: aa1bb58b98296504d9b08c3b3399e86f324041c9a4cc798f764c8be1272b3cda
-        job_sha256: 44201ee27bb12946b0ac11e4ba3e930b806f3e7fc6e90665d95aaa26a6f3b457
-        results_sha256: c9dd0f7283156adb1975ac2cee70c67f36f3dbfc5e0c63a2f1a1a2ff3fb311d9
+        source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+        adapter_sha256: ae9adaeae664bfd729b5798c7cee29afcad9b1a3300831acc551dffd4b72a870
+        job_sha256: cbe15e84014309abd48e776561594c67ac7cff4bdc435a19a2cb8c06a9b0fa1c
+        results_sha256: 111aa411d1e0fe06fedc3b3380f66d0cb53d907144304a9d8e24a6261db5bc90
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/minimax_m3/vllm_python-0.34.0.yaml
-  producer: producer_48a18b546ec28556
-  context: context_a972412c5f4bba5c
+  member: conformance/fixtures-unified-v2/families/minimax_m3/vllm_python-0.35.0.yaml
+  producer: producer_9cec5326e97d1818
+  context: context_a0e8522a2a90f657
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
     case_key: UNIFIED.40-native_quoted_reasoning_closer_default
@@ -98,6 +98,12 @@ records:
           arguments: '{"city": "Paris"}'
       - expected: []
       - expected: []
+  adjacent_calls_partial_header:
+    case_key: adjacent_calls_partial_header
+    request: 2e24c1ff2809ff88ec658e64b27e56824697a5c987cb7982040e2731b24ab902
+    unavailable:
+      code: peer_termination_unsupported
+      detail: Published parser capture supports serving stop/length termination only
   arg_array_quoted_parameter_close:
     case_key: arg_array_quoted_parameter_close
     request: fb95f37a250aeb28486a965ce99333883e9ebfb77dbd0021ed91f1efa7412b1c
@@ -10133,6 +10139,12 @@ records:
       - expected: []
       - expected: []
       - expected: []
+  three_calls_partial_header:
+    case_key: three_calls_partial_header
+    request: 64b089617e81de305a8c0fadef8896d5c6be1d690fb449f8878f03fc9b0079b6
+    unavailable:
+      code: peer_termination_unsupported
+      detail: Published parser capture supports serving stop/length termination only
   tool_block_never_closed_then_text:
     case_key: tool_block_never_closed_then_text
     request: 34d55b136396e4ae83b74fb4bee50513a60569c64f5cc8fb6a2fc7a8d618af04

@@ -1,22 +1,22 @@
-capture_selection: {"family":"gpt_oss","implementation":"vllm_python_batch","lineage":[{"family":"gpt_oss","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/vllm_python_batch-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"74f3e6007c8b82d0d7f5986247c802be346825b9ce2e31e15f28c7f5eac1d64a","source":"conformance/fixtures-unified-v2/families/gpt_oss/vllm_python_batch-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"gpt_oss","implementation":"vllm_python_batch","lineage":[{"family":"gpt_oss","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/gpt_oss/vllm_python_batch-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"f1dd9fde690705978449aa72ad28bcc9ebc73ab2b127b867d6b08ada7d9c3326","source":"conformance/fixtures-unified-v2/families/gpt_oss/vllm_python_batch-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 execution_proof:
   receipt:
     implementation: vllm_python_batch
-    version: 0.34.0
-    artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-    extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+    version: 0.35.0
+    artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+    extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
     status: executed
     parser_apis:
       protocol: entrypoints.openai.chat_completion.protocol
       tools: tool_parsers
       reasoning: reasoning
       combined: parser.parser_manager
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: f45293b198b9d44be91ab372a0750f47460c8a6aa16414c76ba83d9d1d705648
-    results_sha256: 135d4d08e68211fbb0a86cc3ade19028cfec72d63d3bc2ef014aaa1af4b782c6
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: 820a40ae2cdb25f53f7092dd0c0546d9e86ce7a1c3bea263b5fc95cdb5a01bc0
+    results_sha256: 007180c5ecf47aa5e426abbba590052953ac05cd755c6248cded93a68c8cee5e
   requests:
     tool_only: 43921ce505d4030c97f5518c9e93e52f41ffaac3fbcd3743353fdc5a48e35963
     reason_only: 94f4fb3ce45f4f2cfa5413846997af2f8f15c5438a95ccbafb3ca8e60e9974e9
@@ -266,44 +266,46 @@ execution_proof:
     gpt_oss_unclosed_commentary_then_empty_quoted_final: 1d0753dd9470a381e9d795ce7c2b615390c76618d576432a13a9760754fdf5ee
     gpt_oss_unclosed_commentary_then_quoted_final: 0dbd67584d590c41a76359947c25247f60e5f6cbae348d4e17b555827e9909ba
     gpt_oss_quoted_call_header_then_visible_prose: 489177477cbea4bedae23d91d09403ac58f06da04ba7d4a937bb188537520c95
+    adjacent_calls_partial_header: 0d9f4d2361fcc52af65b0abdd222b8372a465db1f76b6e9ec48e31b43ebeed62
+    three_calls_partial_header: d86ab3ecf62c4f0cf1ba0b3288a732ba4104f5e148007b50eebf4bfa0f635210
     UNIFIED.40-native_quoted_reasoning_closer_default: 0cb3ba38b80b8577795be6aebdb59f5634dfb046261c3c3adaedaaf650aab2a9
     UNIFIED.40-native_raw_string_before_reasoning_closer: 20b812d86994ea8308bfba9a00c1f8cdad17fad46c81c151b17ce493915f3e75
     UNIFIED.8-native_quoted_complete_call_default: 5abd903eb0ba84ae1fa6e25498e14aa87a25702c8374e9e41606f487b3b77c14
-    inch_mark_before_reasoning_closer: cc894a32bbc1d9430900b78317fcb49c2adb1bfb9f8d7d445e50c973cfbc4e7b
-    decade_apostrophe_before_reasoning_closer: 1555e38d937cd90f659d8491e9bfdd534918c9592c1eb8bc4942619f64e54242
-    decade_apostrophe_before_reasoning_closer_mixed_quotes: 0e8ea222492942984e8915142b762370f12f2cd3ee2ee98ebd20a09f02841f7c
-    native_unquoted_reasoning_closer_in_sentence_then_closer: 2e498278a70bd5cbd1fda2c0782f4b0e488b066969cc0e8ad6c826a0099fd760
-    native_unquoted_reasoning_closer_in_sentence: 3ca79e581ef21dc2ed734727ac7c9b331ac0603c706bb9aa769bf15dfb5c1856
-    native_reasoning_closer_in_quoted_sentence: 987baebdf838f32082c86ef89fac7b6a838291a9bff82da64f24038386c7fcfa
     closed_command_quote_before_reasoning_closer: fd0dfa139b742314566478a61c4be2f88d2a893afee2452531ea99e18f153d8a
-    unclosed_command_quote_before_reasoning_closer: 9a783a11157dd4e26d68a786f811da88d20e1b61793bfa849debbc5ccec17c3e
-    unclosed_command_backtick_before_reasoning_closer: 70fa6141bab2993f774552f030e804c62fd794c5a76f2956240eebab83f51527
-    sql_fragment_before_reasoning_closer: 0c4f66249b1e33cf4b40121b46055ac749dfa84be82efd21eb08fa0d83d0b9e8
-    quoted_name_possessive_inline_closer: 0d125123b3255119dae876ccc92e735db0fe987d98ac012e9cc61eba251fb287
-    inch_mark_before_reasoning_closer_quoted_answer: 649b193c7b27aeb47358fbc1fe986b894cd2d6a4f7f243c2432ea688bcec27f6
-    unclosed_backtick_before_reasoning_closer: 9d50545196129788019dcf8b8126b571be1af71caebbfff71075713d5f70443a
+    decade_apostrophe_before_reasoning_closer: 1555e38d937cd90f659d8491e9bfdd534918c9592c1eb8bc4942619f64e54242
     decade_apostrophe_before_reasoning_closer_leading_apostrophe: 31b05a2234f46b3dca89556abf4436506617593086530131486cd5a4970e1c4d
-    unclosed_command_backtick_before_reasoning_closer_later_backticks: 5f9f921ac4c573bd7a5938cab8817697775f941cb5a553a64be892c634576d08
+    decade_apostrophe_before_reasoning_closer_mixed_quotes: 0e8ea222492942984e8915142b762370f12f2cd3ee2ee98ebd20a09f02841f7c
+    inch_mark_before_reasoning_closer: cc894a32bbc1d9430900b78317fcb49c2adb1bfb9f8d7d445e50c973cfbc4e7b
+    inch_mark_before_reasoning_closer_quoted_answer: 649b193c7b27aeb47358fbc1fe986b894cd2d6a4f7f243c2432ea688bcec27f6
     mixed_quotes_before_reasoning_closer: 88cbbcbded88c3cb413f3e6f263e6bcfb45afa1b161871cc024de39c418410ca
-    native_quoted_reasoning_closer_then_answer: 2f55f7108d54877204bd2549f82074309b77e5ed5b278c3e50d9d84e5dfedfdb
     native_quoted_reasoning_closer_in_sentence: a989f8f104cba6071fb14284436dea1981c22975daa106e6553077696948844c
+    native_quoted_reasoning_closer_then_answer: 2f55f7108d54877204bd2549f82074309b77e5ed5b278c3e50d9d84e5dfedfdb
+    native_reasoning_closer_in_quoted_sentence: 987baebdf838f32082c86ef89fac7b6a838291a9bff82da64f24038386c7fcfa
+    native_unquoted_reasoning_closer_in_sentence: 3ca79e581ef21dc2ed734727ac7c9b331ac0603c706bb9aa769bf15dfb5c1856
+    native_unquoted_reasoning_closer_in_sentence_then_closer: 2e498278a70bd5cbd1fda2c0782f4b0e488b066969cc0e8ad6c826a0099fd760
+    quoted_name_possessive_inline_closer: 0d125123b3255119dae876ccc92e735db0fe987d98ac012e9cc61eba251fb287
     reason_markup_in_arg_empty_span_then_text: 32413cfebffbd44e253fadc807cb8fb978a95f80883c21e1a8c2342b17124b86
     reason_markup_in_arg_empty_span_then_text_with_path: a492e96fdfe6ecedc8d5e8f8015f0fded4c6d09ac8b7fef597a9b50e71f07d42
+    sql_fragment_before_reasoning_closer: 0c4f66249b1e33cf4b40121b46055ac749dfa84be82efd21eb08fa0d83d0b9e8
+    unclosed_backtick_before_reasoning_closer: 9d50545196129788019dcf8b8126b571be1af71caebbfff71075713d5f70443a
+    unclosed_command_backtick_before_reasoning_closer: 70fa6141bab2993f774552f030e804c62fd794c5a76f2956240eebab83f51527
+    unclosed_command_backtick_before_reasoning_closer_later_backticks: 5f9f921ac4c573bd7a5938cab8817697775f941cb5a553a64be892c634576d08
+    unclosed_command_quote_before_reasoning_closer: 9a783a11157dd4e26d68a786f811da88d20e1b61793bfa849debbc5ccec17c3e
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_2e191dc2fd2af303
+  origin: origin_e735f2271a728a35
 origins:
-  origin_2e191dc2fd2af303:
-    crate_version: 0.34.0
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: f45293b198b9d44be91ab372a0750f47460c8a6aa16414c76ba83d9d1d705648
+  origin_e735f2271a728a35:
+    crate_version: 0.35.0
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: 820a40ae2cdb25f53f7092dd0c0546d9e86ce7a1c3bea263b5fc95cdb5a01bc0
 producers:
-  producer_a1356df5cef2f442:
+  producer_3b11253c7c3ea433:
     captured_with:
-      vllm_python_batch: 0.34.0
-    capture_origin: origin_2e191dc2fd2af303
+      vllm_python_batch: 0.35.0
+    capture_origin: origin_e735f2271a728a35
 contexts:
   context_707dc69eabc3a207:
     mode: unified
@@ -1096,8 +1098,8 @@ contexts:
         normal_text: ''
         calls: []
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/gpt_oss/vllm_python_batch-0.34.0.yaml
-  producer: producer_a1356df5cef2f442
+  member: conformance/fixtures-unified-v2/families/gpt_oss/vllm_python_batch-0.35.0.yaml
+  producer: producer_3b11253c7c3ea433
   context: context_707dc69eabc3a207
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
@@ -1115,6 +1117,12 @@ records:
   UNIFIED.8-native_quoted_complete_call_default:
     case_key: UNIFIED.8-native_quoted_complete_call_default
     request: 5abd903eb0ba84ae1fa6e25498e14aa87a25702c8374e9e41606f487b3b77c14
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
+  adjacent_calls_partial_header:
+    case_key: adjacent_calls_partial_header
+    request: 0d9f4d2361fcc52af65b0abdd222b8372a465db1f76b6e9ec48e31b43ebeed62
     unavailable:
       code: unsupported_request_mode
       detail: Legacy batch API cannot apply this authored initialization or finish reason
@@ -2992,6 +3000,12 @@ records:
         name: get_weather
         arguments:
           city: Paris
+  three_calls_partial_header:
+    case_key: three_calls_partial_header
+    request: d86ab3ecf62c4f0cf1ba0b3288a732ba4104f5e148007b50eebf4bfa0f635210
+    unavailable:
+      code: unsupported_request_mode
+      detail: Legacy batch API cannot apply this authored initialization or finish reason
   tool_block_never_closed_then_text:
     case_key: tool_block_never_closed_then_text
     context: context_cf877c8043dbf693
