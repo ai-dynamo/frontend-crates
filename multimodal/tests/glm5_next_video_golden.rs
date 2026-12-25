@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::glm5_next::{
-    Glm5NextImageSpec, Glm5NextVideoBudget, Glm5NextVideoFit,
+    Glm5NextImageSpec, Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoPrompt,
 };
 use dynamo_multimodal::processor::{
     DecodedMedia, Modality, PositionOutput, ProcessedItem, TensorData, TextEncoder,
@@ -23,10 +23,10 @@ use dynamo_multimodal::token_layout;
 use dynamo_multimodal::video::sample::{FrameRule, GlmWalk, SparseClip, plan_frames};
 
 /// Per case, the fields where SGLang differs from HF. SGLang resizes the
-/// frames itself (stretched to the canvas, uint8 bicubic) before HF's
-/// processor runs, so pixels differ everywhere; it splits the video budget
+/// frames itself (stretched to the canvas, or for GLM-5.4 padded, float
+/// bicubic) before HF's processor runs, so pixels differ everywhere; it splits the video budget
 /// across a request's videos; and HF keeps no frame of a clip under 0.5 s.
-const KNOWN_GAPS: [(&str, &[&str]); 7] = [
+const KNOWN_GAPS: [(&str, &[&str]); 8] = [
     ("fps30_3s", &["pixel_values_videos_blake3"]),
     ("odd_fill", &["pixel_values_videos_blake3"]),
     ("slow_source", &["pixel_values_videos_blake3"]),
@@ -35,6 +35,15 @@ const KNOWN_GAPS: [(&str, &[&str]); 7] = [
     ("budget_cut", &["pixel_values_videos_blake3"]),
     (
         "video_image_video",
+        &[
+            "video_grids",
+            "input_ids",
+            "video_spans",
+            "pixel_values_videos_blake3",
+        ],
+    ),
+    (
+        "glm_loop_pad",
         &[
             "video_grids",
             "input_ids",
@@ -97,13 +106,33 @@ struct Case {
     sglang_differs: Vec<String>,
 }
 
-/// The tokenizer's ids for each timestamp text, as the generator recorded them.
+/// The tokenizer's ids for each timestamp text, as the generator recorded them,
+/// between the ids of the video and image tokens in `tokenizer.json`. A decoded
+/// prompt is its ids as JSON.
 struct Recorded(HashMap<String, Vec<i32>>);
 
 impl TextEncoder for Recorded {
+    fn decode(&self, ids: &[i32]) -> dynamo_multimodal::Result<String> {
+        Ok(serde_json::json!(ids).to_string())
+    }
+
     fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
-        (self.0.get(text).cloned())
-            .ok_or_else(|| MmError::invalid_input(format!("no recorded ids for {text:?}")))
+        if let Ok(ids) = serde_json::from_str(text) {
+            return Ok(ids);
+        }
+        let groups = (text.strip_prefix("<|begin_of_video|>"))
+            .and_then(|text| text.strip_suffix("<|end_of_video|>"))
+            .unwrap();
+        let mut ids = vec![154832];
+        for group in groups.split_inclusive(" seconds") {
+            let recorded = (group.strip_prefix("<|begin_of_image|><|image|><|end_of_image|>"))
+                .and_then(|timestamp| self.0.get(timestamp))
+                .ok_or_else(|| MmError::invalid_input(format!("no recorded ids for {group:?}")))?;
+            ids.extend([154830, 154854, 154831]);
+            ids.extend(recorded);
+        }
+        ids.push(154833);
+        Ok(ids)
     }
 }
 
@@ -137,6 +166,7 @@ fn follow_hf(mut pixels: Glm5NextImageSpec) -> Glm5NextImageSpec {
     let video = pixels.planner.video.as_mut().unwrap();
     video.fit = Glm5NextVideoFit::Pad;
     video.budget = Glm5NextVideoBudget::PerVideo;
+    video.prompt = Glm5NextVideoPrompt::Splice;
     pixels
 }
 

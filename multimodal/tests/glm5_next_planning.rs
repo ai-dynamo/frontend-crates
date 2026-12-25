@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use dynamo_multimodal::MmError;
-use dynamo_multimodal::models::glm5_next::Glm5NextSpec;
+use dynamo_multimodal::models::glm5_next::{Glm5NextSpec, Glm5NextVideoPrompt};
 use dynamo_multimodal::models::qwen_vl::Resampler;
-use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, Modality};
+use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, Modality, TextEncoder};
 use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, glm5_next_pixel_spec, processor_from_spec,
     spec_from_hf_configs, spec_from_model_dir,
@@ -317,6 +317,16 @@ fn refuses_missing_geometry_bad_ids_and_vision_config_drift() {
     let mut config: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
     config["vision_config"]["spatial_merge_size"] = 1.into();
     invalid(&config.to_string(), &pre);
+    let mut config: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
+    config["vision_config"]["in_channels"] = 4.into();
+    invalid(&config.to_string(), &pre);
+
+    let mut config: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
+    config["configuration_files"] = serde_json::json!(["config.5.19.0.json"]);
+    assert!(matches!(
+        glm_spec(&config.to_string(), GLM53_PROCESSOR_CONFIG),
+        Err(MmError::Unsupported { .. })
+    ));
 
     let mut renamed: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
     renamed["model_type"] = "glm4v".into();
@@ -324,6 +334,47 @@ fn refuses_missing_geometry_bad_ids_and_vision_config_drift() {
         spec_from_hf_configs(&renamed.to_string(), GLM53_PROCESSOR_CONFIG),
         Err(MmError::Unsupported { .. })
     ));
+}
+
+/// The transformers config class builds the vision tower with patch 14, merge 2
+/// and temporal patch 2 when `vision_config` omits them.
+#[test]
+fn an_omitted_vision_field_takes_the_class_default() {
+    for model_type in ["glm5_next", "glm_loop"] {
+        for (field, knob, other) in [
+            ("patch_size", "patch_size", 16),
+            ("spatial_merge_size", "merge_size", 1),
+            ("temporal_patch_size", "temporal_patch_size", 1),
+        ] {
+            let mut config: serde_json::Value = serde_json::from_str(GLM53_CONFIG).unwrap();
+            config["model_type"] = model_type.into();
+            let vision = config["vision_config"].as_object_mut().unwrap();
+            vision.remove(field);
+            let config = config.to_string();
+            let with = |part: &str| {
+                let mut pre: serde_json::Value =
+                    serde_json::from_str(GLM53_PROCESSOR_CONFIG).unwrap();
+                pre[part][knob] = other.into();
+                pre.to_string()
+            };
+            let pixels = glm5_next_pixel_spec(&config, GLM53_PROCESSOR_CONFIG).unwrap();
+            assert!(pixels.planner.video.is_some(), "{model_type} {field}");
+            assert!(
+                matches!(
+                    glm_spec(&config, &with("image_processor")),
+                    Err(MmError::InvalidInput { .. })
+                ),
+                "{model_type} {field}"
+            );
+            let video = with("video_processor");
+            let planner = glm_spec(&config, &video).unwrap();
+            assert_eq!(planner.video, None, "{model_type} {field}");
+            assert!(
+                glm5_next_pixel_spec(&config, &video).is_err(),
+                "{model_type} {field}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -468,4 +519,111 @@ fn an_unhonored_video_block_leaves_video_off() {
             .video,
         None
     );
+}
+
+/// The ids of the video text, and those of the decoded prompt when the host can decode.
+struct Ids(Vec<i32>, Option<Vec<i32>>);
+
+impl TextEncoder for Ids {
+    fn decode(&self, _ids: &[i32]) -> dynamo_multimodal::Result<String> {
+        let decoded = self.1.as_ref().map(|_| "decoded prompt".to_string());
+        decoded.ok_or_else(|| MmError::unsupported("cannot decode"))
+    }
+
+    fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
+        if text == "decoded prompt" {
+            return Ok(self.1.clone().unwrap());
+        }
+        assert_eq!(
+            text,
+            "<|begin_of_video|><|begin_of_image|><|image|><|end_of_image|>0.0 seconds\
+             <|begin_of_image|><|image|><|end_of_image|>1.0 seconds<|end_of_video|>"
+        );
+        Ok(self.0.clone())
+    }
+}
+
+#[test]
+fn a_video_layout_refuses_a_tokenizer_that_differs_from_the_spec() {
+    let pixels = glm5_next_pixel_spec(GLM53_CONFIG, GLM53_PROCESSOR_CONFIG).unwrap();
+    let family = build_processor(ProcessorSpec::Glm5NextImage(pixels)).unwrap();
+    let video = DecodedMedia::Video {
+        rgb: vec![0; 4 * 112 * 112 * 3],
+        height: 112,
+        width: 112,
+        frame_indices: vec![0, 2, 4, 6],
+        fps: 4.0,
+    };
+    let prompt = [154832, 154855, 154833];
+    let items = family.process_items(&prompt, &[video]).unwrap();
+    let layout = |prompt: &[i32], ids: &[i32]| {
+        let text = Ids(ids.to_vec(), Some(prompt.to_vec()));
+        family.layout_with_text(prompt, &items, &text)
+    };
+
+    let (zero, one) = ([15, 13, 15, 6486], [16, 13, 15, 6486]);
+    let group = [BEGIN_OF_IMAGE, IMAGE, END_OF_IMAGE];
+    let shipped = [&[154832][..], &group, &zero, &group, &one, &[154833]].concat();
+    let layout_of_shipped = layout(&prompt, &shipped).unwrap();
+    let expanded = apply_layout(&prompt, &layout_of_shipped, &[32], usize::MAX).unwrap();
+    let frame = [&[BEGIN_OF_IMAGE][..], &[IMAGE; 16], &[END_OF_IMAGE]].concat();
+    assert_eq!(
+        expanded.input_ids,
+        [&[154832][..], &frame, &zero, &frame, &one, &[154833]].concat()
+    );
+    assert_eq!(expanded.feature_ranges, vec![vec![2..18, 24..40]]);
+
+    let swap = |from: i32| -> Vec<i32> {
+        let other = |&id: &i32| if id == from { 154840 } else { id };
+        shipped.iter().map(other).collect()
+    };
+    // One token for `<|end_of_image|>0`, ` seconds<|begin_of_image|>`,
+    // `<|begin_of_video|><|begin_of_image|>` and ` seconds<|end_of_video|>`.
+    let merge = |at: usize, id: i32| [&shipped[..at], &[id], &shipped[at + 2..]].concat();
+    let refused = |prompt: &[i32], ids: &[i32]| {
+        assert!(
+            matches!(layout(prompt, ids), Err(MmError::Unsupported { .. })),
+            "{prompt:?} {ids:?}"
+        );
+    };
+    for ids in [
+        swap(BEGIN_OF_IMAGE),
+        swap(IMAGE),
+        swap(END_OF_IMAGE),
+        merge(3, 154856),
+        merge(7, 154856),
+        merge(0, 154856),
+        merge(14, 154856),
+        vec![],
+    ] {
+        refused(&prompt, &ids);
+    }
+    // The prompt has the delimiter's other id when a merged token takes its id.
+    refused(&[154856, 154855, 154833], &merge(0, 154832));
+    refused(&[154832, 154855, 154856], &merge(14, 154833));
+    refused(&[154855], &shipped);
+
+    // An added token `café`, whose decoded text encodes to two ids, and no decoder.
+    let prompt = [154856, 154832, 154855, 154833];
+    assert!(layout(&prompt, &shipped).is_ok());
+    for decoded in [Some(vec![68296, 5691, 154832, 154855, 154833]), None] {
+        let text = Ids(shipped.clone(), decoded.clone());
+        assert!(
+            matches!(
+                family.layout_with_text(&prompt, &items, &text),
+                Err(MmError::Unsupported { .. })
+            ),
+            "{decoded:?}"
+        );
+    }
+
+    let mut pixels = glm5_next_pixel_spec(GLM53_CONFIG, GLM53_PROCESSOR_CONFIG).unwrap();
+    pixels.planner.video.as_mut().unwrap().prompt = Glm5NextVideoPrompt::Splice;
+    let family = build_processor(ProcessorSpec::Glm5NextImage(pixels)).unwrap();
+    let layout = family
+        .layout_with_text(&prompt, &items, &Ids(shipped.clone(), None))
+        .unwrap();
+    let expanded = apply_layout(&prompt, &layout, &[32], usize::MAX).unwrap();
+    assert_eq!(expanded.input_ids[..2], [154856, 154832]);
+    assert_eq!(expanded.feature_ranges, vec![vec![3..19, 25..41]]);
 }

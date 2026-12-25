@@ -8,14 +8,17 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::MmError;
+use dynamo_multimodal::models::glm5_next::{
+    Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoPrompt,
+};
 use dynamo_multimodal::models::qwen_vl::Resampler;
 use dynamo_multimodal::models::step3_vl::Step3VlSizing;
 use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, PositionOutput};
 use dynamo_multimodal::registry::PositionKind::{self, MRope, Rope1D};
 use dynamo_multimodal::registry::ResizeOwner::{self, Family, ImageProcessor};
 use dynamo_multimodal::registry::{
-    MediaTokenIds, ProcessorSpec, build_processor, glm5_next_pixel_spec, spec_from_hf_configs,
-    spec_from_model_dir,
+    MediaSettings, MediaTokenIds, ProcessorSpec, build_processor, glm5_next_pixel_spec,
+    spec_from_hf_configs, spec_from_model_dir,
 };
 use serde_json::{Value, json};
 
@@ -336,6 +339,18 @@ fn inkling2() -> Checkpoint {
             .into(),
         facts: (Rope1D, Family, false, (200054, None, None, None)),
     }
+}
+
+// zai-org/GLM-5.4 ships GLM-5.3-Flash's processor_config.json.
+fn glm_loop() -> Checkpoint {
+    let mut checkpoint = glm5_next();
+    let config = &mut checkpoint.files[0].1;
+    config["architectures"] = json!(["GlmLoopForConditionalGeneration"]);
+    config["model_type"] = json!("glm_loop");
+    config["text_config"]["model_type"] = json!("glm_loop_text");
+    config["vision_config"]["model_type"] = json!("glm_loop_vision");
+    checkpoint.name = "glm_loop";
+    checkpoint
 }
 
 fn glm5_next_without_pixel_knobs() -> Checkpoint {
@@ -767,12 +782,13 @@ fn step3_checkpoints() -> [Checkpoint; 4] {
     ]
 }
 
-fn checkpoints() -> [Checkpoint; 19] {
+fn checkpoints() -> [Checkpoint; 20] {
     [
         qwen25_vl(),
         qwen3_vl(),
         qwen3_omni(),
         glm5_next(),
+        glm_loop(),
         glm5_next_without_pixel_knobs(),
         deepseek_v41(),
         kimi_k3(),
@@ -889,6 +905,270 @@ fn glm5_next_pixel_spec_counts_as_its_count_only_planner() {
         panic!("glm5_next does not resolve to the count-only spec");
     };
     assert_eq!(pixel.planner, planner);
+}
+
+/// `Glm4vProcessor` labels a frame `0`, not `0.0 seconds`.
+#[test]
+fn glm_refuses_another_processor_class_that_auto_processor_selects() {
+    let other = json!("Glm4vProcessor");
+    for shipped in [glm5_next, glm_loop] {
+        let mut in_processor = shipped();
+        in_processor.files[1].1["processor_class"] = other.clone();
+        let mut in_config = shipped();
+        in_config.files[1].1["processor_class"] = Value::Null;
+        in_config.files[0].1["processor_class"] = other.clone();
+        for checkpoint in [in_processor, in_config] {
+            let [config, processor] = [0, 1].map(|file| checkpoint.files[file].1.to_string());
+            for error in [
+                spec_from_hf_configs(&config, &processor).err(),
+                glm5_next_pixel_spec(&config, &processor).err(),
+                spec_from_model_dir(&checkpoint.dir().0).err(),
+            ] {
+                assert!(
+                    matches!(error, Some(MmError::Unsupported { .. })),
+                    "{config} {processor}: {error:?}"
+                );
+            }
+        }
+
+        // AutoProcessor reads tokenizer_config.json only when no processor file names a class.
+        let mut in_tokenizer = shipped();
+        in_tokenizer.files.push((
+            "tokenizer_config.json",
+            json!({"processor_class": other.clone()}),
+        ));
+        let spec = spec_from_model_dir(&in_tokenizer.dir().0).unwrap();
+        let name = in_tokenizer.name;
+        assert_eq!(checked_facts(name, &spec), in_tokenizer.facts, "{name}");
+        in_tokenizer.files[1].1["processor_class"] = Value::Null;
+        let resolved = spec_from_model_dir(&in_tokenizer.dir().0);
+        assert!(
+            matches!(resolved, Err(MmError::Unsupported { .. })),
+            "{resolved:?}"
+        );
+    }
+}
+
+/// transformers takes the image or video class that the settings omit from `config.json`.
+#[test]
+fn glm_refuses_another_image_or_video_class_that_config_json_selects() {
+    for shipped in [glm5_next, glm_loop] {
+        let edited = |part: &str, block: Value, model: Value| {
+            let [mut config, mut processor] = [0, 1].map(|file| shipped().files[file].1.clone());
+            let settings = processor[part].as_object_mut().unwrap();
+            settings.remove(&format!("{part}_type"));
+            settings.extend(block.as_object().unwrap().clone());
+            let config_fields = config.as_object_mut().unwrap();
+            config_fields.extend(model.as_object().unwrap().clone());
+            (config, processor)
+        };
+        let pixels = |(config, processor): &(Value, Value)| {
+            glm5_next_pixel_spec(&config.to_string(), &processor.to_string())
+        };
+        let shipped_pixels = pixels(&edited("image_processor", json!({}), json!({}))).unwrap();
+        assert!(shipped_pixels.planner.video.is_some());
+
+        let image = "image_processor";
+        let own = json!({"image_processor_type": "Glm5NextImageProcessor"});
+        let other = json!({"image_processor_type": "Glm4vImageProcessor"});
+        for (block, model) in [(json!({}), &own), (own.clone(), &other)] {
+            assert_eq!(
+                pixels(&edited(image, block, model.clone())).unwrap(),
+                shipped_pixels
+            );
+        }
+        for model in [
+            other,
+            json!({"auto_map": {"AutoImageProcessor": "x.XImageProcessor"}}),
+            json!({"auto_map": {"AutoConfig": "x.XConfig"}}),
+        ] {
+            let (config, processor) = edited(image, json!({}), model);
+            let flat = processor[image].clone();
+            let nested = ModelDir::new(&[
+                ("config.json", config.clone()),
+                ("processor_config.json", processor.clone()),
+            ]);
+            let split = ModelDir::new(&[
+                ("config.json", config.clone()),
+                ("preprocessor_config.json", flat.clone()),
+            ]);
+            for error in [
+                spec_from_hf_configs(&config.to_string(), &processor.to_string()).err(),
+                spec_from_hf_configs(&config.to_string(), &flat.to_string()).err(),
+                pixels(&(config.clone(), processor)).err(),
+                spec_from_model_dir(&nested.0).err(),
+                spec_from_model_dir(&split.0).err(),
+            ] {
+                assert!(
+                    matches!(error, Some(MmError::Unsupported { .. })),
+                    "{config}: {error:?}"
+                );
+            }
+        }
+
+        // The image class of the video block selects before config.json does.
+        let video = "video_processor";
+        let own = json!({"video_processor_type": "Glm5NextVideoProcessor"});
+        let other = json!({"video_processor_type": "Glm4vVideoProcessor"});
+        let image_class = |class: &str| json!({"image_processor_type": class});
+        for (block, model) in [
+            (json!({}), &own),
+            (own.clone(), &other),
+            (image_class("Glm5NextImageProcessor"), &other),
+        ] {
+            assert_eq!(
+                pixels(&edited(video, block, model.clone())).unwrap(),
+                shipped_pixels
+            );
+        }
+        for (block, model) in [
+            (json!({}), other.clone()),
+            (image_class("Glm5NextImageProcessorPil"), other),
+            (
+                json!({}),
+                json!({"auto_map": {"AutoVideoProcessor": "x.XVideoProcessor"}}),
+            ),
+        ] {
+            let files = edited(video, block, model);
+            let error = pixels(&files).err();
+            assert!(
+                matches!(error, Some(MmError::Unsupported { .. })),
+                "{files:?}: {error:?}"
+            );
+            let planner = spec_from_hf_configs(&files.0.to_string(), &files.1.to_string());
+            let Ok(ProcessorSpec::Glm5Next(planner)) = planner else {
+                panic!("{files:?}: {planner:?}");
+            };
+            let mut without_video = shipped_pixels.planner.clone();
+            without_video.video = None;
+            assert_eq!(planner, without_video, "{files:?}");
+        }
+    }
+}
+
+/// transformers takes settings for images and for the expanded prompt from the tokenizer files.
+#[test]
+fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
+    let settings = json!({
+        "backend": "tokenizers", "eos_token": "<|endoftext|>", "padding_side": "left",
+        "extra_special_tokens": ["<|endoftext|>", "<|system|>"], "model_max_length": 1048576,
+        "model_specific_special_tokens": {}, "tokenizer_class": "TokenizersBackend"
+    });
+    let with = |fields: &Value| {
+        let mut json = settings.clone();
+        let fields = fields.as_object().unwrap().clone();
+        json.as_object_mut().unwrap().extend(fields);
+        json
+    };
+    for shipped in [glm5_next, glm_loop] {
+        let resolve = |settings: &Value, file: Option<&'static str>| {
+            let mut files = shipped().files;
+            files.push(("tokenizer_config.json", settings.clone()));
+            files.extend(file.map(|file| (file, json!({}))));
+            spec_from_model_dir(&ModelDir::new(&files).0)
+        };
+        let pixels = |spec| match spec {
+            Ok(ProcessorSpec::Glm5NextImage(pixels)) => pixels,
+            other => panic!("{other:?}"),
+        };
+        let with_video = pixels(resolve(&settings, None));
+        assert!(with_video.planner.video.is_some());
+        let mut without_video = with_video.clone();
+        without_video.planner.video = None;
+
+        for fields in [
+            json!({"max_length": 57, "local_files_only": false}),
+            json!({"processor_class": "Glm5NextProcessor", "split_special_tokens": false}),
+            json!({"pad_token": "<|system|>", "bos_token": null}),
+        ] {
+            let spec = resolve(&with(&fields), None);
+            assert_eq!(pixels(spec), with_video, "{fields}");
+        }
+        for fields in [
+            json!({"truncation": true, "truncation_side": "left", "max_length": 57}),
+            json!({"pad_to_multiple_of": 64}),
+            json!({"tokenizer_class": "LlamaTokenizerFast"}),
+            json!({"image_token": "<|system|>"}),
+            json!({"extra_special_tokens": {"image_token": "<|system|>"}}),
+            json!({"extra_special_tokens": ["0.0 seconds"]}),
+            json!({"pad_token": "0.0 seconds"}),
+            json!({"pad_token": {"content": "<|endoftext|>", "lstrip": true}}),
+            json!({"added_tokens_decoder": {"154856": {"content": "0.0 seconds"}}}),
+        ] {
+            let spec = resolve(&with(&fields), None);
+            assert_eq!(pixels(spec), without_video, "{fields}");
+        }
+        for file in [
+            "tokenizer.json",
+            "special_tokens_map.json",
+            "added_tokens.json",
+        ] {
+            let spec = resolve(&settings, Some(file));
+            assert_eq!(pixels(spec), without_video, "{file}");
+        }
+        let served = |rules: &Value, file: (&'static str, Value)| {
+            let mut files = shipped().files;
+            files.push(file);
+            let settings = json!({"video": {"spec_patch": {"video": rules}}});
+            let settings: MediaSettings = serde_json::from_value(settings).unwrap();
+            let specs = settings.specs(&ModelDir::new(&files).0);
+            specs.video.map(|served| served.spec)
+        };
+        let mut spliced = with_video.clone();
+        let video = spliced.planner.video.as_mut().unwrap();
+        video.fit = Glm5NextVideoFit::Pad;
+        video.budget = Glm5NextVideoBudget::PerVideo;
+        video.prompt = Glm5NextVideoPrompt::Splice;
+        let splice = json!({"fit": "pad", "budget": "per_video", "prompt": "splice"});
+        let tokenizer = ("tokenizer.json", json!({}));
+        let map = |fields: Value| ("special_tokens_map.json", fields);
+        let config = |fields: Value| ("tokenizer_config.json", with(&fields));
+        for file in [tokenizer.clone(), config(json!({"pad_token": "<pad>"}))] {
+            assert_eq!(pixels(served(&splice, file)), spliced);
+        }
+        for (rules, file) in [
+            (&json!({}), tokenizer.clone()),
+            (&json!({"prompt": "retokenize"}), tokenizer),
+            (&splice, config(json!({"fps": 1}))),
+            (&splice, config(json!({"do_sample_frames": false}))),
+            (&splice, map(json!({"fps": 1}))),
+        ] {
+            let spec = served(rules, file.clone());
+            assert!(
+                matches!(spec, Err(MmError::Unsupported { .. })),
+                "{rules} {file:?}"
+            );
+        }
+        for fields in [
+            json!({"min_image_tokens": 64}),
+            json!({"do_resize": false}),
+            json!({"image_mean": [0, 0, 0]}),
+            json!({"split_special_tokens": true}),
+        ] {
+            for file in [config(fields.clone()), map(fields)] {
+                let mut files = shipped().files;
+                files.push(file.clone());
+                let spec = spec_from_model_dir(&ModelDir::new(&files).0);
+                assert!(
+                    matches!(spec, Err(MmError::Unsupported { .. })),
+                    "{file:?}: {spec:?}"
+                );
+            }
+        }
+        // Transformers does not read the map when the config has `added_tokens_decoder`.
+        for (fields, legacy) in [
+            (json!({}), json!({"fps": 1})),
+            (
+                json!({"added_tokens_decoder": {}}),
+                json!({"min_image_tokens": 64}),
+            ),
+        ] {
+            let mut files = shipped().files;
+            files.extend([config(fields), map(legacy.clone())]);
+            let spec = spec_from_model_dir(&ModelDir::new(&files).0);
+            assert_eq!(pixels(spec), without_video, "{legacy}");
+        }
+    }
 }
 
 #[test]

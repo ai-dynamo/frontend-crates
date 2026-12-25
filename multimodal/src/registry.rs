@@ -13,7 +13,7 @@ use crate::models::deepseek_v41::{DeepseekV41GeometrySpec, DeepseekV41Processor,
 use crate::models::gemma4::{Gemma4Processor, Gemma4Spec, Gemma4VideoSpec};
 use crate::models::glm5_next::{
     Glm5NextGeometrySpec, Glm5NextImageProcessor, Glm5NextImageSpec, Glm5NextProcessor,
-    Glm5NextSpec, Glm5NextVideoSpec,
+    Glm5NextSpec, Glm5NextVideoFit, Glm5NextVideoSpec,
 };
 use crate::models::hy_v4_vl::{HyV4VlProcessor, HyV4VlSpec};
 use crate::models::inkling::{InklingProcessor, InklingSpec};
@@ -335,7 +335,9 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
         Some("deepseek_v4" | "deepseek_v41") => Ok(ProcessorSpec::DeepseekV41(
             resolve_deepseek_v41(config, sources.image.as_ref().unwrap_or(&json!({})))?,
         )),
-        Some("glm5_next") => Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(config, sources)?)),
+        Some("glm5_next" | "glm_loop") => {
+            Ok(ProcessorSpec::Glm5Next(resolve_glm5_next(config, sources)?))
+        }
         Some("inkling_mm_model") => Ok(ProcessorSpec::Inkling(resolve_inkling(config)?)),
         Some("kimi_k3" | "kimi_k31") => {
             Ok(ProcessorSpec::KimiK3(resolve_kimi_k3(config, sources)?))
@@ -480,13 +482,19 @@ const GLM5_NEXT_PINNED: &[(&str, Predicate)] = &[
         v.is_null() || v.as_bool() == Some(false)
     }),
     ("do_pad", |v| v.is_null() || v.as_bool() == Some(false)),
-    ("image_processor_type", |v| {
-        matches!(
-            v.as_str(),
-            Some("Glm5NextImageProcessor" | "Glm5NextImageProcessorPil")
-        )
-    }),
+    ("image_processor_type", glm5_next_image_class),
 ];
+
+fn glm5_next_image_class(class: &Value) -> bool {
+    matches!(
+        class.as_str(),
+        Some("Glm5NextImageProcessor" | "Glm5NextImageProcessorPil")
+    )
+}
+
+fn glm5_next_video_class(class: &Value) -> bool {
+    class == "Glm5NextVideoProcessor"
+}
 
 /// Knobs that only shape pixel values or output packaging, never the canvas,
 /// so a metadata-only planner can ignore them. `size` is declared by the HF
@@ -527,15 +535,132 @@ const GLM5_NEXT_PIXEL_PINNED: &[(&str, Predicate)] = &[
 /// `Glm5NextVideoProcessor` knobs with one honored value. The host samples
 /// the frames, so HF's `max_duration` cap must stay off.
 const GLM5_NEXT_VIDEO_PINNED: &[(&str, Predicate)] = &[
-    ("video_processor_type", |v| {
-        v.as_str() == Some("Glm5NextVideoProcessor")
-    }),
+    ("video_processor_type", glm5_next_video_class),
     ("max_duration", |v| v.is_null() || v.as_f64() == Some(0.0)),
 ];
 
 /// Video knobs that the video path never reads: the host samples the frames,
 /// and `max_image_size` is a sentinel.
 const GLM5_NEXT_VIDEO_INERT: &[&str] = &["num_frames", "max_image_size", "return_metadata"];
+
+/// The `tokenizer_config.json` settings that leave the tokens of an expanded video to
+/// `tokenizer.json`. Transformers passes most others to the call or to the tokenizer.
+const GLM5_NEXT_TOKENIZER_KEYS: &[&str] = &[
+    "backend",
+    "bos_token",
+    "chat_template",
+    "clean_up_tokenization_spaces",
+    "do_lower_case",
+    "eos_token",
+    "extra_special_tokens",
+    "is_local",
+    "local_files_only",
+    "max_length",
+    "model_max_length",
+    "model_specific_special_tokens",
+    "pad_token",
+    "padding_side",
+    "processor_class",
+    "remove_space",
+    "response_template",
+    "split_special_tokens",
+    "tokenizer_class",
+    "unk_token",
+];
+
+/// The special tokens that both checkpoints name in `tokenizer_config.json`.
+const GLM5_NEXT_SPECIAL_TOKENS: &[&str] = &[
+    "<|endoftext|>",
+    "[MASK]",
+    "[gMASK]",
+    "[sMASK]",
+    "<sop>",
+    "<eop>",
+    "<|system|>",
+    "<|user|>",
+    "<|assistant|>",
+    "<|observation|>",
+    "<|begin_of_image|>",
+    "<|end_of_image|>",
+    "<|begin_of_video|>",
+    "<|end_of_video|>",
+    "<|begin_of_audio|>",
+    "<|end_of_audio|>",
+    "<|begin_of_transcription|>",
+    "<|end_of_transcription|>",
+];
+
+/// blake3 of the `tokenizer.json` of both checkpoints. An engine decodes a video prompt and
+/// tokenizes it again, and versions of `tokenizers` decode a changed vocabulary differently.
+const GLM5_NEXT_TOKENIZER: &str =
+    "95875d64ad7f0287b7c4c3ac262475aff876301b4d71c31a939496f92d0a4836";
+
+/// Whether transformers samples a video as the `video_processor` settings say and, unless
+/// the engine takes the expanded ids, tokenizes it as `tokenizer.json` alone does. Refuses
+/// a tokenizer setting that `ProcessorMixin` applies to images.
+fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
+    let settings = read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
+    // Transformers merges this file into the settings that have no `added_tokens_decoder`.
+    let legacy_settings = match settings.get("added_tokens_decoder") {
+        None => read_optional_json(dir, "special_tokens_map.json")?.unwrap_or_default(),
+        Some(_) => Value::Null,
+    };
+    let fields = || {
+        [&settings, &legacy_settings]
+            .into_iter()
+            .filter_map(Value::as_object)
+            .flatten()
+    };
+    for (key, value) in fields() {
+        let name = key.as_str();
+        let image = GLM5_NEXT_GEOMETRY.contains(&name)
+            || GLM5_NEXT_PINNED.iter().any(|(knob, _)| *knob == name)
+            || (GLM5_NEXT_INERT.contains(&name) && name != "processor_class");
+        if image || (name == "split_special_tokens" && *value != false) {
+            return Err(MmError::unsupported(format!(
+                "glm5_next: tokenizer setting {name} = {value} cannot be honored"
+            )));
+        }
+    }
+    let class = (settings.get("tokenizer_class")).or_else(|| config.get("tokenizer_class"));
+    let own_class = class.is_some_and(|class| {
+        !matches!(
+            class.as_str(),
+            Some("TokenizersBackend" | "PreTrainedTokenizerFast")
+        )
+    });
+    // An object names tokenizer attributes, which can replace the processor's image token.
+    let names_attributes = ["extra_special_tokens", "model_specific_special_tokens"]
+        .iter()
+        .any(|key| (settings[key].as_object()).is_some_and(|tokens| !tokens.is_empty()));
+    let legacy_file = ["special_tokens_map.json", "added_tokens.json"]
+        .iter()
+        .any(|file| dir.join(file).is_file());
+    if own_class
+        || names_attributes
+        || legacy_file
+        || fields().any(|(key, _)| !GLM5_NEXT_TOKENIZER_KEYS.contains(&key.as_str()))
+    {
+        return Ok(false);
+    }
+    let video_patch = dir.spec_patch.and_then(|patch| patch.get("video"));
+    if video_patch.is_some_and(|video| video["prompt"] == "splice") {
+        return Ok(true);
+    }
+    // Transformers adds a special token that tokenizer.json does not hold.
+    let mut special = (settings["extra_special_tokens"].as_array())
+        .into_iter()
+        .flatten()
+        .chain((fields().filter(|(key, _)| key.ends_with("_token"))).map(|(_, token)| token));
+    let shipped = |token: &Value| {
+        (token.as_str()).map_or(token.is_null(), |t| GLM5_NEXT_SPECIAL_TOKENS.contains(&t))
+    };
+    let tokenizer = dir.join("tokenizer.json");
+    Ok(special.all(shipped)
+        && (!tokenizer.exists()
+            || std::fs::read(tokenizer)
+                .is_ok_and(|json| blake3::hash(&json).to_hex().as_str() == GLM5_NEXT_TOKENIZER)))
+}
 
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
     let read = |name: &str| {
@@ -565,7 +690,23 @@ fn optional_token_id(config: &Value, key: &str) -> Result<Option<i32>> {
     }
 }
 
+/// transformers loads the versioned config that `configuration_files` names for its own
+/// version, which the resolver cannot know.
+fn refuse_versioned_config(config: &Value, family: &str) -> Result<()> {
+    if (config.get("configuration_files")).is_some_and(|files| {
+        files
+            .as_array()
+            .is_none_or(|files| files.iter().any(|file| *file != "config.json"))
+    }) {
+        return Err(MmError::unsupported(format!(
+            "{family}: configuration_files cannot be honored"
+        )));
+    }
+    Ok(())
+}
+
 fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5NextSpec> {
+    refuse_versioned_config(config, "glm5_next")?;
     if let Some((name, _)) = sources.processor.iter().find(|(name, value)| {
         !matches!(
             name.as_str(),
@@ -597,36 +738,17 @@ fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5N
             }
         }
     }
+    if !knobs.contains_key("image_processor_type") {
+        let model = auto_config("glm5_next", config)?;
+        check_model_class("glm5_next", model, IMAGE_CLASS, glm5_next_image_class)?;
+    }
     // Every geometry knob must be present and non-null: no serving defaults.
     let geometry: Glm5NextGeometrySpec = serde_json::from_value(Value::Object(knobs.clone()))
         .map_err(|error| {
             MmError::invalid_input_with_source("invalid glm5_next image processor geometry", error)
         })?;
     geometry.validate()?;
-    // The vision tower must agree with the processor; a drifted checkpoint is
-    // refused rather than planned approximately.
-    if let Some(vision) = config
-        .get("vision_config")
-        .filter(|value| value.is_object())
-    {
-        for (knob, field, value) in [
-            ("patch_size", "patch_size", geometry.patch_size),
-            ("merge_size", "spatial_merge_size", geometry.merge_size),
-            (
-                "temporal_patch_size",
-                "temporal_patch_size",
-                geometry.temporal_patch_size,
-            ),
-        ] {
-            if let Some(declared) = vision.get(field).and_then(Value::as_u64)
-                && declared != u64::from(value)
-            {
-                return Err(MmError::invalid_input(format!(
-                    "glm5_next: processor {knob} = {value} disagrees with vision_config.{field} = {declared}"
-                )));
-            }
-        }
-    }
+    check_glm5_next_vision(config, "image", &geometry)?;
     let image_token_id = optional_token_id(config, "image_token_id")?
         .ok_or_else(|| MmError::invalid_input("config.json is missing image_token_id"))?;
     let mut spec = Glm5NextSpec {
@@ -641,6 +763,34 @@ fn resolve_glm5_next(config: &Value, sources: &ProcessorSources) -> Result<Glm5N
     spec.video = (sources.video.as_ref())
         .and_then(|video| resolve_glm5_next_video(&spec, video, config).ok());
     Ok(spec)
+}
+
+/// Refuses a processor that disagrees with the vision tower. A field that `vision_config`
+/// omits has the default of transformers' config class.
+fn check_glm5_next_vision(
+    config: &Value,
+    modality: &str,
+    geometry: &Glm5NextGeometrySpec,
+) -> Result<()> {
+    for (knob, field, default, value) in [
+        ("patch_size", "patch_size", 14, geometry.patch_size),
+        ("merge_size", "spatial_merge_size", 2, geometry.merge_size),
+        (
+            "temporal_patch_size",
+            "temporal_patch_size",
+            2,
+            geometry.temporal_patch_size,
+        ),
+        ("RGB channels", "in_channels", 3, 3),
+    ] {
+        let tower = (config["vision_config"].get(field).cloned()).unwrap_or(json!(default));
+        if tower != value {
+            return Err(MmError::invalid_input(format!(
+                "glm5_next: {modality} {knob} = {value} disagrees with vision_config.{field} = {tower}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The `video_processor` block of `processor_config.json` as `planner`'s video
@@ -688,6 +838,14 @@ fn resolve_glm5_next_video(
             }
         }
     }
+    // AutoVideoProcessor infers the video class from this image class before it reads
+    // config.json. No video class has the `Pil` suffix.
+    if !knobs.contains_key("video_processor_type")
+        && (knobs.get("image_processor_type")).is_none_or(|class| class != "Glm5NextImageProcessor")
+    {
+        let model = auto_config("glm5_next", config)?;
+        check_model_class("glm5_next", model, VIDEO_CLASS, glm5_next_video_class)?;
+    }
     let geometry: Glm5NextGeometrySpec =
         serde_json::from_value(video.clone()).map_err(|error| {
             MmError::invalid_input_with_source("invalid glm5_next video processor geometry", error)
@@ -726,26 +884,16 @@ fn resolve_glm5_next_video(
         geometry,
         image_mean,
         image_std,
-        fit: Default::default(),
+        // The engine release that adds glm_loop pads where older ones stretch.
+        fit: if config["model_type"] == "glm_loop" {
+            Glm5NextVideoFit::PadFloat
+        } else {
+            Default::default()
+        },
         budget: Default::default(),
+        prompt: Default::default(),
     };
-    for (knob, field, value) in [
-        ("patch_size", "patch_size", spec.geometry.patch_size),
-        ("merge_size", "spatial_merge_size", spec.geometry.merge_size),
-        (
-            "temporal_patch_size",
-            "temporal_patch_size",
-            spec.geometry.temporal_patch_size,
-        ),
-    ] {
-        if let Some(declared) = config["vision_config"].get(field).and_then(Value::as_u64)
-            && declared != u64::from(value)
-        {
-            return Err(MmError::invalid_input(format!(
-                "glm5_next: video {knob} = {value} disagrees with vision_config.{field} = {declared}"
-            )));
-        }
-    }
+    check_glm5_next_vision(config, "video", &spec.geometry)?;
     Glm5NextImageProcessor::new(Glm5NextImageSpec {
         planner: Glm5NextSpec {
             video: Some(spec.clone()),
@@ -763,7 +911,9 @@ fn resolve_glm5_next_video(
 /// processor's normalization and resampler. Stricter than the planner: knobs
 /// that shape pixel values must keep the values the pipeline mirrors,
 /// `image_mean` and `image_std` are required, and a `video_processor` block
-/// the pipeline cannot honor is an `Err` rather than video left off.
+/// the pipeline cannot honor is an `Err` rather than video left off. The caller must know
+/// that the tokenizer files change neither the processor settings nor the expanded prompt.
+/// [`spec_from_model_dir`] checks this.
 pub fn glm5_next_pixel_spec(
     config_json: &str,
     processor_config_json: &str,
@@ -957,17 +1107,7 @@ fn resolve_inkling2(
             "inkling2: added_tokens.json cannot be honored",
         ));
     }
-    // transformers loads the versioned config that `configuration_files` names for its own
-    // version, which the resolver cannot know.
-    if (config.get("configuration_files")).is_some_and(|files| {
-        files
-            .as_array()
-            .is_none_or(|files| files.iter().any(|file| *file != "config.json"))
-    }) {
-        return Err(MmError::unsupported(
-            "inkling2: configuration_files cannot be honored",
-        ));
-    }
+    refuse_versioned_config(config, "inkling2")?;
     // transformers reads each tokenizer file that it loads as an object.
     for (file, doc) in [
         ("tokenizer_config.json", &tokenizer_config),
@@ -2052,12 +2192,17 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
 /// directory needs only `config.json`, and so does a DeepSeek-V4 or V4.1
 /// directory without a processor file. An `inkling2` or `inkling2_loop`
 /// directory reads the processor files, `tokenizer_config.json` for the name of
-/// the image token and `tokenizer.json` for its id. A `glm5_next` directory
+/// the image token and `tokenizer.json` for its id. A `glm5_next` or `glm_loop` directory
 /// gives the pixel spec of [`glm5_next_pixel_spec`] when its files allow one, else the
-/// count-only planner. A `llava` or `llava_next` directory takes the
+/// count-only planner. It has no video when `tokenizer_config.json` or `tokenizer.json`
+/// can change the expanded prompt, for example with truncation or an added first token; the
+/// loaders without a directory cannot check this. With
+/// `Glm5NextVideoPrompt::Splice` in a [`MediaSettings`] spec patch, the special tokens and
+/// the bytes of `tokenizer.json` are not checked. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
-/// selects when that class belongs to another family, and so does an `hy_v4_vl` directory.
+/// selects when that class belongs to another family, and so does a `glm5_next`,
+/// `glm_loop` or `hy_v4_vl` directory.
 /// An `hy_v4_vl` directory also needs `tokenizer.json`: the image token that
 /// `HYV4VLProcessor` takes from the tokenizer must have the `config.json` id, which
 /// [`spec_from_hf_configs`] takes as it is.
@@ -2095,9 +2240,14 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             resolve_inkling2(dir, &config, &processor_sources_in(dir)?, &tokenizer()?)
                 .map(ProcessorSpec::Inkling2)
         }
-        Some("glm5_next") => {
+        Some("glm5_next" | "glm_loop") => {
             let sources = processor_sources_in(dir)?;
-            let planner = resolve_glm5_next(&config, &sources)?;
+            check_auto_processor_class(dir, &config, &sources)?;
+            let video_tokenizer = glm5_next_video_tokenizer(dir, &config)?;
+            let mut planner = resolve_glm5_next(&config, &sources)?;
+            if !video_tokenizer {
+                planner.video = None;
+            }
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
                 ProcessorSpec::Glm5Next(planner),
                 ProcessorSpec::Glm5NextImage,
@@ -3458,6 +3608,8 @@ fn resolve_muse_spark_video(
 struct ModelDir<'a> {
     path: &'a std::path::Path,
     patches: &'a BTreeMap<String, Value>,
+    /// The patch that the engine puts on the resolved spec.
+    spec_patch: Option<&'a Map<String, Value>>,
     applied: RefCell<BTreeSet<String>>,
 }
 
@@ -3466,6 +3618,7 @@ impl<'a> ModelDir<'a> {
         Self {
             path,
             patches,
+            spec_patch: None,
             applied: RefCell::default(),
         }
     }
@@ -3971,6 +4124,8 @@ const PROCESSOR_CLASSES: &[(&str, &str)] = &[
     (LLAVA.model_type, LLAVA.processor),
     (LLAVA_NEXT.model_type, LLAVA_NEXT.processor),
     ("hy_v4_vl", "HYV4VLProcessor"),
+    ("glm5_next", "Glm5NextProcessor"),
+    ("glm_loop", "Glm5NextProcessor"),
 ];
 
 /// Refuses a model of [`PROCESSOR_CLASSES`] whose `AutoProcessor` class belongs to another
@@ -4003,6 +4158,25 @@ fn auto_config<'a>(model_type: &str, config: &'a Value) -> Result<&'a Value> {
         Value::Null => Ok(config),
         class => Err(MmError::unsupported(format!(
             "{model_type}: config.json AutoConfig {class} cannot be honored"
+        ))),
+    }
+}
+
+/// The `config.json` key and the `auto_map` key of a class that the settings omit.
+const IMAGE_CLASS: [&str; 2] = ["image_processor_type", "AutoImageProcessor"];
+const VIDEO_CLASS: [&str; 2] = ["video_processor_type", "AutoVideoProcessor"];
+
+/// Refuses the class that transformers takes from `config.json` when the settings name none.
+fn check_model_class(
+    family: &str,
+    config: &Value,
+    [knob, auto]: [&str; 2],
+    honored: Predicate,
+) -> Result<()> {
+    match (&config[knob], &config["auto_map"][auto]) {
+        (class, Value::Null) if class.is_null() || honored(class) => Ok(()),
+        (class, Value::Null) | (_, class) => Err(MmError::unsupported(format!(
+            "{family}: {auto} class {class} in config.json cannot be honored"
         ))),
     }
 }
@@ -4735,19 +4909,8 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
     }
     let knobs = sources.image_knobs()?;
     check_hy_v4_vl_knobs(knobs)?;
-    // `AutoImageProcessor` takes a class that the settings omit from `config.json`.
     if knobs.get("image_processor_type").is_none_or(Value::is_null) {
-        match (
-            &config["image_processor_type"],
-            &config["auto_map"]["AutoImageProcessor"],
-        ) {
-            (class, Value::Null) if class.is_null() || hy_v4_vl_image_class(class) => {}
-            (class, Value::Null) | (_, class) => {
-                return Err(MmError::unsupported(format!(
-                    "hy_v4_vl: image processor class {class} cannot be honored"
-                )));
-            }
-        }
+        check_model_class("hy_v4_vl", config, IMAGE_CLASS, hy_v4_vl_image_class)?;
     }
     // `HYV4VLImageProcessor.__init__`: min_pixels and max_pixels replace the bounds of
     // `size`, and a `size` replaces the class default whole.

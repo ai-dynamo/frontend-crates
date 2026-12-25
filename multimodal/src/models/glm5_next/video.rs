@@ -79,7 +79,12 @@ pub(super) fn process(
                 }
             })
             .collect(),
-        Glm5NextVideoFit::Pad => {
+        Glm5NextVideoFit::Pad | Glm5NextVideoFit::PadFloat => {
+            let resample = if video.fit == Glm5NextVideoFit::Pad {
+                Resample::AtenU8
+            } else {
+                Resample::AtenF32Bicubic
+            };
             // `Glm5NextVideoProcessor.resize`: a clip above the token minimum is never upscaled.
             let pixels_per_token = u128::from(geometry.temporal_patch_size)
                 * u128::from(geometry.patch_size).pow(2)
@@ -91,8 +96,7 @@ pub(super) fn process(
                     if (th, tw) == (h, w) {
                         return Ok(frame.into());
                     }
-                    pad_to_canvas(frame, (h, w), (th, tw), never_upscale, Resample::AtenU8)
-                        .map(Into::into)
+                    pad_to_canvas(frame, (h, w), (th, tw), never_upscale, resample).map(Into::into)
                 })
                 .collect::<Result<_>>()?
         }
@@ -131,27 +135,48 @@ pub(super) fn process(
 }
 
 /// `<|begin_of_image|>` + `<|image|>` x N + `<|end_of_image|>` +
-/// `"{t:.1f} seconds"` per temporal group.
+/// `"{t:.1f} seconds"` per temporal group, for the `<|video|>` at `pos`. The
+/// processor tokenizes the expanded prompt, in which an added token can span
+/// two of these parts, or one of them and a video delimiter.
 pub(super) fn expansion(
     stage: &VideoStage<'_>,
+    (input_ids, pos): (&[i32], usize),
     grid: &[u32; 3],
     timestamps: &[f64],
     text: &dyn TextEncoder,
 ) -> Result<Vec<ExpansionPart>> {
     let video = stage.video;
+    let (start, image, end) = (
+        video.image_start_token_id,
+        stage.image_token_id,
+        video.image_end_token_id,
+    );
     let m = video.geometry.merge_size as usize;
     let per_group = grid[1] as usize * grid[2] as usize / (m * m);
-    let mut parts = Vec::with_capacity(4 * timestamps.len());
-    for seconds in timestamps {
-        parts.push(ExpansionPart::Literal(vec![video.image_start_token_id]));
-        parts.push(ExpansionPart::Feature {
-            id: stage.image_token_id,
-            n: per_group,
-        });
-        parts.push(ExpansionPart::Literal(vec![video.image_end_token_id]));
-        parts.push(ExpansionPart::Literal(
-            text.encode(&format!("{seconds:.1} seconds"))?,
-        ));
+    let groups: String = (timestamps.iter())
+        .map(|seconds| format!("<|begin_of_image|><|image|><|end_of_image|>{seconds:.1} seconds"))
+        .collect();
+    let ids = text.encode(&format!("<|begin_of_video|>{groups}<|end_of_video|>"))?;
+    let groups: Vec<&[i32]> = (input_ids[..pos].last().zip(input_ids.get(pos + 1)))
+        .and_then(|(&before, &after)| ids.strip_prefix(&[before, start])?.strip_suffix(&[after]))
+        .unwrap_or_default()
+        .split(|&id| id == start)
+        .collect();
+    if groups.len() != timestamps.len() || !groups.iter().all(|g| g.starts_with(&[image, end])) {
+        return Err(MmError::unsupported(format!(
+            "glm5_next: the tokenizer does not give a video the delimiters of the prompt and the image tokens {start}, {image} and {end}"
+        )));
     }
-    Ok(parts)
+    Ok((groups.iter())
+        .flat_map(|group| {
+            [
+                ExpansionPart::Literal(vec![start]),
+                ExpansionPart::Feature {
+                    id: image,
+                    n: per_group,
+                },
+                ExpansionPart::Literal(group[1..].to_vec()),
+            ]
+        })
+        .collect())
 }
