@@ -144,18 +144,25 @@ impl Encoding {
 /// The token V4.1 writes for an image block.
 pub(super) const IMAGE_PLACEHOLDER: &str = "<｜deepseek_image｜>";
 
-/// Message text. V4.1 normalization has already replaced each image block
-/// with the image token, which message text itself cannot contain.
-fn push_text(prompt: &mut PromptBuilder, encoding: Encoding, text: &str) {
-    if !encoding.is_v41() {
-        prompt.push_str(text);
-        return;
-    }
-    let mut parts = text.split(IMAGE_PLACEHOLDER);
-    prompt.push_str(parts.next().unwrap_or_default());
-    for part in parts {
-        prompt.control(IMAGE_PLACEHOLDER);
-        prompt.push_str(part);
+/// Message text, or V4.1's text and image blocks, which its normalization has
+/// checked. As in the reference encoder, each image block becomes the image
+/// token. Text stays ordinary, even where it spells that token.
+fn push_content(prompt: &mut PromptBuilder, encoding: Encoding, content: &JsonValue) {
+    match content {
+        JsonValue::String(text) => prompt.push_str(text),
+        JsonValue::Array(blocks) if encoding.is_v41() => {
+            for (index, block) in blocks.iter().enumerate() {
+                if index > 0 {
+                    prompt.push_str("\n\n");
+                }
+                if block["type"] == "image_url" {
+                    prompt.control(IMAGE_PLACEHOLDER);
+                } else {
+                    prompt.push_str(block["text"].as_str().unwrap_or_default());
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -189,8 +196,7 @@ fn render_message(
 
     match role {
         "system" => {
-            let content = msg.get("content").and_then(|c| c.as_str()).unwrap_or("");
-            push_text(prompt, encoding, content);
+            push_content(prompt, encoding, &msg["content"]);
             // Like the reference's `if tools:`, an empty list renders no tools section.
             if let Some(tools) = msg
                 .get("tools")
@@ -216,7 +222,7 @@ fn render_message(
                 .context("Developer role requires content")?;
 
             prompt.control(tokens::USER_START);
-            push_text(prompt, encoding, content);
+            prompt.push_str(content);
 
             if let Some(tools) = msg
                 .get("tools")
@@ -243,10 +249,7 @@ fn render_message(
                     }
                     let block_type = block.get("type").and_then(|v| v.as_str()).unwrap_or("");
                     match block_type {
-                        "text" => {
-                            let text = block.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                            push_text(prompt, encoding, text);
-                        }
+                        "text" => push_content(prompt, encoding, &block["text"]),
                         "tool_result" => {
                             prompt.push_str("<tool_result>");
                             render_tool_result_content(
@@ -265,9 +268,8 @@ fn render_message(
         }
 
         "latest_reminder" => {
-            let content = msg.get("content").and_then(|c| c.as_str()).unwrap_or("");
             prompt.control(tokens::LATEST_REMINDER);
-            push_text(prompt, encoding, content);
+            push_content(prompt, encoding, &msg["content"]);
         }
 
         "tool" => {
@@ -277,7 +279,6 @@ fn render_message(
         }
 
         "assistant" => {
-            let content = msg.get("content").and_then(|c| c.as_str()).unwrap_or("");
             let reasoning = reasoning_text(msg.get("reasoning_content"));
             let wo_eos = msg.get("wo_eos").and_then(|v| v.as_bool()).unwrap_or(false);
 
@@ -295,7 +296,7 @@ fn render_message(
                 }
             }
 
-            push_text(prompt, encoding, content);
+            push_content(prompt, encoding, &msg["content"]);
 
             if let Some(tool_calls) = msg.get("tool_calls").and_then(|t| t.as_array())
                 && !tool_calls.is_empty()
@@ -402,7 +403,8 @@ fn render_tool_result_content(
     content: &JsonValue,
 ) -> Result<()> {
     match content {
-        JsonValue::String(s) => push_text(prompt, encoding, s),
+        JsonValue::String(text) => prompt.push_str(text),
+        JsonValue::Array(_) if encoding.is_v41() => push_content(prompt, encoding, content),
         JsonValue::Array(items) => {
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
@@ -411,7 +413,7 @@ fn render_tool_result_content(
                 let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
                 if item_type == "text" {
                     let text = item.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                    push_text(prompt, encoding, text);
+                    prompt.push_str(text);
                 } else {
                     write!(prompt, "[Unsupported {}]", item_type)?;
                 }

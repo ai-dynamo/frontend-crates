@@ -97,6 +97,70 @@ impl InferenceEngine for ScriptedEngine {
     }
 }
 
+const IMAGE: &str = "<｜deepseek_image｜>";
+
+/// A request that spells the DeepSeek V4.1 image token must reach the engine as
+/// token IDs encoded from its segments, or not at all.
+async fn assert_literal_image_needs_segment_ids(
+    tokenizer: Option<Arc<dynamo_tokenizers::Tokenizer>>,
+) {
+    use axum::{Json, extract::State, http::StatusCode};
+    use dynamo_renderer::{PromptFormatter, deepseek::v41::DeepSeekV41Formatter};
+    use dynamo_server::{FrontendState, http::handlers::chat};
+
+    let state = FrontendState::new(
+        Arc::new(EchoEngine::default_demo("deepseek-v4.1").with_token_delay(Duration::ZERO)),
+        tokenizer,
+        Some(PromptFormatter::OAI(Arc::new(DeepSeekV41Formatter))),
+        None,
+    );
+    let chat = |content: &str| {
+        let request = serde_json::from_value(json!({
+            "model": "deepseek-v4.1", "messages": [{"role": "user", "content": content}]
+        }))
+        .unwrap();
+        chat::handler(State(state.clone()), Default::default(), Json(request))
+    };
+
+    assert_eq!(chat(IMAGE).await.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        !state
+            .metrics
+            .render_prometheus(None)
+            .contains("endpoint=\"chat_completions\""),
+        "the engine must not see the request"
+    );
+    assert_eq!(chat("hello").await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn literal_image_without_tokenizer_is_rejected() {
+    assert_literal_image_needs_segment_ids(None).await;
+}
+
+#[tokio::test]
+async fn literal_image_is_rejected_when_segment_encoding_fails() {
+    use dynamo_tokenizers::{EncodeSegment, HuggingFaceTokenizer, Tokenizer};
+
+    // The base vocabulary also has the image token, so an ordinary segment
+    // encodes to its ID and the tokenizer refuses the segments.
+    let tokenizer = HuggingFaceTokenizer::from_json(json!({
+        "version": "1.0",
+        "model": {"type": "WordLevel", "vocab": {"[UNK]": 0, (IMAGE): 1}, "unk_token": "[UNK]"},
+        "added_tokens": [{"id": 1, "content": IMAGE, "special": false, "single_word": false,
+                          "lstrip": false, "rstrip": false, "normalized": false}]
+    }))
+    .unwrap();
+    let tokenizer = Tokenizer::from(Arc::new(tokenizer));
+    assert_eq!(tokenizer.encode(IMAGE).unwrap().token_ids(), [1]);
+    assert!(
+        tokenizer
+            .encode_segments(&[EncodeSegment::ordinary(IMAGE)])
+            .is_err()
+    );
+    assert_literal_image_needs_segment_ids(Some(Arc::new(tokenizer))).await;
+}
+
 #[tokio::test]
 async fn http_openai_anthropic_responses_and_unified_parser_v2() {
     let mut info = EngineInfo::new("scripted", "Qwen/Qwen3-0.6B", 4096);

@@ -301,8 +301,8 @@ fn preserve_user_fields(target: &mut JsonValue, source: &JsonValue) {
 
 // Merge `tool` role messages into preceding user `content_blocks` and collapse
 // consecutive user turns with Python-compatible rendering. The internal user
-// representation keeps text only in content_blocks, without Python's duplicate
-// content field.
+// representation keeps text, or V4.1's text and image blocks, only in
+// content_blocks, without Python's duplicate content field.
 pub(crate) fn merge_tool_messages(messages: Vec<JsonValue>) -> Vec<JsonValue> {
     let mut merged: Vec<JsonValue> = Vec::with_capacity(messages.len());
 
@@ -355,7 +355,7 @@ pub(crate) fn merge_tool_messages(messages: Vec<JsonValue>) -> Vec<JsonValue> {
                 .as_object_mut()
                 .expect("a message with a role is an object")
                 .remove("content")
-                .filter(JsonValue::is_string)
+                .filter(|content| content.is_string() || content.is_array())
                 .unwrap_or_else(|| JsonValue::String(String::new()));
             let text_block = JsonValue::Object(serde_json::Map::from_iter([
                 ("type".into(), JsonValue::String("text".into())),

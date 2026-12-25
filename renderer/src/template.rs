@@ -211,11 +211,16 @@ impl OAIPromptFormatter for WholeText {
 
     fn render_prompt(&self, req: &dyn super::OAIChatLikeRequest) -> Result<super::RenderedPrompt> {
         let prompt = self.0.render_prompt(req)?;
+        self.0.whole_text(&prompt)?;
         let state = prompt.generation_state();
         let thinking = prompt.applied_thinking();
         Ok(super::RenderedPrompt::text(prompt.into_text())
             .with_generation_state(state)
             .with_applied_thinking(thinking))
+    }
+
+    fn whole_text<'a>(&self, prompt: &'a super::RenderedPrompt) -> Result<&'a str> {
+        self.0.whole_text(prompt)
     }
 
     fn renders_continuation_natively(&self) -> bool {
