@@ -146,6 +146,26 @@ pub(crate) fn resolve_tool_schema(tool: &Tool, schema_mode: StructuralTagSchemaM
     }
 }
 
+// XGrammar's default XML name rule accepts only ASCII identifiers (#1174).
+// Use the original value schema for typed maps. An explicit name constraint
+// takes precedence and an omitted additionalProperties keeps its old policy.
+pub(super) fn xml_map_schema(mut schema: Value, pattern: &str) -> Value {
+    if schema.get("type").is_some_and(|ty| ty == "object")
+        && has_open_properties(&schema)
+        && schema.get("propertyNames").is_none()
+        && schema.get("patternProperties").is_none()
+    {
+        schema["propertyNames"] = json!({"pattern":pattern});
+    }
+    schema
+}
+
+pub(super) fn has_open_properties(schema: &Value) -> bool {
+    schema
+        .get("additionalProperties")
+        .is_some_and(|v| v.is_object() || v == true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -159,6 +159,12 @@ fn qwen_empty_tool_preserves_other_constraints() {
             )
             .unwrap()
             .unwrap();
+        let mut schema = schema;
+        if schema.get("additionalProperties") == Some(&json!(true)) {
+            schema["propertyNames"] = json!({
+                "pattern": r#"^[^<>"'\s]([^<>\r\n]*[^<>"'\s])?$"#
+            });
+        }
         assert_eq!(
             *qwen_argument_content(qwen_call_tag(&tag)),
             json!({"type": "json_schema", "json_schema": schema, "style": "qwen_xml", "any_order": true})

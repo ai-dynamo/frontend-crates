@@ -407,6 +407,124 @@ fn cases() -> Vec<Case> {
             one.replace("Paris", "London"),
             Some(events(family, "London", &["weather"])),
         );
+        if matches!(family, "qwen3_coder" | "glm47") {
+            let mut renamed = loose_tools.clone();
+            renamed[0].parameters = json!({
+                "type": "object",
+                "properties": {"valves/bank": {"type":"string"}, "2-温度": {"type":"integer"}},
+                "required": ["valves/bank", "2-温度"],
+                "additionalProperties": false
+            });
+            let context = StructuralTagContext {
+                tools: &renamed,
+                tool_choice: StructuralTagToolChoice::Auto,
+                ..loose
+            };
+            let input = one
+                .replace("city", "valves/bank")
+                .replace("count", "2-温度");
+            add(
+                "loose-xml-names",
+                context,
+                options,
+                input.clone(),
+                Some(vec![UnifiedEvent::ToolCall {
+                    name: "weather".into(),
+                    arguments: json!({"valves/bank":"Paris", "2-温度":2}),
+                }]),
+            );
+            for (label, key) in [
+                ("loose-xml-empty", ""),
+                ("loose-xml-tag", "valves<bank"),
+                ("loose-xml-line", "valves\nbank"),
+                ("loose-xml-padded", "valves "),
+            ] {
+                add(
+                    label,
+                    context,
+                    options,
+                    input.replace("valves/bank", key),
+                    None,
+                );
+            }
+        }
+        // DSML supplies a type flag. Qwen and GLM recover dynamic fields as text.
+        let mut maps = tools.clone();
+        maps[0].parameters = json!({
+            "type":"object", "properties":{"city":{"type":"string"}},
+            "required":["city"], "additionalProperties":{"type":"integer"}
+        });
+        let value = if family == "deepseek_v4" {
+            json!(2)
+        } else {
+            maps[0].parameters["additionalProperties"] = json!({"type":"string", "enum":["2"]});
+            json!("2")
+        };
+        let map_context = StructuralTagContext {
+            tools: &maps,
+            ..base
+        };
+        let dynamic = one.replace("count", "track-id.北館");
+        let map_event = || {
+            Some(vec![UnifiedEvent::ToolCall {
+                name: "weather".into(),
+                arguments: json!({"city":"Paris", "track-id.北館":value}),
+            }])
+        };
+        add(
+            "typed-map-key",
+            map_context,
+            options,
+            dynamic.clone(),
+            map_event(),
+        );
+        add(
+            "typed-map-wrong-value",
+            map_context,
+            options,
+            block(
+                family,
+                &[call(family, "weather", &arguments(family, "Paris", "oops"))],
+            )
+            .replace("count", "track-id.北館"),
+            None,
+        );
+        add(
+            "map-name-markup",
+            map_context,
+            options,
+            one.replace("count", "track<id"),
+            None,
+        );
+        maps[0].parameters["propertyNames"] = json!({"pattern":"^[a-z]+$"});
+        add(
+            "restricted-map-key",
+            StructuralTagContext {
+                tools: &maps,
+                ..base
+            },
+            options,
+            dynamic.clone(),
+            None,
+        );
+        if family != "deepseek_v4" {
+            maps[0].parameters = json!({
+                "type":"object",
+                "propertyNames":{"enum":["city", "track-id.北館"]},
+                "additionalProperties":{"type":"string"}
+            });
+            maps[0].strict = Some(false);
+            add(
+                "loose-map-key",
+                StructuralTagContext {
+                    tools: &maps,
+                    ..base
+                },
+                options,
+                dynamic,
+                map_event(),
+            );
+        }
         add(
             "forced-strict",
             StructuralTagContext {
