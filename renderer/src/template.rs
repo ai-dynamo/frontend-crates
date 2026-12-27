@@ -330,7 +330,9 @@ struct SystemNormalization {
     coalesce_consecutive_users: bool,
     /// Template fails on an assistant tool-call turn without `content` but renders
     /// `""`, which vLLM and SGLang send. Typed requests drop `"content": null`.
-    fill_absent_content: bool,
+    fill_absent_call_content: bool,
+    /// The same for an assistant turn without tool calls.
+    fill_absent_plain_content: bool,
 }
 
 impl SystemNormalization {

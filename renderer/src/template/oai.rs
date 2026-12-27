@@ -1069,11 +1069,14 @@ impl HfTokenizerConfigJsonFormatter {
 
         match &self.content_format {
             ChatTemplateContentFormat::Auto => {
-                if system_normalization.fill_absent_content {
-                    for message in messages_for_template.as_array_mut().into_iter().flatten() {
-                        if message["role"] == "assistant" && message.get("content").is_none() {
-                            message["content"] = json!("");
-                        }
+                for message in messages_for_template.as_array_mut().into_iter().flatten() {
+                    let fill = if message["tool_calls"].get(0).is_some() {
+                        system_normalization.fill_absent_call_content
+                    } else {
+                        system_normalization.fill_absent_plain_content
+                    };
+                    if fill && message["role"] == "assistant" && message.get("content").is_none() {
+                        message["content"] = json!("");
                     }
                 }
                 if !template_handles_reasoning
@@ -2546,14 +2549,24 @@ mod tests {
             )
         };
         for (content, expected) in [
+            // Rejects `system` too, as some Mistral 7B templates do.
             (
-                "{{ m.content + ';' }}",
-                "<user>w?;<assistant>;[f]<tool>sunny;",
+                "{% if m.role == 'system' %}{{ raise_exception('no') }}{% endif %}{{ m.content + ';' }}",
+                "<user>w?;<assistant>;[f]<tool>sunny;<assistant>;<user>v;",
             ),
             // Copes with undefined content, so its output must not change.
             (
                 "{% if m.content is defined %}{{ m.content }};{% endif %}",
-                "<user>w?;<assistant>[f]<tool>sunny;",
+                "<user>w?;<assistant>[f]<tool>sunny;<assistant><user>v;",
+            ),
+            // Copes only on the tool-call turn, as Qwen2.5 does, or only on the plain one.
+            (
+                "{% if m.tool_calls and m.content is undefined %}-{% else %}{{ m.content + ';' }}{% endif %}",
+                "<user>w?;<assistant>-[f]<tool>sunny;<assistant>;<user>v;",
+            ),
+            (
+                "{% if not m.tool_calls and m.content is undefined %}-{% else %}{{ m.content + ';' }}{% endif %}",
+                "<user>w?;<assistant>;[f]<tool>sunny;<assistant>-<user>v;",
             ),
         ] {
             let f = formatter_for(&turn(content));
@@ -2561,7 +2574,9 @@ mod tests {
                 {"role": "user", "content": "w?"},
                 {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1",
                     "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
-                {"role": "tool", "tool_call_id": "call_1", "content": "sunny"}
+                {"role": "tool", "tool_call_id": "call_1", "content": "sunny"},
+                {"role": "assistant", "content": null},
+                {"role": "user", "content": "v"}
             ]);
             assert_eq!(render_shape(&f, messages.clone()).unwrap(), expected);
             assert_eq!(render_shape_with_tools(&f, messages).unwrap(), expected);
@@ -3124,7 +3139,8 @@ mod tests {
             fallback_developer_in_history: DeveloperFallback::Preserve,
             demote_nonleading_system: true,
             coalesce_consecutive_users: true,
-            fill_absent_content: false,
+            fill_absent_call_content: false,
+            fill_absent_plain_content: false,
         }
     }
 
@@ -3353,7 +3369,8 @@ mod tests {
                 fallback_developer_in_history: DeveloperFallback::Preserve,
                 demote_nonleading_system: true,
                 coalesce_consecutive_users: false,
-                fill_absent_content: false,
+                fill_absent_call_content: false,
+                fill_absent_plain_content: false,
             },
         );
         assert_eq!(
@@ -3373,7 +3390,8 @@ mod tests {
                 fallback_developer_in_history: DeveloperFallback::Preserve,
                 demote_nonleading_system: false,
                 coalesce_consecutive_users: true,
-                fill_absent_content: false,
+                fill_absent_call_content: false,
+                fill_absent_plain_content: false,
             },
         );
         assert_eq!(coalesce_only, shape);
