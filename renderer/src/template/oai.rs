@@ -1069,6 +1069,13 @@ impl HfTokenizerConfigJsonFormatter {
 
         match &self.content_format {
             ChatTemplateContentFormat::Auto => {
+                if system_normalization.fill_absent_content {
+                    for message in messages_for_template.as_array_mut().into_iter().flatten() {
+                        if message["role"] == "assistant" && message.get("content").is_none() {
+                            message["content"] = json!("");
+                        }
+                    }
+                }
                 if !template_handles_reasoning
                     && let Some(messages) = messages_for_template.as_array()
                 {
@@ -2531,6 +2538,37 @@ mod tests {
     }
 
     #[test]
+    fn null_assistant_content_is_empty_text_only_for_templates_that_need_it() {
+        let turn = |content: &str| {
+            format!(
+                "{{% for m in messages %}}<{{{{ m.role }}}}>{content}\
+                 {{% for c in m.tool_calls %}}[{{{{ c.function.name }}}}]{{% endfor %}}{{% endfor %}}"
+            )
+        };
+        for (content, expected) in [
+            (
+                "{{ m.content + ';' }}",
+                "<user>w?;<assistant>;[f]<tool>sunny;",
+            ),
+            // Copes with undefined content, so its output must not change.
+            (
+                "{% if m.content is defined %}{{ m.content }};{% endif %}",
+                "<user>w?;<assistant>[f]<tool>sunny;",
+            ),
+        ] {
+            let f = formatter_for(&turn(content));
+            let messages = json!([
+                {"role": "user", "content": "w?"},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1",
+                    "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "call_1", "content": "sunny"}
+            ]);
+            assert_eq!(render_shape(&f, messages.clone()).unwrap(), expected);
+            assert_eq!(render_shape_with_tools(&f, messages).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn hugging_face_named_templates_render() {
         // Hugging Face's form for several templates (Hermes 3, Command R).
         let ct: SysChatTemplate = serde_json::from_value(json!({
@@ -3086,6 +3124,7 @@ mod tests {
             fallback_developer_in_history: DeveloperFallback::Preserve,
             demote_nonleading_system: true,
             coalesce_consecutive_users: true,
+            fill_absent_content: false,
         }
     }
 
@@ -3314,6 +3353,7 @@ mod tests {
                 fallback_developer_in_history: DeveloperFallback::Preserve,
                 demote_nonleading_system: true,
                 coalesce_consecutive_users: false,
+                fill_absent_content: false,
             },
         );
         assert_eq!(
@@ -3333,6 +3373,7 @@ mod tests {
                 fallback_developer_in_history: DeveloperFallback::Preserve,
                 demote_nonleading_system: false,
                 coalesce_consecutive_users: true,
+                fill_absent_content: false,
             },
         );
         assert_eq!(coalesce_only, shape);

@@ -148,11 +148,21 @@ fn detect_system_normalization(
         tools,
         tok,
     );
+    let rejects_tool_turn = |mut assistant: serde_json::Value| {
+        assistant["role"] = json!("assistant");
+        assistant["tool_calls"] = json!([{"id": "call_probe", "type": "function",
+            "function": {"name": "probe", "arguments": {"probe": "value"}}}]);
+        let tool = json!({"role": "tool", "tool_call_id": "call_probe", "content": "r"});
+        let messages = json!([usr("u"), assistant, tool]);
+        probe_template_raises(env, template_name, messages, tools, tok)
+    };
     SystemNormalization {
         fallback_developer: DeveloperFallback::Preserve,
         fallback_developer_in_history: DeveloperFallback::Preserve,
         demote_nonleading_system: nonleading_system || mid_after_assistant,
         coalesce_consecutive_users: consecutive_users,
+        fill_absent_content: rejects_tool_turn(json!({}))
+            && !rejects_tool_turn(json!({"content": ""})),
     }
 }
 
