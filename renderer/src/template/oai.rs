@@ -1069,16 +1069,6 @@ impl HfTokenizerConfigJsonFormatter {
 
         match &self.content_format {
             ChatTemplateContentFormat::Auto => {
-                for message in messages_for_template.as_array_mut().into_iter().flatten() {
-                    let fill = if message["tool_calls"].get(0).is_some() {
-                        system_normalization.fill_absent_call_content
-                    } else {
-                        system_normalization.fill_absent_plain_content
-                    };
-                    if fill && message["role"] == "assistant" && message.get("content").is_none() {
-                        message["content"] = json!("");
-                    }
-                }
                 if !template_handles_reasoning
                     && let Some(messages) = messages_for_template.as_array()
                 {
@@ -1109,6 +1099,17 @@ impl HfTokenizerConfigJsonFormatter {
                     &normalized_turns,
                     self.image_placeholder_template,
                 );
+                // After the rewrite above, so the template gets the plain `""` that was probed.
+                for message in messages_for_template.as_array_mut().into_iter().flatten() {
+                    let fill = if message["tool_calls"].get(0).is_some() {
+                        system_normalization.fill_absent_call_content
+                    } else {
+                        system_normalization.fill_absent_plain_content
+                    };
+                    if fill && message["role"] == "assistant" && message.get("content").is_none() {
+                        message["content"] = json!("");
+                    }
+                }
             }
             ChatTemplateContentFormat::String(media_placeholders) => {
                 let use_audio_in_video = req
@@ -2554,7 +2555,6 @@ mod tests {
                 "{% if m.role == 'system' %}{{ raise_exception('no') }}{% endif %}{{ m.content + ';' }}",
                 "<user>w?;<assistant>;[f]<tool>sunny;<assistant>;<user>v;",
             ),
-            // Copes with undefined content, so its output must not change.
             (
                 "{% if m.content is defined %}{{ m.content }};{% endif %}",
                 "<user>w?;<assistant>[f]<tool>sunny;<assistant><user>v;",
@@ -2567,6 +2567,11 @@ mod tests {
             (
                 "{% if not m.tool_calls and m.content is undefined %}-{% else %}{{ m.content + ';' }}{% endif %}",
                 "<user>w?;<assistant>;[f]<tool>sunny;<assistant>-<user>v;",
+            ),
+            // Reads parts, but concatenates assistant text.
+            (
+                "{% if m.role != 'assistant' %}{{ m.content[0].text }};{% else %}{{ m.content + ';' }}{% endif %}",
+                "<user>w?;<assistant>;[f]<tool>sunny;<assistant>;<user>v;",
             ),
         ] {
             let f = formatter_for(&turn(content));
