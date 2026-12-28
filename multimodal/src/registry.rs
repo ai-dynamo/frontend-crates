@@ -2423,17 +2423,21 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                 });
             // Loaders number a token that the vocabulary lacks in different orders, transformers
             // reads added_tokens_decoder first, and a `single_word` marker next to a word is text.
-            let is_video =
-                |content: &str, single_word: &Value| content == "<|video|>" && *single_word != true;
-            let added_everywhere = (added.added_tokens.iter())
-                .any(|token| is_video(&token.content, &token.single_word))
+            let whole = |single_word: Vec<&Value>| {
+                !single_word.is_empty() && single_word.iter().all(|flag| **flag != true)
+            };
+            let rows = (added.added_tokens.iter())
+                .filter(|token| token.content == "<|video|>")
+                .map(|token| &token.single_word);
+            let added_everywhere = whole(rows.collect())
                 && (tokenizer_config.as_ref())
                     .and_then(|document| document.get("added_tokens_decoder"))
                     .is_none_or(|decoder| {
-                        (decoder.as_object().into_iter().flatten()).any(|(_, token)| {
-                            marker(token)
-                                .is_some_and(|content| is_video(content, &token["single_word"]))
-                        })
+                        let rows = (decoder.as_object().into_iter())
+                            .flat_map(Map::values)
+                            .filter(|token| marker(token) == Some("<|video|>"))
+                            .map(|token| &token["single_word"]);
+                        whole(rows.collect())
                     });
             if !wrappers_agree
                 || versioned
@@ -7413,9 +7417,34 @@ mod tests {
             r#""content": "<|video|>", "single_word": true}"#,
         );
         assert_ne!(single_word, GEMMA4_TOKENIZER);
-        std::fs::write(dir.join("tokenizer.json"), single_word).unwrap();
+        // tokenizers keeps the flags of the last row.
+        let repeated = |single_word: bool| {
+            let mut tokenizer: Value = serde_json::from_str(GEMMA4_TOKENIZER).unwrap();
+            tokenizer["added_tokens"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id": 258884, "content": "<|video|>", "single_word": single_word}));
+            tokenizer.to_string()
+        };
+        for (tokenizer, want) in [
+            (single_word, &image_only),
+            (repeated(true), &image_only),
+            (repeated(false), &expected),
+        ] {
+            std::fs::write(dir.join("tokenizer.json"), &tokenizer).unwrap();
+            assert_eq!(
+                in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                *want,
+                "{tokenizer}"
+            );
+        }
+        std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
+        let decoder = json!({"added_tokens_decoder": {
+            "258884": {"content": "<|video|>"},
+            "258885": {"content": "<|video|>", "single_word": true}
+        }});
         assert_eq!(
-            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &decoder).unwrap(),
             image_only
         );
         // Text gives a vocabulary entry's id only when the entry is also an added token.
