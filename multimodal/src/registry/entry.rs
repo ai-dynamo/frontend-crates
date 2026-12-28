@@ -53,10 +53,11 @@ impl ProcessorSpec {
     /// `Err(Unsupported)` otherwise: the spec takes no `modality`, no one id
     /// marks its items (a video id that equals the image id marks no video apart
     /// from the images, and GLM-5.3-Flash's layout reads that id as video), a
-    /// Qwen-VL image or video id is also a vision start or end id, the family
-    /// names no fields for it, the profile has no pixel path for it (Nemotron VL
-    /// images under `closest_patch` with `per_image`), or an Inkling 2 spec has
-    /// other cells or marker ids than vLLM's worker fixes.
+    /// Qwen-VL image or video id is also a vision start or end id, an HY4-VL start
+    /// or end id is also an image or video id, the family names no fields for it,
+    /// the profile has no pixel path for it (Nemotron VL images under
+    /// `closest_patch` with `per_image`), or an Inkling 2 spec has other cells or
+    /// marker ids than vLLM's worker fixes.
     pub fn entry(&self, modality: Modality) -> Result<ModalityEntry> {
         use Modality::{Audio, Image, Video};
         let id = |id| ModalityEntry {

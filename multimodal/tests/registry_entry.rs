@@ -470,8 +470,8 @@ fn gemma4_video_binds() {
 
 /// Nemotron 3 Nano Omni has an image entry only under a profile with a pixel
 /// path, vLLM's and SGLang's, and its images there share a request budget. Its
-/// videos have no entry: vLLM's `rewrite_prompt` refuses them, and SGLang's
-/// writes the image marker for them.
+/// videos have no entry: vLLM's `rewrite_prompt_with_media` refuses them next to
+/// images, and SGLang's writes the image marker for them.
 #[test]
 fn nemotron_omni_image_entries_need_a_pixel_path() {
     let case = common::read_json(

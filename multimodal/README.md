@@ -1862,9 +1862,12 @@ The `mm_parity` test replays the 59 cases of
 **Video.** `Gemma4Spec.video` holds the `<|video|>` id and the
 `video_processor` knobs of `processor_config.json` (`max_soft_tokens`,
 `num_frames`). The resolver leaves video off (`capabilities()` reports none)
-for a block that it cannot honor, for `gemma4_unified`, and for a checkpoint
-without `video_token_id`. In a model directory, the tokenizer's `<|video|>`
-must also have that id, because the model finds video slots by it.
+for a block that it cannot honor, for `gemma4_unified`, for a checkpoint
+without `video_token_id`, and for a `configuration_files` list that can select
+another config. In a model directory, the tokenizer's `<|video|>`, start and end
+tokens must also have the ids of `config.json`: the model finds video slots by
+the first, and vLLM writes the other two around each frame. A non-empty
+`fast_tokenizer_files` also leaves video off.
 `Gemma4VideoSpec` selects each behavior by a field.
 The defaults follow transformers' `Gemma4VideoProcessor`:
 
@@ -1908,7 +1911,10 @@ of `processor_config.json`, but the crate does not read it.
 
 `models::hy_v4_vl::HyV4VlProcessor` (`ProcessorSpec::HyV4Vl`, JSON
 `"family": "hy_v4_vl"`) mirrors the image processor of vLLM 0.35.0, the engine
-that serves Hy4, for the images of `model_type: hy_v4_vl`. transformers'
+that serves Hy4, for the images of `model_type: hy_v4_vl`. Hy4-Flash
+and Hy4.1-Flash (`hy_v4_flash_vl`, or `hy_v4_flash` with a `vision_config`) take the
+same spec: vLLM loads `HYV4VLProcessor` for them, whatever processor class their
+files name. transformers'
 `HYV4VLProcessor` differs from it in the alpha decode, a request's `size` and
 the PIL backend. The resolver reads the image, start and end
 token ids from `config.json`, and the image processor from
