@@ -965,11 +965,11 @@ fn glm_refuses_another_image_or_video_class_that_config_json_selects() {
         let pixels = |(config, processor): &(Value, Value)| {
             glm5_next_pixel_spec(&config.to_string(), &processor.to_string())
         };
-        let shipped_pixels = pixels(&edited("image_processor", json!({}), json!({}))).unwrap();
-        assert!(shipped_pixels.planner.video.is_some());
-
         let image = "image_processor";
         let own = json!({"image_processor_type": "Glm5NextImageProcessor"});
+        let shipped_pixels = pixels(&edited(image, own.clone(), json!({}))).unwrap();
+        assert!(shipped_pixels.planner.video.is_some());
+
         let other = json!({"image_processor_type": "Glm4vImageProcessor"});
         for (block, model) in [(json!({}), &own), (own.clone(), &other)] {
             assert_eq!(
@@ -1046,6 +1046,39 @@ fn glm_refuses_another_image_or_video_class_that_config_json_selects() {
     }
 }
 
+/// transformers has default classes for `glm5_next` and none for `glm_loop`.
+#[test]
+fn glm_loop_needs_the_classes_that_its_files_name() {
+    for shipped in [glm5_next, glm_loop] {
+        let resolve = |pointer: &str, class: &str| {
+            let mut checkpoint = shipped();
+            let settings = checkpoint.files[1].1.pointer_mut(pointer).unwrap();
+            settings.as_object_mut().unwrap().remove(class);
+            spec_from_model_dir(&checkpoint.dir().0)
+        };
+        let Ok(ProcessorSpec::Glm5NextImage(pixels)) = resolve("", "") else {
+            panic!("the shipped files resolve");
+        };
+        let mut without_video = pixels.planner.clone();
+        without_video.video = None;
+        let defaults = shipped().name == "glm5_next";
+        for (pointer, class) in [
+            ("", "processor_class"),
+            ("/image_processor", "image_processor_type"),
+            ("/video_processor", "video_processor_type"),
+        ] {
+            match resolve(pointer, class) {
+                Ok(ProcessorSpec::Glm5NextImage(got)) if defaults => assert_eq!(got, pixels),
+                Ok(ProcessorSpec::Glm5Next(got)) if pointer == "/video_processor" => {
+                    assert_eq!(got, without_video);
+                }
+                Err(MmError::Unsupported { .. }) if !defaults => {}
+                got => panic!("{} without {class}: {got:?}", shipped().name),
+            }
+        }
+    }
+}
+
 /// transformers takes settings for images and for the expanded prompt from the tokenizer files.
 #[test]
 fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
@@ -1088,8 +1121,8 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             json!({"truncation": true, "truncation_side": "left", "max_length": 57}),
             json!({"pad_to_multiple_of": 64}),
             json!({"tokenizer_class": "LlamaTokenizerFast"}),
-            json!({"image_token": "<|system|>"}),
-            json!({"extra_special_tokens": {"image_token": "<|system|>"}}),
+            json!({"image_token": "<|image|>"}),
+            json!({"extra_special_tokens": {"video_token": "<|system|>"}}),
             json!({"extra_special_tokens": ["0.0 seconds"]}),
             json!({"pad_token": "0.0 seconds"}),
             json!({"pad_token": {"content": "<|endoftext|>", "lstrip": true}}),
@@ -1106,9 +1139,9 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             let spec = resolve(&settings, Some(file));
             assert_eq!(pixels(spec), without_video, "{file}");
         }
-        let served = |rules: &Value, file: (&'static str, Value)| {
+        let served = |rules: &Value, tokenizer: &[(&'static str, Value)]| {
             let mut files = shipped().files;
-            files.push(file);
+            files.extend_from_slice(tokenizer);
             let settings = json!({"video": {"spec_patch": {"video": rules}}});
             let settings: MediaSettings = serde_json::from_value(settings).unwrap();
             let specs = settings.specs(&ModelDir::new(&files).0);
@@ -1120,20 +1153,28 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
         video.budget = Glm5NextVideoBudget::PerVideo;
         video.prompt = Glm5NextVideoPrompt::Splice;
         let splice = json!({"fit": "pad", "budget": "per_video", "prompt": "splice"});
-        let tokenizer = ("tokenizer.json", json!({}));
+        let tokenizer = |added: &str| {
+            let added = json!([{"id": 154856, "content": added}]);
+            ("tokenizer.json", json!({"added_tokens": added}))
+        };
         let map = |fields: Value| ("special_tokens_map.json", fields);
         let config = |fields: Value| ("tokenizer_config.json", with(&fields));
-        for file in [tokenizer.clone(), config(json!({"pad_token": "<pad>"}))] {
-            assert_eq!(pixels(served(&splice, file)), spliced);
+        let pad = || config(json!({"pad_token": "<pad>"}));
+        for files in [vec![tokenizer("next")], vec![tokenizer("<pad>"), pad()]] {
+            assert_eq!(pixels(served(&splice, &files)), spliced);
         }
         for (rules, file) in [
-            (&json!({}), tokenizer.clone()),
-            (&json!({"prompt": "retokenize"}), tokenizer),
+            (&json!({}), tokenizer("next")),
+            (&json!({"prompt": "retokenize"}), tokenizer("next")),
             (&splice, config(json!({"fps": 1}))),
             (&splice, config(json!({"do_sample_frames": false}))),
             (&splice, map(json!({"fps": 1}))),
+            (&splice, pad()),
+            (&splice, tokenizer(" seconds<|end_of_video|> next")),
+            (&splice, tokenizer("Hi<|begin_of_video|><|begin_of_image|>")),
+            (&splice, tokenizer("<|image|><|image|>")),
         ] {
-            let spec = served(rules, file.clone());
+            let spec = served(rules, std::slice::from_ref(&file));
             assert!(
                 matches!(spec, Err(MmError::Unsupported { .. })),
                 "{rules} {file:?}"
@@ -1144,6 +1185,9 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             json!({"do_resize": false}),
             json!({"image_mean": [0, 0, 0]}),
             json!({"split_special_tokens": true}),
+            json!({"image_token": "<|system|>"}),
+            json!({"extra_special_tokens": {"image_token": "<|system|>"}}),
+            json!({"model_specific_special_tokens": {"image_token": "<|system|>"}}),
         ] {
             for file in [config(fields.clone()), map(fields)] {
                 let mut files = shipped().files;
@@ -1168,6 +1212,21 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             let spec = spec_from_model_dir(&ModelDir::new(&files).0);
             assert_eq!(pixels(spec), without_video, "{legacy}");
         }
+    }
+}
+
+/// A failed read is a fault of the host, not of the checkpoint.
+#[test]
+fn glm_reports_an_unreadable_tokenizer_file_as_internal() {
+    for file in [
+        "tokenizer_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+    ] {
+        let dir = glm_loop().dir();
+        std::fs::create_dir(dir.0.join(file)).unwrap();
+        let spec = spec_from_model_dir(&dir.0);
+        assert!(matches!(spec, Err(MmError::Internal { .. })), "{spec:?}");
     }
 }
 

@@ -676,27 +676,35 @@ must stay on, crop/pad must stay off, unknown knobs are refused, and processor
 that names a versioned config is refused, and so is a processor class other than
 `Glm5NextProcessor` that `AutoProcessor` selects. `config.json` gives the class
 of an image or video block that names none, as in transformers, and another
-family's class is refused there too. A `video_processor` block that
-the pipeline can honor fills `Glm5NextSpec.video`; any other block leaves it
-`None` and never fails the resolve.
+family's class is refused there too. Transformers has no default class for
+`glm_loop`, so its files must name each class; `spec_from_model_dir` checks the
+processor class. A `video_processor` block that the pipeline can honor fills
+`Glm5NextSpec.video`; any other block leaves it `None` and never fails the
+resolve.
 
 Transformers also takes processor settings from `tokenizer_config.json`, and
 tokenizes the whole prompt after it expands a video. `spec_from_model_dir` thus
 reads the tokenizer files. It refuses a `tokenizer_config.json` that changes how
-an image is resized or normalized, and one that sets `split_special_tokens`. The
-same applies to a `special_tokens_map.json`, which transformers merges into a
-`tokenizer_config.json` that has no `added_tokens_decoder`. The resolver leaves
-`Glm5NextSpec.video` `None` for a setting that can change the expanded prompt:
-another tokenizer class, a `tokenizer.json` that is not byte for byte the one
-that both checkpoints ship, a special token that they do not name, a
-`special_tokens_map.json` or `added_tokens.json`, or a `tokenizer_config.json`
-setting that it does not know. It cannot check a `tokenizer.json` that the
-directory lacks. The other loaders do not see these files, so their caller must
-check them. An engine that takes the expanded ids from the host sets `{"video":
-{"prompt": "splice"}}` in its `MediaSettings` spec patch. The resolver then does
-not check the special tokens or the bytes of `tokenizer.json`. It still leaves
-the video `None` for the other settings, because transformers can sample other
-frames for them, for example for `fps`.
+an image is resized or normalized, names another `image_token`, or sets
+`split_special_tokens`. The same applies to a `special_tokens_map.json`, which
+transformers merges into a `tokenizer_config.json` that has no
+`added_tokens_decoder`.
+
+The resolver leaves `Glm5NextSpec.video` `None` for a setting that can change
+the expanded prompt: another tokenizer class, a `tokenizer.json` that is not
+byte for byte the one that both checkpoints ship, a special token that they do
+not name, a `special_tokens_map.json` or `added_tokens.json`, or a
+`tokenizer_config.json` setting that it does not know. It cannot check a
+`tokenizer.json` that the directory lacks. The other loaders do not see these
+files, so their caller must check them.
+
+An engine that takes the expanded ids from the host sets `prompt` to `splice` in
+the `video` object of its `MediaSettings` spec patch. `tokenizer.json` can then
+hold other tokens, and `tokenizer_config.json` can name them. The resolver still
+leaves the video `None` for an added token that joins a video token to other
+text, such as ` seconds<|end_of_video|> next`, because the layout encodes a
+video apart from the prompt. It also does so for the other settings, because
+transformers can sample other frames for them, for example for `fps`.
 
 `registry::glm5_next_pixel_spec(config_json, processor_config_json)` gives the
 pixel spec (`Glm5NextImageSpec`, images and video) from the same files, for

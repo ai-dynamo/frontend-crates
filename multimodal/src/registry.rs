@@ -595,10 +595,18 @@ const GLM5_NEXT_SPECIAL_TOKENS: &[&str] = &[
 const GLM5_NEXT_TOKENIZER: &str =
     "95875d64ad7f0287b7c4c3ac262475aff876301b4d71c31a939496f92d0a4836";
 
-/// Whether transformers samples a video as the `video_processor` settings say and, unless
-/// the engine takes the expanded ids, tokenizes it as `tokenizer.json` alone does. Refuses
-/// a tokenizer setting that `ProcessorMixin` applies to images.
-fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
+/// The tokens that the layout writes for the parts of a video.
+const GLM5_NEXT_VIDEO_TOKENS: &[&str] = &[
+    "<|begin_of_video|>",
+    "<|begin_of_image|>",
+    "<|image|>",
+    "<|end_of_image|>",
+    "<|end_of_video|>",
+];
+
+/// Whether transformers samples a video as the `video_processor` settings say and gives the
+/// ids of the layout. Refuses a tokenizer setting that `ProcessorMixin` applies to images.
+fn glm5_next_tokenizer_allows_video(dir: &ModelDir, config: &Value) -> Result<bool> {
     let settings = read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
     // Transformers merges this file into the settings that have no `added_tokens_decoder`.
     let legacy_settings = match settings.get("added_tokens_decoder") {
@@ -622,6 +630,17 @@ fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
             )));
         }
     }
+    let image_token = ([&settings, &legacy_settings].into_iter())
+        .flat_map(|names| {
+            let keys = ["extra_special_tokens", "model_specific_special_tokens"];
+            std::iter::once(names).chain(keys.map(|key| &names[key]))
+        })
+        .find_map(|names| (names.get("image_token")).filter(|token| **token != "<|image|>"));
+    if let Some(token) = image_token {
+        return Err(MmError::unsupported(format!(
+            "glm5_next: tokenizer image_token {token} cannot be honored"
+        )));
+    }
     let class = (settings.get("tokenizer_class")).or_else(|| config.get("tokenizer_class"));
     let own_class = class.is_some_and(|class| {
         !matches!(
@@ -629,7 +648,7 @@ fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
             Some("TokenizersBackend" | "PreTrainedTokenizerFast")
         )
     });
-    // An object names tokenizer attributes, which can replace the processor's image token.
+    // An object names tokenizer attributes, which can replace the processor's video token.
     let names_attributes = ["extra_special_tokens", "model_specific_special_tokens"]
         .iter()
         .any(|key| (settings[key].as_object()).is_some_and(|tokens| !tokens.is_empty()));
@@ -643,10 +662,6 @@ fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
     {
         return Ok(false);
     }
-    let video_patch = dir.spec_patch.and_then(|patch| patch.get("video"));
-    if video_patch.is_some_and(|video| video["prompt"] == "splice") {
-        return Ok(true);
-    }
     // Transformers adds a special token that tokenizer.json does not hold.
     let mut special = (settings["extra_special_tokens"].as_array())
         .into_iter()
@@ -655,11 +670,27 @@ fn glm5_next_video_tokenizer(dir: &ModelDir, config: &Value) -> Result<bool> {
     let shipped = |token: &Value| {
         (token.as_str()).map_or(token.is_null(), |t| GLM5_NEXT_SPECIAL_TOKENS.contains(&t))
     };
-    let tokenizer = dir.join("tokenizer.json");
+    let video_patch = dir.spec_patch.and_then(|patch| patch.get("video"));
+    if video_patch.is_some_and(|video| video["prompt"] == "splice") {
+        let tokenizer = read_optional_json(dir, "tokenizer.json")?.unwrap_or_default();
+        let added: Vec<&Value> = (tokenizer["added_tokens"].as_array().into_iter().flatten())
+            .map(|token| &token["content"])
+            .collect();
+        // The layout encodes a video apart from the prompt, so it cannot see such a token.
+        let joins_video_token = |token: &&Value| {
+            (token.as_str()).is_some_and(|text| {
+                (GLM5_NEXT_VIDEO_TOKENS.iter()).any(|part| text != *part && text.contains(part))
+            })
+        };
+        return Ok(
+            special.all(|token| shipped(token) || added.contains(&token))
+                && !added.iter().any(joins_video_token),
+        );
+    }
+    let tokenizer = read_optional(dir, "tokenizer.json")?;
     Ok(special.all(shipped)
-        && (!tokenizer.exists()
-            || std::fs::read(tokenizer)
-                .is_ok_and(|json| blake3::hash(&json).to_hex().as_str() == GLM5_NEXT_TOKENIZER)))
+        && tokenizer
+            .is_none_or(|json| blake3::hash(&json).to_hex().as_str() == GLM5_NEXT_TOKENIZER))
 }
 
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
@@ -2197,12 +2228,12 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
 /// count-only planner. It has no video when `tokenizer_config.json` or `tokenizer.json`
 /// can change the expanded prompt, for example with truncation or an added first token; the
 /// loaders without a directory cannot check this. With
-/// `Glm5NextVideoPrompt::Splice` in a [`MediaSettings`] spec patch, the special tokens and
-/// the bytes of `tokenizer.json` are not checked. A `llava` or `llava_next` directory takes the
+/// `Glm5NextVideoPrompt::Splice` in a [`MediaSettings`] spec patch, `tokenizer.json` can hold
+/// other tokens, but none that joins a video token to other text. A `llava` or `llava_next` directory takes the
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
 /// selects when that class belongs to another family, and so does a `glm5_next`,
-/// `glm_loop` or `hy_v4_vl` directory.
+/// `glm_loop` or `hy_v4_vl` directory. A `glm_loop` directory must name the class.
 /// An `hy_v4_vl` directory also needs `tokenizer.json`: the image token that
 /// `HYV4VLProcessor` takes from the tokenizer must have the `config.json` id, which
 /// [`spec_from_hf_configs`] takes as it is.
@@ -2243,9 +2274,8 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
         Some("glm5_next" | "glm_loop") => {
             let sources = processor_sources_in(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
-            let video_tokenizer = glm5_next_video_tokenizer(dir, &config)?;
             let mut planner = resolve_glm5_next(&config, &sources)?;
-            if !video_tokenizer {
+            if !glm5_next_tokenizer_allows_video(dir, &config)? {
                 planner.video = None;
             }
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
@@ -3608,7 +3638,6 @@ fn resolve_muse_spark_video(
 struct ModelDir<'a> {
     path: &'a std::path::Path,
     patches: &'a BTreeMap<String, Value>,
-    /// The patch that the engine puts on the resolved spec.
     spec_patch: Option<&'a Map<String, Value>>,
     applied: RefCell<BTreeSet<String>>,
 }
@@ -3639,19 +3668,22 @@ impl<'a> ModelDir<'a> {
     }
 }
 
+fn read_optional(dir: &ModelDir, name: &str) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(dir.join(name)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(MmError::internal_with_source(
+            format!("cannot read {name}"),
+            error,
+        )),
+    }
+}
+
 fn read_optional_json(dir: &ModelDir, name: &str) -> Result<Option<Value>> {
-    let file = match std::fs::read_to_string(dir.join(name)) {
-        Ok(json) => Some(serde_json::from_str(&json).map_err(|error| {
-            MmError::invalid_input_with_source(format!("invalid {name}"), error)
-        })?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(MmError::invalid_input_with_source(
-                format!("cannot read {name}"),
-                error,
-            ));
-        }
-    };
+    let file = read_optional(dir, name)?
+        .map(|json| serde_json::from_slice(&json))
+        .transpose()
+        .map_err(|error| MmError::invalid_input_with_source(format!("invalid {name}"), error))?;
     match (file, dir.patches.get(name)) {
         (file, None) => Ok(file),
         (None, Some(_)) => Err(MmError::unsupported(format!(
@@ -3856,14 +3888,20 @@ fn check_auto_processor_class(
         None
     };
     let tokenizer = read_optional_json(dir, "tokenizer_config.json")?;
-    check_processor_class(
+    let class = check_processor_class(
         config,
         [
             Some(&sources.processor),
             settings.and_then(Value::as_object),
             tokenizer.as_ref().and_then(Value::as_object),
         ],
-    )
+    )?;
+    if class.is_none() && config["model_type"] == "glm_loop" {
+        return Err(MmError::unsupported(
+            "glm_loop: AutoProcessor needs a processor_class",
+        ));
+    }
+    Ok(())
 }
 
 /// The `processor_class` and the `auto_map` reference that `AutoProcessor` reads from
@@ -4128,16 +4166,17 @@ const PROCESSOR_CLASSES: &[(&str, &str)] = &[
     ("glm_loop", "Glm5NextProcessor"),
 ];
 
-/// Refuses a model of [`PROCESSOR_CLASSES`] whose `AutoProcessor` class belongs to another
-/// family. `files` are the settings that `AutoProcessor` reads before `config.json`, in its order.
+/// The `AutoProcessor` class that the files of a model of [`PROCESSOR_CLASSES`] name. Refuses
+/// the class of another family. `files` are the settings that `AutoProcessor` reads before
+/// `config.json`, in its order.
 fn check_processor_class<'a>(
     config: &'a Value,
     files: impl IntoIterator<Item = Option<&'a Map<String, Value>>>,
-) -> Result<()> {
+) -> Result<Option<&'a Value>> {
     let Some(&(model_type, processor)) = (PROCESSOR_CLASSES.iter())
         .find(|(model_type, _)| config["model_type"].as_str() == Some(model_type))
     else {
-        return Ok(());
+        return Ok(None);
     };
     let model = std::iter::once_with(|| auto_config(model_type, config).map(Value::as_object));
     match processor_class(files.into_iter().map(Ok).chain(model))? {
@@ -4147,7 +4186,7 @@ fn check_processor_class<'a>(
         (Some(class), None) if class != processor => Err(MmError::unsupported(format!(
             "{model_type}: processor class {class} cannot be honored"
         ))),
-        _ => Ok(()),
+        (class, _) => Ok(class),
     }
 }
 
@@ -4162,11 +4201,11 @@ fn auto_config<'a>(model_type: &str, config: &'a Value) -> Result<&'a Value> {
     }
 }
 
-/// The `config.json` key and the `auto_map` key of a class that the settings omit.
 const IMAGE_CLASS: [&str; 2] = ["image_processor_type", "AutoImageProcessor"];
 const VIDEO_CLASS: [&str; 2] = ["video_processor_type", "AutoVideoProcessor"];
 
 /// Refuses the class that transformers takes from `config.json` when the settings name none.
+/// Transformers has no default class for `glm_loop`.
 fn check_model_class(
     family: &str,
     config: &Value,
@@ -4174,7 +4213,8 @@ fn check_model_class(
     honored: Predicate,
 ) -> Result<()> {
     match (&config[knob], &config["auto_map"][auto]) {
-        (class, Value::Null) if class.is_null() || honored(class) => Ok(()),
+        (Value::Null, Value::Null) if config["model_type"] != "glm_loop" => Ok(()),
+        (class, Value::Null) if honored(class) => Ok(()),
         (class, Value::Null) | (_, class) => Err(MmError::unsupported(format!(
             "{family}: {auto} class {class} in config.json cannot be honored"
         ))),
