@@ -10,7 +10,7 @@ use super::native::{gray_ramp, refuse_interlace_text};
 use super::transparency::{gif_transparent_index, png_last_chunk, png_palette_trns_as_pillow};
 use super::{
     DEFAULT_DECODE_BUDGET, DecodeLimits, ExifOptions, GifImage, dimensions, exif, format, invalid,
-    jpeg_pixels, oriented_dimensions, webp, within_budget,
+    jpeg_host_fault, jpeg_pixels, oriented_dimensions, webp, within_budget,
 };
 use crate::{MmError, Result};
 use image::metadata::Orientation;
@@ -311,7 +311,9 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
         )));
     }
     let pixels = match format {
-        ImageFormat::Jpeg => jpeg_pixels(data, true, budget, options.jpeg_scan_limit)?,
+        ImageFormat::Jpeg => {
+            jpeg_pixels(data, true, budget, options.jpeg_scan_limit, jpeg_host_fault)?
+        }
         ImageFormat::Gif => {
             let (gif, _) = pillow_gif(data)?;
             let gray = matches!(pixel_format, PixelFormat::L8 | PixelFormat::La8);

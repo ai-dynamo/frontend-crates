@@ -5,7 +5,7 @@
 //! Preserves the source sample rate and mono/stereo interleaving. Unsupported
 //! formats/rates are never passed to a Python fallback implicitly.
 
-use crate::{MmError, Result, processor::DecodedMedia};
+use crate::{MmError, Result, buffers, processor::DecodedMedia};
 use symphonia::core::{
     codecs::audio::{AudioCodecParameters, AudioDecoderOptions, well_known as codecs},
     errors::Error,
@@ -35,6 +35,49 @@ fn failure(context: &str, error: Error) -> MmError {
     match error {
         Error::Unsupported(_) => MmError::unsupported(format!("audio: {context}: {error}")),
         _ => MmError::invalid_input_with_source(format!("audio: {context}"), error),
+    }
+}
+
+/// PCM whose packets convert to f32 exactly as Symphonia's PCM decoder does.
+#[derive(Clone, Copy)]
+enum RawPcm {
+    S16,
+    F32,
+}
+
+impl RawPcm {
+    fn of(params: &AudioCodecParameters) -> Option<(Self, usize)> {
+        let decoded = params.bits_per_sample.unwrap_or(match params.codec {
+            codecs::CODEC_ID_PCM_S16LE => 16,
+            _ => 32,
+        });
+        // The decoder shifts samples coded in fewer bits than they decode to.
+        if params
+            .bits_per_coded_sample
+            .is_some_and(|coded| coded != decoded)
+        {
+            return None;
+        }
+        match params.codec {
+            codecs::CODEC_ID_PCM_S16LE => Some((Self::S16, 2)),
+            codecs::CODEC_ID_PCM_F32LE => Some((Self::F32, 4)),
+            _ => None,
+        }
+    }
+
+    fn convert(self, data: &[u8], out: &mut [f32]) {
+        match self {
+            Self::S16 => {
+                for (sample, bytes) in out.iter_mut().zip(data.as_chunks::<2>().0) {
+                    *sample = f32::from(i16::from_le_bytes(*bytes)) / 32_768.0;
+                }
+            }
+            Self::F32 => {
+                for (sample, bytes) in out.iter_mut().zip(data.as_chunks::<4>().0) {
+                    *sample = f32::from_le_bytes(*bytes);
+                }
+            }
+        }
     }
 }
 
@@ -75,6 +118,7 @@ pub fn decode_wav_pcm16(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMed
 }
 
 fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<DecodedMedia> {
+    buffers::limit();
     if data.len() > limits.max_bytes {
         return Err(MmError::limit_exceeded(
             "audio: encoded byte limit exceeded",
@@ -122,7 +166,14 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|e| failure("unsupported audio codec", e))?;
+    let raw = RawPcm::of(params).map(|(raw, sample_bytes)| {
+        let spec = decoder.last_decoded().spec().clone();
+        let channels = spec.channels().count();
+        (raw, sample_bytes, spec.rate(), channels)
+    });
+    // A kept buffer holds a previous call's samples past `filled`; packets overwrite them.
     let mut samples = Vec::<f32>::new();
+    let mut filled = 0usize;
     let mut spec = None;
     loop {
         let packet = match format.next_packet() {
@@ -146,11 +197,22 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
                 "audio: streamed WAV contains an incomplete PCM frame",
             ));
         }
-        let decoded = decoder
-            .decode(&packet)
-            .map_err(|e| failure("cannot decode packet", e))?;
-        let rate = decoded.spec().rate();
-        let channels = decoded.spec().channels().count();
+        let fast = raw.filter(|&(_, sample_bytes, _, channels)| {
+            packet.data.len().is_multiple_of(sample_bytes * channels)
+        });
+        let (rate, channels, count, decoded) = match fast {
+            Some((_, sample_bytes, rate, channels)) => {
+                (rate, channels, packet.data.len() / sample_bytes, None)
+            }
+            None => {
+                let decoded = decoder
+                    .decode(&packet)
+                    .map_err(|e| failure("cannot decode packet", e))?;
+                let spec = decoded.spec();
+                let (rate, channels) = (spec.rate(), spec.channels().count());
+                (rate, channels, decoded.samples_interleaved(), Some(decoded))
+            }
+        };
         if rate == 0 || channels == 0 {
             return Err(MmError::invalid_input("audio: invalid stream geometry"));
         }
@@ -167,16 +229,17 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
             ));
         }
         spec = Some((rate, channels as u16));
-        let total = samples
-            .len()
-            .checked_add(decoded.samples_interleaved())
+        let total = filled
+            .checked_add(count)
             .ok_or_else(|| MmError::limit_exceeded("audio: sample count overflow"))?;
         if total / channels > limits.max_frames {
+            // The error text needs heap that the samples can fill.
+            drop(samples);
             return Err(MmError::limit_exceeded(
                 "audio: decoded frame limit exceeded",
             ));
         }
-        let start = samples.len();
+        let start = filled;
         let additional = if start == 0 {
             // A container can overstate its duration. Cap the initial reservation
             // at one f32 per encoded byte, then grow with actual decoded packets.
@@ -185,12 +248,25 @@ fn decode_inner(data: &[u8], limits: &DecodeLimits, wav_pcm16: bool) -> Result<D
         } else {
             total - start
         };
-        samples
-            .try_reserve(additional)
-            .map_err(|e| MmError::internal_with_source("audio: cannot allocate PCM", e))?;
-        samples.resize(total, 0.0);
-        decoded.copy_to_slice_interleaved(&mut samples[start..]);
+        if additional > samples.capacity() - start {
+            // Take each buffer from the pool, so that `recycle_decoded_media` can keep it.
+            let grown = match samples.capacity() {
+                0 => buffers::try_kept(additional).map(|kept| samples = kept),
+                capacity => buffers::try_grow(&mut samples, (start + additional).max(2 * capacity)),
+            };
+            grown.map_err(|_| MmError::allocation_failed("audio: cannot allocate PCM"))?;
+        }
+        if samples.len() < total {
+            samples.resize(total, 0.0);
+        }
+        match (decoded, fast) {
+            (Some(decoded), _) => decoded.copy_to_slice_interleaved(&mut samples[start..total]),
+            (None, Some((raw, ..))) => raw.convert(&packet.data, &mut samples[start..total]),
+            (None, None) => unreachable!("a packet without the raw path is decoded"),
+        }
+        filled = total;
     }
+    samples.truncate(filled);
     let (sample_rate, channels) =
         spec.ok_or_else(|| MmError::invalid_input("audio: no decoded samples"))?;
     // PCM16 decoding converts integers to finite f32. Every packet above
@@ -316,6 +392,65 @@ mod tests {
             panic!()
         };
         assert_eq!(samples, expected);
+    }
+
+    #[test]
+    fn raw_pcm_matches_the_symphonia_decoder_bit_for_bit() {
+        let pcm16 = (i16::MIN..=i16::MAX)
+            .flat_map(i16::to_le_bytes)
+            .collect::<Vec<_>>();
+        let pcm32 = [
+            0,
+            0x8000_0000,
+            1,
+            0x7f80_0000,
+            0xff80_0000,
+            0x7fc0_0001,
+            0x3fc0_0000,
+        ]
+        .into_iter()
+        .flat_map(|bits: u32| f32::from_bits(bits).to_le_bytes())
+        .collect::<Vec<_>>();
+        for wav in [wav(&pcm16, 2, 1, 16), wav(&pcm32, 1, 3, 32)] {
+            let stream = MediaSourceStream::new(
+                Box::new(ReadOnlySource::new(wav.as_slice())),
+                Default::default(),
+            );
+            let mut format = symphonia::default::get_probe()
+                .probe(
+                    &Hint::new(),
+                    stream,
+                    FormatOptions::default(),
+                    MetadataOptions::default(),
+                )
+                .unwrap();
+            let params = format
+                .default_track(TrackType::Audio)
+                .unwrap()
+                .codec_params
+                .clone();
+            let params = params.as_ref().and_then(|p| p.audio()).unwrap();
+            let (raw, _) = RawPcm::of(params).unwrap();
+            let mut decoder = symphonia::default::get_codecs()
+                .make_audio_decoder(params, &AudioDecoderOptions::default())
+                .unwrap();
+            let mut packets = 0;
+            while let Some(packet) = format.next_packet().unwrap() {
+                let decoded = decoder.decode(&packet).unwrap();
+                let mut expected = vec![0.0f32; decoded.samples_interleaved()];
+                decoded.copy_to_slice_interleaved(&mut expected);
+                let mut actual = vec![1.0f32; expected.len()];
+                raw.convert(&packet.data, &mut actual);
+                assert!(
+                    actual
+                        .iter()
+                        .map(|s| s.to_bits())
+                        .eq(expected.iter().map(|s| s.to_bits()))
+                );
+                packets += 1;
+            }
+            assert!(packets > 0);
+        }
     }
 
     #[test]

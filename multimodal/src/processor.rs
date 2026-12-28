@@ -29,6 +29,63 @@ pub struct Tensor {
     pub data: TensorData,
 }
 
+/// A `Vec` of a few values, such as a tensor's shape. `vec!` and `collect`
+/// abort when the heap cannot hold them.
+pub(crate) fn try_vec<T>(
+    values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+) -> crate::Result<Vec<T>> {
+    let values = values.into_iter();
+    let mut out = Vec::new();
+    out.try_reserve_exact(values.len())
+        .map_err(|_| crate::MmError::allocation_failed(METADATA_FAILED))?;
+    out.extend(values);
+    Ok(out)
+}
+
+/// [`try_vec`] of values that can fail.
+pub(crate) fn try_collect<T>(
+    values: impl Iterator<Item = crate::Result<T>>,
+) -> crate::Result<Vec<T>> {
+    let mut out = Vec::new();
+    for value in values {
+        let value = value?;
+        // Grows as `collect` does: a full reservation up front leaves the values less heap.
+        out.try_reserve(1)
+            .map_err(|_| crate::MmError::allocation_failed(METADATA_FAILED))?;
+        out.push(value);
+    }
+    Ok(out)
+}
+
+/// The name of an auxiliary tensor.
+pub(crate) fn try_name(name: &str) -> crate::Result<String> {
+    let mut out = String::new();
+    out.try_reserve_exact(name.len())
+        .map_err(|_| crate::MmError::allocation_failed(METADATA_FAILED))?;
+    out.push_str(name);
+    Ok(out)
+}
+
+/// The auxiliary tensor of an int vector.
+pub(crate) fn int_tensor(
+    name: &str,
+    values: impl IntoIterator<Item = i64, IntoIter: ExactSizeIterator>,
+) -> crate::Result<(String, Tensor)> {
+    let values = try_vec(values)?;
+    let tensor = Tensor {
+        shape: try_vec([values.len()])?,
+        data: TensorData::I64(values),
+    };
+    Ok((try_name(name)?, tensor))
+}
+
+/// The auxiliary tensor of a `[t, h, w]` patch grid.
+pub(crate) fn grid_tensor(name: &str, grid: [u32; 3]) -> crate::Result<(String, Tensor)> {
+    int_tensor(name, grid.map(i64::from))
+}
+
+const METADATA_FAILED: &str = "item metadata: allocation failed";
+
 /// Named auxiliary tensors that reach the model runner as kwargs — e.g.
 /// qwen's `image_grid_thw`.
 pub type NamedTensors = Vec<(String, Tensor)>;
@@ -163,6 +220,11 @@ pub enum ExpansionPart {
     /// Examples: `<|vision_start|>` / `<|vision_end|>` markers, video
     /// timestamps, tile separators.
     Literal(Vec<i32>),
+    /// Fixed ids inserted as-is, at positions that take the item's embeddings:
+    /// the model embeds this text itself, with the item's features. They are
+    /// not feature tokens. Example: the frame labels and markers of a Nemotron
+    /// VL video that vLLM prunes with EVS.
+    Embedded(Vec<i32>),
 }
 
 /// One span of the expanded prompt.
@@ -263,6 +325,21 @@ pub trait TextEncoder {
     }
 }
 
+/// PIL's `convert("RGB")`, after `ImageOps.exif_transpose` when `exif_transpose`.
+pub(crate) fn decode_rgb_image(
+    data: &[u8],
+    limits: &crate::image::decode::DecodeLimits,
+    exif_transpose: bool,
+) -> crate::Result<DecodedMedia> {
+    use crate::image::decode::{decode_rgb, decode_rgb_exif_transposed};
+    let (rgb, height, width) = if exif_transpose {
+        decode_rgb_exif_transposed(data, limits)?
+    } else {
+        decode_rgb(data, limits)?
+    };
+    Ok(DecodedMedia::Image { rgb, height, width })
+}
+
 /// The per-model-family hooks: implement in `src/models/<model>.rs` and add a
 /// `family` arm to [`crate::registry::ProcessorSpec`]. All parameters come
 /// from the runtime spec; nothing is hardcoded per model.
@@ -280,8 +357,7 @@ pub trait MmFamilyProcessor: Send + Sync {
         data: &[u8],
         limits: &crate::image::decode::DecodeLimits,
     ) -> crate::Result<DecodedMedia> {
-        let (rgb, height, width) = crate::image::decode::decode_rgb(data, limits)?;
-        Ok(DecodedMedia::Image { rgb, height, width })
+        decode_rgb_image(data, limits, false)
     }
 
     /// Tokens one media item will occupy in the expanded prompt, from
@@ -351,7 +427,22 @@ pub trait MmFamilyProcessor: Send + Sync {
         media: &[DecodedMedia],
     ) -> crate::Result<Vec<ProcessedItem>> {
         let _ = input_ids;
-        media.iter().map(|item| self.process_item(item)).collect()
+        try_collect(media.iter().map(|item| self.process_item(item)))
+    }
+
+    /// The engine fields of one processed item, as [`Self::process_items`]
+    /// returns it: its inputs, named as the model reads them. They depend on
+    /// this item alone, so a host may bind and cache each item apart. A family
+    /// binds each modality that has a [`crate::registry::ProcessorSpec::entry`];
+    /// the default binds none.
+    fn engine_fields(
+        &self,
+        item: ProcessedItem,
+    ) -> crate::Result<Vec<crate::engine_fields::EngineField>> {
+        let _ = item;
+        Err(crate::MmError::unsupported(
+            "this family binds no engine fields",
+        ))
     }
 
     /// Describe how the prompt expands around the processed items (in prompt

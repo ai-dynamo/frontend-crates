@@ -727,7 +727,8 @@ mod resolve_snap_dir_tests {
 /// on demand, mirroring how [`ensure_fixtures`] shells out to `extract_fixtures.py`.
 /// The committed canonical family YAML is DERIVED from this via render -> explode
 /// -> package. CI prepares one job-owned `CONFORMANCE_GOLDEN_ROOT` for all readers.
-/// Alternate-source subprocesses regenerate against their changed authored inputs.
+/// Alternate-source subprocesses regenerate against their changed authored inputs
+/// into a private temporary directory.
 /// Otherwise each test process copies the generated tree to its own immutable
 /// directory while holding the lock, because the generator truncates files before
 /// rewriting them and another test binary may start as soon as the lock is released.
@@ -744,6 +745,26 @@ pub fn ensure_unified_golden() -> PathBuf {
     let generated = manifest.join("unified/golden_spec");
     static GOLDEN_COPY_ID: AtomicUsize = AtomicUsize::new(0);
     let copy_id = GOLDEN_COPY_ID.fetch_add(1, Ordering::Relaxed);
+    if std::env::var_os("FRONTEND_CRATES_ROOT").is_some() {
+        // An alternate source renders into a private directory, so the run never
+        // writes into the checkout (sandboxed test runners keep it read-only).
+        let private =
+            std::env::temp_dir().join(format!("unified-golden-{}-{copy_id}", std::process::id()));
+        let status = std::process::Command::new("python3")
+            .arg(&script)
+            .arg("--output")
+            .arg(&private)
+            .status()
+            .expect("python3 not found — ensure python3 is in PATH");
+        assert!(
+            status.success(),
+            "unified golden generation failed (exit {}). Run manually:\n  python3 {} --output {}",
+            status.code().unwrap_or(-1),
+            script.display(),
+            private.display()
+        );
+        return private;
+    }
     let isolated = manifest.join(format!(
         "unified/golden_spec-{}-{copy_id}",
         std::process::id()
@@ -1204,6 +1225,10 @@ pub struct Init {
     pub tool_output_mode: String,
     #[serde(default)]
     pub named_tool: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reject_malformed_tool_calls: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub finish_at_eos: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structural_tag: Option<StructuralTagRequest>,
     #[serde(
@@ -1232,6 +1257,12 @@ impl Init {
         });
         if self.preserve_message_phases {
             value["preserve_message_phases"] = serde_json::json!(true);
+        }
+        if self.reject_malformed_tool_calls {
+            value["reject_malformed_tool_calls"] = serde_json::json!(true);
+        }
+        if self.finish_at_eos {
+            value["finish_at_eos"] = serde_json::json!(true);
         }
         if let Some(request) = &self.structural_tag {
             value["structural_tag"] =
@@ -1402,6 +1433,14 @@ impl Init {
             tool_output_mode: self.output_mode(),
             invalid_guided_payload: InvalidGuidedPayloadPolicy::RecoverAsText,
             ..UnifiedParserInit::default()
-        })
+        })?;
+        #[cfg(not(conformance_no_native_tool_policy))]
+        if self.reject_malformed_tool_calls {
+            parser.set_tool_call_policy(dynamo_parsers_v2::ToolCallPolicy {
+                malformed: dynamo_parsers_v2::MalformedToolCallPolicy::Reject,
+                ..Default::default()
+            })?;
+        }
+        Ok(())
     }
 }

@@ -16,3 +16,4 @@ SECURITY.md      @ai-dynamo/dynamo-ops-codeowners
 # and v2-py (dynamo-parsers-v2-py, test-only PyO3 binding).
 /parsers/       @ai-dynamo/contributors-frontend-crates
 /conformance/   @ai-dynamo/contributors-frontend-crates
+/tools/         @ai-dynamo/contributors-frontend-crates

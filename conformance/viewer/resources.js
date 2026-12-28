@@ -563,6 +563,7 @@ export function materializeUnifiedRecord(input, record, family, identity = null)
   const state = Object.keys(observation)[0];
   const payload = observation[state];
   let value = state === 'value' ? structuredClone(payload) : { [state]: getField(payload, 'detail') ?? getField(payload, 'message') ?? getField(payload, 'code') };
+  if (state === 'error') value.capture_observation = { error: structuredClone(payload) };
   if (state === 'unavailable') value.unavailable_code = getField(payload, 'code');
   if (record.value.stimulus.ref) value.capture_input = input.request;
   else if (record.value.stimulus.inline) value.capture_input = record.value.stimulus.inline;

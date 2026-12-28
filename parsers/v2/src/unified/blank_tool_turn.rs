@@ -191,6 +191,20 @@ impl UnifiedParser for BlankToolTurn {
         result
     }
 
+    fn parse_decoded_pieces_into(
+        &mut self,
+        pieces: &[super::DecodedPiece<'_>],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        let mut advanced = UnifiedParserOutput::default();
+        let result = self.inner.parse_decoded_pieces_into(pieces, &mut advanced);
+        self.filter(advanced, output);
+        if result.is_err() {
+            self.release(output);
+        }
+        result
+    }
+
     fn parse_into(&mut self, delta: &str, output: &mut UnifiedParserOutput) -> Result<()> {
         let mut advanced = UnifiedParserOutput::default();
         let result = self.inner.parse_into(delta, &mut advanced);

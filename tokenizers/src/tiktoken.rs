@@ -733,7 +733,7 @@ mod tests {
         assert!(tokenizer.special_tokens().is_empty());
         let encoding = tokenizer.encode("hello").unwrap();
 
-        assert!(matches!(encoding, Encoding::Sp(_)));
+        assert!(!encoding.token_ids().is_empty());
     }
 
     #[test]

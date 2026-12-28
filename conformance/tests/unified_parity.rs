@@ -141,6 +141,10 @@ fn load_native_golden() -> Vec<GoldenFile> {
     files.retain(|file| families.get(&file.family).is_some_and(|row| row.native));
     files.sort_by(|a, b| a.family.cmp(&b.family));
     for file in &mut files {
+        // The native capture suite checks request-scoped rejection and EOS against
+        // their own oracle. These parity checks exercise best-effort parser APIs.
+        file.cases
+            .retain(|_, case| !case.init.reject_malformed_tool_calls && !case.init.finish_at_eos);
         for case in file.cases.values_mut() {
             for event in &mut case.golden {
                 if let UnifiedEvent::ToolCall { arguments, .. } = event {
@@ -384,13 +388,8 @@ fn events_and_raw(
     init: &Init,
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Result<(Vec<UnifiedEvent>, std::collections::BTreeMap<usize, String>), String> {
-    let (_, rows) =
-        capture::capture_request(family, init, tool_schemas, chunks).map_err(|failure| {
-            match failure {
-                capture::CaptureFailure::Error(error)
-                | capture::CaptureFailure::Unavailable(error) => error,
-            }
-        })?;
+    let (_, rows) = capture::capture_request(family, init, tool_schemas, chunks)
+        .map_err(capture::CaptureFailure::into_detail)?;
     let deltas = rows.into_iter().flatten().collect::<Vec<_>>();
     let raw_arguments = dynamo_parsers_v2::tool_arguments_raw(&deltas);
     Ok((assemble(&deltas), raw_arguments))
@@ -943,12 +942,18 @@ fn golden_only_change_warns_through_real_corpus_execution() {
 }
 
 /// I5: the assembled list must not depend on where chunk boundaries fall.
-#[test]
-fn unified_parser_is_chunk_invariant() {
-    let known = divergences::load();
+fn unified_parser_is_chunk_invariant_for_family(family: &str) {
+    static FILES: std::sync::OnceLock<Vec<GoldenFile>> = std::sync::OnceLock::new();
+    let files = FILES.get_or_init(load_native_golden);
+    let family_files: Vec<_> = files.iter().filter(|file| file.family == family).collect();
+    assert!(!family_files.is_empty(), "no native GOLDEN for {family}");
+
+    let mut known = divergences::load();
+    // A divergence for a removed family must still fail reconciliation.
+    known.retain(|owner, _| owner == family || !files.iter().any(|file| file.family == *owner));
     let mut observed = std::collections::BTreeSet::new();
     let mut failures = Vec::new();
-    for file in load_native_golden() {
+    for file in family_files {
         for (id, case) in &file.cases {
             let case_tools = common::unified_tools_for_schemas(case.tools.as_ref());
             let baseline = events(&file.family, &whole_chunks(case), &case.init, &case_tools);
@@ -999,6 +1004,11 @@ fn unified_parser_is_chunk_invariant() {
         failures.join("\n\n"),
     );
 }
+
+crate::native_family_tests!(
+    unified_parser_is_chunk_invariant,
+    unified_parser_is_chunk_invariant_for_family
+);
 
 fn assert_delivery_lifecycle(family: &str, case: &GoldenCase, id: &str) {
     let tools = common::unified_tools_for_schemas(case.tools.as_ref());
@@ -1393,11 +1403,7 @@ fn advance(
             Some(chunk) => parser.push(chunk),
             None => parser.finish(),
         }
-        .map_err(|failure| match failure {
-            capture::CaptureFailure::Error(error) | capture::CaptureFailure::Unavailable(error) => {
-                error
-            }
-        });
+        .map_err(capture::CaptureFailure::into_detail);
         match result {
             Ok(events) => deltas.extend(events),
             Err(error) => *state = Err(error),

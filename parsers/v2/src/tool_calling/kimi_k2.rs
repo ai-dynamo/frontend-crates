@@ -44,6 +44,7 @@ use crate::tool_calling::v1core::{
 use crate::tool_calling::json_prefix::JsonPrefixState;
 use crate::tool_calling::kimi_progress::KimiProgress;
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
+use crate::unified::{MalformedToolCallPolicy, ToolCallPolicy};
 
 // Native markers mirror the default batch grammar used by both Kimi entry points.
 const CALL_START: &str = "<|tool_call_begin|>";
@@ -541,6 +542,7 @@ mod boundary_tests {
 /// Completed invokes use the v1 section path for identity and malformed typing.
 /// KimiProgress preserves native JSON bytes and emits only the unreleased suffix.
 pub(crate) struct K2Emitter {
+    malformed: MalformedToolCallPolicy,
     header: K2HeaderCursor,
     config: KimiK2ParserConfig,
     tools: Vec<ToolDefinition>,
@@ -554,6 +556,10 @@ pub(crate) struct K2Emitter {
 }
 
 impl InvokeEmitter for K2Emitter {
+    fn configure(&mut self, policy: ToolCallPolicy) {
+        self.malformed = policy.malformed;
+    }
+
     fn parse_partial_invoke(
         &mut self,
         invoke: &str,
@@ -653,8 +659,14 @@ impl InvokeEmitter for K2Emitter {
                 .strip_suffix(self.config.call_end.as_str())
                 .unwrap_or(&invoke[at..])
                 .trim_start();
-            let valid_end = json_value_end(raw)
-                .filter(|end| serde_json::from_str::<serde_json::Value>(&raw[..*end]).is_ok());
+            let valid_end = match self.malformed {
+                MalformedToolCallPolicy::Reject => {
+                    serde_json::from_str::<serde::de::IgnoredAny>(raw)?;
+                    Some(raw.len())
+                }
+                MalformedToolCallPolicy::Drop => json_value_end(raw)
+                    .filter(|end| serde_json::from_str::<serde_json::Value>(&raw[..*end]).is_ok()),
+            };
             if valid_end.is_some()
                 || partial
                     .as_ref()
@@ -699,6 +711,7 @@ pub(crate) fn kimi_k2_scanner(tools: &[Tool]) -> WrappedBlockScanner<K2Emitter> 
     WrappedBlockScanner::new(
         spec(&config),
         K2Emitter {
+            malformed: MalformedToolCallPolicy::default(),
             header: K2HeaderCursor::default(),
             config,
             tools: tools.iter().map(ToolDefinition::from).collect(),

@@ -38,7 +38,7 @@ const EXACT_DIVISION_LIMIT: u128 = 1 << 53;
 /// Image-processor knobs that decide the canvas, with HF's field names
 /// (`Glm5NextImageProcessorKwargs`). The bounds are vision-token counts, not
 /// pixels; [`smart_resize`] converts them.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct Glm5NextGeometrySpec {
     pub patch_size: u32,
     pub merge_size: u32,
@@ -49,7 +49,7 @@ pub struct Glm5NextGeometrySpec {
 }
 
 /// Planning parameters resolved from the checkpoint, without serving defaults.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Glm5NextSpec {
     /// `<|image|>`: the chat-template placeholder and the expanded feature id.
     pub image_token_id: i32,
@@ -72,7 +72,7 @@ pub struct Glm5NextSpec {
 }
 
 /// `Glm5NextVideoProcessor` knobs. The token bounds apply to the whole clip.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Glm5NextVideoSpec {
     /// `<|begin_of_image|>` and `<|end_of_image|>`, which frame each
     /// temporal group of a video.
@@ -96,7 +96,7 @@ pub struct Glm5NextVideoSpec {
 }
 
 /// How each frame of a clip fills the clip's canvas.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Glm5NextVideoFit {
     /// Stretched to the canvas by torchvision v1's float bicubic. Parity
@@ -110,16 +110,18 @@ pub enum Glm5NextVideoFit {
 }
 
 /// How the videos of a request share `max_image_tokens`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Glm5NextVideoBudget {
+    /// Each video gets all of `max_image_tokens`, as the checkpoint's own
+    /// processor does, so a video's size does not depend on the request's
+    /// other videos.
+    /// Parity reference: transformers 5.19.0.
+    #[default]
+    PerVideo,
     /// Each of `n` videos gets `max_image_tokens / n`. Parity reference:
     /// SGLang 25c1c439.
-    #[default]
     Split,
-    /// Each video gets all of `max_image_tokens`. Parity reference:
-    /// transformers 5.19.0.
-    PerVideo,
 }
 
 /// GLM-5.3-Flash metadata-only processor. Pixel preprocessing is explicitly

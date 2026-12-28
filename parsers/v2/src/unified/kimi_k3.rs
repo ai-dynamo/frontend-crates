@@ -25,9 +25,10 @@ use crate::tool_calling::scan::{
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta};
 use crate::unified::{
-    GuidedChannel, GuidedChannelState, GuidedGrammar, GuidedReasoning, GuidedRouted, NativeUnified,
-    ResponseFraming, UnifiedParser, UnifiedParserInit, UnifiedParserOutput,
-    UnifiedParserStartingState,
+    GuidedChannel, GuidedChannelState, GuidedGrammar, GuidedReasoning, GuidedRouted,
+    MalformedToolCall, MalformedToolCallPolicy, NativeToolCompletion, NativeUnified,
+    ResponseFraming, ToolCallPolicy, UnifiedParser, UnifiedParserInit, UnifiedParserOutput,
+    UnifiedParserStartingState, restore_guided_literals,
 };
 
 const OPEN: &str = "<|open|>";
@@ -1720,6 +1721,8 @@ impl InvokeBoundary for KimiK3CallBoundary {
 
 /// K3-owned native state. [`GuidedRouted`] adds the shared guided-JSON mode.
 pub(crate) struct KimiK3Native {
+    token_policy: Option<MalformedToolCallPolicy>,
+    incomplete: bool,
     buffer: String,
     prose: ProseControlState,
     mode: Mode,
@@ -1738,6 +1741,8 @@ pub(crate) struct KimiK3Native {
 impl KimiK3Native {
     fn new() -> Self {
         Self {
+            token_policy: None,
+            incomplete: false,
             buffer: String::new(),
             prose: ProseControlState::default(),
             mode: Mode::Idle,
@@ -1754,7 +1759,7 @@ impl KimiK3Native {
         }
     }
 
-    fn drain(&mut self, flush: bool, output: &mut UnifiedParserOutput) {
+    fn drain(&mut self, flush: bool, output: &mut UnifiedParserOutput) -> anyhow::Result<()> {
         loop {
             // See [`JsonAnswer`]: only the visible answer is scanned.
             if matches!(self.mode, Mode::Idle | Mode::Response) {
@@ -1768,7 +1773,9 @@ impl KimiK3Native {
                     JsonAnswerScan::Text(_) | JsonAnswerScan::Inactive => {}
                 }
             }
-            if matches!(self.mode, Mode::Idle | Mode::Response | Mode::Reasoning) {
+            if matches!(self.mode, Mode::Idle | Mode::Response | Mode::Reasoning)
+                && self.buffer.contains('<')
+            {
                 let control = self.prose.classify(
                     &self.buffer,
                     ALL_MARKERS.iter().flat_map(|marker| marker.variants()),
@@ -1829,6 +1836,12 @@ impl KimiK3Native {
                 Mode::Call => self.drain_call(flush, output),
                 Mode::Done => self.drain_done(flush),
             };
+            if self.incomplete && self.token_policy == Some(MalformedToolCallPolicy::Reject) {
+                return Err(MalformedToolCall {
+                    reason: "malformed or incomplete Kimi K3 call",
+                }
+                .into());
+            }
             if self.mode != previous_mode {
                 self.prose.clear();
             }
@@ -1836,6 +1849,7 @@ impl KimiK3Native {
                 break;
             }
         }
+        Ok(())
     }
 
     fn drain_done(&mut self, flush: bool) -> bool {
@@ -2050,8 +2064,24 @@ impl KimiK3Native {
         self.drop_safe(flush, TOOLS_MARKERS)
     }
 
+    fn reject_malformed_call(&mut self) -> bool {
+        if self.token_policy != Some(MalformedToolCallPolicy::Reject) {
+            return false;
+        }
+        self.incomplete = true;
+        true
+    }
+
     fn drain_call(&mut self, flush: bool, output: &mut UnifiedParserOutput) -> bool {
         let boundary = self.call_boundary.advance(&self.buffer, flush);
+        let malformed = match boundary {
+            CallBoundary::Complete { .. } => self.call_boundary.completed_arguments.is_none(),
+            CallBoundary::Pending => flush,
+            _ => true,
+        };
+        if malformed && self.reject_malformed_call() {
+            return false;
+        }
         match boundary {
             CallBoundary::Complete { body_end, consumed } => {
                 self.complete_call(body_end, consumed, output);
@@ -2140,6 +2170,7 @@ impl KimiK3Native {
                 false
             }
             CallBoundary::Pending | CallBoundary::Malformed => {
+                self.incomplete = true;
                 tracing::warn!(
                     why = "kimi_k3_incomplete_call",
                     buffered_bytes = self.buffer.len(),
@@ -2224,6 +2255,9 @@ impl KimiK3Native {
         let separator = scan.advance(&self.buffer[open_len..], flush);
         let Some((sep_at, sep_len)) = separator else {
             if flush {
+                if self.reject_malformed_call() {
+                    return true;
+                }
                 tracing::warn!(
                     why = "kimi_k3_incomplete_call_header",
                     skipped_bytes = self.buffer.len(),
@@ -2246,6 +2280,9 @@ impl KimiK3Native {
         self.call_header_scan = None;
         let header_end = open_len + sep_at;
         let Some(attrs) = parse_attrs(&self.buffer[open_len..header_end]) else {
+            if self.reject_malformed_call() {
+                return true;
+            }
             let malformed_len = header_end + sep_len;
             let competitors: &[Marker] = match self.mode {
                 Mode::Idle => &[
@@ -2277,7 +2314,15 @@ impl KimiK3Native {
             self.buffer.drain(..malformed_len);
             return true;
         };
-        let name = attr_value(&attrs, "tool").unwrap_or_default().to_string();
+        let name = attr_value(&attrs, "tool").unwrap_or_default();
+        // Decoded pieces arrive shielded, and the output restores only arguments.
+        let name = match self.token_policy {
+            Some(_) => restore_guided_literals(name),
+            None => name.to_string(),
+        };
+        if name.is_empty() && self.reject_malformed_call() {
+            return true;
+        }
         // XTML indices restart on every response and are not conversation-wide IDs.
         let id = format!("call-{}", Uuid::new_v4());
         self.active_call = Some(ActiveCall {
@@ -2433,6 +2478,7 @@ impl KimiK3Native {
     }
 
     fn reset_state(&mut self) {
+        self.incomplete = false;
         self.prose.clear();
         self.mode = Mode::Idle;
         self.active_call = None;
@@ -2451,6 +2497,28 @@ impl NativeUnified for KimiK3Native {
     fn set_response_framing(&mut self, framing: ResponseFraming) {
         self.response_framing = framing;
         self.json_answer.reset(framing);
+    }
+
+    fn has_pending_native_tool_call(&self) -> bool {
+        self.token_policy.is_some() && self.active_call.is_some()
+    }
+
+    fn set_tool_policy(&mut self, policy: ToolCallPolicy) -> bool {
+        let Some(malformed) = &mut self.token_policy else {
+            return false;
+        };
+        *malformed = policy.malformed;
+        true
+    }
+
+    fn native_tool_completion(&self) -> Option<NativeToolCompletion> {
+        self.token_policy.map(|_| {
+            if self.incomplete {
+                NativeToolCompletion::IncompleteCall
+            } else {
+                NativeToolCompletion::NoIncompleteCall
+            }
+        })
     }
 
     fn preserve_special_tokens(&self) -> bool {
@@ -2515,12 +2583,11 @@ impl NativeUnified for KimiK3Native {
 
     fn push_native(&mut self, delta: &str, output: &mut UnifiedParserOutput) -> anyhow::Result<()> {
         self.buffer.push_str(delta);
-        self.drain(false, output);
-        Ok(())
+        self.drain(false, output)
     }
 
     fn finish_native(&mut self, output: &mut UnifiedParserOutput) -> anyhow::Result<()> {
-        self.drain(true, output);
+        self.drain(true, output)?;
         match self.mode {
             Mode::Idle | Mode::Response => output.push_text(std::mem::take(&mut self.buffer)),
             Mode::Reasoning => output.push_reasoning(std::mem::take(&mut self.buffer)),
@@ -2542,6 +2609,22 @@ impl NativeUnified for KimiK3Native {
         self.reset_state();
         buffered
     }
+}
+
+/// Dedicated control IDs for Kimi K3.
+pub const CONTROLS: &[(u32, &str)] = &[
+    (163587, OPEN),
+    (163588, CLOSE),
+    (163589, "<|sep|>"),
+    (163586, END_OF_MSG),
+];
+
+/// Only whole controls in [`CONTROLS`] introduce markers. Text is literal.
+pub fn with_decoded_pieces() -> Box<dyn UnifiedParser> {
+    let mut parser = GuidedRouted::new(KimiK3Native::new());
+    parser.native.token_policy = Some(MalformedToolCallPolicy::Drop);
+    parser.controls = CONTROLS;
+    Box::new(parser)
 }
 
 /// Build a native and guided Kimi K3 parser for one request stream.
@@ -2794,6 +2877,10 @@ fn count_guided_prefix_bytes(bytes: usize) {
 }
 
 fn safe_len(text: &str, markers: &[Marker], flush: bool) -> usize {
+    // Every XTML channel marker, including each spaced variant, starts with '<'.
+    if !text.contains('<') {
+        return text.len();
+    }
     if let Some(position) = markers
         .iter()
         .filter_map(|marker| marker.find(text).map(|(at, _)| at))
@@ -4466,13 +4553,13 @@ mod tests {
             let mut output = UnifiedParserOutput::default();
             for character in header.chars() {
                 parser.buffer.push(character);
-                parser.drain(false, &mut output);
+                parser.drain(false, &mut output).unwrap();
             }
             let examined = parser
                 .call_header_scan
                 .as_ref()
                 .map_or(0, |scan| scan.examined_bytes);
-            parser.drain(true, &mut output);
+            parser.drain(true, &mut output).unwrap();
             (examined, assemble(&output.events))
         }
 
@@ -6139,5 +6226,40 @@ mod tests {
             assert_eq!(parser.reset_native(), "");
             assert!(!parser.warned_trailing_after_done);
         });
+    }
+
+    #[test]
+    fn decoded_native_call_name_keeps_its_literal_text() {
+        use crate::unified::DecodedPiece::{Control, Text};
+        for name in ["a<b", "a\u{e001}b", "a\u{e000}b"] {
+            let header = format!("call tool=\"{name}\" index=\"1\"");
+            let mut parser = with_decoded_pieces();
+            parser
+                .initialize_request(UnifiedParserInit::default())
+                .unwrap();
+            let mut out = UnifiedParserOutput::default();
+            parser
+                .parse_decoded_pieces_into(
+                    &[
+                        Control(163587),
+                        Text(&header),
+                        Control(163589),
+                        Control(163588),
+                        Text("call"),
+                        Control(163589),
+                    ],
+                    &mut out,
+                )
+                .unwrap();
+            out.append(&mut parser.finish().unwrap());
+            assert_eq!(
+                assemble(&out.events),
+                [UnifiedEvent::ToolCall {
+                    name: name.into(),
+                    arguments: serde_json::json!({}),
+                }],
+                "{name:?}"
+            );
+        }
     }
 }
