@@ -123,6 +123,10 @@ def unavailable_result(
     return result
 
 
+def requires_native_tool_policy(init: dict) -> bool:
+    return init.get("reject_malformed_tool_calls") is True or init.get("finish_at_eos") is True
+
+
 def capture_peer_results(
     cases: list[dict],
     families,
@@ -163,6 +167,9 @@ def capture_peer_results(
 
         if requested["init"].get("structural_tag") is not None:
             results[key] = unavailable("unsupported_request_mode", "Parser-only peer capture does not execute structural-tag generation constraints.")
+            continue
+        if requires_native_tool_policy(requested["init"]):
+            results[key] = unavailable("unsupported_request_mode", "This peer adapter cannot apply native Reject or confirmed EOS.")
             continue
 
         reason = unsupported_reason(case) if unsupported_reason is not None else None
@@ -550,7 +557,8 @@ def validated_current_capture_docs(
             raise ValueError(f"current capture did not succeed: {ident}")
         if "error" in record:
             # Parser errors are observations; the live replay must reproduce them.
-            if (not isinstance(record["error"], str) or not record["error"].startswith(("native push: ", "native finish: "))
+            if (not isinstance(record["error"], str)
+                    or not record["error"].startswith(("native push: ", "native finish: ", "native finish_at_eos: "))
                     or not record["error"].partition(":")[2].strip() or "assembled" in record or "chunks" in record):
                 raise ValueError(f"current capture has invalid error output: {ident}")
     families = {}

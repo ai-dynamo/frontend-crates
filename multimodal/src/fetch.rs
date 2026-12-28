@@ -557,9 +557,10 @@ pub struct FetchedPrefix {
     /// The resource from its first byte on: never more than the length asked
     /// for, and the whole resource when it is shorter.
     pub bytes: Vec<u8>,
-    /// `true` when the server honored the range (HTTP 206). `false` when it
-    /// ignored the `Range` header and began to send the whole resource (any
-    /// other 2xx); the read still stopped at the length asked for.
+    /// `true` when the server honored the range (HTTP 206): `bytes` is the
+    /// whole body of that reply. `false` when it ignored the `Range` header
+    /// and began to send the whole resource (any other 2xx): the read stopped
+    /// at the length asked for, and `bytes` is the start of that body.
     pub partial: bool,
 }
 
@@ -659,10 +660,20 @@ impl MediaFetcher {
     ///
     /// The request carries `Range: bytes=0-{len - 1}` and runs under the same
     /// policy as [`fetch`](Self::fetch): URL check, DNS pre-flight, redirect
-    /// revalidation and DNS filter. [`FetchedPrefix::partial`] tells whether
-    /// the server honored the range. If it did not, or sent more than it was
-    /// asked for, the read stops at `len` bytes and the rest of the body is
-    /// not downloaded. The policy's `max_bytes` bounds `len` too.
+    /// revalidation and DNS filter. The policy's `max_bytes` bounds `len` too.
+    ///
+    /// [`FetchedPrefix::partial`] tells whether the server honored the range:
+    ///
+    /// - A 206 is read to its end and must hold no more than `len` bytes. One
+    ///   that declares a longer `Content-Length` is an error before any of its
+    ///   body is read, and one whose body grows past `len` is an error at the
+    ///   chunk that passes it. Neither is cut: a server that answers a range
+    ///   with more than the range did not send what was asked for.
+    /// - Any other 2xx means the server ignored the range and began to send
+    ///   the whole resource. The read stops at `len` bytes and the rest of the
+    ///   body is not downloaded.
+    ///
+    /// In both cases no more than `len` bytes are kept.
     ///
     /// `timeout` replaces the policy's timeout for this call, pre-flight
     /// included; `None` keeps the policy's.
@@ -670,10 +681,11 @@ impl MediaFetcher {
     /// # Errors
     ///
     /// As [`fetch`](Self::fetch), with the same [`FetchFailure`] causes. Also
-    /// [`MmError::InvalidInput`](crate::MmError::InvalidInput) for a `data:`
-    /// URL (its payload is already with the caller: decode it with `fetch`),
-    /// for a `len` of 0, and for a 206 whose `Content-Range` does not start at
-    /// byte 0.
+    /// [`MmError::InvalidInput`](crate::MmError::InvalidInput), with no
+    /// `FetchFailure`, for a `data:` URL (its payload is already with the
+    /// caller: decode it with `fetch`), for a `len` of 0, for a 206 whose
+    /// `Content-Range` does not start at byte 0, and for a 206 that declares
+    /// or sends more than `len` bytes.
     pub async fn fetch_prefix(
         &self,
         src: &str,
@@ -720,12 +732,38 @@ impl MediaFetcher {
                 "media url returned a range that does not start at byte 0",
             ));
         }
-        let mut bytes = Vec::with_capacity(reserve(response.content_length(), len as u64));
-        while bytes.len() < len
-            && let Some(chunk) = response.chunk().await.map_err(map_reqwest)?
+        let declared = response.content_length();
+        if partial
+            && let Some(declared) = declared
+            && declared > len as u64
         {
-            let room = len - bytes.len();
-            bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            return Err(crate::MmError::invalid_input(format!(
+                "media url returned a 206 that declares {declared} bytes, more than the {len} \
+                 bytes of the range requested"
+            )));
+        }
+        let mut bytes = Vec::with_capacity(reserve(declared, len as u64));
+        if partial {
+            // To the end of the body: one with no declared length can still
+            // grow past the range.
+            while let Some(chunk) = response.chunk().await.map_err(map_reqwest)? {
+                let delivered = bytes.len() + chunk.len();
+                if delivered > len {
+                    return Err(crate::MmError::invalid_input(format!(
+                        "media url returned a 206 body of at least {delivered} bytes, more than \
+                         the {len} bytes of the range requested"
+                    )));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+        } else {
+            // The server ignored the range: keep the prefix and hang up.
+            while bytes.len() < len
+                && let Some(chunk) = response.chunk().await.map_err(map_reqwest)?
+            {
+                let room = len - bytes.len();
+                bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            }
         }
         if bytes.is_empty() {
             return Err(empty_body());
@@ -1021,8 +1059,14 @@ async fn resolve_filtered(
     host: &str,
     allow_private: bool,
 ) -> Result<Vec<SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
-    let answers = tokio::net::lookup_host((host, 0_u16)).await?;
-    Ok(filter_resolved(host, answers, allow_private)?)
+    // Loopback HTTP fixtures also run in sandboxes without /etc/hosts, so tests
+    // answer `localhost` themselves; the answer still goes through the filter below.
+    let answers: Vec<SocketAddr> = if cfg!(test) && host == "localhost" {
+        vec![SocketAddr::from(([127, 0, 0, 1], 0))]
+    } else {
+        tokio::net::lookup_host((host, 0_u16)).await?.collect()
+    };
+    Ok(filter_resolved(host, answers.into_iter(), allow_private)?)
 }
 
 /// DNS resolver that drops blocked addresses before reqwest sees them.
@@ -1213,11 +1257,33 @@ mod fetcher_tests {
         r
     }
 
+    /// The message of a call that must fail as `InvalidInput`.
+    fn invalid_input<T: std::fmt::Debug>(r: &crate::Result<T>) -> &str {
+        match r {
+            Err(MmError::InvalidInput { message, .. }) => message,
+            other => panic!("not InvalidInput: {other:?}"),
+        }
+    }
+
+    /// A 206 with no declared length: `range` as one chunk, then one byte more.
+    fn growing_content(range: &[u8], content_range: &str) -> Vec<u8> {
+        let mut r = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {content_range}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n",
+            range.len()
+        )
+        .into_bytes();
+        r.extend_from_slice(range);
+        r.extend_from_slice(b"\r\n1\r\n!\r\n0\r\n\r\n");
+        r
+    }
+
     /// An origin for the prefix tests. It records the `Range` end of each
     /// request and serves `resource` at these paths: `/ranged` honors the
     /// range, `/hop` redirects there, `/whole` ignores the range, `/too-much`
-    /// answers 206 with the whole resource, `/elsewhere` answers with another
-    /// range, `/bare` leaves out `Content-Range`, `/unsatisfiable` is a 416.
+    /// answers 206 with the whole resource, `/grows` answers 206 with no
+    /// declared length and one byte past the range, `/elsewhere` answers with
+    /// another range, `/bare` leaves out `Content-Range`, `/unsatisfiable` is a
+    /// 416.
     async fn serve_prefixes(resource: Vec<u8>) -> (SocketAddr, Arc<Mutex<Vec<Option<usize>>>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1238,6 +1304,7 @@ mod fetcher_tests {
                     "/too-much" => {
                         partial_content(&resource, Some(&format!("0-{}/{total}", total - 1)))
                     }
+                    "/grows" => growing_content(&resource[..=end], &format!("0-{end}/{total}")),
                     "/elsewhere" => {
                         partial_content(&resource[8..16], Some(&format!("8-15/{total}")))
                     }
@@ -1469,8 +1536,7 @@ mod fetcher_tests {
 
     #[tokio::test]
     async fn resolver_refuses_a_name_that_resolves_to_loopback() {
-        // `localhost` resolves to loopback on every platform; this is the code
-        // path reqwest's resolver hook runs for each connection.
+        // Use the loopback fixture through the same filter as reqwest's resolver hook.
         let err = resolve_filtered("localhost", false).await.unwrap_err();
         assert!(err.downcast_ref::<Rejected>().is_some(), "{err}");
         assert!(
@@ -1810,13 +1876,52 @@ mod fetcher_tests {
         let got = f.fetch_prefix(&get("/whole"), 4096, None).await.unwrap();
         assert!(!got.partial);
         assert_eq!(got.bytes, resource[..4096]);
-        // A 206 that sends more than the range is cut at the same place.
-        let got = f.fetch_prefix(&get("/too-much"), 4096, None).await.unwrap();
-        assert!(got.partial);
-        assert_eq!(got.bytes, resource[..4096]);
+        // A 206 that declares more than the range is refused, not cut. It is
+        // no policy refusal.
+        let r = f.fetch_prefix(&get("/too-much"), 4096, None).await;
+        assert_eq!(
+            invalid_input(&r),
+            "media url returned a 206 that declares 10000 bytes, more than the 4096 bytes of the \
+             range requested"
+        );
+        assert_eq!(cause(&r), None);
+        // So is a 206 with no declared length whose body grows past the range.
+        let r = f.fetch_prefix(&get("/grows"), 16, None).await;
+        assert_eq!(
+            invalid_input(&r),
+            "media url returned a 206 body of at least 17 bytes, more than the 16 bytes of the \
+             range requested"
+        );
+        assert_eq!(cause(&r), None);
         // A 206 for another range is not the start of the resource.
         let r = f.fetch_prefix(&get("/elsewhere"), 4096, None).await;
         assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+        assert_eq!(cause(&r), None);
+    }
+
+    #[tokio::test]
+    async fn a_prefix_fetch_refuses_a_declared_length_before_the_body() {
+        // This server declares 10,000 bytes for a range of 4,096 and sends no
+        // body, so the call returns only if the declared length is enough.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            read_request(&mut socket).await.unwrap();
+            let head = "HTTP/1.1 206 Partial Content\r\nContent-Length: 10000\r\n\r\n";
+            socket.write_all(head.as_bytes()).await.unwrap();
+            // The connection stays open, with no body, past the end of the test.
+            tokio::time::sleep(Duration::from_secs(120)).await;
+        });
+        let f = fetcher(FetchPolicy {
+            timeout: Some(Duration::from_secs(60)),
+            ..FetchPolicy::with_internal_access(true)
+        });
+        let src = format!("http://{addr}/declared");
+        let r = tokio::time::timeout(Duration::from_secs(10), f.fetch_prefix(&src, 4096, None))
+            .await
+            .expect("the call waits for a body");
+        assert!(invalid_input(&r).contains("declares 10000 bytes"), "{r:?}");
         assert_eq!(cause(&r), None);
     }
 

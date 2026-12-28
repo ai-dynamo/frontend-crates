@@ -7,6 +7,8 @@
 //! patchify LUT) bypass these; they exist for families whose pipelines keep
 //! the stages separate.
 
+use crate::execution;
+
 /// Normalize u8 RGB pixels to f32 in a single pass: `(pixel/255 - mean) / std`.
 /// Writes into `out`, which must have length `h * w * 3`.
 pub fn normalize_rgb_f32(
@@ -84,6 +86,82 @@ pub fn extract_patches_hwc(
         }
     }
     out
+}
+
+/// Write a `gw`-patch-wide canvas of `ps`-square patches, each as three
+/// planes of `luts[c][pixel]`. The `height x width` HWC image sits at
+/// `(top, left)` on the canvas; every other canvas pixel reads `pad`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lut_patches<T: Copy + Send + Sync>(
+    rgb: &[u8],
+    hw: (usize, usize),
+    at: (usize, usize),
+    ps: usize,
+    gw: usize,
+    luts: [&[T; 256]; 3],
+    pad: u8,
+    out: &mut [T],
+) {
+    lut_patches_with(rgb, hw, at, ps, gw, luts, pad, out, |_, _, _| false);
+}
+
+/// [`lut_patches`] that first offers each patch with no canvas pixel to
+/// `inside(patch, src, width)`, where `src` starts at the patch's top-left
+/// pixel; the table writes the patch when `inside` returns false.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lut_patches_with<T: Copy + Send + Sync>(
+    rgb: &[u8],
+    (height, width): (usize, usize),
+    (top, left): (usize, usize),
+    ps: usize,
+    gw: usize,
+    luts: [&[T; 256]; 3],
+    pad: u8,
+    out: &mut [T],
+    inside: impl Fn(&mut [T], &[[u8; 3]], usize) -> bool + Sync,
+) {
+    let (pixels, _) = rgb.as_chunks::<3>();
+    execution::for_chunks_mut(out, gw * 3 * ps * ps, |i, band| {
+        let y0 = (i * ps).wrapping_sub(top);
+        let rows_inside = y0 < height && height - y0 >= ps;
+        for (j, patch) in band.chunks_exact_mut(3 * ps * ps).enumerate() {
+            let x = j * ps;
+            let a = left.saturating_sub(x).min(ps);
+            let b = (left + width).saturating_sub(x).clamp(a, ps);
+            if rows_inside
+                && (a, b) == (0, ps)
+                && inside(patch, &pixels[y0 * width + x - left..], width)
+            {
+                continue;
+            }
+            for (plane, (c, lut)) in patch.chunks_exact_mut(ps * ps).zip(luts.iter().enumerate()) {
+                let fill = lut[usize::from(pad)];
+                for (y, row) in plane.chunks_exact_mut(ps).enumerate() {
+                    let iy = (i * ps + y).wrapping_sub(top);
+                    if iy >= height || a == b {
+                        row.fill(fill);
+                        continue;
+                    }
+                    let src = &pixels[iy * width + x + a - left..][..b - a];
+                    // A full 14-wide row is walked as arrays of known length, so its lookups unroll.
+                    if let (Ok(row), Ok(src)) = (
+                        <&mut [T; 14]>::try_from(&mut *row),
+                        <&[[u8; 3]; 14]>::try_from(src),
+                    ) {
+                        for (value, pixel) in row.iter_mut().zip(src) {
+                            *value = lut[usize::from(pixel[c])];
+                        }
+                        continue;
+                    }
+                    row[..a].fill(fill);
+                    row[b..].fill(fill);
+                    for (value, pixel) in row[a..b].iter_mut().zip(src) {
+                        *value = lut[usize::from(pixel[c])];
+                    }
+                }
+            }
+        }
+    });
 }
 
 #[cfg(test)]

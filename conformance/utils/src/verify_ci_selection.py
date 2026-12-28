@@ -103,8 +103,13 @@ def verify(baseline, assignments, *, require_history=False, revision=None):
             raise ValueError("publication baseline must collect every eligible test without filtering")
         verify_plan(baseline, assignments, revision=revision)
     expected = {node for document in baseline for node in document["selected"]}
+    bazel_owned = {node for document in baseline for node in document.get("bazel_owned", [])}
+    if not bazel_owned <= expected:
+        raise ValueError(f"Bazel-owned tests are absent from the collected baseline: {sorted(bazel_owned - expected)}")
     observed = Counter(node for document in assignments for node in assignment_nodes(document))
-    missing = sorted(expected - observed.keys())
+    if bazel_owned & observed.keys():
+        raise ValueError(f"Bazel-owned tests also appear in CI assignments: {sorted(bazel_owned & observed.keys())}")
+    missing = sorted(expected - observed.keys() - bazel_owned)
     extra = sorted(observed.keys() - expected)
     qualification_shards = sum(item["lane"] == "qualification" for item in ci_plan.plan())
     wrong_counts = {node: count for node, count in observed.items()

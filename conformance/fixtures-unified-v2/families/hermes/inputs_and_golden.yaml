@@ -5192,6 +5192,62 @@ requests:
     - 11
     - 48
     - 12
+  1a0a0b8f4c6a367a491a286965f373b891b06f87ba13dc233a009024a0a5ce0e:
+    input: <tool_call>{"name":"get_weather","arguments":{"city":"Paris"}}
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  59bc11872f391bef4474add9817049351b48041ca89d78ded1187bbc5e698a9b:
+    input: <tool_call>{"name":"get_weather","arguments":{"city":"Paris"}}</tool_call>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    tools: tools_cbf47ccf5fd2ef00
+  6c74c44457066fbc62da16d99155be97a2696fd9aa864e6138fc047f0b9201b2:
+    input: <tool_call>{"name":"get_weather","arguments":{"city":"Paris"}} junk</tool_call>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+    chunk_sizes:
+    - 62
+    - 17
+  88b96cb758b2ec0b8fab113ba5adc67681ef2a840b379e5012ec1787301d0dec:
+    input: <tool_call>{"name":"get_weather","arguments":{"city":}}</tool_call>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  8a3f72048201faa53d2b272874d97b207cc0d745654025ccd5c04c3d67ef6154:
+    input: <tool_call>{"name":"get_weather","arguments":{"city":"Par
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  b8463185d2dcb849d94400c7872e92b459a57ac716e037e325a96c6777c7ef83:
+    input: <tool_call>{"name":"get_weather","arguments":{"city":"Paris"}}
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
 cases:
   tool_only:
     description: Single tool call, no reasoning. Must stay green everywhere (the existing tool suite's world).
@@ -9235,3 +9291,49 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  reject_native_tool_complete:
+    description: A complete native call parses under Reject.
+    display_id: UNIFIED.5-reject_native_tool_complete
+    request: 59bc11872f391bef4474add9817049351b48041ca89d78ded1187bbc5e698a9b
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_confirmed_eos:
+    description: Confirmed model EOS follows the native grammar's call recovery rule.
+    display_id: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 1a0a0b8f4c6a367a491a286965f373b891b06f87ba13dc233a009024a0a5ce0e
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_incomplete_body_at_eos:
+    description: Confirmed model EOS rejects an argument cut off inside its value.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: 8a3f72048201faa53d2b272874d97b207cc0d745654025ccd5c04c3d67ef6154
+    golden: []
+  reject_native_tool_invalid_json:
+    description: A syntactically invalid JSON argument body returns MalformedToolCall.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_invalid_json
+    request: 88b96cb758b2ec0b8fab113ba5adc67681ef2a840b379e5012ec1787301d0dec
+    golden: []
+  reject_native_tool_trailing_json_text:
+    description: A later chunk adds junk after a complete JSON argument body.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_trailing_json_text
+    request: 6c74c44457066fbc62da16d99155be97a2696fd9aa864e6138fc047f0b9201b2
+    golden: []
+  reject_native_tool_truncated:
+    description: Ordinary finish returns MalformedToolCall for a truncated native call.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_truncated
+    request: b8463185d2dcb849d94400c7872e92b459a57ac716e037e325a96c6777c7ef83
+    golden: []

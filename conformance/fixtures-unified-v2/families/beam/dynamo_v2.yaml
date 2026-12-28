@@ -10072,3 +10072,49 @@ records:
         - kind: text
           text: '{"note":"<|end|>"}'
       - expected: []
+  reject_native_tool_complete:
+    case_key: UNIFIED.5-reject_native_tool_complete
+    request: c1a5356e6acb407fdaef43054cee9e2999962a28b76dee03dfa69b4e34a53662
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  reject_native_tool_confirmed_eos:
+    case_key: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 6f9a46848a6452dbd37262ae08e2a25fd8615752f1d5c0c4c3df01452bead811
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"'
+          complete: false
+      - expected:
+        - kind: tool_call
+          name: null
+          arguments: '}'
+          complete: true
+  reject_native_tool_incomplete_body_at_eos:
+    case_key: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: 06e1b595371bd6e4addff896a1a023fd9f9a059e01480d5b955ddd6c18b89c7c
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unclosed parameter'
+  reject_native_tool_truncated:
+    case_key: UNIFIED.5-reject_native_tool_truncated
+    request: 22f159c2f40c592ec7653384bb2af22798d9200e544832f86384c59b4c6eee83
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: missing call terminator'

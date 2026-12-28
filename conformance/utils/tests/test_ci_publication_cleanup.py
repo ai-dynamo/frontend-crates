@@ -180,10 +180,14 @@ def test_inventory_metadata_read_is_bounded(source):
     assert service.deleted == []
 
 
-@pytest.mark.parametrize("branch", ["main", "pull-request/42"])
-def test_completed_run_keeps_one_publication_without_executing_its_files(source, branch):
+@pytest.mark.parametrize(("event", "branch"), [
+    ("push", "main"), ("push", "pull-request/42"), ("workflow_dispatch", "main"), ("schedule", "main"),
+])
+def test_completed_run_keeps_one_publication_without_executing_its_files(
+    source: tuple[CleanupService, dict[str, str], dict, dict], event: str, branch: str,
+) -> None:
     service, environment, _, status = source
-    service.run["head_branch"] = branch
+    service.run.update(event=event, head_branch=branch)
     target = Finalizer(Path(environment["RUNNER_TEMP"]), {
         **environment, "GITHUB_RUN_ID": "123", "GITHUB_SHA": "a" * 40})
     for name in sorted(target.temporary_names):

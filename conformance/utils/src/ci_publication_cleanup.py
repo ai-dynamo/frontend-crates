@@ -51,7 +51,8 @@ def cleanup(environment: dict) -> None:
     run = target.api(endpoint)
     if (run["id"] != source["id"] or run["head_sha"] != target.revision
             or run["run_attempt"] != source["run_attempt"] or run["status"] != "completed"
-            or run["path"] != ".github/workflows/ci.yml" or run["event"] not in {"push", "workflow_dispatch"}
+            or run["path"] != ".github/workflows/ci.yml"
+            or run["event"] not in {"push", "schedule", "workflow_dispatch"}
             or re.fullmatch(r"main|pull-request/[0-9]+", run["head_branch"]) is None):
         raise ValueError("cleanup source is not the completed conformance CI attempt")
     jobs = target.items(f"{endpoint}/attempts/{source['run_attempt']}/jobs", "jobs")

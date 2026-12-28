@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from bazel_test_support import STUB_PYTHON
 
 ROOT = Path(__file__).resolve().parents[3]
 SRC = ROOT / "conformance/utils/src"
@@ -105,7 +106,7 @@ def test_regeneration_dispatches_only_unified_fixture_owners(tmp_path, explicit_
     tools = tmp_path / "commands"
     tools.mkdir()
     log = tmp_path / "commands.jsonl"
-    command = f"#!{sys.executable}\n" + """import json
+    command = f"#!{STUB_PYTHON}\n" + """import json
 import os
 import sys
 from pathlib import Path

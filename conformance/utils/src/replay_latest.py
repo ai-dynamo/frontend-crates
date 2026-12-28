@@ -14,7 +14,7 @@ import yaml
 import capture_dynamo_unified_batch as batch
 import capture_sources
 from capture_stimulus import (
-    execution_outcome, select_peer_observation, validate_capture_input,
+    execution_outcome, requires_native_tool_policy, select_peer_observation, validate_capture_input,
     validate_execution,
 )
 from capture_unified_job import build_job
@@ -66,17 +66,25 @@ def compare_results(job, document, recorded, implementation, version, job_bytes)
     """Both batch and stream compare requests, outcomes and their real fields."""
     validate_execution(document, job, job_bytes, implementation, version)
     cases = {case["case_id"]: case for case in job["cases"]}
-    if not cases or set(cases) != set(recorded):
+    if not cases or recorded.keys() - cases.keys():
         raise ValueError("Latest recorded case set differs from authored requests")
     mode = "batch" if implementation in {"dynamo_v1", "dynamo_v1_jail"} else "stream"
     counts = Counter()
     for key, case in cases.items():
-        expected = recorded[key]
         actual = document["results"][case["id"]]
         validate_capture_input(case["request"])
+        outcome = execution_outcome(actual, mode)
+        if key not in recorded:
+            init = case["request"]["init"]
+            if (requires_native_tool_policy(init)
+                    and mode == "batch" and outcome[0] == "unsupported_capability"
+                    and outcome[1] in {"unsupported_request_mode", "unsupported_family"}):
+                counts[outcome[0]] += 1
+                continue
+            raise ValueError(f"{case['id']}: Latest recorded case set differs from authored requests")
+        expected = recorded[key]
         if not typed_equal(expected.get("capture_input"), case["request"]):
             raise ValueError(f"{case['id']}: recorded request differs")
-        outcome = execution_outcome(actual, mode)
         if outcome[0] == "source_build_blocker":
             raise ValueError(f"{case['id']}: producer did not execute")
         if outcome[0] == "unsupported_capability" and outcome[1] not in {
@@ -120,12 +128,17 @@ def compare_unsupported(job, document, implementation, version, job_bytes):
     return {"unsupported_capability": len(job["cases"])}
 
 
-def replay(root, work, *, pin_test_release=False):
+def replay(root, work, *, pin_test_release=False, family=None):
     store = root / capture_sources.STORE / "families"
-    families = sorted(path.parent.name for path in store.glob("*/inputs_and_golden.yaml"))
     registered = yaml.safe_load(parser_families_path().read_bytes())["unified"]
-    if set(families) != set(registered):
-        raise ValueError("Latest authored families differ from the registered corpus")
+    if family is not None:
+        if family not in registered or not (store / family / "inputs_and_golden.yaml").is_file():
+            raise ValueError(f"Unknown Latest replay family: {family}")
+        families = [family]
+    else:
+        families = sorted(path.parent.name for path in store.glob("*/inputs_and_golden.yaml"))
+        if set(families) != set(registered):
+            raise ValueError("Latest authored families differ from the registered corpus")
     # Model-bound admitted pieces cannot run through the published v1 text API.
     # Exclude that declared interface, never families with missing v1 evidence.
     families = [family for family in families if registered[family].get("input_mode") != "admitted_pieces"]
@@ -135,7 +148,7 @@ def replay(root, work, *, pin_test_release=False):
         shutil.copyfile(root / "rust-toolchain.toml", work / "rust-toolchain.toml")
         (work / ".cargo").mkdir()
         (work / ".cargo/config.toml").write_text("[profile.dev]\ndebug = 0\n")
-    catalog = capture_sources.current(root)
+    catalog = capture_sources.current(root, family)
     jobs, recorded, versions = [], {}, set()
     for family in families:
         job = build_job(store, family, mode="batch")

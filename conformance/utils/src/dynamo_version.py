@@ -82,11 +82,12 @@ def crate_version(cargo_toml: Path) -> str:
     return version
 
 
-def _git(repo_root: Path, *args: str) -> bytes:
+def _git(repo_root: Path, *args: str, input_bytes: bytes | None = None) -> bytes:
     return subprocess.run(
         ["git", "-C", str(repo_root), *args],
+        input=input_bytes,
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         env=git_subprocess_env(),
     ).stdout
 
@@ -98,13 +99,7 @@ def source_fingerprint(repo_root: Path, revision: str | None = None, *, source_p
         tree = _git(repo_root, "ls-tree", "-rz", revision, "--", *source_paths)
         records = [entry.split(b"\t", 1) for entry in tree.split(b"\0") if entry]
         objects = b"".join(meta.split()[2] + b"\n" for meta, _ in records)
-        blobs = subprocess.run(
-            ["git", "-C", str(repo_root), "cat-file", "--batch"],
-            input=objects,
-            check=True,
-            capture_output=True,
-            env=git_subprocess_env(),
-        ).stdout
+        blobs = _git(repo_root, "cat-file", "--batch", input_bytes=objects)
         stream = io.BytesIO(blobs)
         for meta, name in records:
             mode, kind, _oid = meta.split()

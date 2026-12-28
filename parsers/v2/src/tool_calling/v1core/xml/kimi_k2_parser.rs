@@ -23,11 +23,6 @@ static ID_REGEX: OnceLock<Regex> = OnceLock::new();
 /// The `function_id` pattern `[\w.\-]+:\d+` matches the `functions.name:index` format used by
 /// Kimi K2, consistent with sglang's reference implementation. The hyphen is included to
 /// support function names with dashes (common in MCP tools, e.g. `mcp__portal__search-documents`).
-///
-/// The regex is built per-config (an owned `Regex`, not a `OnceLock`-cached
-/// `&'static`) because its delimiters come from the caller's
-/// `KimiK2ParserConfig`. A global cache would freeze the FIRST caller's tokens
-/// and then silently parse every later config with the wrong delimiters.
 fn get_tool_call_regex(config: &KimiK2ParserConfig) -> Regex {
     // Arguments capture is intentionally permissive (`.*?`) rather than
     // `\{...\}` so that truncated JSON (e.g. `{"location":"NYC` from
@@ -456,7 +451,17 @@ fn parse_section_block(
     config: &KimiK2ParserConfig,
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<Vec<ToolCallResponse>> {
-    let tool_call_regex = get_tool_call_regex(config);
+    static DEFAULT: OnceLock<Regex> = OnceLock::new();
+    let custom;
+    let tool_call_regex = if config.call_start == "<|tool_call_begin|>"
+        && config.argument_begin == "<|tool_call_argument_begin|>"
+        && config.call_end == "<|tool_call_end|>"
+    {
+        DEFAULT.get_or_init(|| get_tool_call_regex(config))
+    } else {
+        custom = get_tool_call_regex(config);
+        &custom
+    };
     let id_regex = get_id_regex();
 
     let mut results = Vec::new();

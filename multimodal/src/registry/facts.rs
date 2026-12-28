@@ -5,11 +5,14 @@
 //! alone, so a spec from a model directory and the same spec as JSON give
 //! the same facts.
 
-use super::ProcessorSpec;
+use super::{Marker, ProcessorSpec};
 use crate::models::gemma4::Gemma4FramePick;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
-use crate::video::sample::{FrameRule, GlmWalk, LinspaceFrames, SparseClip, StrideFrames};
+use crate::processor::Modality;
+use crate::video::sample::{
+    FrameRule, GlmWalk, LinspaceFrames, Midpoints, SparseClip, StrideFrames,
+};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -19,7 +22,9 @@ pub struct ModelFacts {
     pub positions: PositionKind,
     pub token_ids: MediaTokenIds,
     pub resize: ResizeOwner,
-    /// How the prompt marks each image. It is `Marker::Id(token_ids.image)`
+    /// How the prompt marks each image: the `marker` of the spec's image
+    /// entry ([`ProcessorSpec::entry`]), and `Marker::Id(token_ids.image)`
+    /// for a spec that has no image entry. It is `Marker::Id(token_ids.image)`
     /// for every family but Llama 4 and Phi-3 Vision.
     pub image_marker: Marker,
 }
@@ -48,19 +53,6 @@ pub struct MediaTokenIds {
     pub image_start: Option<i32>,
     /// The id right after them, under the same condition.
     pub image_end: Option<i32>,
-}
-
-/// How the prompt marks each item before the layout expands it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Marker {
-    /// An unexpanded prompt holds this id once per item.
-    Id(i32),
-    /// The prompt holds `-k` for item `k` (from 1, in prompt order), and the
-    /// layout keeps `-k` at each of its feature positions. The model reads
-    /// this id there, so a host writes it over each negative id after the
-    /// layout.
-    Ordinal(i32),
 }
 
 /// The code that selects the resize kernel.
@@ -186,6 +178,7 @@ impl ProcessorSpec {
                 MRope,
                 ImageProcessor,
                 MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
                     image_start: spec.image_start_token_id,
                     image_end: spec.image_end_token_id,
                     ..ids(spec.image_token_id)
@@ -205,18 +198,41 @@ impl ProcessorSpec {
                 return Err(MmError::unsupported("qwen3_asr has no image facts"));
             }
         };
-        let image_marker = match self {
-            // `<|image|>` marks the image; its features sit at `<|patch|>`.
-            ProcessorSpec::Llama4(spec) => Marker::Id(spec.image_id),
-            ProcessorSpec::Phi3V(spec) => Marker::Ordinal(spec.image_token_id),
-            _ => Marker::Id(token_ids.image),
-        };
+        // The image entry names the marker. A spec without one still marks an
+        // image with the id at its feature positions.
+        let image_marker =
+            (self.entry(Modality::Image)).map_or(Marker::Id(token_ids.image), |entry| entry.marker);
         Ok(ModelFacts {
             positions,
             token_ids,
             resize,
             image_marker,
         })
+    }
+
+    /// The family's decode applies the EXIF orientation, so a router sizes an
+    /// image by its oriented size.
+    pub fn exif_oriented(&self) -> bool {
+        match self {
+            ProcessorSpec::QwenVl(spec) => spec.exif_transpose,
+            ProcessorSpec::DeepseekV41(spec) => spec.exif_transpose,
+            ProcessorSpec::Inkling(spec) => spec.exif_transpose,
+            ProcessorSpec::KimiK3(spec) => spec.exif_transpose,
+            ProcessorSpec::KimiK25(spec) => spec.exif_transpose,
+            ProcessorSpec::MuseSpark(spec) => spec.exif_transpose,
+            ProcessorSpec::MuseSparkOmni(spec) => spec.image.exif_transpose,
+            ProcessorSpec::NemotronVl(spec) => spec.exif_transpose || spec.vllm_profile(),
+            ProcessorSpec::Pixtral(spec) => spec.exif_transpose,
+            ProcessorSpec::Glm5NextImage(_)
+            | ProcessorSpec::Gemma4(_)
+            | ProcessorSpec::HyV4Vl(_)
+            | ProcessorSpec::Llava(_)
+            | ProcessorSpec::LlavaNext(_)
+            | ProcessorSpec::Llama4(_)
+            | ProcessorSpec::Phi3V(_)
+            | ProcessorSpec::Step3Vl(_) => true,
+            _ => false,
+        }
     }
 
     /// The frame rule of the checkpoint's video processor. `Ok(None)` when the
@@ -262,6 +278,17 @@ impl ProcessorSpec {
                     }),
                 })
             }
+            ProcessorSpec::HyV4Vl(spec) => {
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                Some(FrameRule::Midpoints(Midpoints {
+                    // `VideoMediaIO`'s default `num_frames`.
+                    loader_frames: 32,
+                    loader_fps: None,
+                    fps: video.fps,
+                    min_frames: video.min_frames,
+                    max_frames: video.max_frames,
+                }))
+            }
             ProcessorSpec::KimiK3(_)
             | ProcessorSpec::KimiK25(_)
             | ProcessorSpec::Pixtral(_)
@@ -273,8 +300,7 @@ impl ProcessorSpec {
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Step3Vl(_)
             | ProcessorSpec::LlavaNext(_)
-            | ProcessorSpec::Llama4(_)
-            | ProcessorSpec::HyV4Vl(_) => return Err(no_video()),
+            | ProcessorSpec::Llama4(_) => return Err(no_video()),
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(_) => return Err(no_video()),
         })

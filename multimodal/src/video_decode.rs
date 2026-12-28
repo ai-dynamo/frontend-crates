@@ -100,7 +100,7 @@
 
 use crate::execution;
 use crate::frames::{VideoFrames, VideoTiming};
-use crate::image::resize::{Resample, resize_rgb};
+use crate::image::resize::{Resample, try_resize_rgb};
 use crate::{MmError, Result};
 use std::sync::mpsc;
 
@@ -998,6 +998,10 @@ pub enum RgbConversion {
     /// that is not reproduced. It is not one result either: OpenCV and
     /// torchcodec ask the scaler for different filters and return different
     /// pixels for the same odd-height frame.
+    ///
+    /// A host that must decode such a video asks for [`RgbConversion::Float`],
+    /// which converts any size. Its frames are then no engine's bytes: they
+    /// show the same picture with small differences in pixel values.
     Swscale,
 }
 
@@ -1133,7 +1137,7 @@ fn gpu_then_cpu(
         Err(MmError::Unsupported { message, .. })
             if matches!(track.codec, VideoCodec::Vp8 | VideoCodec::Vp9) =>
         {
-            sampler.restart();
+            sampler.restart()?;
             cpu(track, sampler).map_err(|e| match e {
                 MmError::Unsupported { message: cpu, .. } => {
                     MmError::unsupported(format!("{message}; {cpu}"))
@@ -1400,7 +1404,7 @@ fn decode_demuxed_as(
     };
     let decoded = backend(track, &mut sampler);
     if lenient || decoded.is_ok() {
-        sampler.flush();
+        sampler.flush()?;
     }
     // A decoder that stops at a failure leaves the rest undecoded.
     if let Err(error) = decoded {
@@ -1518,7 +1522,7 @@ struct Sampler<'t> {
 }
 
 /// A frame converted on the pool: its index in `Sampler::sent` and its RGB.
-type Converted = (usize, std::thread::Result<Vec<u8>>);
+type Converted = (usize, std::thread::Result<Result<Vec<u8>>>);
 
 impl Sampler<'_> {
     fn done(&self) -> bool {
@@ -1526,8 +1530,8 @@ impl Sampler<'_> {
     }
 
     /// Forget every frame, for a decode that starts over.
-    fn restart(&mut self) {
-        self.flush();
+    fn restart(&mut self) -> Result<()> {
+        self.flush()?;
         self.next = 0;
         self.rgb.clear();
         self.timestamps.clear();
@@ -1536,6 +1540,7 @@ impl Sampler<'_> {
         self.indices.clear();
         self.dropped = 0;
         self.failure = None;
+        Ok(())
     }
 
     /// Take a failure to decode: drop the sampled frames not yet kept, up to
@@ -1582,7 +1587,7 @@ impl Sampler<'_> {
                 self.conversion,
                 &mut self.full,
                 &mut self.rgb,
-            );
+            )?;
             let end = self.rgb.len();
             for _ in 1..copies {
                 self.rgb.extend_from_within(start..end);
@@ -1602,14 +1607,14 @@ impl Sampler<'_> {
                         conversion,
                         &mut Vec::new(),
                         &mut rgb,
-                    );
-                    rgb
+                    )?;
+                    Ok(rgb)
                 });
                 let _ = done.send((slot, rgb));
             });
             self.in_flight += 1;
             if self.in_flight == self.batch {
-                self.receive();
+                self.receive()?;
             }
         }
         Ok(())
@@ -1636,19 +1641,20 @@ impl Sampler<'_> {
         copies
     }
 
-    fn flush(&mut self) {
+    fn flush(&mut self) -> Result<()> {
         while self.in_flight > 0 {
-            self.receive();
+            self.receive()?;
         }
+        Ok(())
     }
 
     /// Wait for one converted frame, then append the frames now back in order.
-    fn receive(&mut self) {
+    fn receive(&mut self) -> Result<()> {
         let Ok((slot, rgb)) = self.results.1.recv() else {
             unreachable!("the sampler holds a sender");
         };
         self.in_flight -= 1;
-        self.sent[slot].1 = Some(rgb.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        self.sent[slot].1 = Some(rgb.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?);
         while let Some((copies, Some(rgb))) = self.sent.get_mut(self.appended) {
             for _ in 0..*copies {
                 self.rgb.extend_from_slice(rgb);
@@ -1656,6 +1662,7 @@ impl Sampler<'_> {
             *rgb = Vec::new();
             self.appended += 1;
         }
+        Ok(())
     }
 }
 
@@ -1667,22 +1674,23 @@ fn convert_frame(
     conversion: RgbConversion,
     full: &mut Vec<u8>,
     out: &mut Vec<u8>,
-) {
+) -> Result<()> {
     match resize {
         None => picture.to_rgb(out, conversion),
         Some(r) => {
             full.clear();
             picture.to_rgb(full, conversion);
-            out.extend_from_slice(&resize_rgb(
+            out.extend_from_slice(&try_resize_rgb(
                 full,
                 picture.height as usize,
                 picture.width as usize,
                 r.height as usize,
                 r.width as usize,
                 r.filter,
-            ));
+            )?);
         }
     }
+    Ok(())
 }
 
 /// A kept [`Nv12`] picture copied out of the decoder, for a later conversion.
@@ -3363,10 +3371,10 @@ mod tests {
         for converted in back.into_iter().rev() {
             sampler.results.0.send(converted).unwrap();
         }
-        sampler.receive();
-        sampler.receive();
+        sampler.receive().unwrap();
+        sampler.receive().unwrap();
         assert!(sampler.rgb.is_empty());
-        sampler.receive();
+        sampler.receive().unwrap();
         assert_eq!(sampler.rgb, [&[10; 24][..], &[20; 12], &[30; 12]].concat());
     }
 
@@ -4261,7 +4269,7 @@ mod tests {
         ) -> Vec<u8> {
             (0..frames.frame_count())
                 .flat_map(|i| {
-                    resize_rgb(
+                    crate::image::resize::resize_rgb(
                         frames.frame(i).unwrap(),
                         frames.height(),
                         frames.width(),

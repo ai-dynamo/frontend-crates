@@ -8,46 +8,29 @@
 
 mod common;
 
-use std::path::PathBuf;
-
+use dynamo_multimodal::processor::Modality;
 use dynamo_multimodal::registry::{Marker, ProcessorSpec};
 use dynamo_multimodal::token_layout::placeholder_positions;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-/// Every model table: a `*.json` with a target framework. The decode stage
-/// tables have none.
+/// Every model table, by name.
 fn tables() -> Vec<(String, Value)> {
-    let mut paths: Vec<PathBuf> = (std::fs::read_dir(common::mm_parity()).unwrap())
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .collect();
-    paths.sort();
-    (paths.iter())
+    (common::tables().iter())
         .map(|path| {
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             (name, common::read_json(path))
         })
-        .filter(|(_, table)| table["target"].is_string())
         .collect()
 }
 
-/// The spec of a table case: `spec_shared`, which holds the spec fields every
-/// case has, under the case's own fields.
 fn spec(table: &Value, case: &Value) -> ProcessorSpec {
-    let mut spec = table.get("spec_shared").cloned().unwrap_or(json!({}));
-    (spec.as_object_mut().unwrap()).extend(case["spec"].as_object().unwrap().clone());
-    let spec = if spec["family"] == "nemotron_vl" {
-        common::nemotron_vl_spec(&spec)
-    } else {
-        spec
-    };
-    serde_json::from_value(spec).unwrap()
+    serde_json::from_value(common::case_spec(table, case)).unwrap()
 }
 
 /// In each case that the reference served, the prompt holds the marker once
 /// per image, in order, and `placeholder_positions` finds it from the marker.
-/// The marker is the id at the feature positions for every family but Llama 4
-/// and Phi-3 Vision.
+/// The marker is the one of the image entry, and it is the id at the feature
+/// positions for every family but Llama 4 and Phi-3 Vision.
 #[test]
 fn reference_prompts_hold_the_image_marker_once_per_image() {
     let tables = tables();
@@ -69,6 +52,9 @@ fn reference_prompts_hold_the_image_marker_once_per_image() {
                 own_marker,
                 "{label}"
             );
+            // The fact is the marker of the image entry, which every table has.
+            let entry = spec.entry(Modality::Image).unwrap();
+            assert_eq!(facts.image_marker, entry.marker, "{label}");
 
             let images = case["images"].as_array().unwrap().len();
             let sequences: Vec<[i32; 1]> = (1..=images as i32)

@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from urllib.error import HTTPError
@@ -17,6 +18,155 @@ import ci_coverage
 import ci_plan
 import refresh_ci_timings
 import verify_ci_selection
+from verify_bazel_fixture_coverage import fixture_target_specs
+
+
+def _nested_collection_environment(environment):
+    return {key: value for key, value in environment.items()
+            if not key.startswith("CONFORMANCE_PLAN_")
+            and key not in {"CONFORMANCE_SELECTION_DIR", "CONFORMANCE_CI_LANE"}}
+
+
+def test_fixture_tests_are_owned_by_bazel_or_ci_remainder(tmp_path):
+    outer_environment = os.environ.copy()
+    selection_directory = tmp_path / "outer-selection"
+    outer_environment.update({
+        "CONFORMANCE_SELECTION_DIR": str(selection_directory),
+        "CONFORMANCE_CI_LANE": "fixtures",
+        "CONFORMANCE_PLAN_ID": "outer-plan",
+        "CONFORMANCE_PLAN_ENTRY": "fixtures-0",
+        "CONFORMANCE_PLAN_INDEX": "0",
+        "CONFORMANCE_PLAN_COUNT": "1",
+        "CONFORMANCE_INCLUDE_HISTORY": "true",
+        "CONFORMANCE_COVERAGE": "exhaustive",
+    })
+    environment = _nested_collection_environment(outer_environment)
+    environment.pop("PYTEST_ADDOPTS", None)
+    environment.pop("PYTEST_XDIST_WORKER", None)
+    assert environment["PATH"] == outer_environment["PATH"]
+    assert environment["CONFORMANCE_INCLUDE_HISTORY"] == "true"
+    assert environment["CONFORMANCE_COVERAGE"] == "exhaustive"
+    inventory_path = tmp_path / "fixture-inventory.json"
+    plugin_path = tmp_path / "fixture_inventory.py"
+    plugin_path.write_text(
+        "import json, os\n"
+        "from pathlib import Path\n"
+        "def pytest_collection_finish(session):\n"
+        "    rows = [{\"nodeid\": item.nodeid, \"families\": [mark.args[0] for mark in item.iter_markers(\"family\") if mark.args]} for item in session.items]\n"
+        "    Path(os.environ[\"CONFORMANCE_FIXTURE_INVENTORY\"]).write_text(json.dumps(rows))\n"
+    )
+    inherited_path = outer_environment.get("PYTHONPATH", "")
+    environment["PYTHONPATH"] = os.pathsep.join(filter(None, (str(tmp_path), inherited_path)))
+    assert str(tmp_path) in environment["PYTHONPATH"].split(os.pathsep)
+    environment["CONFORMANCE_FIXTURE_INVENTORY"] = str(inventory_path)
+    command = [sys.executable, "-m", "pytest", ci_plan.TESTS, "--conformance-scope", "fixtures",
+               "--include-history", "--collect-only", "-p", "fixture_inventory",
+               *[f"--ignore={ci_plan.TESTS}/{name}"
+                 for modules in ci_plan.BROWSER_MODULES.values() for name in modules]]
+    result = subprocess.run(command, cwd=ci_plan.ROOT, env=environment, text=True,
+                            capture_output=True, check=True)
+    assert not list(selection_directory.glob("*.json")), result.stdout + result.stderr
+    rows = json.loads(inventory_path.read_bytes())
+    collected = {row["nodeid"]: set(row["families"]) for row in rows}
+    assert collected, result.stdout
+
+    target_deselected = {argument.removeprefix("--deselect=") for argument in ci_plan.bazel_fixture_deselections()}
+    assert target_deselected == set(ci_plan.BAZEL_FIXTURE_REMAINDER)
+    remainder_nodes = ci_plan.bazel_fixture_remainder_nodes(collected.keys())
+    assert remainder_nodes <= collected.keys()
+    assert any(node.startswith(
+        f"{ci_plan.TESTS}/test_ci_coverage.py::test_bazel_cache_plan_separates_main_and_pr_namespaces["
+    ) for node in remainder_nodes)
+
+    family_root = ci_plan.ROOT / "conformance/fixtures-unified-v2/families"
+    bazel_families = {
+        path.parent.name for path in family_root.glob("*/inputs_and_golden.yaml")
+    }
+    assert bazel_families
+    bazel_owned = {
+        node for node, owners in collected.items()
+        if node not in remainder_nodes and (not owners or owners.intersection(bazel_families))
+    }
+    assert collected.keys() == bazel_owned | remainder_nodes
+    assert not bazel_owned.intersection(remainder_nodes)
+
+
+def test_bazel_fixture_ownership_requires_every_ci_remainder_node():
+    fixture_nodes = {*ci_plan.BAZEL_FIXTURE_REMAINDER, "conformance/utils/tests/test_sample.py::test_bazel"}
+    assert ci_plan.bazel_owned_fixture_tests(fixture_nodes) == {"conformance/utils/tests/test_sample.py::test_bazel"}
+    with pytest.raises(ValueError, match="remainder is absent"):
+        ci_plan.bazel_owned_fixture_tests(fixture_nodes - {ci_plan.BAZEL_FIXTURE_REMAINDER[0]})
+
+
+def test_bazel_fixture_remainder_matches_parameterized_nodes(monkeypatch):
+    selector = "conformance/utils/tests/test_sample.py::test_bazel"
+    monkeypatch.setattr(ci_plan, "BAZEL_FIXTURE_REMAINDER", (selector,))
+    fixture_nodes = {
+        selector,
+        selector + "[first]",
+        selector + "[second]",
+        "conformance/utils/tests/test_sample.py::test_other",
+    }
+    assert ci_plan.bazel_fixture_remainder_nodes(fixture_nodes) == fixture_nodes - {
+        "conformance/utils/tests/test_sample.py::test_other"
+    }
+    assert ci_plan.bazel_owned_fixture_tests(fixture_nodes) == {
+        "conformance/utils/tests/test_sample.py::test_other"
+    }
+
+
+def test_bazel_fixture_guard_rejects_removed_target_missing_shard_and_deselection():
+    remainder = list(ci_plan.BAZEL_FIXTURE_REMAINDER)
+    family_node = "conformance/utils/tests/test_sample.py::test_family"
+    cross_node = "conformance/utils/tests/test_sample.py::test_cross_family"
+    inventory = [*remainder, family_node, cross_node]
+    targets = [
+        {"target": "fixture_family", "shards": 1, "arguments": ["--family=family"]},
+        {"target": "fixture_cross_family", "shards": 2, "arguments": ["--cross-family-only"]},
+    ]
+    selections = [
+        {"target": "fixture_family", "index": 0, "count": 1,
+         "arguments": ["--family=family"], "selected": [family_node]},
+        {"target": "fixture_cross_family", "index": 0, "count": 2,
+         "arguments": ["--cross-family-only"], "selected": [cross_node]},
+        {"target": "fixture_cross_family", "index": 1, "count": 2,
+         "arguments": ["--cross-family-only"], "selected": []},
+    ]
+    expected_targets = {"fixture_family", "fixture_cross_family"}
+
+    result = ci_plan.verify_bazel_fixture_coverage(inventory, targets, selections, expected_targets)
+    assert result == {"fixture_tests": len(inventory), "bazel_tests": 2, "targets": 2, "shards": 3}
+
+    with pytest.raises(ValueError, match="declared Bazel fixture targets differ"):
+        ci_plan.verify_bazel_fixture_coverage(inventory, targets[1:], selections[1:], expected_targets)
+    with pytest.raises(ValueError, match="Bazel fixture shards differ"):
+        ci_plan.verify_bazel_fixture_coverage(inventory, targets, selections[:-1], expected_targets)
+    with pytest.raises(ValueError, match="Bazel fixture selection differs"):
+        ci_plan.verify_bazel_fixture_coverage(inventory, targets, [
+            selections[0], {**selections[1], "selected": []}, selections[2],
+        ], expected_targets)
+    with pytest.raises(ValueError, match="inventory contains duplicate"):
+        ci_plan.verify_bazel_fixture_coverage([*inventory, family_node], targets, selections, expected_targets)
+    with pytest.raises(ValueError, match="shard contains duplicate"):
+        ci_plan.verify_bazel_fixture_coverage(inventory, targets, [
+            {**selections[0], "selected": [family_node, family_node]}, *selections[1:],
+        ], expected_targets)
+
+
+def test_bazel_fixture_guard_reads_declared_args_and_shards_from_query_output():
+    output = '''py_test(
+  name = "fixture_cross_family",
+  shard_count = 8,
+  args = ["--include-history", "--cross-family-only"],
+)
+py_test(
+  name = "bazel_fixture_inventory",
+  args = ["--emit-fixture-inventory"],
+)'''
+    assert fixture_target_specs(output) == [{
+        "target": "fixture_cross_family", "shards": 8,
+        "arguments": ["--include-history", "--cross-family-only"],
+    }]
 
 
 @pytest.mark.parametrize("filtered", [False, True])
@@ -166,6 +316,27 @@ def test_resource_coordinates_are_not_total_matrix_size():
             assert ci_plan.resource_shard(other) == {"index": 0, "count": 1}
 
 
+@pytest.mark.parametrize("ci,full,expected_remainder", [
+    (False, False, False),
+    (True, False, True),
+    (True, True, False),
+])
+def test_fixture_runner_uses_bazel_remainder_only_for_ordinary_ci(monkeypatch, ci, full, expected_remainder):
+    calls = []
+    if ci:
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    else:
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
+    monkeypatch.setattr(ci_plan, "replay_skip_reason", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
+
+    ci_plan.run_lane("fixtures", full_fixtures=full)
+
+    expected = ci_plan.pytest_arguments("fixtures", bazel_remainder=expected_remainder)
+    assert calls[0][0][3:3 + len(expected)] == expected
+
+
 @pytest.mark.parametrize("history", [False, True])
 def test_core_runner_preserves_local_history_and_user_pytest_options(monkeypatch, history):
     calls = []
@@ -226,7 +397,24 @@ def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, mon
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.delenv("CONFORMANCE_BASELINE_DIR", raising=False)
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k imaginary_subset")
-    monkeypatch.setattr(ci_plan.subprocess, "run", lambda args, **kwargs: calls.append((args, kwargs)))
+
+    def collect(args, **kwargs):
+        calls.append((args, kwargs))
+        environment = kwargs["env"]
+        selection_directory = environment.get("CONFORMANCE_SELECTION_DIR")
+        if selection_directory is None:
+            return
+        destination = Path(selection_directory)
+        destination.mkdir(parents=True, exist_ok=True)
+        if "--conformance-scope" in args:
+            nodes = [*ci_plan.BAZEL_FIXTURE_REMAINDER, "conformance/utils/tests/test_sample.py::test_bazel"]
+            document = {"selected": nodes}
+        else:
+            document = {"selected": [*ci_plan.BAZEL_FIXTURE_REMAINDER, "conformance/utils/tests/test_sample.py::test_bazel",
+                                      "conformance/utils/tests/test_sample.py::test_other"]}
+        (destination / "selection.json").write_text(json.dumps(document))
+
+    monkeypatch.setattr(ci_plan.subprocess, "run", collect)
     ci_plan.run_lane("fixtures")
     baseline_command, baseline_options = calls[0]
     assert baseline_command[1:] == ["-m", "pytest", "conformance/utils/tests", "--collect-only", "-q"]
@@ -237,8 +425,13 @@ def test_fixture_baseline_is_unfiltered_and_has_no_worker_identity(tmp_path, mon
     assert baseline_environment["CONFORMANCE_SELECTION_DIR"] == str(tmp_path / "baseline-selection")
     assert baseline_environment["CONFORMANCE_INCLUDE_HISTORY"] == "true"
     assert "GH_TOKEN" not in baseline_environment
-    assert "GH_TOKEN" not in calls[1][1]["env"]
-    assert calls[1][1]["env"]["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry("fixtures", 0, 1)["id"]
+    fixture_command, fixture_options = calls[1]
+    assert fixture_command[1:] == ["-m", "pytest", *ci_plan.pytest_arguments("fixtures"), "--collect-only"]
+    assert fixture_options["env"]["CONFORMANCE_SELECTION_DIR"].endswith("baseline-selection-fixture-scope")
+    assert "GH_TOKEN" not in calls[2][1]["env"]
+    assert calls[2][1]["env"]["CONFORMANCE_PLAN_ENTRY"] == ci_plan.entry("fixtures", 0, 1)["id"]
+    baseline = json.loads(next((tmp_path / "baseline-selection").glob("*.json")).read_bytes())
+    assert baseline["bazel_owned"] == ["conformance/utils/tests/test_sample.py::test_bazel"]
 
 
 @pytest.mark.parametrize("case,expected_branch", [
@@ -333,7 +526,7 @@ def test_fixtures_receipt_counts_unchanged_replay_as_a_skip(tmp_path, monkeypatc
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setenv("CONFORMANCE_SELECTION_DIR", str(tmp_path / "selections"))
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    monkeypatch.setattr(ci_plan, "pytest_arguments", lambda _lane: [node, nested_runner])
+    monkeypatch.setattr(ci_plan, "pytest_arguments", lambda _lane, **_kwargs: [node, nested_runner])
     monkeypatch.setattr(ci_plan, "baseline", lambda *_args: None)
     monkeypatch.setenv("GH_TOKEN", "test-token")
     real_run = subprocess.run
@@ -423,7 +616,8 @@ def test_junit_xml_cli_passes_the_exact_path(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", [ci_plan.__file__, "--run", "all", "--junit-xml", str(path)])
     monkeypatch.setattr(ci_plan, "run_lane", lambda *args, **kwargs: calls.append((args, kwargs)))
     ci_plan.main()
-    assert calls == [(('all', None, None), {"python": None, "family": None, "junit_xml": path})]
+    assert calls == [(('all', None, None), {"python": None, "family": None,
+                                             "junit_xml": path, "full_fixtures": False})]
 
 
 def test_git_facts_cli_output_reuses_release_fingerprint(monkeypatch, tmp_path):
