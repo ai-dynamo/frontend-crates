@@ -14,6 +14,8 @@
 //! from a renderer that marks its control tokens ([`EncodeSegment::control`]);
 //! a text-only Jinja prompt would encode `<s>[INST]` as plain text.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::path::Path;
 
 use aho_corasick::{AhoCorasick, MatchKind};
@@ -78,6 +80,50 @@ struct TekkenSpecialToken {
 /// owner contend on it, so a shared copy stops scaling past a few concurrent
 /// encodes. Same scheme as tiktoken's `regex_tls`.
 const SPLIT_REGEX_COPY_COUNT: usize = 128;
+
+/// Pieces at least this long are merged with [`heap_byte_pair_split`].
+const HEAP_MERGE_MIN_BYTES: usize = 256;
+
+/// The splits of `byte_pair_split`, for a non-empty piece and unique ranks, in
+/// O(n log n) heap steps that each look up at most two adjacent tokens. Merges
+/// the lowest rank first, and the leftmost on a tie.
+fn heap_byte_pair_split<'a>(
+    piece: &'a [u8],
+    ranks: &FxHashMap<Vec<u8>, TokenIdType>,
+) -> Vec<&'a [u8]> {
+    let len = piece.len();
+    // Parts form a linked list keyed by start byte. `next[i]` is where part `i`
+    // ends, and `pair_rank[i]` ranks part `i` joined with the part after it.
+    let mut next: Vec<usize> = (1..=len).collect();
+    let mut prev: Vec<usize> = (0..len).map(|i| i.saturating_sub(1)).collect();
+    let rank_at = |next: &[usize], i: usize| {
+        let end = *next.get(next[i])?;
+        ranks.get(&piece[i..end]).copied()
+    };
+    let mut pair_rank: Vec<_> = (0..len).map(|i| rank_at(&next, i)).collect();
+    let mut heap: BinaryHeap<_> = (0..len)
+        .filter_map(|i| Some(Reverse((pair_rank[i]?, i))))
+        .collect();
+    while let Some(Reverse((rank, i))) = heap.pop() {
+        // A merge leaves the entries of the pairs it replaced in the heap.
+        if pair_rank[i] != Some(rank) {
+            continue;
+        }
+        let merged = next[i];
+        pair_rank[merged] = None;
+        next[i] = next[merged];
+        if let Some(prev) = prev.get_mut(next[i]) {
+            *prev = i;
+        }
+        for start in [prev[i], i] {
+            pair_rank[start] = rank_at(&next, start);
+            heap.extend(pair_rank[start].map(|rank| Reverse((rank, start))));
+        }
+    }
+    std::iter::successors(Some(0), |&start| Some(next[start]).filter(|&end| end < len))
+        .map(|start| &piece[start..next[start]])
+        .collect()
+}
 
 fn thread_slot() -> usize {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -293,12 +339,14 @@ impl TekkenTokenizer {
                     "tekken split regex matched an empty string"
                 );
                 // Every one-byte token exists, so a missing whole piece has at
-                // least two bytes. Use the same merge primitive as CoreBPE.
-                token_ids.extend(
+                // least two bytes. Use the same merge primitive as CoreBPE,
+                // which takes quadratic time, unless the piece is long.
+                let pieces = if bytes.len() < HEAP_MERGE_MIN_BYTES {
                     byte_pair_split(bytes, &self.ordinary_token_ids)
-                        .into_iter()
-                        .map(|piece| self.ordinary_token_ids[piece]),
-                );
+                } else {
+                    heap_byte_pair_split(bytes, &self.ordinary_token_ids)
+                };
+                token_ids.extend(pieces.into_iter().map(|p| self.ordinary_token_ids[p]));
             }
         }
         Ok(())
@@ -612,6 +660,44 @@ mod tests {
             );
             assert!(tokenizer.token_to_id(&text).is_err());
         }
+    }
+
+    #[test]
+    fn heap_split_matches_byte_pair_split() {
+        let ranks = fixture().ordinary_token_ids;
+        // Few distinct bytes give many equal ranks and overlapping merges.
+        let mut state = 1u32;
+        for (len, alphabet) in (2..3_000)
+            .step_by(7)
+            .zip(["  ", "-=", "the ing", "aé中文"].iter().cycle())
+        {
+            let piece: Vec<u8> = (0..len)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    alphabet.as_bytes()[(state >> 16) as usize % alphabet.len()]
+                })
+                .collect();
+            assert_eq!(
+                heap_byte_pair_split(&piece, &ranks),
+                byte_pair_split(&piece, &ranks),
+                "{piece:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn long_runs_do_not_take_quadratic_time() {
+        let tokenizer = fixture();
+        let text = "-".repeat(500_000);
+        let start = std::time::Instant::now();
+        let encoding = tokenizer.encode(&text).unwrap();
+        // Quadratic merging takes over a minute here, even in a release build.
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+        let decoded: String = tokenizer
+            .decode(encoding.token_ids(), false)
+            .unwrap()
+            .into();
+        assert_eq!(decoded, text);
     }
 
     /// Load the fixture after `edit`, and return the load error.
