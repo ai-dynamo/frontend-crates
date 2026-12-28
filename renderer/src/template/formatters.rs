@@ -121,29 +121,11 @@ fn detect_system_normalization(
     let usr = |c: &str| json!({"role": "user", "content": c});
     let asst = |c: &str| json!({"role": "assistant", "content": c});
 
-    let needs_content = |assistant: serde_json::Value, next: serde_json::Value| {
-        let rejects = |assistant: &serde_json::Value| {
-            let messages = json!([usr("u"), assistant, next]);
-            probe_template_raises(env, template_name, messages, tools, tok)
-        };
-        let mut empty = assistant.clone();
-        empty["content"] = json!("");
-        rejects(&assistant) && !rejects(&empty)
-    };
-    let call = json!({"role": "assistant", "tool_calls": [{"id": "callprobe", "type": "function",
-        "function": {"name": "probe", "arguments": {"probe": "value"}}}]});
-    let tool = json!({"role": "tool", "tool_call_id": "callprobe", "content": "r"});
-    let fill = SystemNormalization {
-        fill_absent_call_content: needs_content(call, tool),
-        fill_absent_plain_content: needs_content(json!({"role": "assistant"}), usr("v")),
-        ..Default::default()
-    };
-
     // A template that can't render even this isn't rejecting shape, it's broken.
     let baseline_ok =
         !probe_template_raises(env, template_name, json!([sys("s"), usr("u")]), tools, tok);
     if !baseline_ok {
-        return fill;
+        return SystemNormalization::default();
     }
     let nonleading_system = probe_template_raises(
         env,
@@ -171,7 +153,6 @@ fn detect_system_normalization(
         fallback_developer_in_history: DeveloperFallback::Preserve,
         demote_nonleading_system: nonleading_system || mid_after_assistant,
         coalesce_consecutive_users: consecutive_users,
-        ..fill
     }
 }
 
