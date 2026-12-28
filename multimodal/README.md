@@ -1181,8 +1181,13 @@ less 10 text tokens) 1344 each. `num_media_tokens` returns `Unsupported`; a
 router calls `layout_from_metadata` or `plan_images`, and an engine calls
 `process_items`.
 vLLM's processor cache runs the processor only on the images that miss the
-cache (`_cached_apply_hf_processor`), so fewer images can share the budget.
-The crate mirrors a request where every image misses the cache.
+cache (`_cached_apply_hf_processor`), so fewer images share the budget, and the
+prompt can pass `max_model_len`: one uncached 1920x1080 image of the three above
+gets 2040 tokens. `process_items` sizes the items of the call in the same way,
+because it does not know the sizes of the cached images. To keep the budget of
+the whole request, a host passes every image when one misses, or keys its cache
+by the whole request. `ModalityEntry::count_depends_on_request` names the
+families that need this.
 
 Nano Omni pixels. `decode_image` applies the EXIF orientation and puts an
 image with transparency over white, as vLLM's `MediaConnector` does.
@@ -1870,6 +1875,8 @@ the first, and vLLM writes the other two around each frame. A non-empty
 `fast_tokenizer_files` also leaves video off. So does a `<|video|>` that
 `model.vocab`, `added_tokens` or a given `added_tokens_decoder` lacks: vLLM's
 tokenizer and the `tokenizers` library can then encode it as different ids.
+A `<|video|>` with `single_word` set also leaves video off: next to a word, it
+encodes as text.
 `Gemma4VideoSpec` selects each behavior by a field.
 The defaults follow transformers' `Gemma4VideoProcessor`:
 

@@ -1248,6 +1248,7 @@ fn strict_budget_gives_dynamos_in_tree_counts() {
     }
     // Three 1080p images in 4096 tokens, with no text and with 10 text tokens.
     assert_eq!(tokens(4096, &[(1920, 1080); 3]), [1323; 3]);
+    assert_eq!(tokens(4096, &[(1920, 1080)]), [2040]);
     assert_eq!(tokens(4086, &[(1920, 1080); 3]), [1344; 3]);
 }
 

@@ -2233,6 +2233,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                         Some(AddedToken {
                             id: id.parse().ok()?,
                             content,
+                            single_word: token["single_word"].clone(),
                         })
                     }));
             }
@@ -2420,16 +2421,19 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                 .is_some_and(|files| {
                     !files.is_null() && files.as_array().is_none_or(|files| !files.is_empty())
                 });
-            // Gemma4Processor names <|video|> itself. Loaders number a token that the vocabulary
-            // lacks in different orders, and transformers reads added_tokens_decoder first.
-            let is_video = |content: &str| content == "<|video|>";
+            // Loaders number a token that the vocabulary lacks in different orders, transformers
+            // reads added_tokens_decoder first, and a `single_word` marker next to a word is text.
+            let is_video =
+                |content: &str, single_word: &Value| content == "<|video|>" && *single_word != true;
             let added_everywhere = (added.added_tokens.iter())
-                .any(|token| is_video(&token.content))
+                .any(|token| is_video(&token.content, &token.single_word))
                 && (tokenizer_config.as_ref())
                     .and_then(|document| document.get("added_tokens_decoder"))
                     .is_none_or(|decoder| {
-                        (decoder.as_object().into_iter().flatten())
-                            .any(|(_, token)| marker(token).is_some_and(is_video))
+                        (decoder.as_object().into_iter().flatten()).any(|(_, token)| {
+                            marker(token)
+                                .is_some_and(|content| is_video(content, &token["single_word"]))
+                        })
                     });
             if !wrappers_agree
                 || versioned
@@ -2762,6 +2766,8 @@ const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain
 struct AddedToken {
     id: i32,
     content: String,
+    #[serde(default)]
+    single_word: Value,
 }
 
 /// An Inkling 2 `tokenizer.json`, read apart from the shared reader so that the
@@ -7383,14 +7389,35 @@ mod tests {
             );
         }
         std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
-        for (content, want) in [("<|video|>", &expected), ("<|audio|>", &image_only)] {
-            let decoder = json!({"added_tokens_decoder": {"258884": {"content": content}}});
+        for (token, want) in [
+            (json!({"content": "<|video|>"}), &expected),
+            (
+                json!({"content": "<|video|>", "single_word": false}),
+                &expected,
+            ),
+            (
+                json!({"content": "<|video|>", "single_word": true}),
+                &image_only,
+            ),
+            (json!({"content": "<|audio|>"}), &image_only),
+        ] {
+            let decoder = json!({"added_tokens_decoder": {"258884": token}});
             assert_eq!(
                 in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &decoder).unwrap(),
                 *want,
-                "{content}"
+                "{decoder}"
             );
         }
+        let single_word = GEMMA4_TOKENIZER.replace(
+            r#""content": "<|video|>"}"#,
+            r#""content": "<|video|>", "single_word": true}"#,
+        );
+        assert_ne!(single_word, GEMMA4_TOKENIZER);
+        std::fs::write(dir.join("tokenizer.json"), single_word).unwrap();
+        assert_eq!(
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            image_only
+        );
         // Text gives a vocabulary entry's id only when the entry is also an added token.
         let vocab_only =
             GEMMA4_TOKENIZER.replace(r#", {"id": 258884, "content": "<|video|>"}"#, "");
