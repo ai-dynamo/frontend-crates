@@ -4599,6 +4599,9 @@ const HY_V4_VL_PINNED: &[(&str, Predicate)] = &[
     ("spatial_patch_size", |v| v.as_u64() == Some(1)),
     // vLLM resizes LANCZOS as BICUBIC.
     ("resample", |v| matches!(v.as_u64(), Some(1 | 3))),
+    ("resize_mode", |v| {
+        v.is_null() || v.as_str() == Some("stretch")
+    }),
     // On another device, torchvision resizes with another kernel.
     ("device", |v| v.is_null() || v.as_str() == Some("cpu")),
     // `AutoImageProcessor` reads a null class as missing.
@@ -4617,6 +4620,7 @@ const HY_V4_VL_FREE: &[&str] = &[
     "min_pixels",
     "max_pixels",
     "max_image_size",
+    "pad_value",
     "image_mean",
     "image_std",
     "do_sample_frames",
@@ -6131,6 +6135,12 @@ mod tests {
         video["max_pixels"] = json!(61_440_000);
         video["min_pixels"] = json!(16384);
         video["size"] = json!({"longest_edge": 61_440_000, "shortest_edge": 16384});
+        // tencent/Hy4.1-flash at e0835510 adds these image values.
+        let mut flash41 = processor.clone();
+        flash41["image_processor"]["pad_value"] = json!(0);
+        flash41["image_processor"]["resize_mode"] = json!("stretch");
+        let mut padded = flash41.clone();
+        padded["image_processor"]["resize_mode"] = json!("pad");
         let (config, processor) = (config.to_string(), processor.to_string());
         let dir =
             std::env::temp_dir().join(format!("mm-registry-hy4-flash-{}", std::process::id()));
@@ -6150,6 +6160,7 @@ mod tests {
         for result in [
             spec_from_hf_configs(&config, &processor),
             spec_from_hf_configs(&flash_vl, &processor),
+            spec_from_hf_configs(&config, &flash41.to_string()),
             from_dir,
         ] {
             assert!(
@@ -6157,6 +6168,11 @@ mod tests {
                 "{result:?}"
             );
         }
+        assert!(matches!(
+            spec_from_hf_configs(&config, &padded.to_string()),
+            Err(MmError::Unsupported { message, .. })
+                if message == r#"hy_v4_vl: image processor knob resize_mode = "pad" cannot be honored"#
+        ));
         let mut text: Value = serde_json::from_str(&config).unwrap();
         text.as_object_mut().unwrap().remove("vision_config");
         assert!(matches!(
