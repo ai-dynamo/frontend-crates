@@ -1215,11 +1215,8 @@ impl HfTokenizerConfigJsonFormatter {
 fn fill_absent_assistant_content(messages: &mut serde_json::Value, calls: bool) -> bool {
     let mut filled = false;
     for message in messages.as_array_mut().into_iter().flatten() {
-        let call = message.get("tool_calls").or(message.get("function_call"));
-        if message["role"] == "assistant"
-            && message.get("content").is_none()
-            && (calls || call.is_none())
-        {
+        let call = message["function_call"].is_object() || message["tool_calls"].get(0).is_some();
+        if message["role"] == "assistant" && message.get("content").is_none() && (calls || !call) {
             message["content"] = json!("");
             filled = true;
         }
@@ -2601,7 +2598,7 @@ mod tests {
             ),
             (
                 call_or_text,
-                json!([user(json!("u")), legacy, call, tool, absent]),
+                json!([user(json!("u")), legacy, call, tool, {"role": "assistant", "tool_calls": []}]),
                 "<user>u;<assistant>[f]<assistant>[f]<tool>sunny;<assistant>;",
             ),
             (
