@@ -7,6 +7,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dynamo_multimodal::image::decode::{DecodeLimits, decode_rgb};
@@ -18,6 +19,8 @@ const WEBP: &[u8] = include_bytes!("fixtures/mm_parity/images/lossy_90x70.webp")
 /// The size of the allocations to refuse; 0 refuses none.
 static REFUSE: AtomicUsize = AtomicUsize::new(0);
 static REFUSED: AtomicUsize = AtomicUsize::new(0);
+/// A refused allocation empties the pool that both tests share.
+static POOL: Mutex<()> = Mutex::new(());
 thread_local! {
     /// The live heap bytes of this thread.
     static LIVE: Cell<usize> = const { Cell::new(0) };
@@ -45,6 +48,7 @@ static ALLOCATOR: Refuse = Refuse;
 
 #[test]
 fn a_refused_small_webp_pixel_allocation_is_retried_once_then_an_error() {
+    let _pool = POOL.lock().unwrap();
     let limits = DecodeLimits::default();
     let expected = decode_rgb(WEBP, &limits).unwrap();
     REFUSE.store(90 * 70 * 3, Ordering::Relaxed);
@@ -59,6 +63,7 @@ fn a_refused_small_webp_pixel_allocation_is_retried_once_then_an_error() {
 
 #[test]
 fn an_empty_pool_leaves_nothing_on_the_heap() {
+    let _pool = POOL.lock().unwrap();
     let llava = registry::processor_from_spec(
         r#"{"family": "llava", "image_token_id": 32000, "patch_size": 14,
             "num_additional_image_tokens": 1, "vision_feature_select_strategy": "default",
