@@ -337,6 +337,7 @@ fn native_outputs_parse_and_export_grammar_cases() {
         cases.push(json!({"family":family,"tag":builder.build(&ctx).unwrap().unwrap(),"accepted":[valid,response("{\"answer\":2}")],"rejected":[response("{\"answer\":false}")]}));
     }
     cases.extend(k3_argument_order_cases());
+    cases.extend(k3_string_end_cases());
     if let Some(path) = std::env::var_os("KIMI_GRAMMAR_CASES") {
         std::fs::write(path, serde_json::to_vec_pretty(&cases).unwrap()).unwrap();
     }
@@ -454,4 +455,31 @@ fn k3_argument_order_cases() -> Vec<Value> {
         }
     }
     cases
+}
+
+fn k3_string_end_cases() -> Vec<Value> {
+    // A bounded or patterned string argument may end with `<` right before `<|close|>`.
+    let tools = [Tool {
+        name: "f".into(),
+        description: None,
+        strict: Some(true),
+        parameters: json!({"type":"object", "properties": {
+            "min":{"type":"string", "minLength":1},
+            "max":{"type":"string", "maxLength":8},
+            "pat":{"type":"string", "pattern":"^avg"}
+        }, "required":["min","max","pat"], "additionalProperties":false}),
+    }];
+    let args = |value: &str| {
+        let keys = ["min", "max", "pat"];
+        k3_call(&keys.map(|key| k3_argument(key, "string", value)).concat())
+    };
+    let mut ctx = context(&tools);
+    ctx.tool_choice = StructuralTagToolChoice::Required;
+    let tag = structural_tag_builder_for_family("kimi_k3")
+        .unwrap()
+        .build(&ctx)
+        .unwrap()
+        .unwrap();
+    vec![json!({"family":"kimi_k3","tag":tag,
+        "accepted":[args("avg<"), args("avg<T>")], "rejected":[args("avg<|x")]})]
 }
