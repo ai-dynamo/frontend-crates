@@ -697,6 +697,30 @@ fn glm5_next_tokenizer_allows_video(dir: &ModelDir, config: &Value) -> Result<bo
             .is_none_or(|json| blake3::hash(&json).to_hex().as_str() == GLM5_NEXT_TOKENIZER))
 }
 
+/// The processor takes the ids of its media tokens from `tokenizer.json`, and the model finds
+/// image slots by the `image_token_id` of `config.json`. Another `video_token_id` there turns
+/// video off.
+fn check_glm5_next_token_ids(dir: &ModelDir, planner: &mut Glm5NextSpec) -> Result<()> {
+    let Some(json) = read_optional(dir, "tokenizer.json")? else {
+        return Ok(());
+    };
+    let tokenizer =
+        NemotronTokenizer::<serde::de::IgnoredAny>::parse(&String::from_utf8_lossy(&json))?;
+    let image = tokenizer.token_id("<|image|>")?;
+    if planner.image_token_id != image {
+        return Err(MmError::invalid_input(format!(
+            "glm5_next: config.json image_token_id = {} but tokenizer.json maps <|image|> to {image}",
+            planner.image_token_id
+        )));
+    }
+    let video = tokenizer.token_id("<|video|>").ok();
+    if planner.video_token_id != video {
+        planner.video = None;
+        planner.video_token_id = video;
+    }
+    Ok(())
+}
+
 fn glm5_next_mean_std(knobs: &serde_json::Map<String, Value>) -> Result<([f32; 3], [f32; 3])> {
     let read = |name: &str| {
         serde_json::from_value::<[f32; 3]>(knobs.get(name).cloned().unwrap_or(Value::Null)).map_err(
@@ -947,8 +971,8 @@ fn resolve_glm5_next_video(
 /// that shape pixel values must keep the values the pipeline mirrors,
 /// `image_mean` and `image_std` are required, and a `video_processor` block
 /// the pipeline cannot honor is an `Err` rather than video left off. The caller must know
-/// that the tokenizer files change neither the processor settings nor the expanded prompt.
-/// [`spec_from_model_dir`] checks this.
+/// that the tokenizer has the media token ids of `config.json` and that its files change
+/// neither the processor settings nor the expanded prompt. [`spec_from_model_dir`] checks this.
 pub fn glm5_next_pixel_spec(
     config_json: &str,
     processor_config_json: &str,
@@ -2297,6 +2321,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             if !glm5_next_tokenizer_allows_video(dir, &config)? {
                 planner.video = None;
             }
+            check_glm5_next_token_ids(dir, &mut planner)?;
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
                 ProcessorSpec::Glm5Next(planner),
                 ProcessorSpec::Glm5NextImage,
@@ -3919,10 +3944,11 @@ fn check_auto_processor_class(
             tokenizer.as_ref().and_then(Value::as_object),
         ],
     )?;
-    if class.is_none() && config["model_type"] == "glm_loop" {
-        return Err(MmError::unsupported(
-            "glm_loop: AutoProcessor needs a processor_class",
-        ));
+    if class.is_none() && !has_default_classes(config) {
+        return Err(MmError::unsupported(format!(
+            "{}: AutoProcessor needs a processor_class",
+            config["model_type"]
+        )));
     }
     Ok(())
 }
@@ -4180,14 +4206,20 @@ const LLAVA_NEXT: LlavaClasses = LlavaClasses {
     ],
 };
 
-/// The `AutoProcessor` class of each model type whose loaders check it.
-const PROCESSOR_CLASSES: &[(&str, &str)] = &[
-    (LLAVA.model_type, LLAVA.processor),
-    (LLAVA_NEXT.model_type, LLAVA_NEXT.processor),
-    ("hy_v4_vl", "HYV4VLProcessor"),
-    ("glm5_next", "Glm5NextProcessor"),
-    ("glm_loop", "Glm5NextProcessor"),
+/// The `AutoProcessor` class of each model type whose loaders check it, and whether the
+/// files of a checkpoint may leave its processor classes to a default.
+const PROCESSOR_CLASSES: &[(&str, &str, bool)] = &[
+    (LLAVA.model_type, LLAVA.processor, true),
+    (LLAVA_NEXT.model_type, LLAVA_NEXT.processor, true),
+    ("hy_v4_vl", "HYV4VLProcessor", true),
+    ("glm5_next", "Glm5NextProcessor", true),
+    ("glm_loop", "Glm5NextProcessor", false),
 ];
+
+fn has_default_classes(config: &Value) -> bool {
+    (PROCESSOR_CLASSES.iter())
+        .any(|(model_type, _, default)| *default && config["model_type"] == *model_type)
+}
 
 /// The `AutoProcessor` class that the files of a model of [`PROCESSOR_CLASSES`] name. Refuses
 /// the class of another family. `files` are the settings that `AutoProcessor` reads before
@@ -4196,8 +4228,8 @@ fn check_processor_class<'a>(
     config: &'a Value,
     files: impl IntoIterator<Item = Option<&'a Map<String, Value>>>,
 ) -> Result<Option<&'a Value>> {
-    let Some(&(model_type, processor)) = (PROCESSOR_CLASSES.iter())
-        .find(|(model_type, _)| config["model_type"].as_str() == Some(model_type))
+    let Some(&(model_type, processor, _)) = (PROCESSOR_CLASSES.iter())
+        .find(|(model_type, ..)| config["model_type"].as_str() == Some(model_type))
     else {
         return Ok(None);
     };
@@ -4228,7 +4260,6 @@ const IMAGE_CLASS: [&str; 2] = ["image_processor_type", "AutoImageProcessor"];
 const VIDEO_CLASS: [&str; 2] = ["video_processor_type", "AutoVideoProcessor"];
 
 /// Refuses the class that transformers takes from `config.json` when the settings name none.
-/// Transformers has no default class for `glm_loop`.
 fn check_model_class(
     family: &str,
     config: &Value,
@@ -4236,7 +4267,7 @@ fn check_model_class(
     honored: Predicate,
 ) -> Result<()> {
     match (&config[knob], &config["auto_map"][auto]) {
-        (Value::Null, Value::Null) if config["model_type"] != "glm_loop" => Ok(()),
+        (Value::Null, Value::Null) if has_default_classes(config) => Ok(()),
         (class, Value::Null) if honored(class) => Ok(()),
         (class, Value::Null) | (_, class) => Err(MmError::unsupported(format!(
             "{family}: {auto} class {class} in config.json cannot be honored"

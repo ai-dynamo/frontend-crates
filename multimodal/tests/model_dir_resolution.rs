@@ -20,6 +20,7 @@ use dynamo_multimodal::registry::{
     MediaSettings, MediaTokenIds, ProcessorSpec, build_processor, glm5_next_pixel_spec,
     spec_from_hf_configs, spec_from_model_dir,
 };
+use dynamo_multimodal::token_layout::apply_layout;
 use serde_json::{Value, json};
 
 /// A model directory under the temp dir, removed on drop.
@@ -1094,10 +1095,10 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
         json
     };
     for shipped in [glm5_next, glm_loop] {
-        let resolve = |settings: &Value, file: Option<&'static str>| {
+        let resolve = |settings: &Value, file: Option<(&'static str, Value)>| {
             let mut files = shipped().files;
             files.push(("tokenizer_config.json", settings.clone()));
-            files.extend(file.map(|file| (file, json!({}))));
+            files.extend(file);
             spec_from_model_dir(&ModelDir::new(&files).0)
         };
         let pixels = |spec| match spec {
@@ -1131,13 +1132,20 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             let spec = resolve(&with(&fields), None);
             assert_eq!(pixels(spec), without_video, "{fields}");
         }
+        let tokenizer = |added: &str| {
+            let added = json!([
+                {"id": 154854, "content": "<|image|>"}, {"id": 154855, "content": "<|video|>"},
+                {"id": 154856, "content": added}
+            ]);
+            ("tokenizer.json", json!({"added_tokens": added}))
+        };
         for file in [
-            "tokenizer.json",
-            "special_tokens_map.json",
-            "added_tokens.json",
+            tokenizer("next"),
+            ("special_tokens_map.json", json!({})),
+            ("added_tokens.json", json!({})),
         ] {
-            let spec = resolve(&settings, Some(file));
-            assert_eq!(pixels(spec), without_video, "{file}");
+            let spec = resolve(&settings, Some(file.clone()));
+            assert_eq!(pixels(spec), without_video, "{file:?}");
         }
         let served = |rules: &Value, tokenizer: &[(&'static str, Value)]| {
             let mut files = shipped().files;
@@ -1153,10 +1161,6 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
         video.budget = Glm5NextVideoBudget::PerVideo;
         video.prompt = Glm5NextVideoPrompt::Splice;
         let splice = json!({"fit": "pad", "budget": "per_video", "prompt": "splice"});
-        let tokenizer = |added: &str| {
-            let added = json!([{"id": 154856, "content": added}]);
-            ("tokenizer.json", json!({"added_tokens": added}))
-        };
         let map = |fields: Value| ("special_tokens_map.json", fields);
         let config = |fields: Value| ("tokenizer_config.json", with(&fields));
         let pad = || config(json!({"pad_token": "<pad>"}));
@@ -1211,6 +1215,47 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             files.extend([config(fields), map(legacy.clone())]);
             let spec = spec_from_model_dir(&ModelDir::new(&files).0);
             assert_eq!(pixels(spec), without_video, "{legacy}");
+        }
+    }
+}
+
+/// The processor takes the media token ids from `tokenizer.json`, not from `config.json`.
+#[test]
+fn glm_expands_an_image_with_the_ids_of_the_tokenizer() {
+    let image = [DecodedMedia::Image {
+        rgb: vec![0; 113 * 112 * 3],
+        height: 113,
+        width: 112,
+    }];
+    let prompt = [3838, 220, 154830, 154854, 154831, 1790, 30];
+    let tokenizer = json!({"added_tokens": [
+        {"id": 154854, "content": "<|image|>"}, {"id": 154855, "content": "<|video|>"}
+    ]});
+    let splice = json!({"video": {"spec_patch": {"video": {"prompt": "splice"}}}});
+    let splice: MediaSettings = serde_json::from_value(splice).unwrap();
+    for shipped in [glm5_next, glm_loop] {
+        let specs = |key: &str, id: i32| {
+            let mut files = shipped().files;
+            files[0].1[key] = json!(id);
+            files.push(("tokenizer.json", tokenizer.clone()));
+            splice.specs(&ModelDir::new(&files).0)
+        };
+        assert!(specs("video_token_id", 154855).video.is_ok());
+        for id in [154830, 154831] {
+            let specs = specs("video_token_id", id);
+            assert!(matches!(specs.video, Err(MmError::Unsupported { .. })));
+            let processor = build_processor(specs.image.unwrap().spec).unwrap();
+            let items = processor.process_items(&prompt, &image).unwrap();
+            let layout = processor.layout(&prompt, &items).unwrap();
+            let expanded = apply_layout(&prompt, &layout, &[20], 26).unwrap();
+            let ids = [&prompt[..3], &[154854; 20], &prompt[4..]].concat();
+            assert_eq!(expanded.input_ids, ids);
+            let video = processor.layout(&[154855], &[]);
+            assert!(matches!(video, Err(MmError::Unsupported { .. })));
+        }
+        let specs = specs("image_token_id", 154830);
+        for spec in [specs.image, specs.video] {
+            assert!(matches!(spec, Err(MmError::InvalidInput { .. })));
         }
     }
 }
