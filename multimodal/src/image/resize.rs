@@ -1522,18 +1522,6 @@ fn width_rows(
     }
 }
 
-/// [`Resample::AtenF32Bicubic`] with no clamp and round to u8: torch's float32
-/// antialias bicubic `interpolate` of a uint8 image cast to float.
-pub(crate) fn resize_rgb_f32_bicubic(
-    src: &[u8],
-    h: usize,
-    w: usize,
-    out_h: usize,
-    out_w: usize,
-) -> Result<Vec<f32>> {
-    execution::in_pool(|| f32_passes(src, (h, w), (out_h, out_w), F32Filter::Bicubic, true))
-}
-
 fn planes_f32_bilinear_whole(
     rgb: &[u8],
     (h, w): (usize, usize),
@@ -1593,6 +1581,18 @@ fn planes_f32_bilinear_whole(
         }
         Ok(())
     })
+}
+
+/// [`Resample::AtenF32Bicubic`] with no clamp and round to u8: torch's float32
+/// antialias bicubic `interpolate` of a uint8 image cast to float.
+pub(crate) fn resize_rgb_f32_bicubic(
+    src: &[u8],
+    h: usize,
+    w: usize,
+    out_h: usize,
+    out_w: usize,
+) -> Result<Vec<f32>> {
+    execution::in_pool(|| f32_passes(src, (h, w), (out_h, out_w), F32Filter::Bicubic, true))
 }
 
 /// The passes read u8 or f32 samples; `f32::from` of a u8 is exact, so a u8

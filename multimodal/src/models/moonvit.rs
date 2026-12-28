@@ -9,7 +9,9 @@
 //! `(n_patches, 3, ps, ps)`.
 
 use crate::engine_fields::EngineField;
-use crate::processor::{Geometry, Modality, ProcessedItem, Tensor, TensorData, grid_tensor, try_vec};
+use crate::processor::{
+    Geometry, Modality, ProcessedItem, Tensor, TensorData, grid_tensor, try_vec,
+};
 use crate::{MmError, Result, execution};
 
 /// f64 holds every integer below this exactly.

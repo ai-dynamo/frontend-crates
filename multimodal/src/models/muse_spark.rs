@@ -33,7 +33,8 @@ use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout, decode_rgb_image, try_vec,
+    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    decode_rgb_image, try_vec,
 };
 use crate::{MmError, Result, execution};
 
