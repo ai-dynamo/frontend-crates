@@ -1,0 +1,230 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A buffer that the pool lends must not hold memory that the next allocation
+//! of the same request needs. Lives in its own test binary because it replaces
+//! the global allocator.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use dynamo_multimodal::processor::{DecodedMedia, ProcessedItem};
+use dynamo_multimodal::{MmError, buffers, registry};
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+/// The tests share the heap counters, so they run one at a time.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The most live heap bytes; an allocation past it fails.
+static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+struct Capped;
+
+unsafe impl GlobalAlloc for Capped {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let live = LIVE.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+        if live > CAP.load(Ordering::Relaxed) {
+            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+            return std::ptr::null_mut();
+        }
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Capped = Capped;
+
+const QWEN2_VL: &str = r#"{"family": "qwen_vl", "image_token_id": 151655, "patch_size": 14,
+    "merge_size": 2, "temporal_patch_size": 2, "min_pixels": 3136, "max_pixels": 4000000,
+    "image_mean": [0.48145466, 0.4578275, 0.40821073],
+    "image_std": [0.26862954, 0.26130258, 0.27577711]}"#;
+const KIMI_K25: &str = r#"{"family": "kimi_k25", "image_token_id": 163605, "patch_size": 14,
+    "merge_kernel_size": 2, "in_patch_limit": 16384, "patch_limit_on_one_side": 512,
+    "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5]}"#;
+const KIMI_K3: &str = r#"{"family": "kimi_k3", "image_token_id": 163605, "patch_size": 14,
+    "merge_kernel_size": 2, "in_patch_limit": 65536, "patch_limit_on_one_side": 512,
+    "image_mean": [0.5, 0.5, 0.5], "image_std": [0.5, 0.5, 0.5],
+    "transparent_bg_config": {"pattern": "chessboard", "chessboard_square_size": 8,
+        "chessboard_square_on_top_left": true, "chessboard_white_value": 255,
+        "chessboard_gray_value": 180},
+    "transparent_bg_fill_stage": "after_resize"}"#;
+const LLAVA: &str = r#"{"family": "llava", "image_token_id": 32000, "patch_size": 14,
+    "num_additional_image_tokens": 1, "vision_feature_select_strategy": "default",
+    "shortest_edge": 336, "crop_size": [336, 336],
+    "image_mean": [0.48145466, 0.4578275, 0.40821073],
+    "image_std": [0.26862954, 0.26130258, 0.27577711], "resample": "aten_u8"}"#;
+
+fn rgb(height: usize, width: usize) -> DecodedMedia {
+    DecodedMedia::Image {
+        rgb: vec![77; height * width * 3],
+        height,
+        width,
+    }
+}
+
+fn rgba(side: usize) -> DecodedMedia {
+    DecodedMedia::ImageRgba {
+        rgba: vec![128; side * side * 4],
+        height: side,
+        width: side,
+    }
+}
+
+/// Runs `warm` then `run` from an empty pool, under `cap` more live heap bytes.
+fn under_cap(
+    cap: usize,
+    warm: impl FnOnce(),
+    run: impl FnOnce() -> Result<Vec<ProcessedItem>, MmError>,
+) -> Result<Vec<ProcessedItem>, MmError> {
+    buffers::set_idle_limit(0);
+    buffers::set_idle_limit(640 << 20);
+    CAP.store(LIVE.load(Ordering::Relaxed) + cap, Ordering::Relaxed);
+    warm();
+    let result = run();
+    CAP.store(usize::MAX, Ordering::Relaxed);
+    result
+}
+
+#[test]
+fn a_lent_buffer_leaves_room_for_the_next_allocation() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let [qwen, kimi_k25, kimi_k3, llava] = [QWEN2_VL, KIMI_K25, KIMI_K3, LLAVA]
+        .map(|spec| registry::processor_from_spec(spec).unwrap());
+    let (large, pair) = (rgb(1400, 1400), [rgb(1008, 1008), rgb(1008, 1008)]);
+    let (small, odd) = (rgb(56, 56), [rgb(1344, 1343), rgb(1008, 1007)]);
+    let (rgba_pair, kimi_448, llava_pair) = (
+        [rgba(1344), rgba(1008)],
+        rgb(448, 448),
+        [rgb(336, 336), rgb(336, 336)],
+    );
+    let recycle = |family: &dyn dynamo_multimodal::processor::MmFamilyProcessor,
+                   media: &DecodedMedia| {
+        buffers::recycle_processed_items([family.process_item(media).unwrap()])
+    };
+    let cases = [
+        // A recycled 1400x1400 tensor, then two 1008x1008 tensors.
+        (
+            "qwen2_vl tensor",
+            under_cap(
+                55_000_000,
+                || recycle(&*qwen, &large),
+                || qwen.process_items(&[], &pair),
+            ),
+        ),
+        (
+            "kimi_k25 tensor",
+            under_cap(
+                27_500_000,
+                || recycle(&*kimi_k25, &large),
+                || kimi_k25.process_items(&[], &pair),
+            ),
+        ),
+        // The 1344x1344 composite buffer, lent to the 1008x1008 composite.
+        (
+            "kimi_k3 composite",
+            under_cap(
+                38_000_000,
+                || recycle(&*kimi_k3, &small),
+                || kimi_k3.process_items(&[163605, 163605], &rgba_pair),
+            ),
+        ),
+        // The one-axis resize scratch of 1344x1343, lent to 1008x1007.
+        (
+            "qwen2_vl resize",
+            under_cap(
+                72_000_000,
+                || recycle(&*qwen, &small),
+                || qwen.process_items(&[], &odd),
+            ),
+        ),
+        // A recycled 448x448 Kimi tensor, lent to a 336x336 CLIP tensor.
+        (
+            "llava clip",
+            under_cap(
+                3_000_000,
+                || recycle(&*kimi_k25, &kimi_448),
+                || llava.process_items(&[], &llava_pair),
+            ),
+        ),
+    ];
+    let failed: Vec<_> = (cases.iter())
+        .filter_map(|(name, result)| {
+            result
+                .as_ref()
+                .err()
+                .map(|error| format!("{name}: {error:?}"))
+        })
+        .collect();
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+fn glm5_next_video() -> Box<dyn dynamo_multimodal::processor::MmFamilyProcessor> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/glm5_next_video/odd_fill/case.json"
+    );
+    let case: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    registry::processor_from_spec(&case["spec"].to_string()).unwrap()
+}
+
+/// Six frames at 10 fps after two recycled GLM images leave their buffers idle.
+fn glm5_next_video_after_recycled_images(
+    height: usize,
+    width: usize,
+) -> Result<Vec<ProcessedItem>, MmError> {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let glm = glm5_next_video();
+    let (small, large) = (rgb(112, 112), rgb(1008, 1232));
+    let video = DecodedMedia::Video {
+        rgb: vec![77; 6 * height * width * 3],
+        height,
+        width,
+        frame_indices: vec![0, 3, 7, 11, 15, 15],
+        fps: 10.0,
+    };
+    under_cap(
+        32 << 20,
+        || {
+            buffers::recycle_processed_items([glm.process_item(&small).unwrap()]);
+            buffers::recycle_processed_items([glm.process_item(&large).unwrap()]);
+        },
+        || glm.process_items(&[], std::slice::from_ref(&video)),
+    )
+}
+
+#[test]
+fn glm5_next_video_360x640_after_recycled_images() {
+    let result = glm5_next_video_after_recycled_images(360, 640);
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+#[test]
+fn glm5_next_video_256x1024_after_recycled_images() {
+    let result = glm5_next_video_after_recycled_images(256, 1024);
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+/// The resize coefficients are the first allocation, and they sit outside the pool.
+#[test]
+fn a_resize_after_a_recycled_tensor_reclaims_the_idle_buffer() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let qwen = registry::processor_from_spec(QWEN2_VL).unwrap();
+    let (large, odd) = (rgb(1400, 1400), rgb(1000, 1000));
+    buffers::set_idle_limit(0);
+    buffers::set_idle_limit(640 << 20);
+    buffers::recycle_processed_items([qwen.process_item(&large).unwrap()]);
+    // Room for the 1008x1008 request only once the idle 1400x1400 tensor is freed.
+    CAP.store(LIVE.load(Ordering::Relaxed) + 4096, Ordering::Relaxed);
+    let result = qwen.process_items(&[], std::slice::from_ref(&odd));
+    CAP.store(usize::MAX, Ordering::Relaxed);
+    assert!(result.is_ok(), "{:?}", result.err());
+}

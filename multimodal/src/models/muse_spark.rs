@@ -36,7 +36,7 @@ use crate::processor::{
     Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
     decode_rgb_image, try_vec,
 };
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, buffers, execution};
 
 /// SGLang's `PreprocessConfig.frame_factor`: a video keeps a multiple of this
 /// many frames, and at least this many.
@@ -917,11 +917,8 @@ impl MuseSparkProcessor {
             .checked_mul(tw)
             .filter(|plane| plane.checked_mul(3 * frames.len()).is_some())
             .ok_or_else(|| MmError::limit_exceeded("muse_spark: feature size overflows usize"))?;
-        let mut pixel_values = Vec::new();
-        pixel_values
-            .try_reserve_exact(3 * plane * frames.len())
+        let mut pixel_values = buffers::try_dirty(3 * plane * frames.len())
             .map_err(|_| MmError::allocation_failed("muse_spark: feature allocation failed"))?;
-        pixel_values.resize(3 * plane * frames.len(), 0.0f32);
         let resize = |rgb: &[u8]| {
             ((th, tw) != (h, w))
                 .then(|| try_resize_rgb(rgb, h, w, th, tw, Resample::Pil(Filter::Lanczos)))
