@@ -15,13 +15,14 @@ use crate::audio::features::{
     LogMelFeatures, MelScale, WindowFunction,
 };
 use crate::audio::waveform::{self, ResamplePolicy, WaveformConfig, WaveformLimits};
+use crate::engine_fields::EngineField;
 use crate::processor::{
     Capabilities, DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, PositionOutput,
     ProcessedItem, Tensor, TensorData, TokenLayout,
 };
 use crate::{MmError, Result, token_layout::layout_by_placeholder};
 
-const SAMPLE_RATE: u32 = 16_000;
+pub(crate) const SAMPLE_RATE: u32 = 16_000;
 const HOP: usize = 160;
 const N_FFT: usize = 400;
 const MELS: usize = 128;
@@ -119,6 +120,22 @@ fn encoder_tokens(valid_samples: usize) -> usize {
 }
 
 impl MmFamilyProcessor for Qwen3AsrProcessor {
+    /// The padded features and mask of one clip, and its valid frame count,
+    /// by which the engine cuts the padding.
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, scalar, take_aux, unbatch};
+        let mask = unbatch(take_aux(&mut item, "feature_attention_mask")?);
+        let TensorData::I64(valid) = &mask.data else {
+            return Err(MmError::internal("qwen3_asr mask is not int64"));
+        };
+        let frames = valid.iter().filter(|&&flag| flag != 0).count();
+        Ok(vec![
+            batched("audio_feature_lengths", true, scalar(frames)),
+            batched("feature_attention_mask", true, mask),
+            batched("input_audio_features", false, unbatch(item.feature)),
+        ])
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(false, false, true)
     }

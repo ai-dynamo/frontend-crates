@@ -19,6 +19,7 @@
 
 use std::borrow::Cow;
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::{Filter, Resample, resize_rgb_f32_bilinear, try_resize_rgb};
 use crate::image::try_filled;
@@ -323,6 +324,20 @@ impl Step3VlProcessor {
 }
 
 impl MmFamilyProcessor for Step3VlProcessor {
+    /// The global view, then each crop with its newline flag.
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, take_aux, unbatch};
+        let num_patches = unbatch(take_aux(&mut item, "num_patches")?);
+        let newlines = take_aux(&mut item, "patch_newline_mask")?;
+        let crops = take_aux(&mut item, "patch_pixel_values")?;
+        Ok(vec![
+            batched("num_patches", true, num_patches),
+            flat("patch_newline_mask", true, newlines),
+            flat("patch_pixel_values", false, crops),
+            batched("pixel_values", false, unbatch(item.feature)),
+        ])
+    }
+
     /// `transformers.image_utils.load_image`: the EXIF orientation applied,
     /// then `convert("RGB")`.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {

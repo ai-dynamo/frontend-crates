@@ -11,6 +11,7 @@
 //! follows. Each `<|image|>` expands to the tiles' `<|patch|>` runs between
 //! separators, then `<|image|>` and the global tile's run.
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::{Resample, resize_rgb};
 use crate::models::qwen_vl::bf16_bits;
@@ -268,6 +269,20 @@ fn resolutions(max_patches: usize) -> Vec<(usize, usize)> {
 }
 
 impl MmFamilyProcessor for Llama4Processor {
+    /// Flat tiles and the tile grid, rows by columns.
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, ints, rows, scalar};
+        let Some(Geometry::Grid([_, tile_rows, tile_cols])) = item.geometry else {
+            return Err(MmError::internal("llama4 item has no tile grid"));
+        };
+        let grid = vec![i64::from(tile_rows), i64::from(tile_cols)];
+        Ok(vec![
+            batched("aspect_ratios", true, ints(grid)),
+            batched("patches_per_image", true, scalar(rows(&item.feature))),
+            flat("pixel_values", false, item.feature),
+        ])
+    }
+
     /// `transformers.image_utils.load_image`: the EXIF orientation applied,
     /// then `convert("RGB")`.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {

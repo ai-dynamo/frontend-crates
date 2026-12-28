@@ -14,6 +14,7 @@
 
 use std::borrow::Cow;
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::try_resize_rgb;
 use crate::models::clip::{ClipPipeline, MAX_RESIZED_PIXELS};
@@ -222,6 +223,12 @@ fn fit_into(height: usize, width: usize, [target_h, target_w]: [usize; 2]) -> (u
 }
 
 impl MmFamilyProcessor for LlavaNextProcessor {
+    /// Each image keeps its own tiles: the HF processor pads them to the batch's
+    /// most (`do_pad`), but the model drops that padding by `image_sizes`.
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        crate::engine_fields::sized_image(item)
+    }
+
     /// `transformers.image_utils.load_image`: the EXIF orientation applied,
     /// then `convert("RGB")`.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {

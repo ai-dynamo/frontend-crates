@@ -163,6 +163,11 @@ pub enum ExpansionPart {
     /// Examples: `<|vision_start|>` / `<|vision_end|>` markers, video
     /// timestamps, tile separators.
     Literal(Vec<i32>),
+    /// Fixed ids inserted as-is, at positions that take the item's embeddings:
+    /// the model embeds this text itself, with the item's features. They are
+    /// not feature tokens. Example: the frame labels and markers of a Nemotron
+    /// VL video that vLLM prunes with EVS.
+    Embedded(Vec<i32>),
 }
 
 /// One span of the expanded prompt.
@@ -263,6 +268,21 @@ pub trait TextEncoder {
     }
 }
 
+/// PIL's `convert("RGB")`, after `ImageOps.exif_transpose` when `exif_transpose`.
+pub(crate) fn decode_rgb_image(
+    data: &[u8],
+    limits: &crate::image::decode::DecodeLimits,
+    exif_transpose: bool,
+) -> crate::Result<DecodedMedia> {
+    use crate::image::decode::{decode_rgb, decode_rgb_exif_transposed};
+    let (rgb, height, width) = if exif_transpose {
+        decode_rgb_exif_transposed(data, limits)?
+    } else {
+        decode_rgb(data, limits)?
+    };
+    Ok(DecodedMedia::Image { rgb, height, width })
+}
+
 /// The per-model-family hooks: implement in `src/models/<model>.rs` and add a
 /// `family` arm to [`crate::registry::ProcessorSpec`]. All parameters come
 /// from the runtime spec; nothing is hardcoded per model.
@@ -280,8 +300,7 @@ pub trait MmFamilyProcessor: Send + Sync {
         data: &[u8],
         limits: &crate::image::decode::DecodeLimits,
     ) -> crate::Result<DecodedMedia> {
-        let (rgb, height, width) = crate::image::decode::decode_rgb(data, limits)?;
-        Ok(DecodedMedia::Image { rgb, height, width })
+        decode_rgb_image(data, limits, false)
     }
 
     /// Tokens one media item will occupy in the expanded prompt, from
@@ -352,6 +371,21 @@ pub trait MmFamilyProcessor: Send + Sync {
     ) -> crate::Result<Vec<ProcessedItem>> {
         let _ = input_ids;
         media.iter().map(|item| self.process_item(item)).collect()
+    }
+
+    /// The engine fields of one processed item, as [`Self::process_items`]
+    /// returns it: its inputs, named as the model reads them. They depend on
+    /// this item alone, so a host may bind and cache each item apart. A family
+    /// binds each modality that has a [`crate::registry::ProcessorSpec::entry`];
+    /// the default binds none.
+    fn engine_fields(
+        &self,
+        item: ProcessedItem,
+    ) -> crate::Result<Vec<crate::engine_fields::EngineField>> {
+        let _ = item;
+        Err(crate::MmError::unsupported(
+            "this family binds no engine fields",
+        ))
     }
 
     /// Describe how the prompt expands around the processed items (in prompt

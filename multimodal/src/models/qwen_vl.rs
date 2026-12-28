@@ -17,10 +17,13 @@
 
 use std::borrow::Cow;
 
+use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    decode_rgb_image,
 };
 use crate::{MmError, Result, execution};
 
@@ -64,6 +67,9 @@ pub struct QwenVlSpec {
     /// Video input (Qwen3-VL); `None` serves images only.
     #[serde(default)]
     pub video: Option<QwenVlVideoSpec>,
+    /// Apply the EXIF orientation before `convert("RGB")`.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// Video parameters of HF's `Qwen3VLProcessor`: the token ids its prompt
@@ -87,6 +93,21 @@ pub struct QwenVlVideoSpec {
     pub pre_sampled: bool,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+}
+
+impl QwenVlSpec {
+    /// Whether no media id is also a vision start or end id. The layout finds
+    /// media by id alone, so it would count that wrapper as an item.
+    pub(crate) fn media_ids_are_distinct(&self) -> bool {
+        let video = self.video.as_ref();
+        let wraps = |id| {
+            [self.vision_start_token_id, self.vision_end_token_id].contains(&Some(id))
+                || video.is_some_and(|video| {
+                    [video.vision_start_token_id, video.vision_end_token_id].contains(&id)
+                })
+        };
+        !wraps(self.image_token_id) && !video.is_some_and(|video| wraps(video.video_token_id))
+    }
 }
 
 /// One media item of a request, for [`QwenVlProcessor::video_layout`]: what
@@ -192,6 +213,11 @@ impl QwenVlProcessor {
         if spec.min_pixels == 0 || spec.min_pixels > spec.max_pixels {
             return Err(MmError::invalid_input(
                 "qwen_vl spec: min_pixels must be positive and no greater than max_pixels",
+            ));
+        }
+        if !spec.media_ids_are_distinct() {
+            return Err(MmError::invalid_input(
+                "qwen_vl spec: the image and video ids must differ from the vision start and end ids",
             ));
         }
         check_mean_std(&spec.image_mean, &spec.image_std)?;
@@ -478,6 +504,14 @@ pub(crate) fn patchify(
 }
 
 impl MmFamilyProcessor for QwenVlProcessor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        crate::engine_fields::grid_patches(item)
+    }
+
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {
@@ -625,14 +659,14 @@ impl MmFamilyProcessor for QwenVlProcessor {
     }
 }
 
-/// The encoder behind [`QwenVlProcessor::layout`], which has none to give:
-/// only a video's expansion needs one.
-struct NoTextEncoder;
+/// The encoder behind a `layout` that has none to give: only a video's
+/// expansion needs one.
+pub(crate) struct NoTextEncoder;
 
 impl TextEncoder for NoTextEncoder {
     fn encode(&self, _text: &str) -> Result<Vec<i32>> {
         Err(MmError::invalid_input(
-            "qwen_vl: video layout needs a text encoder (layout_with_text)",
+            "video layout needs a text encoder (layout_with_text)",
         ))
     }
 }
@@ -764,6 +798,7 @@ mod tests {
             vision_start_token_id: None,
             vision_end_token_id: None,
             video: None,
+            exif_transpose: false,
         }
     }
 
@@ -781,6 +816,7 @@ mod tests {
             vision_start_token_id: None,
             vision_end_token_id: None,
             video: None,
+            exif_transpose: false,
         }
     }
 
