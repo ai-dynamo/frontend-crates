@@ -62,6 +62,7 @@ def multimodal_tests():
         "qwen3_vl_video_golden": _fixtures("qwen3_vl_video/**"),
         "qwen_vl_golden": _fixtures("mm_parity/qwen2-vl.json") + parity_images,
         "registry_entry": _fixtures(
+            "gemma4_video/checkpoints.json",
             "glm5_next_video/short_clip/case.json",
             "hy_v4_vl_video/checkpoints.json",
             "mm_parity/*.json",
