@@ -2369,16 +2369,12 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             ];
             // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
             let added = NemotronTokenizer::<ModelVocab>::parse(&tokenizer()?)?;
-            let loaded = added.loaded_ids();
-            let token_id = |content: &str| {
-                (loaded.get(content).copied())
-                    .or_else(|| added.model.id(content))
-                    .and_then(|id| i32::try_from(id).ok())
-                    .ok_or_else(|| {
-                        MmError::invalid_input(format!(
-                            "gemma4: tokenizer.json gives {content} no token id"
-                        ))
-                    })
+            let vocab = &added.model.vocab;
+            let token_id = |content: &str| match vocab[content].as_i64() {
+                Some(id) => i32::try_from(id).map_err(|_| {
+                    MmError::invalid_input(format!("gemma4: tokenizer.json maps {content} to {id}"))
+                }),
+                None => added.token_id(content),
             };
             // A named extra_special_tokens entry replaces the top-level marker, and
             // either may be an AddedToken.
@@ -2424,11 +2420,24 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                 .is_some_and(|files| {
                     !files.is_null() && files.as_array().is_none_or(|files| !files.is_empty())
                 });
-            // Gemma4Processor names <|video|> itself, and the model finds video slots by
-            // config.json's video_token_id: unless both name one token, the video stays off.
-            let video = (loaded.get("<|video|>").map(|id| json!(id)))
-                .filter(|id| wrappers_agree && !versioned && *id == config["video_token_id"]);
-            config["video_token_id"] = video.unwrap_or(Value::Null);
+            // Gemma4Processor names <|video|> itself. Loaders number a token that the vocabulary
+            // lacks in different orders, and transformers reads added_tokens_decoder first.
+            let is_video = |content: &str| content == "<|video|>";
+            let added_everywhere = (added.added_tokens.iter())
+                .any(|token| is_video(&token.content))
+                && (tokenizer_config.as_ref())
+                    .and_then(|document| document.get("added_tokens_decoder"))
+                    .is_none_or(|decoder| {
+                        (decoder.as_object().into_iter().flatten())
+                            .any(|(_, token)| marker(token).is_some_and(is_video))
+                    });
+            if !wrappers_agree
+                || versioned
+                || !added_everywhere
+                || vocab["<|video|>"] != config["video_token_id"]
+            {
+                config["video_token_id"] = Value::Null;
+            }
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
         _ => spec_from_sources(&config, &processor_sources_in(dir)?),
@@ -7354,21 +7363,33 @@ mod tests {
                 "{config}"
             );
         }
-        // tokenizers ignores the declared id: it takes the vocabulary's id, or the next id
-        // from the vocabulary size up when the vocabulary lacks the token.
+        // The vocabulary's id wins over the declared one. For a token that the vocabulary lacks,
+        // transformers and tokenizers can assign different ids, so video stays off.
         let video_moved =
             GEMMA4_TOKENIZER.replace(r#""<|video|>": 258884"#, r#""<|video|>": 258885"#);
         let video_absent = GEMMA4_TOKENIZER.replace(r#", "<|video|>": 258884"#, "");
-        for (tokenizer, id) in [(video_moved, 258885), (video_absent, 3)] {
+        for (tokenizer, moved_id, on) in [(video_moved, 258885, true), (video_absent, 3, false)] {
             std::fs::write(dir.join("tokenizer.json"), tokenizer).unwrap();
             assert_eq!(
                 in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
                 image_only,
-                "{id}"
+                "{moved_id}"
             );
-            let moved = GEMMA4_CONFIG.replace("258884", &id.to_string());
+            let moved = GEMMA4_CONFIG.replace("258884", &moved_id.to_string());
             let video = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap().video;
-            assert_eq!(video.unwrap().video_token_id, id);
+            assert_eq!(
+                video.map(|video| video.video_token_id),
+                on.then_some(moved_id)
+            );
+        }
+        std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
+        for (content, want) in [("<|video|>", &expected), ("<|audio|>", &image_only)] {
+            let decoder = json!({"added_tokens_decoder": {"258884": {"content": content}}});
+            assert_eq!(
+                in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &decoder).unwrap(),
+                *want,
+                "{content}"
+            );
         }
         // Text gives a vocabulary entry's id only when the entry is also an added token.
         let vocab_only =

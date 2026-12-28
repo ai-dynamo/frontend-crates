@@ -1823,12 +1823,10 @@ than CLIP.
 `config.json`. `spec_from_model_dir` reads them from the tokenizer, as
 `Gemma4Processor` does: the token strings from `tokenizer_config.json`, where
 a named `extra_special_tokens` entry comes first, and their ids from
-`tokenizer.json`. An added token's id is the one that `tokenizers` gives it on
-load: its `model.vocab` id, or the next id from the vocabulary size up. The
-declared `id` has no effect. Both read the image processor from
-`processor_config.json`. Both refuse a `patch_size` or `pooling_kernel_size`
-that does not fit the `vision_config` of `config.json`, because the model cannot
-take those patches. The spec field `merge_patches` selects the unified layout.
+`tokenizer.json`. Both read the image processor from `processor_config.json`.
+Both refuse a `patch_size` or `pooling_kernel_size` that does not fit the
+`vision_config` of `config.json`, because the model cannot take those
+patches. The spec field `merge_patches` selects the unified layout.
 
 - **Canvas.** `max_soft_tokens` (70, 140, 280, 560 or 1120; another value is
   `InvalidInput`, as in HF) sets the budget of `max_soft_tokens * 9`
@@ -1869,7 +1867,9 @@ without `video_token_id`, and for a `configuration_files` list that can select
 another config. In a model directory, the tokenizer's `<|video|>`, start and end
 tokens must also have the ids of `config.json`: the model finds video slots by
 the first, and vLLM writes the other two around each frame. A non-empty
-`fast_tokenizer_files` also leaves video off.
+`fast_tokenizer_files` also leaves video off. So does a `<|video|>` that
+`model.vocab`, `added_tokens` or a given `added_tokens_decoder` lacks: vLLM's
+tokenizer and the `tokenizers` library can then encode it as different ids.
 `Gemma4VideoSpec` selects each behavior by a field.
 The defaults follow transformers' `Gemma4VideoProcessor`:
 
