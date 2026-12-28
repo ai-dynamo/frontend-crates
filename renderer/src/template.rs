@@ -420,6 +420,12 @@ struct HfTokenizerConfigJsonFormatter {
     default_template_requires_reasoning_string: bool,
     /// See `default_template_requires_reasoning_string` for rationale.
     tool_use_template_requires_reasoning_string: bool,
+    /// True when the `default` template renders `""` on tool-call assistant
+    /// turns but rejects null or omitted `content`. When true, rendering normalizes
+    /// null/omitted `content` to `""` on assistant messages with tool calls.
+    default_template_requires_tool_call_content_string: bool,
+    /// See `default_template_requires_tool_call_content_string` for rationale.
+    tool_use_template_requires_tool_call_content_string: bool,
     /// Whether each variant keeps inline `<think>` spellings in content when
     /// `reasoning_content` supplies the reasoning separately.
     default_preserves_think_literals_with_reasoning: bool,

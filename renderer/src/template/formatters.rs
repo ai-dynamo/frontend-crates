@@ -309,6 +309,59 @@ fn detect_reasoning_string_requirement(
     !(array_out.contains(FIRST) || array_out.contains(LAST))
 }
 
+/// Detects whether a template renders a tool-call assistant turn with `content: ""`
+/// but fails when `content` is `null` or omitted, so `render` should substitute `""`.
+///
+/// OpenAI clients and Responses replay send `content: null` on pure tool-call
+/// turns. Require the `""` baseline to render cleanly and at least one null form
+/// to fail so templates that already handle null keep their behavior.
+/// `arguments_string` matches the tool-call arguments shape `render` sends.
+fn detect_tool_call_content_string_requirement(
+    env: &Environment,
+    template_name: &str,
+    tools: &Option<serde_json::Value>,
+    tok: &ProbeTokens,
+    arguments_string: bool,
+) -> bool {
+    let arguments = if arguments_string {
+        json!(r#"{"probe": "value"}"#)
+    } else {
+        json!({"probe": "value"})
+    };
+    let tool_calls = json!([{
+        "id": "call_probe",
+        "type": "function",
+        "function": {"name": "probe", "arguments": arguments}
+    }]);
+    let render = |assistant: serde_json::Value| {
+        render_template_probe(
+            env,
+            template_name,
+            json!([
+                {"role": "user", "content": "u"},
+                assistant,
+                {"role": "tool", "tool_call_id": "call_probe", "content": "r"}
+            ]),
+            tools,
+            tok,
+        )
+    };
+
+    let baseline = render(json!({
+        "role": "assistant", "content": "", "tool_calls": tool_calls
+    }));
+    let Some(Ok(_)) = baseline else {
+        return false;
+    };
+    let null_out = render(json!({
+        "role": "assistant", "content": null, "tool_calls": tool_calls
+    }));
+    let omitted_out = render(json!({
+        "role": "assistant", "tool_calls": tool_calls
+    }));
+    matches!(null_out, Some(Err(_))) || matches!(omitted_out, Some(Err(_)))
+}
+
 /// Detects if a template requires content as arrays (multimodal) vs strings (text-only).
 /// Returns true if the template only works with array format.
 fn detect_content_array_usage(env: &Environment) -> bool {
@@ -1076,6 +1129,22 @@ impl HfTokenizerConfigJsonFormatter {
                 &tool_use_probe_tools,
                 &probe_tokens,
             );
+        let default_template_requires_tool_call_content_string =
+            detect_tool_call_content_string_requirement(
+                &env,
+                "default",
+                &default_probe_tools,
+                &probe_tokens,
+                default_template_handles_tool_calls_arguments_string,
+            );
+        let tool_use_template_requires_tool_call_content_string =
+            detect_tool_call_content_string_requirement(
+                &env,
+                "tool_use",
+                &tool_use_probe_tools,
+                &probe_tokens,
+                tool_use_template_handles_tool_calls_arguments_string,
+            );
         let control_markers = super::oai::ControlMarkers::from_config(&config);
         let explicit_reasoning_control_markers = (default_preserves_think_literals_with_reasoning
             || tool_use_preserves_think_literals_with_reasoning)
@@ -1103,6 +1172,8 @@ impl HfTokenizerConfigJsonFormatter {
             tool_use_template_handles_reasoning,
             default_template_requires_reasoning_string,
             tool_use_template_requires_reasoning_string,
+            default_template_requires_tool_call_content_string,
+            tool_use_template_requires_tool_call_content_string,
             default_preserves_think_literals_with_reasoning,
             tool_use_preserves_think_literals_with_reasoning,
             image_placeholder_template,
