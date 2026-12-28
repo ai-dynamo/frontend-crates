@@ -14,8 +14,9 @@ against the mirrored HF processor.
 | feature    | default | adds |
 | ---------- | ------- | ---- |
 | `parallel` | **on**  | links rayon; kernels still run inline until `execution::init_pool` arms the crate-owned pool |
-| `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
+| `fetch`    | off     | `fetch::MediaFetcher`, a protected http(s)/data: fetcher for untrusted URLs (SSRF policy, redirect revalidation, byte caps); links reqwest and tokio. It connects directly or through `FetchPolicy::proxy`, and reads the proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) only when `FetchPolicy::env_proxy` is set. The trusted-source `fetch_bytes*` helpers in the same module are still stubs |
 | `fetch-native-tls` | off | `fetch` on the system TLS library (OpenSSL on Linux) and its root store instead of rustls; adds no rustls or ring. By default, building on Linux needs the OpenSSL development files. On macOS and Windows the system certificate check can download missing intermediate certificates itself, outside the fetch policy. It wins when both fetch features are on. `fetch` alone follows reqwest's default: the system library when any crate in the build turns on its native-tls or default features, unless a crate also turns on its http3, which gives rustls precedence |
+| `image-extra-formats` | off | the `image` crate's decoders for TIFF, ICO, PNM and QOI, which only `image::decode::decode_channels` with `DecodeOptions::other_formats` uses (§2.7) |
 | `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
 | `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
 | `audio-decode` | off | includes `audio`; in-memory WAV/FLAC/MP3/Ogg-Vorbis decoding through Symphonia; preserves source rate and mono/stereo channels |
@@ -23,8 +24,12 @@ against the mirrored HF processor.
 **The boundary.** The crate carries what HF ships, plus what a router and an
 engine must compute *identically* or routing keys and token accounting
 diverge: spec resolution from HF config files, pixel-free token accounting,
-and content-hash identity. The optional `fetch` module is
-a convenience helper, not a request security boundary.
+and content-hash identity. The optional `fetch` module has two layers with
+different trust levels. `MediaFetcher` is the protected fetcher for untrusted
+request URLs: it enforces the SSRF policy, revalidates every redirect hop,
+filters DNS answers and caps the bytes read. The trusted-source `fetch_bytes*`
+helpers are still stubs; they are not a security boundary and are not for
+untrusted input.
 
 ## 1. Where the crate sits
 
@@ -77,7 +82,7 @@ prompt length (token costs)         │
 | `registry` | family selection from a typed/JSON spec, or resolved straight from the HF config files (the `AutoProcessor` entry); `entry(modality)`, the support check of each modality (§2.6) |
 | `engine_fields` | the processed items of a request, named and laid out as the model reads them (§2.6) |
 | `models/` | one module per family — `models::qwen_vl` first |
-| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching), header-only dimension probe, bit-exact resize kernels, transforms |
+| `image/` | decode (8-bit samples and 16-bit PNG, PIL-matching, or in the channels of the file), header-only dimension probe, bit-exact resize kernels, transforms |
 | `fetch` *(feature)* | `MediaFetcher`: protected fetcher for untrusted http(s)/data: URLs. Also a planned trusted-source helper (`fetch_bytes*`: data:/base64/file/http, `requests`-parity proxy semantics) that is still a stub returning `MmError::Unsupported` and is not for untrusted request URLs |
 | `video_decode` *(feature)* | `Video` (open once: `info`, `decode`, `decode_sampled`) and the one-shot `probe`, `decode_frames`, `decode_sampled`: MP4 / WebM / Matroska to the RGB frames a caller names, through NVDEC or libvpx, each frame resized by a `Fit` as it is decoded (§2.4) |
 | `video` | per-request video inputs: `VideoOptions` (`fps`, `max_frames`, `num_frames`) → `resolve_num_frames`; `VideoPixelBudget`; `video::sample`: a model's `FrameRule` → `plan_frames` |
@@ -216,6 +221,9 @@ the built processor tells whether it makes tensors or only counts tokens.
 | boot, per model | `registry::spec_from_model_dir` | config dir (hub download is the router's concern) → `ProcessorSpec`; `Err` = model unsupported |
 | boot, per model | `registry::build_processor` | `ProcessorSpec` → `Box<dyn MmFamilyProcessor>` |
 | per media part | `fetch::MediaFetcher::fetch` *(feature `fetch` or `fetch-native-tls`)*, or the consumer's own protected fetcher | untrusted media source → raw bytes, under the SSRF policy and a byte cap |
+| per remote media part, header only | `fetch::MediaFetcher::fetch_prefix` *(same features)* | `http(s)` URL + byte count → `FetchedPrefix`: at most that many leading bytes, from a `Range` request under the same policy, and whether the server honored the range. A 206 that declares or sends more than the range is an error; a 2xx that ignores the range is cut at the byte count. Enough for `image::decode::dimensions` |
+| per failed fetch | `fetch::FetchFailure::of` *(same features)* | the `MmError` of a `MediaFetcher` call → `PolicyRefused`, `HttpStatus(code)`, or `None` for any other failure; read from the error's source chain, so no message is parsed |
+| per media URL that is checked here and fetched elsewhere | `fetch::FetchPolicy::check_url` *(same features)* | URL → `Ok`, or the policy's refusal as `MediaFetcher::check_url` reports it; no DNS lookup, and no fetcher or HTTP client is built |
 | per trusted media part | `fetch::fetch_bytes` *(feature `fetch` or `fetch-native-tls`, stub)* | trusted media source → raw bytes once implemented; currently returns `MmError::Unsupported` |
 | per decoded image | `content_hash_canonical_image` | shape + dtype + RGB bytes → Dynamo-compatible identity |
 | per image part | `image::decode::dimensions` | bytes → `MediaMetadata::Image` dimensions — header probe, no pixel decode |
@@ -320,10 +328,14 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | when | API | in → out |
 | --- | --- | --- |
 | boot, per model | `registry::spec_from_model_dir` (Qwen3-VL, Qwen3.5, `qwen4_exp`, `qwen4_moe`), or `serde_json::from_str::<Qwen3VlVideo>` | model dir → `QwenVlSpec.video`, or `None` when the video config cannot be honored (`capabilities()` then reports no video); `video_preprocessor_config.json` → the Qwen3-VL / Cosmos3 sizing rule |
-| boot | `VideoDecodeLimits::default()` | operator caps: 8192² frames, 512 MiB output, 512 MiB WebM / Matroska file |
-| per video | `video_decode::Video::open` | `&bytes` or any `ByteSource` (a file, a ranged download) + limits → the demuxed video; `info()` gives `VideoInfo` (codec, size, duration, fps, torchcodec's `average_fps`, frame count) without decoding |
+| boot | `VideoDecodeLimits::default()` | operator caps: 8192² frames, 512 MiB output, 512 MiB WebM / Matroska file; every codec, NVDEC or libvpx. Set `codecs` (`VideoCodecs::only(&[..])`) to refuse the other codecs, and `backend` (`VideoBackend::Cpu` or `Hardware`) to name the one decoder that may run |
+| per video | `video_decode::Video::open` | `&bytes` or any `ByteSource` (a file, a ranged download) + limits → the demuxed video; `info()` gives `VideoInfo` (codec, size, duration, fps, torchcodec's `average_fps`, frame count; the video track's own `video_duration` and the container's `declared_fps`; the exact `time_base`, `duration_ticks` and FFmpeg's reduced `frame_rate`) without decoding |
+| per video, for an engine's worker | `VideoInfo::loader_facts`, then `video::sample::plan_frames` with the loader's rule | `LoaderLibrary::OpenCv` (vLLM) or `TorchCodec` (SGLang) → the frame count, rate and duration that the engine's own video loader reads; with `LinspaceFrames::vllm(&deployment, &request)` (the two `media_io_kwargs["video"]` maps) or `LinspaceFrames::sglang`, the frame indices that loader keeps, which are also the `frames_indices` to report to the worker |
+| per video, exact times | `Video::frame_ticks` (`Video::frame_times` in `f64` seconds) | → the presentation time of every shown frame in ticks of `VideoInfo::time_base`, from the first shown frame, in the order of the frame indices `decode` takes |
 | per video | `video::resolve_num_frames` | request `VideoOptions` (`fps` / `max_frames` / `num_frames`) + duration + frame count → frames to keep |
 | per video | `Video::decode` (`decode_with` takes an `RgbConversion`) | indices (display order, non-decreasing) + `Option<&dyn Fit>` + limits → `VideoFrames` |
+| per video, partial results | `Video::decode_lenient` (after `Video::open_lenient` for an MP4 that may be cut short) | the same arguments as `decode_with` → `LenientFrames`: the frames that decoded, their indices, how many were dropped and the first failure, as vLLM's default loader skips a frame it cannot read. A packet whose data does not decode drops the frames asked for up to the next key frame; a strict decode (`decode`) fails instead, as SGLang's loader does. A cut MP4 opens as the samples that arrived whole. A frame asked for past the last one is dropped too: vLLM's frame count (`loader_facts`) can be above the frames the video has |
+| boot | `video_decode::cpu_decoder_unavailable` | → `None` when libvpx is installed and creates VP8 and VP9 decoders, else the reason: tells a host's missing library from a video that is `Unsupported` |
 | per video, no rule | `Video::decode_sampled` | `num_frames` + limits → evenly spaced frames at source size (`sample_indices` gives the same indices for `decode`) |
 | one-shot | `video_decode::probe`, `decode_frames`, `decode_sampled` (+ `_from`) | the same on bytes or a `ByteSource`, each reading the container itself |
 | image-only backends | `frames::encode_jpeg_frames` | `VideoFrames` + JPEG quality → one JPEG per frame with its timestamp |
@@ -350,6 +362,15 @@ the decode. NVDEC needs the driver's `libnvcuvid.so.1`: in a container,
 `NVIDIA_DRIVER_CAPABILITIES` must include `video` (the NVIDIA Container
 Toolkit's default, for an image that does not set it, is `compute,utility`),
 e.g. `-e NVIDIA_DRIVER_CAPABILITIES=compute,utility,video`.
+
+A host that must not use the GPU sets `VideoDecodeLimits::backend` to
+`VideoBackend::Cpu`: VP8 and VP9 decode through libvpx, every other codec is
+`MmError::Unsupported`, and the NVIDIA driver libraries are never loaded, so
+no CUDA context is created (`tests/video_cpu_only.rs`). `VideoBackend::Hardware`
+is NVDEC without the move to libvpx. `VideoDecodeLimits::codecs` refuses a
+codec outside the set when the container is read, before any decoder exists:
+`Video::open` and every decode return `MmError::Unsupported` naming the codec
+and the set. `probe` is not bound by it.
 
 A successful decode keeps its NVDEC decoder on that GPU for the next video
 with the same codec, size and number of decode surfaces, because destroying a
@@ -486,6 +507,193 @@ frames: a host picks them with `frame_rule()` and `plan_frames` (§2.4), and
 when `frame_rule()` gives `Ok(None)`, a host without a rule of its own does
 not serve that video through the crate.
 
+### 2.7 A frontend that decodes for its workers: the image that Pillow loads
+
+| when | call | data |
+| --- | --- | --- |
+| per image | `image::decode::decode_channels` | bytes + `DecodeOptions` → `DecodedImage`: what Pillow's `Image.open` holds after it loads the file, as HWC `u8` pixels in one of four formats (`PixelFormat`: `L8`, `La8`, `Rgb8` or `Rgba8`), and the container (`SourceFormat`) |
+| per image part, routing | `image::decode::dimensions_exif_transposed_with` | bytes or a prefix of them + `ExifOptions` → `OrientedDimensions`: the size after the EXIF orientation, and `exif_cut_off` when the prefix ends inside the EXIF block |
+
+`decode_channels` is for a host that sends decoded pixels to a worker whose
+engine would otherwise load the file itself. Its reference is the first step
+of that loader: `Image.open(f)` and `load()` of Pillow (vLLM 0.35.0,
+`ImageMediaIO.load_bytes` in `vllm/multimodal/media/image.py`). The worker
+applies the rest of its loader to the pixels: the conversion to RGB and the
+paste of alpha on a background color. `decode_channels` composites no alpha,
+and does an EXIF transpose only when `DecodeOptions::exif` is set.
+
+The pixel format follows the mode of the loaded image `im`:
+
+| mode of `im` | `PixelFormat` | pixels |
+| --- | --- | --- |
+| `L`, `LA`, `RGB`, `RGBA` | `L8`, `La8`, `Rgb8`, `Rgba8` | `im.tobytes()` |
+| `P` (a palette: PNG, GIF, BMP) | `Rgb8` | `im.convert("RGB").tobytes()` |
+| `1`, `I;16`, `I` (1-bit and 16-bit gray) | `L8` | `im.convert("L").tobytes()`: 0 or 255, and 16-bit gray clips at 255 |
+| `CMYK` (JPEG) | `Rgb8` | `im.convert("RGB").tobytes()` |
+| `L`, `1` or `I;16` with a `transparency` entry | `La8` | `im.convert("LA").tobytes()` |
+| `RGB` or `P` with a `transparency` entry | `Rgba8` | `im.convert("RGBA").tobytes()` |
+
+A `transparency` entry is the key of a PNG `tRNS` chunk or the transparent
+index of a GIF. The four formats have no place for it but the alpha channel,
+so it becomes alpha as Pillow's conversion makes it. A loader that converts
+to RGB, or that pastes on a background color as vLLM's `convert_image_mode`
+does, then gets from the pixels what it gets from the file;
+`decode_channels.py` checks this for each file of the table. The mode, and
+whether alpha was a key, are not carried: a loader that treats a keyed RGB
+file otherwise than an RGBA file cannot tell them apart.
+
+So a GIF is `Rgb8`, `Rgba8` with a transparent index, and `L8` or `La8` when
+its color table is the gray ramp; a 16-bit gray and alpha PNG is `Rgba8`,
+because Pillow has no 16-bit mode for it; and a BMP whose palette is black
+and white or the gray ramp is `L8`. The rustdoc of `decode_channels` has the
+mode that each source opens in.
+
+One GIF form has another mode than Pillow reports: a frame whose own color
+table is the gray ramp, in a file with a global table of colors. Pillow
+reports mode `L` and paints the frame with the global table as it loads the
+pixels, so its loaders get those colors. `decode_channels` gives them:
+`Rgb8`, or `Rgba8` with a transparent index.
+
+The gate is `tests/fixtures/mm_parity/decode_channels.json`, which
+`decode_channels.py` records from Pillow 12.3.0 and
+`src/image/decode_channels_table.rs` replays, without and with
+`ExifOptions::default()`. Its rows are the parity corpus, the image files of
+`tests/fixtures/decode`, and one file per form that these lack. The forms
+where the crate gives something else have a row and a reason
+(`tests/fixtures/mm_parity/README.md`, "The decode_channels table"):
+
+- BMP: 16-bit fields, which the `image` crate rounds where Pillow truncates,
+  and whose alpha mask Pillow ignores; gaps in RLE data; an 8-bit file with a
+  black and white palette, which Pillow reads one bit per pixel.
+- PNM: RGB samples over 8 bits, which Pillow scales by `255 / maxval`.
+- Refused: a 4-bit BMP whose palette is the gray ramp. Pillow opens it in
+  mode `L` with a decoder that takes a byte per pixel, so its `load()` fails,
+  or, for a file up to four pixels wide, gives other pixels.
+- Refused where Pillow decodes: a GIF frame with no color table; a palette
+  PNG whose last `tRNS` chunk follows IDAT or another `tRNS` chunk and has
+  more entries than the palette; a PNG with a text chunk named `interlace`
+  before IDAT; TIFF with float gray, gray and alpha, or a palette; DDS, AVIF
+  and TGA.
+
+A palette PNG takes its alpha from the last `tRNS` chunk of the file, before
+or after IDAT, as Pillow does.
+
+Two PNG forms that Pillow reads otherwise than the file says:
+
+- Palette alpha of the bytes `FF* 00 FF* 0A`. Pillow reads one transparent
+  entry and takes the last entry, whose alpha is 10, as opaque: its pattern
+  for a single transparent entry also matches before a final newline byte.
+  `decode_channels` gives what Pillow gives. The misreading is one alpha
+  value, the image is whole, and both Pillow 12.3.0 and 13.0.0 read it so. A
+  refusal would turn away a valid file that the engine's loader accepts.
+- A text chunk named `interlace` before IDAT. Pillow keeps a text chunk in
+  `info` under its keyword and reads `interlace` back as its switch for
+  interlaced rows. For a file whose rows are not interlaced it then fails
+  (`load()` raises), or, where the row sizes happen to fit, gives the rows
+  in another order. `decode_channels` refuses the file as `Unsupported`: it
+  gives neither the rows of the file, which no loader on Pillow sees, nor a
+  copy of the misreading, which is a broken image or an error.
+
+`DecodeOptions` holds the caps. A file over a cap is `LimitExceeded`. The
+size and byte caps are checked from the header, before any pixel is decoded:
+
+| field | default | caps |
+| --- | --- | --- |
+| `limits` (`DecodeLimits`) | none | the width, the height and the pixel count of the returned image |
+| `max_output_bytes` | 128 MiB | the returned buffer: `height * width * channels` bytes |
+| `decode_budget` | 512 MiB | the pixel memory of the decode: the `image::ImageReader` budget for PNG and BMP (two bytes per sample of a 16-bit PNG), three RGBA canvases for an animated WebP, four bytes per pixel for a CMYK JPEG and for a gray GIF, else the returned buffer |
+| `exif` (`ExifOptions`) | off | not a cap: turns the image by its EXIF orientation. The caps of `limits` apply to the turned image |
+| `other_formats` | off | not a cap: admits the formats past the five (see below) |
+| `jpeg_scan_limit` | 500 | the scans of a JPEG, read while libjpeg-turbo decodes: a small progressive file with many scans costs one pass over the image per scan. 500 is the limit of libjpeg-turbo's `TJFLAG_LIMITSCANS`. The `decode_rgb*` functions set no limit |
+
+These defaults are this crate's own. A host with one byte limit sets both
+byte fields to it. `decode_budget` replaces the fixed 512 MiB that the
+`decode_rgb*` functions keep for PNG, BMP and WebP.
+
+A JPEG or WebP pixel buffer that the host cannot allocate is `Internal` in
+`decode_channels`: the file is within the caps, so the input is not at fault.
+The `decode_rgb*` functions keep their own answers: `LimitExceeded` for the
+JPEG buffer and `Internal` for the WebP buffer. In `decode_channels`, the
+buffers that the `image`, `png` and `gif` crates allocate for PNG, BMP and GIF
+abort.
+
+Formats past JPEG, PNG, WebP, GIF and BMP. `decode_channels` refuses them as
+`Unsupported`, unless `DecodeOptions::other_formats` is set. Then a TIFF,
+ICO, PNM or QOI file decodes through `image::ImageReader`, to the channel
+count of its decoder: 16-bit gray clips at 255, as Pillow's modes `I;16` and
+`I` do, and other 16-bit samples keep the high byte. A TIFF is turned by its
+Orientation tag with or without `exif`, because Pillow's TIFF reader turns it
+as it loads it. A build decodes only the formats whose `image` decoder it
+has: the `image-extra-formats` feature turns all of them on, and a format
+with no decoder in the build is `Unsupported`. Radiance HDR,
+OpenEXR and farbfeld are `Unsupported` with or without the option, because
+Pillow does not open them, and so is DDS: the `image` crate reports it as a
+format that it does not read (`ImageFormat::Dds.reading_enabled()`), and its
+decoder gives other channels or colors than Pillow's. The
+`decode_rgb*` functions do not take the option: there, a format past the five
+still decodes only when another crate of the build turns its `image` decoder
+on, and only with 8-bit samples.
+
+`ExifOptions` says how an EXIF orientation is read, for `decode_channels`
+and for `dimensions_exif_transposed_with`:
+
+- `sources` names the EXIF data that counts. `ExifSources::Pillow`, the
+  default, is what Pillow's `ImageOps.exif_transpose` reads, with the XMP
+  packet from which Pillow takes an orientation when the EXIF data holds
+  none: the table's `decode_channels_exif` column gates it. The
+  `*_exif_transposed` functions read the same, but for XMP, for an `eXIf`
+  chunk after the pixel data and for a JPEG whose first EXIF segment is
+  empty.
+  `ExifSources::VllmRs` is what vllm-rs reads, the Rust frontend that vLLM
+  ships: at vLLM 0.35.0 it loads an image with llm-multimodal 1.16.0, which
+  takes the orientation that the `image` crate's decoder reports
+  (`encoded_image_size` and `decode_frame_bytes` in
+  `crates/multimodal/src/media.rs` of smg-project/smg `f23bf087be27`). A unit
+  test compares the set with the `image` crate's decoders; llm-multimodal
+  itself was not run. The sets differ in five places:
+
+  | | `Pillow` | `VllmRs` |
+  | --- | --- | --- |
+  | JPEG with several EXIF segments | all, joined: the first that holds data decides | the last that is not empty |
+  | PNG `eXIf` chunk after the pixel data | read, and the last `eXIf` chunk wins | not read |
+  | PNG legacy `Raw profile type exif` text | read, before or after the pixel data | not read |
+  | PNG or WebP block that starts with `Exif\0\0` | read | no orientation |
+  | XMP packet with `tiff:Orientation` | read, when the EXIF data holds no Orientation entry | not read |
+
+  Both turn a TIFF by its Orientation tag.
+
+  The XMP rule is Pillow's (`Image.getexif` of Pillow 12.3.0, the same in
+  13.0.0). The packet counts when the EXIF data is missing or empty, or is
+  TIFF data whose first directory holds no Orientation entry. EXIF data
+  with an entry decides alone, also when the entry is no valid orientation,
+  and so does EXIF data that is not TIFF data, which Pillow fails to read.
+  The orientation is the digit after the first `tiff:Orientation="` or
+  `tiff:Orientation>` of the packet. The packet is:
+
+  | | packet |
+  | --- | --- |
+  | JPEG | the last APP1 segment before the scan that starts with `http://ns.adobe.com/xap/1.0/\0` |
+  | PNG | the last text chunk with the keyword `XML:com.adobe.xmp` (iTXt or tEXt), before or after the pixel data |
+  | WebP | the first `XMP ` chunk of a file whose `VP8X` chunk flags XMP, as libwebp's demuxer gives it |
+
+  A PNG whose packet is a compressed text chunk (zTXt, or iTXt with its
+  compression flag) is `Unsupported` when the packet would decide, with or
+  without `ignore_unreadable`: Pillow inflates it, and this crate does not.
+- `ignore_unreadable` makes EXIF that cannot be read count as no
+  orientation, as vLLM's loader and vllm-rs both take it. Without it, such
+  EXIF is an error, as in the `*_exif_transposed` functions.
+
+Both functions read a WebP `EXIF` chunk in place, so a chunk that declares
+4 GiB costs no allocation. The `*_exif_transposed` functions read it through
+image-webp, which allocates the declared size first.
+
+`dimensions_exif_transposed_with` takes a prefix of an image, such as the
+first 4 KiB of a ranged fetch. When the prefix ends inside a WebP `EXIF`
+chunk, it returns the stored size with `exif_cut_off` set, so a router can
+fetch more or settle for the stored size. `dimensions_exif_transposed`
+returns an error there that looks like a broken file. A JPEG or a PNG that
+ends before its pixel data has no size, which is an error from both.
+
 ## 3. Python-parity map
 
 Each item reproduces a specific Python behavior, most of them **bit-exactly**:
@@ -501,22 +709,27 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::resize::resize_rgb(AtenF32BilinearAvx2)` | the same torchvision v1 `transforms.functional.resize(BILINEAR)` on a uint8 tensor, under torch's x86 AVX2 or AVX-512 CPU dispatch | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide and downscales below 1,000,000x (a 43-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
 | `QwenVlProcessor::process_item(Video)` | `Qwen3VLVideoProcessor` with `do_sample_frames=False` (resize, or none with `pre_resized` as `do_resize=False`, normalize, last frame repeated to a whole temporal patch, patchify) | **bitwise** (transformers 5.19.0 goldens in `tests/fixtures/qwen3_vl_video`; the Qwen3.5-0.8B, Qwen3.8-Flash-Next and Qwen4-35B-A3B cases take their spec from `spec_from_model_dir`) |
 | `QwenVlProcessor::layout_with_text` / `positions_with_features` | `Qwen3VLProcessor.__call__` (`replace_video_token`, `_calculate_timestamps`), Qwen4-35B-A3B's remote `Qwen4VLProcessor` (the same rule on prompt ids), and `get_rope_index` of `Qwen3VLModel`, `Qwen3_5Model` and `Qwen4ExpModel` (one rule) | **bitwise** ids and positions when a special token precedes each video placeholder, as in Qwen's chat template (transformers 5.19.0 goldens with the model's tokenizer) |
-| `video_decode::Video::decode_with(.., RgbConversion::Swscale)` | torchcodec 0.17.0 `VideoDecoder` on an x86-64 CPU (FFmpeg 6.1 swscale) | **bitwise** on the BT.601 and BT.709 VP9 fixtures (`swscale_conversion_matches_torchcodec`); frames of odd height are refused |
+| `video_decode::Video::decode_with(.., RgbConversion::Swscale)` | torchcodec 0.17.0 `VideoDecoder` on an x86-64 CPU (FFmpeg 6.1 swscale), and OpenCV 5.1.0 `VideoCapture` as vLLM v0.35.0's loader reads it | **bitwise** on the BT.601 and BT.709 VP9 fixtures (`swscale_conversion_matches_torchcodec`) and on a frame of odd width (`tests/video_engine_loader.rs`); a video of odd height is refused, because the two libraries convert it with swscale's scaler, to different pixels |
 | `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
 | `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
+| `image::decode::decode_channels` | `PIL.Image.open(...)` after `load()`, in its own mode: `im.tobytes()` for `L`, `LA`, `RGB` and `RGBA`, and a named conversion for the other modes (§2.7) | **bitwise** on the rows of `tests/fixtures/mm_parity/decode_channels.json` (Pillow 12.3.0) but those it marks `diverges`, `known_gap` or `accepted` |
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
+| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
 | `fetch::fetch_bytes` *(signatures only so far)* | `transformers.image_utils.load_image` (`requests` proxy + `NO_PROXY` semantics, source precedence) | optional trusted-source compatibility behavior, plus streaming byte caps; the protected untrusted-URL path is `fetch::MediaFetcher` |
 | `content_hash_bytes` | SGLang Rust tokenizer fallback | BLAKE3 over encoded bytes |
 | `content_hash_canonical_image` | Dynamo decoded-image identity | XXH3-64 over rank, dimensions, dtype, and contiguous RGB bytes |
+| `content_hash_canonical_video` | its own byte layout (the one `ai-dynamo/dynamo`'s `hash_video_content` also writes) | XXH3-64 over the tag `video`, rank, dimensions, dtype, the caller's metadata bytes and the contiguous RGB frames; pinned to a value computed with python-xxhash |
 | `token_layout::apply_layout` + `layout_by_placeholder` | HF `Qwen2VLProcessor`'s own `<|image_pad|>` expansion / SGLang `_expand_input_ids` + `get_mm_items_offset` | exact ids/offsets, plus full-coverage validation |
 | `models::qwen_vl::QwenVlProcessor::process_item` | HF `Qwen2VLImageProcessor(Fast)` / `Qwen2VLImageProcessorPil` `__call__` → `pixel_values`, `image_grid_thw` | **bitwise** |
 | `models::qwen_vl::smart_resize` | HF/SGLang `smart_resize` (incl. Python banker's rounding) | exact, including thin-image clamping |
 | `models::glm5_next::plan_image_grid` | `Glm5NextImageProcessor` `smart_resize` + `_preprocess` grid (transformers v5.19.0) | exact canvas, patch grid, and merged token count from dimensions alone |
 | `video::sample::plan_frames` with `QWEN3_VL_FRAMES` | HF `Qwen3VLVideoProcessor.sample_frames` at its class defaults | exact frame indices (transformers 528c2671 goldens in `tests/fixtures/video/qwen3_vl_frames.txt`) |
 | `video::sample::plan_frames` with `FloorToFactor(2)` and `TruncF64Unique`, then `models::qwen_vl::VideoPreResize` | a pre-resize before `Qwen3VLVideoProcessor`: `smart_nframes`, `np.unique(np.linspace(..., dtype=np.int64))`, then `smart_resize` under the clip budget | exact kept frames and frame size (SGLang 1.0.0 `preprocess_video_sync` goldens in `tests/fixtures/video/even_frames_pre_resize.txt`) |
+| `LinspaceFrames::vllm`, `LinspaceFrames::sglang` (then `plan_frames`) | vLLM v0.35.0 `VideoMediaIO.merge_kwargs` and its default loader `VideoBackend`; SGLang v1.0.0 `sample_video_frames` | exact kept frame indices: 358 cases in `tests/fixtures/video/engine_loader_frames.txt`, recorded by running the engines' own functions (also `Qwen3VLVideoBackend` against `QWEN3_VL_FRAMES`) |
+| `VideoInfo::loader_facts` | vLLM v0.35.0 `get_video_metadata` on OpenCV and `get_torchcodec_metadata` on torchcodec 0.17 (which SGLang v1.0.0 also reads) | the frame count, rate and duration a loader plans from: equal on every line of `tests/fixtures/video_decode/loader_facts.txt` but one, which is pinned with its reason in `tests/video_engine_loader.rs` |
 | `video::sample::plan_frames` with `FrameRule::GlmWalk` and `SparseClip::Walk`, `models::glm5_next::plan_video_grid`, `Glm5NextImageProcessor` video with `Glm5NextVideoSpec` `split` | SGLang's GLM processor (`glm_sample_frame_indices`, the canvas pre-resize, then `Glm5NextVideoProcessor` and `Glm5NextProcessor`) | **bitwise** sampled frames, grids, `pixel_values_videos`, ids, feature spans and M-RoPE (SGLang 25c1c439 goldens in `tests/fixtures/glm5_next_video`, which also record where HF differs) |
 | the same, with `Glm5NextVideoSpec` `keep_all`, `replace`, `pad` and the default `per_video` | transformers 5.19.0 `Glm5NextProcessor` on the decoded frames | **bitwise** sampled frames, grids, `pixel_values_videos`, ids and feature spans on the same goldens, and `InvalidInput` where transformers keeps no frame; transformers computes no M-RoPE |
 | `image::resize::resize_rgb(AtenF32Bicubic)` | torchvision v1 `transforms.functional.resize(BICUBIC, antialias=True)` on a uint8 tensor (f32, then clamp and round) | **bitwise** against torch 2.14.1's AVX2 and AVX-512 CPU dispatch for outputs at least 2 pixels wide (a 45-size sweep of upscales and integer and non-integer downscales); torch's DEFAULT dispatch can differ by one |
@@ -562,7 +775,8 @@ PNG EXIF includes `eXIf` chunks and legacy `Raw profile type exif` tEXt/zTXt
 profiles, including trailing text metadata, with a 1 MiB profile-text cap.
 The cap applies to both encodings; for plain tEXt it is stricter than Pillow.
 Competing tEXt/zTXt profiles are rejected. XMP-only orientation is outside
-these EXIF APIs; Pillow also supports that separate fallback.
+these EXIF APIs; Pillow also supports that separate fallback, and
+`ExifSources::Pillow` reads it (§2.7).
 
 
 ## 4. Testing
@@ -2164,9 +2378,10 @@ frames into tensors yet:
 
 What remains:
 
-1. **`fetch`** — the trusted-source compatibility helper is still a stub;
-   the feature currently exposes signatures only, and every call returns
-   `MmError::Unsupported`.
+1. **`fetch`** — the trusted-source compatibility helper (`fetch_bytes*`) is
+   still a stub: it has signatures only, and every call returns
+   `MmError::Unsupported`. The protected `MediaFetcher` in the same module is
+   implemented.
 2. **Video families** — temporal patchify, timestamp layouts and video
    M-RoPE on decoded frames (`models::qwen_vl` first).
 3. **Family coverage** — GLM-5.3-Flash has image and video preprocessing and

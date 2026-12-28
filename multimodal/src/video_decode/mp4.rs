@@ -98,6 +98,18 @@ pub(super) struct Mp4Video {
     pub start_time: f64,
     /// Seconds the shown frames last.
     pub duration: f64,
+    /// Frames per second, when `stts` gives every sample one duration; see
+    /// [`constant_rate`].
+    pub declared_fps: Option<f64>,
+    /// The frame rate as a fraction, not reduced; see [`average_rate`].
+    pub frame_rate: Option<(u64, u64)>,
+    /// `duration` in media timescale units, when it is a whole number of them.
+    pub duration_ticks: Option<u64>,
+    /// The samples the `moov` box's sample tables list, shown or not, which
+    /// FFmpeg reports as the stream's `nb_frames` (`mov_read_stts`, FFmpeg
+    /// n6.1.1 `libavformat/mov.c`); `None` for a fragmented file, whose
+    /// tables are empty.
+    pub table_samples: Option<u64>,
     pub samples: Vec<Sample>,
 }
 
@@ -223,7 +235,13 @@ fn is_end(rest: &[u8]) -> bool {
 
 /// Read the first video track of the MP4 in `source`. The caller marks which
 /// samples display a frame, then calls [`Movie::finish`].
-pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
+///
+/// `cut_short` reads a file whose end is missing, as far as its index
+/// survived: a media data box that runs past the end of the file ends there,
+/// any other box that does (but `moov`) is left out with what follows it, and
+/// the samples the index lists past the end of the file stay in the track,
+/// for the caller to find unreadable. Nothing else is relaxed.
+pub(super) fn read(source: &dyn ByteSource, cut_short: bool) -> Result<Movie> {
     let len = source.len();
     let mut movie: Option<Movie> = None;
     // The media data boxes' bodies, in file order.
@@ -244,7 +262,8 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
             // `remaining < 8`, so it fits in usize.
             let tail = &mut head[..remaining as usize];
             header_read(pos, tail)?;
-            if is_end(tail) {
+            // The start of a box that did not arrive, in a file cut short.
+            if is_end(tail) || cut_short {
                 break;
             }
             return Err(malformed("bytes after the last box"));
@@ -262,13 +281,20 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
                 header_read(pos + 8, &mut head[8..16])?;
                 (16, u64::from_be_bytes(bytes(&head, 8)?))
             }
+            // A 64-bit size that did not arrive, in a file cut short.
+            1 if cut_short => break,
             1 => return Err(malformed("box size")),
             n => (8, u64::from(n)),
+        };
+        let kind = [head[4], head[5], head[6], head[7]];
+        let size = match (cut_short && size > remaining, &kind) {
+            (true, b"mdat") => remaining,
+            (true, kind) if kind != b"moov" => break,
+            _ => size,
         };
         if size < header || size > remaining {
             return Err(malformed("box size"));
         }
-        let kind = [head[4], head[5], head[6], head[7]];
         if &kind == b"mdat" {
             media.push((pos + header, pos + size));
         }
@@ -304,7 +330,13 @@ pub(super) fn read(source: &dyn ByteSource) -> Result<Movie> {
             .and_then(|i| media.get(i))
             .zip(sample.offset.checked_add(u64::from(sample.size)))
             .is_some_and(|(&(_, end), sample_end)| sample_end <= end);
-        if !inside {
+        // Past the end of a file cut short: the bytes that did not arrive.
+        let missing = cut_short
+            && sample
+                .offset
+                .checked_add(u64::from(sample.size))
+                .is_some_and(|sample_end| sample_end > len);
+        if !inside && !missing {
             return Err(malformed("sample lies outside the media data"));
         }
     }
@@ -439,6 +471,9 @@ pub(super) struct Movie {
     track_id: u32,
     timescale: u32,
     duration: u64,
+    declared_fps: Option<f64>,
+    frame_rate: Option<(u64, u64)>,
+    table_samples: u64,
     default_duration: u32,
     default_size: u32,
     default_flags: u32,
@@ -508,6 +543,9 @@ impl Movie {
             track_id: trak.id,
             timescale: trak.timescale,
             duration: trak.duration,
+            declared_fps: None,
+            frame_rate: None,
+            table_samples: 0,
             default_duration: 0,
             default_size: 0,
             default_flags: 0,
@@ -675,7 +713,10 @@ impl Movie {
         let count = usize::try_from(count).unwrap_or(usize::MAX);
 
         let (_, _, stts) = full_box(stts, &[0], "stts")?;
-        let mut deltas = Runs::new(table(stts, 8, "stts")?.1);
+        let stts = table(stts, 8, "stts")?.1;
+        self.declared_fps = constant_rate(stts, self.timescale);
+        self.frame_rate = average_rate(stts, self.timescale);
+        let mut deltas = Runs::new(stts);
         // Offsets are read as signed in both versions, as FFmpeg reads them:
         // muxers write negative offsets into version 0, and an unsigned one
         // of 2^31 or more would be a delay of over six hours at 90 kHz.
@@ -769,6 +810,8 @@ impl Movie {
             return Err(malformed("track duration ends before its last sample"));
         }
         self.next_dts = dts;
+        // As many as `stts` lists: both tables were checked against `stsz`.
+        self.table_samples = count as u64;
         Ok(())
     }
 
@@ -1046,7 +1089,8 @@ impl Movie {
                 sample.cts = sample.cts.checked_sub(first).ok_or_else(overflow)?;
                 sample.shown = sample.displays;
             }
-            return Ok(self.into_video(0.0, end as f64 / timescale));
+            let ticks = u64::try_from(end).ok();
+            return Ok(self.into_video(0.0, end as f64 / timescale, ticks));
         };
 
         // Each frame shows from its time until the next frame in display order
@@ -1102,12 +1146,17 @@ impl Movie {
             sample.cts = sample.cts.checked_sub(first).ok_or_else(overflow)?;
         }
         let start_time = window.delay as f64 / movie as f64 + first as f64 / media as f64;
-        let duration =
-            (end_shown - from - i128::from(first) * movie) as f64 / (movie * media) as f64;
-        Ok(self.into_video(start_time, duration))
+        // In media units times the movie timescale: a window can end between
+        // two media ticks.
+        let shown = end_shown - from - i128::from(first) * movie;
+        let duration = shown as f64 / (movie * media) as f64;
+        let ticks = (shown % movie == 0)
+            .then(|| u64::try_from(shown / movie).ok())
+            .flatten();
+        Ok(self.into_video(start_time, duration, ticks))
     }
 
-    fn into_video(self, start_time: f64, duration: f64) -> Mp4Video {
+    fn into_video(self, start_time: f64, duration: f64, duration_ticks: Option<u64>) -> Mp4Video {
         Mp4Video {
             width: self.width,
             height: self.height,
@@ -1116,6 +1165,11 @@ impl Movie {
             timescale: u64::from(self.timescale),
             start_time,
             duration,
+            declared_fps: self.declared_fps,
+            frame_rate: self.frame_rate,
+            duration_ticks,
+            table_samples: (!self.fragmented && self.table_samples > 0)
+                .then_some(self.table_samples),
             samples: self.samples,
         }
     }
@@ -1233,6 +1287,46 @@ fn window(edits: &[Edit], movie: u32, media: u32, fragmented: bool) -> Result<Op
         start: first.media_time,
         length,
     }))
+}
+
+/// The frame rate an `stts` table (its (count, duration) runs) declares:
+/// `timescale` over the first run's sample duration, when the table is that
+/// one run, or that run and then a single last sample (which muxers give its
+/// own duration). FFmpeg's `mov_read_trak` sets the stream's `r_frame_rate`
+/// under the same condition. `None` for any other table, and for a zero
+/// duration.
+fn constant_rate(stts: &[u8], timescale: u32) -> Option<f64> {
+    let run = |i: usize| Some((be32(stts, i * 8).ok()?, be32(stts, i * 8 + 4).ok()?));
+    let constant = match stts.len() / 8 {
+        1 => true,
+        2 => run(1)?.0 == 1,
+        _ => false,
+    };
+    let (_, duration) = run(0)?;
+    (constant && duration != 0).then(|| f64::from(timescale) / f64::from(duration))
+}
+
+/// The average frame rate an `stts` table gives, as the fraction FFmpeg's
+/// `mov_read_header` hands to `av_reduce` for the stream's `avg_frame_rate`
+/// (FFmpeg n6.1.1 and n8.0, `libavformat/mov.c`): the timescale times the
+/// table's sample count, over the sum of its sample durations. Every sample of
+/// the table counts, also one that an edit list hides. `None` when FFmpeg
+/// leaves the rate to be estimated from the packets: an empty table (a
+/// fragmented file), no duration, more than `i32::MAX` samples, or a sample
+/// duration that FFmpeg takes for a timestamp correction and clips (above its
+/// `max_stts_delta` default of `u32::MAX - 480000`).
+fn average_rate(stts: &[u8], timescale: u32) -> Option<(u64, u64)> {
+    let (mut samples, mut duration) = (0u64, 0u64);
+    for at in (0..stts.len() / 8).map(|i| i * 8) {
+        let (count, delta) = (be32(stts, at).ok()?, be32(stts, at + 4).ok()?);
+        if delta > u32::MAX - 480_000 {
+            return None;
+        }
+        samples += u64::from(count);
+        duration = duration.checked_add(u64::from(count) * u64::from(delta))?;
+    }
+    let counted = duration > 0 && duration <= i64::MAX as u64 && samples <= i32::MAX as u64;
+    counted.then(|| (u64::from(timescale) * samples, duration))
 }
 
 /// Chunk offsets: `stco` (32-bit entries) or `co64` (64-bit).

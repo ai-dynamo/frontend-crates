@@ -64,6 +64,7 @@ fn check_tables(group: usize) {
 fn tables_name_a_mirrored_pillow() {
     let mut paths = common::tables();
     paths.push(common::mm_parity().join("decode.json"));
+    paths.push(common::mm_parity().join("decode_channels.json"));
     let failures: Vec<String> = paths
         .iter()
         .filter_map(|path| {
@@ -72,7 +73,7 @@ fn tables_name_a_mirrored_pillow() {
             if table["replay"] == "metadata" {
                 return None;
             }
-            // `decode.json` holds Pillow's own output, so it has no target column.
+            // A decode table holds Pillow's own output, so it has no target column.
             let pillow = match table["target"].as_str() {
                 Some(target) => &table["frameworks"][target]["versions"]["pillow"],
                 None => &table["pillow"],
