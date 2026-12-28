@@ -5,15 +5,14 @@
 //! patches, and the `<t seconds>` expansion of `Qwen3VLProcessor`. Patchify
 //! and M-RoPE are shared with images in the parent module.
 
-use super::{MAX_RATIO, QwenVlProcessor, grid_tensor, patchify};
-use crate::execution;
+use super::{MAX_RATIO, QwenVlProcessor, grid_tensor};
 use crate::image::resize;
 use crate::processor::{
     ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder, try_vec,
 };
 use crate::video::VideoPixelBudget;
 use crate::video::sample::{CountRule, Rounding, UniformFrames};
-use crate::{MmError, Result, error_text};
+use crate::{MmError, Result, buffers, error_text, execution};
 
 /// The frames that HF's `Qwen3VLVideoProcessor.sample_frames` keeps at its
 /// class defaults. The registry resolves video only for a checkpoint that keeps
@@ -119,12 +118,19 @@ impl QwenVlProcessor {
         let padded = num_frames.div_ceil(tps) * tps;
         let padded_frames = try_vec((0..padded).map(|t| &*frames[t.min(num_frames - 1)]))?;
         let num_patches = grid.iter().map(|&g| g as usize).product::<usize>();
+        let feature = lut.patchify(&padded_frames, (th, tw), (ps, m, tps))?;
+        drop(padded_frames);
+        for frame in frames {
+            if let std::borrow::Cow::Owned(frame) = frame {
+                buffers::give_back(frame);
+            }
+        }
         Ok(ProcessedItem {
             modality: Modality::Video,
             feature_token_count: num_patches / (m * m),
             feature: Tensor {
                 shape: try_vec([num_patches, 3 * tps * ps * ps])?,
-                data: TensorData::F32(patchify(&padded_frames, (th, tw), (ps, m, tps), lut)?),
+                data: TensorData::F32(feature),
             },
             aux: try_vec([grid_tensor("video_grid_thw", grid)?])?,
             geometry: Some(Geometry::TimedGrid { grid, timestamps }),
