@@ -7,6 +7,7 @@
 //! ([`crate::models::clip`]) gives one `[1, 3, H, W]` crop per image, and each
 //! `<image>` expands to one copy of itself per vision feature.
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::models::clip::ClipPipeline;
 use crate::models::qwen_vl::Resampler;
@@ -116,6 +117,11 @@ impl LlavaProcessor {
 }
 
 impl MmFamilyProcessor for LlavaProcessor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, unbatch};
+        Ok(vec![batched("pixel_values", false, unbatch(item.feature))])
+    }
+
     /// `transformers.image_utils.load_image`: the EXIF orientation applied,
     /// then `convert("RGB")`.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {

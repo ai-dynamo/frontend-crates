@@ -77,9 +77,10 @@ impl M3Tools {
         let scope = self
             .scope(&name)
             .unwrap_or_else(|| Rc::new(RefScope::new(&NO_SCHEMA)));
-        let mut parameters = parse_parameters_in(body, config, &scope)?;
+        let values = parameter_values(body, config, &scope)?;
+        let mut parameters = parse_parameters_in(&values, config, &scope);
         let mut arguments = String::from("{");
-        for (parameter, _) in parameter_values(body, config, &scope)? {
+        for (parameter, _) in values {
             if let Some(value) = parameters.remove(parameter) {
                 if arguments.len() > 1 {
                     arguments.push(',');
@@ -232,24 +233,26 @@ fn parse_parameters(
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<ParsedObject> {
     let root_schema = get_arguments_config(function_name, tools).unwrap_or(&NO_SCHEMA);
-    parse_parameters_in(body, config, &Rc::new(RefScope::new(root_schema)))
+    let scope = Rc::new(RefScope::new(root_schema));
+    let values = parameter_values(body, config, &scope)?;
+    Ok(parse_parameters_in(&values, config, &scope))
 }
 
 // One scope serves the whole call, so its `$id` resources are found once.
 fn parse_parameters_in(
-    body: &str,
+    values: &[(&str, &str)],
     config: &MiniMaxM3ParserConfig,
     scope: &Rc<RefScope<'_>>,
-) -> anyhow::Result<ParsedObject> {
+) -> ParsedObject {
     let mut parameters = ParsedObject::new();
 
-    for (parameter_name, raw_value) in parameter_values(body, config, scope)? {
+    for &(parameter_name, raw_value) in values {
         let schema = parameter_schema_in(scope, parameter_name);
         let value = parse_parameter_value(raw_value, schema.as_deref(), scope, config);
         insert_parameter(&mut parameters, parameter_name.to_string(), value);
     }
 
-    Ok(parameters)
+    parameters
 }
 
 // Whether `name` is a declared property, not a schema keyword that the bare-map

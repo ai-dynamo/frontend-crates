@@ -337,7 +337,7 @@ fn inkling2() -> Checkpoint {
         files: ["config.json", "processor_config.json", "tokenizer.json"]
             .map(|name| (name, checkpoint[name].clone()))
             .into(),
-        facts: (Rope1D, Family, false, (200054, None, None, None)),
+        facts: (Rope1D, Family, true, (200054, None, None, None)),
     }
 }
 
@@ -688,7 +688,7 @@ fn hy_v4_vl() -> Checkpoint {
             MRope,
             ImageProcessor,
             true,
-            (120120, None, Some(120118), Some(120119)),
+            (120120, Some(120124), Some(120118), Some(120119)),
         ),
     }
 }

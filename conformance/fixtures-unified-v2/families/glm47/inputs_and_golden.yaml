@@ -6603,6 +6603,41 @@ requests:
     - 12
     - 12
     finish_step: true
+  58a6cc1010a92b2e6d5eee14030cc4380e0be767a2f8aab96708c02e13104f53:
+    input: <tool_call>get_weather<arg_key>city</arg_key><arg_value>Paris</arg_value></tool_call>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    tools: tools_cbf47ccf5fd2ef00
+  79ed3cc351236efe3fbcab17d3aef2ebf6f7d1bd2494d96d2ea11009daffbf72:
+    input: <tool_call>get_weather<arg_key>city</arg_key><arg_value>Par
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  7af5850777ce7359c801bc8b526dba8bc9e4a6dc1a1fa97e8a60601c923d8f7c:
+    input: <tool_call>get_weather<arg_key>city</arg_key><arg_value>Paris</arg_value>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  df303d7b6c629c610f8c300d8f681de4befb7021dca7c9631b46008551c39688:
+    input: <tool_call>get_weather<arg_key>city</arg_key><arg_value>Paris</arg_value>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
 cases:
   tool_only:
     historical_ids:
@@ -11325,3 +11360,35 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</think>"}'
+  reject_native_tool_complete:
+    description: A complete native call parses under Reject.
+    display_id: UNIFIED.5-reject_native_tool_complete
+    request: 58a6cc1010a92b2e6d5eee14030cc4380e0be767a2f8aab96708c02e13104f53
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_confirmed_eos:
+    description: Confirmed model EOS follows the native grammar's call recovery rule.
+    display_id: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: df303d7b6c629c610f8c300d8f681de4befb7021dca7c9631b46008551c39688
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_incomplete_body_at_eos:
+    description: Confirmed model EOS rejects an argument cut off inside its value.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: 79ed3cc351236efe3fbcab17d3aef2ebf6f7d1bd2494d96d2ea11009daffbf72
+    golden: []
+  reject_native_tool_truncated:
+    description: Ordinary finish returns MalformedToolCall for a truncated native call.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_truncated
+    request: 7af5850777ce7359c801bc8b526dba8bc9e4a6dc1a1fa97e8a60601c923d8f7c
+    golden: []

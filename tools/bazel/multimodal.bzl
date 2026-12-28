@@ -46,6 +46,7 @@ def multimodal_tests():
         "gemma4_video_golden": _fixtures("gemma4_video/**"),
         "glm5_next_pixels": _fixtures("mm_parity/glm-5.3-flash.json") + parity_images,
         "glm5_next_video_golden": _fixtures("glm5_next_video/**"),
+        "hy_v4_vl_video_golden": _fixtures("hy_v4_vl_video/**"),
         "inkling2_planning": _fixtures("inkling2/checkpoint.json", "mm_parity/inkling-2-mini.json"),
         "inkling_planning": _fixtures("inkling/checkpoint.json", "mm_parity/inkling-small.json"),
         "kimi_k3_golden": _fixtures("kimi_k3/*.json", "mm_parity/kimi-k3.json") + parity_images,
@@ -59,6 +60,15 @@ def multimodal_tests():
         "pixtral_planning": _fixtures("mm_parity/mistral-large-4.json"),
         "qwen3_vl_video_golden": _fixtures("qwen3_vl_video/**"),
         "qwen_vl_golden": _fixtures("mm_parity/qwen2-vl.json") + parity_images,
+        "registry_entry": _fixtures(
+            "glm5_next_video/short_clip/case.json",
+            "hy_v4_vl_video/checkpoints.json",
+            "mm_parity/*.json",
+            "muse_spark/audio.json",
+            "muse_spark/cases.json",
+            "nemotron_vl_video/sglang_target_1024_wide/case.json",
+            "qwen3_vl_video/models/qwen3_5/*.json",
+        ) + parity_images,
         "spec_serialize": _fixtures("**/*.json"),
         "unit_test": _fixtures(
             "mm_parity/decode.json",

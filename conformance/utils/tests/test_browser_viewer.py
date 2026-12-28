@@ -2157,6 +2157,7 @@ def test_v1_major_choices_preserve_golden_and_measured_family_versions(historica
             const cells=Object.values(row.cells).flatMap(function leaves(cell){return cell.variants ? cell.variants.flatMap(leaves) : [cell];});
             return [row.family,cells.filter(cell=>cell.tooltip && cell.status !== 'na').map(cell=>({
               golden:cell.tooltip.candidates.find(c=>c.key==='golden')?.block,
+              nativePolicy:cell.tooltip.init?.reject_malformed_tool_calls === true || cell.tooltip.init?.finish_at_eos === true,
               capture:cell.tooltip.candidates.find(c=>c.key===key)
             }))];
           }));
@@ -2182,8 +2183,11 @@ def test_v1_major_choices_preserve_golden_and_measured_family_versions(historica
             if major == "10.x":
                 assert all(item["capture"]["version"] == "10.0.1" for item in historical["gpt_oss"])
                 assert all(item["capture"]["version"] == "10.2.2" for item in historical["qwen3"])
-                assert all(item["capture"]["block"].get("unavailable") == "No capture for this major"
-                           for item in historical["qwen3_coder"])
+                native_policy = [item["capture"]["block"] for item in historical["qwen3_coder"] if item["nativePolicy"]]
+                ordinary = [item["capture"]["block"] for item in historical["qwen3_coder"] if not item["nativePolicy"]]
+                assert native_policy and ordinary
+                assert all(block["unavailable_code"] == "unsupported_request_mode" for block in native_policy)
+                assert all(block["unavailable"] == "No capture for this major" for block in ordinary)
                 for family, expected in (("gpt_oss", "10.0.1"), ("qwen3", "10.2.2"), ("qwen3_coder", "No capture for this major")):
                     cell = driver.execute_script("""
                       return [...document.querySelectorAll('#tab-unified .matrix-cell[data-ttip-id]')].find(cell => {
