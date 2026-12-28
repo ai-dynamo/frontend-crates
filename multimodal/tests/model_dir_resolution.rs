@@ -641,7 +641,9 @@ fn gemma4() -> Checkpoint {
                     token(255999, "<|image>"),
                     token(258880, "<|image|>"),
                     token(258882, "<image|>"),
-                ]}),
+                ], "model": {"vocab": {
+                    "<|image>": 255999, "<|image|>": 258880, "<image|>": 258882
+                }}}),
             ),
         ],
         facts: (
@@ -682,7 +684,15 @@ fn hy_v4_vl() -> Checkpoint {
                     token(120122, "<｜hy_video▁start:opensource｜>"),
                     token(120123, "<｜hy_video▁end:opensource｜>"),
                     token(120124, "<｜hy_video▁pad:opensource｜>"),
-                ]}),
+                ], "model": {"vocab": {
+                    "<｜hy_image▁start:opensource｜>": 120118,
+                    "<｜hy_image▁end:opensource｜>": 120119,
+                    "<｜hy_image▁pad:opensource｜>": 120120,
+                    "<｜hy_image▁newline:opensource｜>": 120121,
+                    "<｜hy_video▁start:opensource｜>": 120122,
+                    "<｜hy_video▁end:opensource｜>": 120123,
+                    "<｜hy_video▁pad:opensource｜>": 120124
+                }}}),
             ),
         ],
         facts: (
@@ -839,6 +849,39 @@ fn every_model_dir_family_gives_its_facts() {
         let spec = spec_from_model_dir(&checkpoint.dir().0).unwrap();
         let name = checkpoint.name;
         assert_eq!(checked_facts(name, &spec), checkpoint.facts, "{name}");
+    }
+}
+
+/// Qwen/Qwen3-ASR-0.6B: the profile counts `ceil(samples / 160)` frames, as SGLang
+/// does, and vLLM counts `floor`, so a loader does not select it for every engine.
+#[test]
+fn qwen3_asr_needs_an_explicit_spec() {
+    let config = json!({
+        "model_type": "qwen3_asr",
+        "thinker_config": {
+            "model_type": "qwen3_asr", "audio_token_id": 151676,
+            "audio_start_token_id": 151669, "audio_end_token_id": 151670
+        }
+    });
+    let extractor = json!({
+        "chunk_length": 30, "dither": 0.0, "feature_extractor_type": "WhisperFeatureExtractor",
+        "feature_size": 128, "hop_length": 160, "n_fft": 400, "n_samples": 480000,
+        "nb_max_frames": 3000, "padding_side": "right", "padding_value": 0.0,
+        "processor_class": "Qwen3ASRProcessor", "return_attention_mask": true
+    });
+    let dir = ModelDir::new(&[
+        ("config.json", config.clone()),
+        ("preprocessor_config.json", extractor.clone()),
+    ]);
+    for result in [
+        spec_from_model_dir(&dir.0),
+        spec_from_hf_configs(&config.to_string(), &extractor.to_string()),
+    ] {
+        assert!(
+            matches!(&result, Err(MmError::Unsupported { message, .. })
+                if message == r#"no native processor for model_type "qwen3_asr""#),
+            "{result:?}"
+        );
     }
 }
 

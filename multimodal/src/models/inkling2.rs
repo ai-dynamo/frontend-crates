@@ -74,6 +74,12 @@ pub struct Inkling2Processor {
     spec: Inkling2Spec,
 }
 
+impl Inkling2Spec {
+    pub(crate) fn marker(&self) -> Option<i32> {
+        (self.content_image_id).filter(|id| *id != self.image_token_id)
+    }
+}
+
 impl Inkling2Processor {
     pub fn new(spec: Inkling2Spec) -> Result<Self> {
         if spec.content_image_id.is_some_and(|id| id < 0) {
@@ -286,7 +292,7 @@ impl MmFamilyProcessor for Inkling2Processor {
         _text: &dyn TextEncoder,
     ) -> Result<Option<Vec<i32>>> {
         let seed = self.spec.image_token_id;
-        let Some(marker) = self.spec.content_image_id.filter(|id| *id != seed) else {
+        let Some(marker) = self.spec.marker() else {
             return Ok(None);
         };
         let bare = |at: usize| input_ids[at] == marker && input_ids.get(at + 1) != Some(&seed);

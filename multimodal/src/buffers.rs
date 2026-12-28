@@ -302,6 +302,33 @@ pub(crate) fn try_kept<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError>
     kept_or_fresh(len, reserved).map(|(buf, _)| buf)
 }
 
+/// Grow `buf` to room for `len` values. A pool that keeps buffers lends a
+/// replacement; otherwise `buf` grows in place, so that two buffers are not both live.
+#[cfg(feature = "audio-decode")]
+pub(crate) fn try_grow<T: Pooled>(buf: &mut Vec<T>, len: usize) -> Result<(), TryReserveError> {
+    if KEEP.load(Ordering::Acquire)
+        && limit() > 0
+        && let Ok(mut grown) = try_kept(len)
+    {
+        grown.clear();
+        grown.extend_from_slice(buf);
+        *buf = grown;
+        return Ok(());
+    }
+    let lent = id(buf);
+    let additional = len.saturating_sub(buf.len());
+    if buf.try_reserve_exact(additional).is_err() {
+        release();
+        buf.try_reserve_exact(additional)?;
+    }
+    if id(buf) != lent
+        && let Some(out) = pool::<T>().out.iter_mut().find(|out| **out == lent)
+    {
+        *out = id(buf);
+    }
+    Ok(())
+}
+
 /// An empty buffer with room for `len` values, for a producer that appends
 /// them or writes its spare capacity.
 pub(crate) fn try_empty<T: Pooled>(len: usize) -> Result<Vec<T>, TryReserveError> {
