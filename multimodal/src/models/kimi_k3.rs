@@ -24,6 +24,7 @@
 
 use std::borrow::Cow;
 
+use crate::buffers::zeroed;
 use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_native_image};
 use crate::image::resize::{self, Filter, Resample};
@@ -145,8 +146,9 @@ pub struct KimiK3Processor {
 }
 
 /// `fill_transparent_bg_with` on HWC RGBA: an f32 blend truncated to u8.
-fn composite(rgba: &[u8], h: usize, w: usize, bg: TransparentBgConfig) -> Vec<u8> {
-    let mut out = vec![0u8; h * w * 3];
+fn composite(rgba: &[u8], h: usize, w: usize, bg: TransparentBgConfig) -> Result<Vec<u8>> {
+    let mut out = zeroed(h * w * 3)
+        .map_err(|_| MmError::allocation_failed("kimi_k3: composite allocation failed"))?;
     execution::for_chunks_mut(&mut out, w * 3, |y, row| {
         let src = &rgba[y * w * 4..(y + 1) * w * 4];
         for (x, (o, p)) in row.chunks_exact_mut(3).zip(src.chunks_exact(4)).enumerate() {
@@ -157,7 +159,7 @@ fn composite(rgba: &[u8], h: usize, w: usize, bg: TransparentBgConfig) -> Vec<u8
             }
         }
     });
-    out
+    Ok(out)
 }
 
 impl KimiK3Processor {
@@ -310,13 +312,13 @@ impl MmFamilyProcessor for KimiK3Processor {
         let (nh, nw) = (plan.new_height as usize, plan.new_width as usize);
         let bg = self.spec.transparent_bg_config;
         let rgb = match (channels, (nh, nw) == (h, w)) {
-            (4, true) => Cow::Owned(composite(pixels, nh, nw, bg)),
+            (4, true) => Cow::Owned(composite(pixels, nh, nw, bg)?),
             (4, false) => Cow::Owned(composite(
                 &resize::try_resize_rgba(pixels, h, w, nh, nw)?,
                 nh,
                 nw,
                 bg,
-            )),
+            )?),
             (_, true) => Cow::Borrowed(pixels.as_slice()),
             (_, false) => Cow::Owned(resize::try_resize_rgb(
                 pixels,
@@ -594,7 +596,7 @@ mod tests {
             180, 180, 179, 180, 180, 180, 180,
         ];
         assert_eq!(
-            composite(&rgba, 2, 16, spec(512).transparent_bg_config),
+            composite(&rgba, 2, 16, spec(512).transparent_bg_config).unwrap(),
             expected
         );
     }
