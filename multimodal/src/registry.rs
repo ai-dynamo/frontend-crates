@@ -1664,7 +1664,12 @@ fn resolve_inkling2(
             "inkling2: tokenizer.json has a flag or a merge that tokenizers refuses",
         ));
     }
-    let loaded = loaded_ids(&added.model.vocab, &added.added_tokens);
+    let vocab = &added.model.vocab;
+    let loaded = loaded_ids(
+        vocab.len(),
+        |content| vocab.get(content).copied(),
+        added.added_tokens.iter().map(|row| row.content.as_str()),
+    );
     let decoder = (tokenizer_config["added_tokens_decoder"]
         .as_object()
         .into_iter()
@@ -2277,7 +2282,8 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                     "hy_v4_vl: additional_special_tokens {tokens} cannot be honored"
                 )));
             }
-            let tokenizer = NemotronTokenizer::<Value>::parse(&tokenizer()?)?;
+            let tokenizer = NemotronTokenizer::<ModelVocab>::parse(&tokenizer()?)?;
+            let loaded = tokenizer.loaded_ids();
             // vLLM's `HYV4VLProcessor` takes the token that the tokenizer names for each id,
             // else the id's own token, and refuses the id when the token maps elsewhere.
             for (key, _) in HY_V4_VL_TOKEN_IDS {
@@ -2325,20 +2331,11 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                         "hy_v4_vl: tokenizer_config.json added_tokens_decoder gives {token} another id than tokenizer.json, which cannot be honored"
                     )));
                 }
-                // The tokenizer encodes the token by its `model.vocab` entry when it has one,
-                // the last one in a Unigram list.
-                let vocab = &tokenizer.model["vocab"];
-                let entry = match vocab.as_array() {
-                    Some(pieces) => (pieces.iter())
-                        .rposition(|piece| piece[0] == token)
-                        .map(|at| json!(at)),
-                    None => vocab.get(&token).cloned(),
-                };
-                if let Some(vocab) = entry
-                    && vocab.as_i64() != Some(mapped.into())
+                if let Some(encoded) = loaded.get(token.as_str())
+                    && i64::from(*encoded) != i64::from(mapped)
                 {
                     return Err(MmError::unsupported(format!(
-                        "hy_v4_vl: tokenizer.json maps {token} to {mapped} in added_tokens and to {vocab} in model.vocab, which cannot be honored"
+                        "hy_v4_vl: tokenizer.json maps {token} to {mapped} in added_tokens but tokenizers loads it as {encoded}, which cannot be honored"
                     )));
                 }
                 if mapped != id {
@@ -2372,11 +2369,16 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             ];
             // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
             let added = NemotronTokenizer::<ModelVocab>::parse(&tokenizer()?)?;
-            let token_id = |content: &str| match added.model.vocab[content].as_i64() {
-                Some(id) => i32::try_from(id).map_err(|_| {
-                    MmError::invalid_input(format!("gemma4: tokenizer.json maps {content} to {id}"))
-                }),
-                None => added.token_id(content),
+            let loaded = added.loaded_ids();
+            let token_id = |content: &str| {
+                (loaded.get(content).copied())
+                    .or_else(|| added.model.id(content))
+                    .and_then(|id| i32::try_from(id).ok())
+                    .ok_or_else(|| {
+                        MmError::invalid_input(format!(
+                            "gemma4: tokenizer.json gives {content} no token id"
+                        ))
+                    })
             };
             // A named extra_special_tokens entry replaces the top-level marker, and
             // either may be an AddedToken.
@@ -2424,8 +2426,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                 });
             // Gemma4Processor names <|video|> itself, and the model finds video slots by
             // config.json's video_token_id: unless both name one token, the video stays off.
-            let video = (token_id("<|video|>").ok())
-                .map(|id| json!(id))
+            let video = (loaded.get("<|video|>").map(|id| json!(id)))
                 .filter(|id| wrappers_agree && !versioned && *id == config["video_token_id"]);
             config["video_token_id"] = video.unwrap_or(Value::Null);
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
@@ -2842,18 +2843,18 @@ fn flag<'de, D: serde::Deserializer<'de>>(
 /// ignores a declared id: a vocabulary entry keeps its id, and each new token
 /// takes the next id from the vocabulary size up.
 fn loaded_ids<'a>(
-    vocab: &std::collections::HashMap<String, u32>,
-    added: &'a [Inkling2Row],
+    vocab_size: usize,
+    vocab_id: impl Fn(&str) -> Option<u32>,
+    added: impl Iterator<Item = &'a str>,
 ) -> std::collections::HashMap<&'a str, u32> {
-    let mut next = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
+    let mut next = u32::try_from(vocab_size).unwrap_or(u32::MAX);
     let mut ids = std::collections::HashMap::new();
-    for token in added.iter().filter(|token| !token.content.is_empty()) {
-        let content = token.content.as_str();
+    for content in added.filter(|content| !content.is_empty()) {
         if ids.contains_key(content) {
             continue;
         }
-        let id = match vocab.get(content) {
-            Some(id) => *id,
+        let id = match vocab_id(content) {
+            Some(id) => id,
             None => {
                 let id = next;
                 next = next.saturating_add(1);
@@ -2865,12 +2866,37 @@ fn loaded_ids<'a>(
     ids
 }
 
-/// The vocabulary of a `tokenizer.json` model. `tokenizers` gives an added
-/// token the vocabulary's id when the vocabulary has the token.
+/// The vocabulary of a `tokenizer.json` model: a map, or a Unigram list.
 #[derive(Default, serde::Deserialize)]
 struct ModelVocab {
     #[serde(default)]
     vocab: Value,
+}
+
+impl ModelVocab {
+    /// The id of `content`, the last one in a Unigram list.
+    fn id(&self, content: &str) -> Option<u32> {
+        let id = match self.vocab.as_array() {
+            Some(pieces) => pieces.iter().rposition(|piece| piece[0] == content)? as u64,
+            None => self.vocab[content].as_u64()?,
+        };
+        u32::try_from(id).ok()
+    }
+
+    fn len(&self) -> usize {
+        match &self.vocab {
+            Value::Array(pieces) => pieces.len(),
+            Value::Object(ids) => ids.len(),
+            _ => 0,
+        }
+    }
+}
+
+impl NemotronTokenizer<ModelVocab> {
+    fn loaded_ids(&self) -> std::collections::HashMap<&str, u32> {
+        let added = self.added_tokens.iter().map(|token| token.content.as_str());
+        loaded_ids(self.model.len(), |content| self.model.id(content), added)
+    }
 }
 
 /// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
@@ -6099,7 +6125,9 @@ mod tests {
     const GEMMA4_TOKENIZER: &str = r#"{"added_tokens": [
         {"id": 255999, "content": "<|image>"}, {"id": 258880, "content": "<|image|>"},
         {"id": 258882, "content": "<image|>"}, {"id": 258884, "content": "<|video|>"}
-    ]}"#;
+    ], "model": {"vocab": {
+        "<|image>": 255999, "<|image|>": 258880, "<image|>": 258882, "<|video|>": 258884
+    }}}"#;
 
     const HY4_CONFIG: &str = include_str!("../tests/fixtures/hy_v4_vl/config.json");
     const HY4_PROCESSOR: &str = include_str!("../tests/fixtures/hy_v4_vl/processor_config.json");
@@ -6119,7 +6147,11 @@ mod tests {
             {"id": 120122, "content": "<｜hy_video▁start:opensource｜>"},
             {"id": 120123, "content": "<｜hy_video▁end:opensource｜>"},
             {"id": 120124, "content": HY4_VIDEO_TOKEN},
-        ]})
+        ], "model": {"vocab": {
+            HY4_IMAGE_START: 120118, HY4_IMAGE_END: 120119, HY4_IMAGE_TOKEN: 120120,
+            HY4_IMAGE_NEWLINE: 120121, "<｜hy_video▁start:opensource｜>": 120122,
+            "<｜hy_video▁end:opensource｜>": 120123, HY4_VIDEO_TOKEN: 120124,
+        }}})
         .to_string()
     }
 
@@ -6339,11 +6371,11 @@ mod tests {
         let added: Value = serde_json::from_str(&hy4_tokenizer()).unwrap();
         let mut conflict = added.clone();
         conflict["model"]["vocab"][HY4_IMAGE_TOKEN] = json!(120000);
-        let mut agrees = added.clone();
-        agrees["model"]["vocab"][HY4_IMAGE_TOKEN] = json!(120120);
+        let mut absent = added.clone();
+        (absent["model"]["vocab"].as_object_mut().unwrap()).remove(HY4_IMAGE_TOKEN);
         // A Unigram vocab gives each piece the id of its position.
         let mut unigram = added.clone();
-        unigram["model"]["vocab"] = json!([["<unk>", 0.0], [HY4_IMAGE_TOKEN, 0.0]]);
+        unigram["model"]["vocab"] = json!([["<unk>", 0.0], [HY4_IMAGE_START, 0.0]]);
         let mut repeated = added.clone();
         repeated["added_tokens"][4]["id"] = json!(120124);
         let image_token = json!({"image_token": HY4_IMAGE_TOKEN});
@@ -6359,6 +6391,7 @@ mod tests {
                 &added,
             ),
             resolve(image_token.clone(), &conflict),
+            resolve(image_token.clone(), &absent),
             resolve(image_token.clone(), &unigram),
             resolve(with("video_start_token", json!(video_start)), &repeated),
             resolve(with("video_start_token", json!("!")), &added),
@@ -6384,7 +6417,7 @@ mod tests {
                 ),
                 &added,
             ),
-            resolve(image_token.clone(), &agrees),
+            resolve(image_token.clone(), &added),
         ];
         std::fs::remove_dir_all(&dir).unwrap();
         let [refused @ .., agrees] = results;
@@ -6399,8 +6432,9 @@ mod tests {
             messages,
             [
                 r#"hy_v4_vl: tokenizer_config.json fast_tokenizer_files ["tokenizer.5.0.0.json"] cannot be honored"#,
-                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens and to 120000 in model.vocab, which cannot be honored",
-                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens and to 1 in model.vocab, which cannot be honored",
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens but tokenizers loads it as 120000, which cannot be honored",
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens but tokenizers loads it as 6, which cannot be honored",
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁start:opensource｜> to 120118 in added_tokens but tokenizers loads it as 1, which cannot be honored",
                 "hy_v4_vl: tokenizer.json added_tokens give video_start_token <｜hy_video▁start:opensource｜> no single id, which cannot be honored",
                 "hy_v4_vl: tokenizer.json added_tokens give video_start_token ! no single id, which cannot be honored",
                 r#"hy_v4_vl: additional_special_tokens {"video_start_token":"<｜hy_video▁start:opensource｜>"} cannot be honored"#,
@@ -7320,20 +7354,34 @@ mod tests {
                 "{config}"
             );
         }
-        // tokenizers takes the vocabulary's id when the vocabulary has the token.
-        let vocab =
-            GEMMA4_TOKENIZER.replacen('{', r#"{"model": {"vocab": {"<|video|>": 258885}}, "#, 1);
-        std::fs::write(dir.join("tokenizer.json"), vocab).unwrap();
+        // tokenizers ignores the declared id: it takes the vocabulary's id, or the next id
+        // from the vocabulary size up when the vocabulary lacks the token.
+        let video_moved =
+            GEMMA4_TOKENIZER.replace(r#""<|video|>": 258884"#, r#""<|video|>": 258885"#);
+        let video_absent = GEMMA4_TOKENIZER.replace(r#", "<|video|>": 258884"#, "");
+        for (tokenizer, id) in [(video_moved, 258885), (video_absent, 3)] {
+            std::fs::write(dir.join("tokenizer.json"), tokenizer).unwrap();
+            assert_eq!(
+                in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                image_only,
+                "{id}"
+            );
+            let moved = GEMMA4_CONFIG.replace("258884", &id.to_string());
+            let video = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap().video;
+            assert_eq!(video.unwrap().video_token_id, id);
+        }
+        // Text gives a vocabulary entry's id only when the entry is also an added token.
+        let vocab_only =
+            GEMMA4_TOKENIZER.replace(r#", {"id": 258884, "content": "<|video|>"}"#, "");
+        assert_ne!(vocab_only, GEMMA4_TOKENIZER);
+        std::fs::write(dir.join("tokenizer.json"), vocab_only).unwrap();
         assert_eq!(
             in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
             image_only
         );
-        let moved = GEMMA4_CONFIG.replace("258884", "258885");
-        let video = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap().video;
-        assert_eq!(video.unwrap().video_token_id, 258885);
-        let vocab =
-            GEMMA4_TOKENIZER.replacen('{', r#"{"model": {"vocab": {"<|image|>": 258885}}, "#, 1);
-        std::fs::write(dir.join("tokenizer.json"), vocab).unwrap();
+        let image_moved =
+            GEMMA4_TOKENIZER.replace(r#""<|image|>": 258880"#, r#""<|image|>": 258885"#);
+        std::fs::write(dir.join("tokenizer.json"), image_moved).unwrap();
         for config in [
             GEMMA4_CONFIG.to_owned(),
             GEMMA4_CONFIG.replace(r#""image_token_id": 258880,"#, ""),

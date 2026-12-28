@@ -625,7 +625,9 @@ fn gemma4() -> Checkpoint {
                     token(255999, "<|image>"),
                     token(258880, "<|image|>"),
                     token(258882, "<image|>"),
-                ]}),
+                ], "model": {"vocab": {
+                    "<|image>": 255999, "<|image|>": 258880, "<image|>": 258882
+                }}}),
             ),
         ],
         facts: (
@@ -666,7 +668,15 @@ fn hy_v4_vl() -> Checkpoint {
                     token(120122, "<｜hy_video▁start:opensource｜>"),
                     token(120123, "<｜hy_video▁end:opensource｜>"),
                     token(120124, "<｜hy_video▁pad:opensource｜>"),
-                ]}),
+                ], "model": {"vocab": {
+                    "<｜hy_image▁start:opensource｜>": 120118,
+                    "<｜hy_image▁end:opensource｜>": 120119,
+                    "<｜hy_image▁pad:opensource｜>": 120120,
+                    "<｜hy_image▁newline:opensource｜>": 120121,
+                    "<｜hy_video▁start:opensource｜>": 120122,
+                    "<｜hy_video▁end:opensource｜>": 120123,
+                    "<｜hy_video▁pad:opensource｜>": 120124
+                }}}),
             ),
         ],
         facts: (

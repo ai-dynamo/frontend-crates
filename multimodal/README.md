@@ -1823,10 +1823,12 @@ than CLIP.
 `config.json`. `spec_from_model_dir` reads them from the tokenizer, as
 `Gemma4Processor` does: the token strings from `tokenizer_config.json`, where
 a named `extra_special_tokens` entry comes first, and their ids from
-`tokenizer.json`. Both read the image processor from `processor_config.json`.
-Both refuse a `patch_size` or `pooling_kernel_size` that does not fit the
-`vision_config` of `config.json`, because the model cannot take those
-patches. The spec field `merge_patches` selects the unified layout.
+`tokenizer.json`. An added token's id is the one that `tokenizers` gives it on
+load: its `model.vocab` id, or the next id from the vocabulary size up. The
+declared `id` has no effect. Both read the image processor from
+`processor_config.json`. Both refuse a `patch_size` or `pooling_kernel_size`
+that does not fit the `vision_config` of `config.json`, because the model cannot
+take those patches. The spec field `merge_patches` selects the unified layout.
 
 - **Canvas.** `max_soft_tokens` (70, 140, 280, 560 or 1120; another value is
   `InvalidInput`, as in HF) sets the budget of `max_soft_tokens * 9`
@@ -1936,11 +1938,12 @@ token ids: the image start, end, pad and newline, and the video start, end and
 pad. For each id, it takes the token that the tokenizer names, else the token
 of the id. That token must have the id of `config.json`, or the
 `HYV4VLConfig` default. The resolver reads that id from one source only:
-exactly one added token in `tokenizer.json`, with an id of its own, which
-`model.vocab` and `added_tokens_decoder` do not contradict. It refuses the
-other cases as `Unsupported`, because vLLM can take some of them: an id that
-is not an integer, an id or a named token without such an added token, a
-`model.vocab` or `added_tokens_decoder` id that differs, a null
+exactly one added token in `tokenizer.json`, with an id of its own. That id
+must be the one that `tokenizers` gives the token on load (its `model.vocab`
+id, or the next id from the vocabulary size up), and `added_tokens_decoder`
+must not contradict it. It refuses the other cases as `Unsupported`, because
+vLLM can take some of them: an id that is not an integer, an id or a named
+token without such an added token, a loaded or `added_tokens_decoder` id that differs, a null
 `added_tokens_decoder`, a map of `additional_special_tokens`, and an
 `extra_special_tokens` entry that is not a string. `tokenizer_config.json`
 must not name versioned tokenizer files. The resolver also reads the video
