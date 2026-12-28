@@ -738,11 +738,13 @@ the expanded prompt: another tokenizer class, a `tokenizer.json` that is not
 byte for byte the one that both checkpoints ship, a special token that they do
 not name, a `special_tokens_map.json` or `added_tokens.json`, or a
 `tokenizer_config.json` setting that it does not know. The processor takes the
-ids of `<|image|>` and `<|video|>` from `tokenizer.json`. The resolver thus
-refuses another `image_token_id` in `config.json`, and for another
-`video_token_id` it leaves the video `None` and still takes images. It cannot
-check a `tokenizer.json` that the directory lacks. The other loaders do not see
-these files, so their caller must check them.
+ids of `<|image|>` and `<|video|>` from the tokenizer, which ignores the `id` of
+an added token: a vocabulary entry keeps its id, and each other token takes the
+next free id. The resolver computes the same ids. It refuses another
+`image_token_id` in `config.json`. For another `video_token_id`,
+`image_start_token_id` or `image_end_token_id`, it leaves the video `None` and
+still takes images. It cannot check a `tokenizer.json` that the directory lacks.
+The other loaders do not see these files, so their caller must check them.
 
 An engine that takes the expanded ids from the host sets `prompt` to `splice` in
 the `video` object of its `MediaSettings` spec patch. `tokenizer.json` can then

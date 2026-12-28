@@ -1133,11 +1133,16 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
             assert_eq!(pixels(spec), without_video, "{fields}");
         }
         let tokenizer = |added: &str| {
-            let added = json!([
-                {"id": 154854, "content": "<|image|>"}, {"id": 154855, "content": "<|video|>"},
-                {"id": 154856, "content": added}
-            ]);
-            ("tokenizer.json", json!({"added_tokens": added}))
+            let vocab = json!({
+                "<|begin_of_image|>": 154830, "<|end_of_image|>": 154831,
+                "<|image|>": 154854, "<|video|>": 154855
+            });
+            let added: Vec<Value> = (vocab.as_object().unwrap().keys())
+                .map(|token| json!({"id": 0, "content": token}))
+                .chain([json!({"id": 154856, "content": added})])
+                .collect();
+            let tokenizer = json!({"added_tokens": added, "model": {"vocab": vocab}});
+            ("tokenizer.json", tokenizer)
         };
         for file in [
             tokenizer("next"),
@@ -1219,7 +1224,8 @@ fn glm_reads_the_tokenizer_files_for_settings_that_change_images_or_video() {
     }
 }
 
-/// The processor takes the media token ids from `tokenizer.json`, not from `config.json`.
+/// The processor takes the media token ids that `tokenizers` loads: a vocabulary entry keeps
+/// its id, whatever `config.json` or the declared id of the added token says.
 #[test]
 fn glm_expands_an_image_with_the_ids_of_the_tokenizer() {
     let image = [DecodedMedia::Image {
@@ -1228,22 +1234,42 @@ fn glm_expands_an_image_with_the_ids_of_the_tokenizer() {
         width: 112,
     }];
     let prompt = [3838, 220, 154830, 154854, 154831, 1790, 30];
-    let tokenizer = json!({"added_tokens": [
-        {"id": 154854, "content": "<|image|>"}, {"id": 154855, "content": "<|video|>"}
-    ]});
+    let tokenizer = |declared: [i32; 4], loaded: [i32; 4]| {
+        let tokens = [
+            "<|begin_of_image|>",
+            "<|end_of_image|>",
+            "<|image|>",
+            "<|video|>",
+        ];
+        let added: Vec<Value> = (tokens.iter().zip(declared))
+            .map(|(token, id)| json!({"id": id, "content": token}))
+            .collect();
+        let vocab: Value = (tokens.iter().zip(loaded))
+            .map(|(token, id)| (token.to_string(), json!(id)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        json!({"added_tokens": added, "model": {"vocab": vocab}})
+    };
+    let ids = [154830, 154831, 154854, 154855];
     let splice = json!({"video": {"spec_patch": {"video": {"prompt": "splice"}}}});
     let splice: MediaSettings = serde_json::from_value(splice).unwrap();
     for shipped in [glm5_next, glm_loop] {
-        let specs = |key: &str, id: i32| {
+        let specs = |key: &str, id: i32, tokenizer: Value| {
             let mut files = shipped().files;
             files[0].1[key] = json!(id);
-            files.push(("tokenizer.json", tokenizer.clone()));
+            files.push(("tokenizer.json", tokenizer));
             splice.specs(&ModelDir::new(&files).0)
         };
-        assert!(specs("video_token_id", 154855).video.is_ok());
-        for id in [154830, 154831] {
-            let specs = specs("video_token_id", id);
-            assert!(matches!(specs.video, Err(MmError::Unsupported { .. })));
+        for (video_id, declared) in [
+            (154855, ids),
+            (154855, [154855, 154831, 154854, 154830]),
+            (154855, [154830, 154855, 154854, 154831]),
+            (154855, [154830, 154831, 154855, 154854]),
+            (154830, ids),
+            (154831, ids),
+        ] {
+            let specs = specs("video_token_id", video_id, tokenizer(declared, ids));
+            assert_eq!(specs.video.is_ok(), video_id == 154855, "{declared:?}");
             let processor = build_processor(specs.image.unwrap().spec).unwrap();
             let items = processor.process_items(&prompt, &image).unwrap();
             let layout = processor.layout(&prompt, &items).unwrap();
@@ -1253,9 +1279,32 @@ fn glm_expands_an_image_with_the_ids_of_the_tokenizer() {
             let video = processor.layout(&[154855], &[]);
             assert!(matches!(video, Err(MmError::Unsupported { .. })));
         }
-        let specs = specs("image_token_id", 154830);
-        for spec in [specs.image, specs.video] {
-            assert!(matches!(spec, Err(MmError::InvalidInput { .. })));
+        // The parts of a video need the ids of the delimiters.
+        for key in ["image_start_token_id", "image_end_token_id"] {
+            let specs = specs(key, 5, tokenizer(ids, ids));
+            assert!(specs.image.is_ok());
+            assert!(
+                matches!(specs.video, Err(MmError::Unsupported { .. })),
+                "{key}"
+            );
+        }
+        // The opener shares the id of the video: only the images are planned.
+        let shared = tokenizer(ids, [154855, 154831, 154854, 154855]);
+        let specs_shared = specs("video_token_id", 154855, shared);
+        assert!(matches!(
+            specs_shared.video,
+            Err(MmError::Unsupported { .. })
+        ));
+        let ProcessorSpec::Glm5Next(planner) = specs_shared.image.unwrap().spec else {
+            panic!("the count-only planner");
+        };
+        assert_eq!(planner.video_token_id, None);
+        // The opener shares the id of the image, or config.json has another image id.
+        for (id, loaded) in [(154854, [154854, 154831, 154854, 154855]), (154830, ids)] {
+            let specs = specs("image_token_id", id, tokenizer(ids, loaded));
+            for spec in [specs.image, specs.video] {
+                assert!(matches!(spec, Err(MmError::InvalidInput { .. })));
+            }
         }
     }
 }

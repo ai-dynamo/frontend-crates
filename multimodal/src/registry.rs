@@ -697,27 +697,37 @@ fn glm5_next_tokenizer_allows_video(dir: &ModelDir, config: &Value) -> Result<bo
             .is_none_or(|json| blake3::hash(&json).to_hex().as_str() == GLM5_NEXT_TOKENIZER))
 }
 
-/// The processor takes the ids of its media tokens from `tokenizer.json`, and the model finds
-/// image slots by the `image_token_id` of `config.json`. Another `video_token_id` there turns
+/// The processor takes the ids of its media tokens from the loaded tokenizer, and the model finds
+/// image slots by the `image_token_id` of `config.json`. Another id of a video part there turns
 /// video off.
 fn check_glm5_next_token_ids(dir: &ModelDir, planner: &mut Glm5NextSpec) -> Result<()> {
     let Some(json) = read_optional(dir, "tokenizer.json")? else {
         return Ok(());
     };
-    let tokenizer =
-        NemotronTokenizer::<serde::de::IgnoredAny>::parse(&String::from_utf8_lossy(&json))?;
-    let image = tokenizer.token_id("<|image|>")?;
-    if planner.image_token_id != image {
+    let tokenizer = NemotronTokenizer::<VocabIds>::parse(&String::from_utf8_lossy(&json))?;
+    let vocab = &tokenizer.model.vocab;
+    let loaded = loaded_ids(vocab, (tokenizer.added_tokens.iter()).map(|t| &*t.content));
+    // `None` for an id that another token also has: text could then take the media id.
+    let own_id = |token: &str| {
+        let id = *loaded.get(token)?;
+        let shared = (vocab.iter().map(|(piece, id)| (piece.as_str(), *id)))
+            .chain(loaded.iter().map(|(content, id)| (*content, *id)))
+            .any(|(other, at)| at == id && other != token);
+        i32::try_from(id).ok().filter(|_| !shared)
+    };
+    if own_id("<|image|>") != Some(planner.image_token_id) {
         return Err(MmError::invalid_input(format!(
-            "glm5_next: config.json image_token_id = {} but tokenizer.json maps <|image|> to {image}",
+            "glm5_next: tokenizer.json does not give the config.json image_token_id {} to <|image|> alone",
             planner.image_token_id
         )));
     }
-    let video = tokenizer.token_id("<|video|>").ok();
-    if planner.video_token_id != video {
-        planner.video = None;
-        planner.video_token_id = video;
-    }
+    let video_token_id = own_id("<|video|>");
+    planner.video = planner.video.take().filter(|video| {
+        planner.video_token_id == video_token_id
+            && own_id("<|begin_of_image|>") == Some(video.image_start_token_id)
+            && own_id("<|end_of_image|>") == Some(video.image_end_token_id)
+    });
+    planner.video_token_id = video_token_id;
     Ok(())
 }
 
@@ -1857,7 +1867,10 @@ fn resolve_inkling2(
             "inkling2: tokenizer.json has a flag or a merge that tokenizers refuses",
         ));
     }
-    let loaded = loaded_ids(&added.model.vocab, &added.added_tokens);
+    let loaded = loaded_ids(
+        &added.model.vocab,
+        (added.added_tokens.iter()).map(|row| row.content.as_str()),
+    );
     let decoder = (tokenizer_config["added_tokens_decoder"]
         .as_object()
         .into_iter()
@@ -3036,12 +3049,11 @@ fn flag<'de, D: serde::Deserializer<'de>>(
 /// takes the next id from the vocabulary size up.
 fn loaded_ids<'a>(
     vocab: &std::collections::HashMap<String, u32>,
-    added: &'a [Inkling2Row],
+    added: impl Iterator<Item = &'a str>,
 ) -> std::collections::HashMap<&'a str, u32> {
     let mut next = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
     let mut ids = std::collections::HashMap::new();
-    for token in added.iter().filter(|token| !token.content.is_empty()) {
-        let content = token.content.as_str();
+    for content in added.filter(|content| !content.is_empty()) {
         if ids.contains_key(content) {
             continue;
         }
@@ -3064,6 +3076,13 @@ fn loaded_ids<'a>(
 struct ModelVocab {
     #[serde(default)]
     vocab: Value,
+}
+
+/// The ids of the vocabulary of a `tokenizer.json` model, for [`loaded_ids`].
+#[derive(Default, serde::Deserialize)]
+struct VocabIds {
+    #[serde(default)]
+    vocab: std::collections::HashMap<String, u32>,
 }
 
 /// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
