@@ -731,7 +731,8 @@ reads the tokenizer files. It refuses a `tokenizer_config.json` that changes how
 an image is resized or normalized, names another `image_token`, or sets
 `split_special_tokens`. It also refuses one that loads another tokenizer than
 `tokenizer.json`: a list of `fast_tokenizer_files`, a remote `AutoTokenizer`, or
-another tokenizer class with an `added_tokens_decoder`. The rule for image
+another tokenizer class with an `added_tokens_decoder`, an `added_tokens.json`,
+or `added_tokens` that are not in the order of their ids. The rule for image
 settings also applies to a `special_tokens_map.json`, which transformers merges
 into a `tokenizer_config.json` that has no `added_tokens_decoder`.
 

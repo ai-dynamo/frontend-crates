@@ -1337,6 +1337,39 @@ fn glm_refuses_a_tokenizer_whose_ids_it_cannot_read() {
     }
 }
 
+/// Another tokenizer class adds the tokens of all the files in the order of their ids.
+#[test]
+fn glm_refuses_reordered_tokens_with_another_tokenizer_class() {
+    let added = ("added_tokens.json", json!({"<|new|>": 100}));
+    let swapped = [154855, 154831, 154854, 154830];
+    let repeated = [154830, 154830, 154854, 154855];
+    let own = json!({"tokenizer_class": "Qwen2Tokenizer"});
+    let stock = json!({"tokenizer_class": "TokenizersBackend"});
+    for shipped in [glm5_next, glm_loop] {
+        for (settings, declared, file, served) in [
+            (&own, swapped, None, false),
+            (&own, repeated, None, false),
+            (&own, GLM_IDS, Some(&added), false),
+            (&json!({}), swapped, None, false),
+            (&own, GLM_IDS, None, true),
+            (&stock, swapped, Some(&added), true),
+        ] {
+            let mut files = shipped().files;
+            files[0].1["tokenizer_class"] = json!("Qwen2Tokenizer");
+            files.push(("tokenizer.json", glm_tokenizer(declared, GLM_IDS)));
+            files.push(("tokenizer_config.json", settings.clone()));
+            files.extend(file.cloned());
+            let spec = spec_from_model_dir(&ModelDir::new(&files).0);
+            let expected = match &spec {
+                Ok(ProcessorSpec::Glm5NextImage(_)) => served,
+                Err(MmError::Unsupported { .. }) => !served,
+                _ => false,
+            };
+            assert!(expected, "{settings} {declared:?} {file:?}: {spec:?}");
+        }
+    }
+}
+
 #[test]
 fn glm_reads_tokenizer_json_under_the_patch_of_the_host() {
     let moved = glm_tokenizer(GLM_IDS, [154830, 154831, 154854, 154840]);

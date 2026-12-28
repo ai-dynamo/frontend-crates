@@ -656,14 +656,19 @@ fn glm5_next_tokenizer_allows_video(
             Some("TokenizersBackend" | "PreTrainedTokenizerFast")
         )
     });
-    // Transformers picks a versioned file by its own version. Another class takes the ids of
-    // `added_tokens_decoder`.
+    // Transformers picks a versioned file by its own version. Another class adds the tokens of
+    // all the tokenizer files in the order of their declared ids.
+    let reordered = (tokenizer.and_then(|json| json["added_tokens"].as_array()))
+        .is_some_and(|added| !added.is_sorted_by(|a, b| a["id"].as_u64() < b["id"].as_u64()));
     let versioned = &settings["fast_tokenizer_files"];
     let remote = &settings["auto_map"];
     if !(versioned.is_null() || *versioned == json!([]))
         || remote.is_array()
         || !remote["AutoTokenizer"].is_null()
-        || (own_class && settings.get("added_tokens_decoder").is_some())
+        || (own_class
+            && (reordered
+                || settings.get("added_tokens_decoder").is_some()
+                || dir.join("added_tokens.json").is_file()))
     {
         return Err(MmError::unsupported(
             "glm5_next: a tokenizer other than tokenizer.json cannot be honored",
