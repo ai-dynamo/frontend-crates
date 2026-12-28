@@ -729,9 +729,11 @@ Transformers also takes processor settings from `tokenizer_config.json`, and
 tokenizes the whole prompt after it expands a video. `spec_from_model_dir` thus
 reads the tokenizer files. It refuses a `tokenizer_config.json` that changes how
 an image is resized or normalized, names another `image_token`, or sets
-`split_special_tokens`. The same applies to a `special_tokens_map.json`, which
-transformers merges into a `tokenizer_config.json` that has no
-`added_tokens_decoder`.
+`split_special_tokens`. It also refuses one that loads another tokenizer than
+`tokenizer.json`: a list of `fast_tokenizer_files`, a remote `AutoTokenizer`, or
+another tokenizer class with an `added_tokens_decoder`. The rule for image
+settings also applies to a `special_tokens_map.json`, which transformers merges
+into a `tokenizer_config.json` that has no `added_tokens_decoder`.
 
 The resolver leaves `Glm5NextSpec.video` `None` for a setting that can change
 the expanded prompt: another tokenizer class, a `tokenizer.json` that is not

@@ -610,7 +610,11 @@ const GLM5_NEXT_VIDEO_TOKENS: &[&str] = &[
 
 /// Whether transformers samples a video as the `video_processor` settings say and gives the
 /// ids of the layout. Refuses a tokenizer setting that `ProcessorMixin` applies to images.
-fn glm5_next_tokenizer_allows_video(dir: &ModelDir, config: &Value) -> Result<bool> {
+fn glm5_next_tokenizer_allows_video(
+    dir: &ModelDir,
+    config: &Value,
+    tokenizer: Option<&Value>,
+) -> Result<bool> {
     let settings = read_optional_json(dir, "tokenizer_config.json")?.unwrap_or_default();
     // Transformers merges this file into the settings that have no `added_tokens_decoder`.
     let legacy_settings = match settings.get("added_tokens_decoder") {
@@ -652,6 +656,19 @@ fn glm5_next_tokenizer_allows_video(dir: &ModelDir, config: &Value) -> Result<bo
             Some("TokenizersBackend" | "PreTrainedTokenizerFast")
         )
     });
+    // Transformers picks a versioned file by its own version. Another class takes the ids of
+    // `added_tokens_decoder`.
+    let versioned = &settings["fast_tokenizer_files"];
+    let remote = &settings["auto_map"];
+    if !(versioned.is_null() || *versioned == json!([]))
+        || remote.is_array()
+        || !remote["AutoTokenizer"].is_null()
+        || (own_class && settings.get("added_tokens_decoder").is_some())
+    {
+        return Err(MmError::unsupported(
+            "glm5_next: a tokenizer other than tokenizer.json cannot be honored",
+        ));
+    }
     // An object names tokenizer attributes, which can replace the processor's video token.
     let names_attributes = ["extra_special_tokens", "model_specific_special_tokens"]
         .iter()
@@ -676,8 +693,9 @@ fn glm5_next_tokenizer_allows_video(dir: &ModelDir, config: &Value) -> Result<bo
     };
     let video_patch = dir.spec_patch.and_then(|patch| patch.get("video"));
     if video_patch.is_some_and(|video| video["prompt"] == "splice") {
-        let tokenizer = read_optional_json(dir, "tokenizer.json")?.unwrap_or_default();
-        let added: Vec<&Value> = (tokenizer["added_tokens"].as_array().into_iter().flatten())
+        let added: Vec<&Value> = (tokenizer.and_then(|json| json["added_tokens"].as_array()))
+            .into_iter()
+            .flatten()
             .map(|token| &token["content"])
             .collect();
         // The layout encodes a video apart from the prompt, so it cannot see such a token.
@@ -691,20 +709,18 @@ fn glm5_next_tokenizer_allows_video(dir: &ModelDir, config: &Value) -> Result<bo
                 && !added.iter().any(joins_video_token),
         );
     }
-    let tokenizer = read_optional(dir, "tokenizer.json")?;
+    let file = read_optional(dir, "tokenizer.json")?;
     Ok(special.all(shipped)
-        && tokenizer
-            .is_none_or(|json| blake3::hash(&json).to_hex().as_str() == GLM5_NEXT_TOKENIZER))
+        && !dir.patches.contains_key("tokenizer.json")
+        && file.is_none_or(|json| blake3::hash(&json).to_hex().as_str() == GLM5_NEXT_TOKENIZER))
 }
 
 /// The processor takes the ids of its media tokens from the loaded tokenizer, and the model finds
 /// image slots by the `image_token_id` of `config.json`. Another id of a video part there turns
 /// video off.
-fn check_glm5_next_token_ids(dir: &ModelDir, planner: &mut Glm5NextSpec) -> Result<()> {
-    let Some(json) = read_optional(dir, "tokenizer.json")? else {
-        return Ok(());
-    };
-    let tokenizer = NemotronTokenizer::<VocabIds>::parse(&String::from_utf8_lossy(&json))?;
+fn check_glm5_next_token_ids(tokenizer: Value, planner: &mut Glm5NextSpec) -> Result<()> {
+    let tokenizer: NemotronTokenizer<VocabIds> = serde_json::from_value(tokenizer)
+        .map_err(|error| MmError::invalid_input_with_source("invalid tokenizer.json", error))?;
     let vocab = &tokenizer.model.vocab;
     let loaded = loaded_ids(vocab, (tokenizer.added_tokens.iter()).map(|t| &*t.content));
     // `None` for an id that another token also has: text could then take the media id.
@@ -2331,10 +2347,13 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             let sources = processor_sources_in(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
             let mut planner = resolve_glm5_next(&config, &sources)?;
-            if !glm5_next_tokenizer_allows_video(dir, &config)? {
+            let tokenizer = read_optional_json(dir, "tokenizer.json")?;
+            if !glm5_next_tokenizer_allows_video(dir, &config, tokenizer.as_ref())? {
                 planner.video = None;
             }
-            check_glm5_next_token_ids(dir, &mut planner)?;
+            if let Some(tokenizer) = tokenizer {
+                check_glm5_next_token_ids(tokenizer, &mut planner)?;
+            }
             Ok(glm5_next_pixels(planner.clone(), &config, &sources).map_or(
                 ProcessorSpec::Glm5Next(planner),
                 ProcessorSpec::Glm5NextImage,
