@@ -36,9 +36,11 @@ def multimodal_tests():
         "deepseek_v41_geometry": _fixtures("deepseek_v41/geometry.json"),
         "exif_planning": _fixtures("decode/pillow_exif_lossless.rgb", "decode/pillow_raw_exif_*.png"),
         "glm5_next_geometry": _fixtures("glm5_next/geometry.json"),
+        "jpeg_decode_alloc": _fixtures("mm_parity/images/gray_90x70.jpg", "mm_parity/images/large_800x600.jpg"),
         "pixtral_planning": _fixtures("pixtral/geometry.json"),
         "pool_alloc": _fixtures("mm_parity/images/lossy_90x70.webp"),
-        "unit_test": _fixtures("decode/**", "hy_v4_vl/config.json", "hy_v4_vl/processor_config.json", "transforms/*.f32le", "video/glm_walk_frames.txt"),
+        "unit_test": _fixtures("decode/**", "hy_v4_vl/config.json", "hy_v4_vl/processor_config.json", "transforms/*.f32le", "video/engine_loader_frames.txt", "video/glm_walk_frames.txt"),
+        "video_engine_loader": _fixtures("video_decode/loader_facts.txt"),
         "video_golden": _fixtures("video/qwen3_vl_frames.txt", "video/even_frames_pre_resize.txt", "video/round_f32_frames.txt"),
         "webp_threads": _fixtures("mm_parity/images/lossy_90x70.webp"),
     }
@@ -47,6 +49,7 @@ def multimodal_tests():
         "glm5_next_pixels": _fixtures("mm_parity/glm-5.3-flash.json") + parity_images,
         "glm5_next_video_golden": _fixtures("glm5_next_video/**"),
         "hy_v4_vl_video_golden": _fixtures("hy_v4_vl_video/**"),
+        "image_marker": _fixtures("mm_parity/*.json"),
         "inkling2_planning": _fixtures("inkling2/checkpoint.json", "mm_parity/inkling-2-mini.json"),
         "inkling_planning": _fixtures("inkling/checkpoint.json", "mm_parity/inkling-small.json"),
         "kimi_k3_golden": _fixtures("kimi_k3/*.json", "mm_parity/kimi-k3.json") + parity_images,
@@ -62,6 +65,7 @@ def multimodal_tests():
         "qwen3_vl_video_golden": _fixtures("qwen3_vl_video/**"),
         "qwen_vl_golden": _fixtures("mm_parity/qwen2-vl.json") + parity_images,
         "registry_entry": _fixtures(
+            "gemma4_video/checkpoints.json",
             "glm5_next_video/short_clip/case.json",
             "hy_v4_vl_video/checkpoints.json",
             "mm_parity/*.json",
@@ -72,7 +76,11 @@ def multimodal_tests():
         ) + parity_images,
         "spec_serialize": _fixtures("**/*.json"),
         "unit_test": _fixtures(
+            "decode/**",
             "mm_parity/decode.json",
+            "mm_parity/decode_channels.json",
+            "mm_parity/decode_channels/**",
+            "mm_parity/decode_channels_crate.json",
             "mm_parity/decode_crate.json",
             "glm5_next_video/fps30_3s/case.json",
             "qwen3_vl_video/models/qwen3_5/*.json",
@@ -113,8 +121,10 @@ def multimodal_tests():
         test_data_by_test = test_data | {
             "armed_pool": video_data,
             "unit_test": test_data["unit_test"] + video_data,
+            "video_cpu_only": video_data,
+            "video_engine_loader": video_data,
         },
-        test_env_by_test = {"armed_pool": runtime_env, "unit_test": runtime_env},
+        test_env_by_test = {"armed_pool": runtime_env, "unit_test": runtime_env, "video_cpu_only": runtime_env, "video_engine_loader": runtime_env},
         test_shards = parity_shards,
         doc_test = False,
     )

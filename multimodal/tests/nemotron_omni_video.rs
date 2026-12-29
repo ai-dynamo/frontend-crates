@@ -22,7 +22,7 @@ use dynamo_multimodal::models::nemotron_vl::{
     NemotronVlVideoSpec, VIDEO_SLOT_MARKER,
 };
 use dynamo_multimodal::processor::{
-    DecodedMedia, MmFamilyProcessor, Modality, TensorData, TextEncoder,
+    DecodedMedia, ItemMetadata, MmFamilyProcessor, Modality, TensorData, TextEncoder,
 };
 use dynamo_multimodal::registry::ProcessorSpec;
 use dynamo_multimodal::token_layout::apply_layout;
@@ -356,6 +356,32 @@ fn rewrite_takes_the_first_placeholder_ids_of_each_video() {
         rewrite(two, &[square, square]),
         [ids("a"), vec![MARKER], ids("\nb"), vec![MARKER], ids("\n")].concat()
     );
+    let clip = ItemMetadata {
+        modality: Modality::Video,
+        width: 512,
+        height: 512,
+        frame_indices: &[0, 1],
+        fps: 30.0,
+    };
+    assert_eq!(
+        (processor.rewrite_prompt_with_media(&ids(two), &[clip, clip], &Bytes)).unwrap(),
+        Some(rewrite(two, &[square, square]))
+    );
+    let image = ItemMetadata {
+        modality: Modality::Image,
+        frame_indices: &[],
+        fps: 0.0,
+        ..clip
+    };
+    let Err(MmError::Unsupported { message, .. }) =
+        processor.rewrite_prompt_with_media(&ids("a<video>\n<image>"), &[clip, image], &Bytes)
+    else {
+        panic!("a request with images and videos must be unsupported");
+    };
+    assert_eq!(
+        message,
+        "nemotron_vl: a request with both images and videos is not supported"
+    );
     assert_eq!(
         rewrite(two, &[square]),
         [ids("a"), vec![MARKER], ids("\nb<video>\n")].concat()
@@ -433,6 +459,36 @@ fn each_video_plans_alone_and_needs_its_fps() {
         expand(&processor, &ids("<video>\n"), &[no_fps], &Bytes),
         Err(MmError::InvalidInput { .. })
     ));
+}
+
+/// vLLM's processor cache can pass fewer videos than the prompt holds, but
+/// not more: a video without a slot is refused before its frames resize.
+#[test]
+fn process_items_refuses_a_video_without_a_slot() {
+    let processor = inline_processor(video(2, true, 0.0));
+    let clip = DecodedMedia::Video {
+        rgb: vec![0; 16 * 3],
+        height: 1,
+        width: 1,
+        frame_indices: (0..16).collect(),
+        fps: 30.0,
+    };
+    let clip = std::slice::from_ref(&clip);
+    let Err(MmError::InvalidInput { message, .. }) = processor.process_items(&ids("hi"), clip)
+    else {
+        panic!("a video without a slot must be invalid");
+    };
+    assert_eq!(
+        message,
+        "nemotron_vl: prompt has 0 placeholder(s) but 1 media item(s)"
+    );
+    assert_eq!(
+        processor
+            .process_items(&[MARKER, MARKER], clip)
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
