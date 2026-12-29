@@ -122,11 +122,9 @@ fn first_frame(data: &[u8], height: usize, width: usize, rgba: bool) -> Result<V
 }
 
 fn pixel_buffer(len: usize) -> Result<Vec<u8>> {
-    let mut pixels = Vec::new();
-    pixels.try_reserve_exact(len).map_err(|error| {
+    crate::buffers::try_empty(len).map_err(|error| {
         MmError::internal_with_source("webp: cannot allocate the pixel buffer", error)
-    })?;
-    Ok(pixels)
+    })
 }
 
 /// Frame 1 as `WebPDemux` cuts it out of `data`, and its `(height, width)`.

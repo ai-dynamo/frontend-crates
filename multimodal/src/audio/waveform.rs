@@ -59,9 +59,21 @@ pub struct PreparedAudio {
     pub plan: AudioPlan,
 }
 
+/// Length that TorchCodec gives a clip longer than FFmpeg's filter: at the end,
+/// `resample_flush` mirrors half of the samples it still holds, at most half a filter.
+fn resampled_len(frames: usize, from: u32, to: u32) -> u128 {
+    let (frames, from, to) = (frames as u128, u128::from(from), u128::from(to));
+    // Half of a 32-tap filter with cutoff 0.97, which a lower target rate widens.
+    let half = (1600 * from).div_ceil(97 * to).max(16);
+    let ready = frames.saturating_sub(half);
+    let next = (ready * to).div_ceil(from) * from / to;
+    let missing = (next - ready).div_ceil(2);
+    ((frames - missing) * to).div_ceil(from)
+}
+
 /// Metadata-only planning. The same integer length rules drive processing.
-/// Output length after resampling is `ceil(source_frames * dst_rate/src_rate)`;
-/// filter latency is removed, and flushing never adds model-visible samples.
+/// A clip longer than FFmpeg's filter resamples to TorchCodec's length; filter
+/// latency is removed, and flushing never adds model-visible samples.
 pub fn plan(
     source_frames: usize,
     source_rate: u32,
@@ -97,9 +109,11 @@ pub fn plan(
             "audio: length bounds must be positive and padding must not exceed truncation limit",
         ));
     }
-    let resampled_samples = usize::try_from(
-        (source_frames as u128 * u128::from(config.sample_rate)).div_ceil(u128::from(source_rate)),
-    )
+    let resampled_samples = usize::try_from(resampled_len(
+        source_frames,
+        source_rate,
+        config.sample_rate,
+    ))
     .map_err(|_| MmError::limit_exceeded("audio: resampled length overflow"))?;
     // Bound intermediates, not just the model-visible truncated prefix.
     if resampled_samples > limits.max_output_samples {
@@ -145,9 +159,11 @@ pub fn prepare(
             source_rate,
             config.sample_rate,
             plan.resampled_samples,
+            plan.output_samples,
         )?
     };
     output.truncate(plan.valid_samples);
+    reserve(&mut output, plan.output_samples)?;
     output.resize(plan.output_samples, 0.0);
     Ok(PreparedAudio {
         samples: output,
@@ -156,7 +172,26 @@ pub fn prepare(
     })
 }
 
-fn resample(mono: &[f32], source_rate: u32, target_rate: u32, expected: usize) -> Result<Vec<f32>> {
+/// Room in `buf` for `len` samples; idle pool buffers are freed before the allocation fails.
+fn reserve(buf: &mut Vec<f32>, len: usize) -> Result<()> {
+    let additional = len.saturating_sub(buf.len());
+    if buf.try_reserve_exact(additional).is_err() {
+        crate::buffers::release();
+        buf.try_reserve_exact(additional)
+            .map_err(|_| MmError::allocation_failed("audio: cannot allocate waveform"))?;
+    }
+    Ok(())
+}
+
+/// `expected` resampled samples, in a buffer with room for `padded` if the heap
+/// allows, so that the padding needs no second allocation.
+fn resample(
+    mono: &[f32],
+    source_rate: u32,
+    target_rate: u32,
+    expected: usize,
+    padded: usize,
+) -> Result<Vec<f32>> {
     // A fixed input block of 1024 at e.g. 1 Hz -> 384 kHz would allocate
     // hundreds of millions of output samples. Bound the requested output
     // block too; rubato rounds to a multiple of the reduced rate ratio.
@@ -169,33 +204,38 @@ fn resample(mono: &[f32], source_rate: u32, target_rate: u32, expected: usize) -
             })?;
     let chunk = resampler.input_frames_next();
     let delay = resampler.output_delay();
-    let needed = expected
-        .checked_add(delay)
-        .ok_or_else(|| MmError::limit_exceeded("audio: resampler length overflow"))?;
+    // The small blocks come first, so that the large reservation is the last allocation.
+    let (mut input, mut output) = (Vec::new(), Vec::new());
+    reserve(&mut input, chunk)?;
+    reserve(&mut output, resampler.output_frames_max())?;
+    input.resize(chunk, 0.0);
+    output.resize(resampler.output_frames_max(), 0.0);
+    let mut block = [output];
     let mut collected = Vec::new();
-    let capacity = needed
-        .checked_add(resampler.output_frames_next())
-        .ok_or_else(|| MmError::limit_exceeded("audio: resampler capacity overflow"))?;
-    collected
-        .try_reserve(capacity)
-        .map_err(|e| MmError::internal_with_source("audio: cannot allocate resampler output", e))?;
-    let mut input = vec![0.0; chunk];
-    let mut consumed = 0;
-    while collected.len() < needed {
+    // Without room for the padding here, `prepare` reserves it after the scratch is free.
+    if reserve(&mut collected, expected.max(padded)).is_err() {
+        reserve(&mut collected, expected)?;
+    }
+    let (mut consumed, mut skip) = (0, delay);
+    while collected.len() < expected {
         input.fill(0.0);
         let count = chunk.min(mono.len() - consumed);
         input[..count].copy_from_slice(&mono[consumed..consumed + count]);
         consumed += count;
-        let output = resampler
-            .process(&[&input], None)
+        let (_, written) = resampler
+            .process_into_buffer(&[&input], &mut block, None)
             .map_err(|e| MmError::internal_with_source("audio: FFT resampling failed", e))?;
-        collected.extend_from_slice(&output[0]);
+        let start = skip.min(written);
+        skip -= start;
+        let end = written.min(start + expected - collected.len());
+        collected.extend_from_slice(&block[0][start..end]);
     }
-    let output = collected[delay..needed].to_vec();
-    if output.iter().any(|sample| !sample.is_finite()) {
+    if collected.iter().any(|sample| !sample.is_finite()) {
+        // The error message needs heap; `collected` alone can hold fewer bytes.
+        drop((input, block, collected));
         return Err(MmError::invalid_input("audio: non-finite resampler output"));
     }
-    Ok(output)
+    Ok(collected)
 }
 
 #[cfg(test)]
@@ -223,11 +263,9 @@ mod tests {
                 let samples = vec![0.0; n * 2];
                 let output = prepare(&samples, src, 2, &config(dst), &limits).unwrap();
                 assert_eq!(output.plan, plan(n, src, &config(dst), &limits).unwrap());
-                assert_eq!(
-                    output.samples.len(),
-                    (n as u64 * u64::from(dst)).div_ceil(u64::from(src)) as usize
-                );
+                assert_eq!(output.samples.len(), output.plan.resampled_samples);
                 assert!(output.samples.iter().all(|&x| x == 0.0));
+                assert_eq!(output.samples.capacity(), output.samples.len());
             }
         }
         let cfg = WaveformConfig {
@@ -241,6 +279,32 @@ mod tests {
         let truncated = prepare(&[0.5; 10], 16000, 1, &cfg, &limits).unwrap();
         assert!(truncated.plan.truncated);
         assert_eq!(truncated.samples, [0.5; 8]);
+    }
+
+    #[test]
+    fn resampled_length_is_that_of_torchcodec() {
+        // `AudioDecoder(wav, sample_rate=16000, num_channels=1)` of TorchCodec 0.17.0, FFmpeg 6.1.1.
+        for (rate, frames, expected) in [
+            (8_000, 10_003, 20_006),
+            (11_025, 10_003, 14_517),
+            (22_050, 10_003, 7_259),
+            (24_000, 48_238, 32_159),
+            (24_000, 48_239, 32_160),
+            (32_000, 32_319, 16_160),
+            (44_100, 44_539, 16_159),
+            (44_100, 44_540, 16_160),
+            (48_000, 48_478, 16_159),
+            (48_000, 48_479, 16_160),
+            (48_000, 48_480, 16_160),
+            (96_000, 96_955, 16_159),
+            (96_000, 96_956, 16_160),
+        ] {
+            assert_eq!(
+                resampled_len(frames, rate, 16_000),
+                expected,
+                "{frames} at {rate} Hz"
+            );
+        }
     }
 
     #[test]

@@ -28,6 +28,8 @@ SPEC = {
     "max_pixels": 1003520,
     "image_mean": [0.48145466, 0.4578275, 0.40821073],
     "image_std": [0.26862954, 0.26130258, 0.27577711],
+    # transformers' `load_image` applies the EXIF orientation.
+    "exif_transpose": True,
 }
 VISION_START, IMAGE_PAD, VISION_END = 901, 900, 902
 

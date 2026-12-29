@@ -96,6 +96,13 @@ UNIFIED_TAX = {
     "missing_inner_closers_then_valid_call": (5, "6"),
     "invoke_close_inside_open_parameter_then_call": (5, "7"),
     "invoke_close_inside_open_parameter_then_empty_call": (5, "8"),
+    "reject_native_tool_complete": (5, "reject_native_tool_complete"),
+    "reject_native_tool_truncated": (5, "reject_native_tool_truncated"),
+    "reject_native_tool_confirmed_eos": (5, "reject_native_tool_confirmed_eos"),
+    "reject_native_tool_incomplete_body_at_eos": (5, "reject_native_tool_incomplete_body_at_eos"),
+    "reject_native_tool_wrapper_text": (5, "reject_native_tool_wrapper_text"),
+    "reject_native_tool_invalid_json": (5, "reject_native_tool_invalid_json"),
+    "reject_native_tool_trailing_json_text": (5, "reject_native_tool_trailing_json_text"),
     # Group 6 — Empty body (streamv1.6)
     "empty_args": (6, "1"),
     # Group 7 — Argument fidelity (streamv1.7)

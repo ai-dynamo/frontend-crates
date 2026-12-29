@@ -9147,6 +9147,50 @@ requests:
     - 1
     - 12
     finish_step: true
+  10452fee54ae80de8248230884e2b54c4fb832745979e4e00aae0277c7c04017:
+    input: ']<]minimax[>[<tool_call>garbage]<]minimax[>[</tool_call>'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  4709076b5b2fbcaa67f5eef1a24fd2182204e14d050f1d299b06431fd835fdde:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  52ccd404b79b01f488d21d3f33dc689b2593c87034212893665cc69d05d3d41e:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  8f272f370b08166bc8636a0784610c759d093ac5504dcc1dd7c209db669e3e91:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Par'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  d62218be3f195b78fd34a83264c196da2674a7f93092c0f06d67275c4749fa8b:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    tools: tools_cbf47ccf5fd2ef00
 cases:
   tool_only:
     description: Single tool call, no reasoning. Must stay green everywhere (the existing tool suite's world).
@@ -13597,3 +13641,40 @@ cases:
       text: Plan.
     - kind: text
       text: '{"note":"</mm:think>"}'
+  reject_native_tool_complete:
+    description: A complete native call parses under Reject.
+    display_id: UNIFIED.5-reject_native_tool_complete
+    request: d62218be3f195b78fd34a83264c196da2674a7f93092c0f06d67275c4749fa8b
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_confirmed_eos:
+    description: Confirmed model EOS follows the native grammar's call recovery rule.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 4709076b5b2fbcaa67f5eef1a24fd2182204e14d050f1d299b06431fd835fdde
+    golden: []
+  reject_native_tool_incomplete_body_at_eos:
+    description: Confirmed model EOS rejects an argument cut off inside its value.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: 8f272f370b08166bc8636a0784610c759d093ac5504dcc1dd7c209db669e3e91
+    golden: []
+  reject_native_tool_truncated:
+    description: Ordinary finish returns MalformedToolCall for a truncated native call.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_truncated
+    request: 52ccd404b79b01f488d21d3f33dc689b2593c87034212893665cc69d05d3d41e
+    golden: []
+  reject_native_tool_wrapper_text:
+    description: A closed wrapper containing stray text returns MalformedToolCall.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_wrapper_text
+    request: 10452fee54ae80de8248230884e2b54c4fb832745979e4e00aae0277c7c04017
+    golden: []

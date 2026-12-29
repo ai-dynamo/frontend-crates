@@ -85,7 +85,7 @@
 
 use crate::execution;
 use crate::frames::{VideoFrames, VideoTiming};
-use crate::image::resize::{Resample, resize_rgb};
+use crate::image::resize::{Resample, try_resize_rgb};
 use crate::{MmError, Result};
 use std::sync::mpsc;
 
@@ -529,7 +529,7 @@ fn tiers(
             Err(MmError::Unsupported { message, .. }) => reasons.push(message),
             result => return result,
         }
-        sampler.restart();
+        sampler.restart()?;
     }
     Err(MmError::unsupported(format!(
         "no decoder here for this video: {}",
@@ -712,7 +712,7 @@ fn decode_demuxed(
         results: std::sync::mpsc::channel(),
     };
     backend(track, &mut sampler)?;
-    sampler.flush();
+    sampler.flush()?;
     if let Some(missing) = sampler.targets.get(sampler.next) {
         return Err(MmError::invalid_input(format!(
             "frame {missing} of the {} the video declares did not decode",
@@ -796,7 +796,7 @@ struct Sampler<'t> {
 }
 
 /// A frame converted on the pool: its index in `Sampler::sent` and its RGB.
-type Converted = (usize, std::thread::Result<Vec<u8>>);
+type Converted = (usize, std::thread::Result<Result<Vec<u8>>>);
 
 impl Sampler<'_> {
     fn done(&self) -> bool {
@@ -804,13 +804,14 @@ impl Sampler<'_> {
     }
 
     /// Forget every frame, for a decode that starts over.
-    fn restart(&mut self) {
-        self.flush();
+    fn restart(&mut self) -> Result<()> {
+        self.flush()?;
         self.next = 0;
         self.rgb.clear();
         self.timestamps.clear();
         self.sent.clear();
         self.appended = 0;
+        Ok(())
     }
 
     /// Whether shown frame `index` is the next sampled one.
@@ -840,7 +841,7 @@ impl Sampler<'_> {
                 self.turns,
                 &mut self.full,
                 &mut self.rgb,
-            );
+            )?;
             let end = self.rgb.len();
             for _ in 1..copies {
                 self.rgb.extend_from_within(start..end);
@@ -865,14 +866,14 @@ impl Sampler<'_> {
                         turns,
                         &mut Vec::new(),
                         &mut rgb,
-                    );
-                    rgb
+                    )?;
+                    Ok(rgb)
                 });
                 let _ = done.send((slot, rgb));
             });
             self.in_flight += 1;
             if self.in_flight == self.batch {
-                self.receive();
+                self.receive()?;
             }
         }
         Ok(())
@@ -887,20 +888,22 @@ impl Sampler<'_> {
     }
 
     /// [`Self::push_rgb`] for a frame turned already but not resized.
-    fn push_turned_rgb(&mut self, rgb: &[u8], pts: f64, index: u64) {
+    fn push_turned_rgb(&mut self, rgb: &[u8], pts: f64, index: u64) -> Result<()> {
         let Some(r) = self.resize.filter(|_| self.wants(index)) else {
-            return self.push_rgb(rgb, pts, index);
+            self.push_rgb(rgb, pts, index);
+            return Ok(());
         };
         let (width, height) = turned(self.width, self.height, self.turns);
-        let resized = resize_rgb(
+        let resized = try_resize_rgb(
             rgb,
             height as usize,
             width as usize,
             r.height as usize,
             r.width as usize,
             r.filter,
-        );
+        )?;
         self.push_rgb(&resized, pts, index);
+        Ok(())
     }
 
     /// The times shown frame `index` is sampled from here on, with their
@@ -915,19 +918,20 @@ impl Sampler<'_> {
         copies
     }
 
-    fn flush(&mut self) {
+    fn flush(&mut self) -> Result<()> {
         while self.in_flight > 0 {
-            self.receive();
+            self.receive()?;
         }
+        Ok(())
     }
 
     /// Wait for one converted frame, then append the frames now back in order.
-    fn receive(&mut self) {
+    fn receive(&mut self) -> Result<()> {
         let Ok((slot, rgb)) = self.results.1.recv() else {
             unreachable!("the sampler holds a sender");
         };
         self.in_flight -= 1;
-        self.sent[slot].1 = Some(rgb.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        self.sent[slot].1 = Some(rgb.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?);
         while let Some((copies, Some(rgb))) = self.sent.get_mut(self.appended) {
             for _ in 0..*copies {
                 self.rgb.extend_from_slice(rgb);
@@ -935,6 +939,7 @@ impl Sampler<'_> {
             *rgb = Vec::new();
             self.appended += 1;
         }
+        Ok(())
     }
 }
 
@@ -947,15 +952,17 @@ fn convert_frame(
     turns: u8,
     full: &mut Vec<u8>,
     out: &mut Vec<u8>,
-) {
+) -> Result<()> {
     if turns == 0 && resize.is_none() {
-        return picture.to_rgb(out, conversion);
+        picture.to_rgb(out, conversion);
+        return Ok(());
     }
     full.clear();
     picture.to_rgb(full, conversion);
     let (width, height) = turned(picture.width, picture.height, turns);
     let Some(r) = resize else {
-        return turn_rgb(full, picture.width, picture.height, turns, out);
+        turn_rgb(full, picture.width, picture.height, turns, out);
+        return Ok(());
     };
     let mut rotated = Vec::new();
     let source = if turns == 0 {
@@ -964,14 +971,15 @@ fn convert_frame(
         turn_rgb(full, picture.width, picture.height, turns, &mut rotated);
         &rotated
     };
-    out.extend_from_slice(&resize_rgb(
+    out.extend_from_slice(&try_resize_rgb(
         source,
         height as usize,
         width as usize,
         r.height as usize,
         r.width as usize,
         r.filter,
-    ));
+    )?);
+    Ok(())
 }
 
 /// The size of a `width` x `height` frame after `turns` quarter turns.
@@ -2539,7 +2547,7 @@ mod tests {
                 let mut sampler = grey_sampler(&[0], batch);
                 sampler.turns = turns;
                 sampler.push(&grey(&[10, 20, 30, 40]), 0.0, 0).unwrap();
-                sampler.flush();
+                sampler.flush().unwrap();
                 let got: Vec<u8> = sampler.rgb.chunks(3).map(|pixel| pixel[0]).collect();
                 assert_eq!(got, want, "{turns} {batch}");
             }
@@ -2559,10 +2567,10 @@ mod tests {
         for converted in back.into_iter().rev() {
             sampler.results.0.send(converted).unwrap();
         }
-        sampler.receive();
-        sampler.receive();
+        sampler.receive().unwrap();
+        sampler.receive().unwrap();
         assert!(sampler.rgb.is_empty());
-        sampler.receive();
+        sampler.receive().unwrap();
         assert_eq!(sampler.rgb, [&[10; 24][..], &[20; 12], &[30; 12]].concat());
     }
 
@@ -3446,7 +3454,7 @@ mod tests {
         ) -> Vec<u8> {
             (0..frames.frame_count())
                 .flat_map(|i| {
-                    resize_rgb(
+                    crate::image::resize::resize_rgb(
                         frames.frame(i).unwrap(),
                         frames.height(),
                         frames.width(),
@@ -4561,7 +4569,16 @@ mod tests {
             };
             let got = decode_frames(&bytes, &indices, Some(&resize), &limits).unwrap();
             let by_hand: Vec<u8> = (0..10)
-                .flat_map(|i| resize_rgb(full.frame(i).unwrap(), 48, 64, 20, 30, Resample::AtenU8))
+                .flat_map(|i| {
+                    crate::image::resize::resize_rgb(
+                        full.frame(i).unwrap(),
+                        48,
+                        64,
+                        20,
+                        30,
+                        Resample::AtenU8,
+                    )
+                })
                 .collect();
             assert!(got.rgb() == by_hand);
             let small = VideoDecodeLimits {

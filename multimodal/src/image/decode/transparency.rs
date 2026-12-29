@@ -4,9 +4,10 @@
 //! vLLM 0.35.0 `convert_image_mode(image, "RGB")`: Pillow's `convert("RGBA")`, then a
 //! paste over white.
 
-use super::native::{refuse_gray_ramp, refuse_header_gaps};
+use super::native::{decode_native, refuse_gray_ramp, refuse_header_gaps};
 use super::smart::decode_rgb_over_white;
-use super::{DecodeLimits, GifImage, decode_rgb_exif_transposed, format, invalid};
+use super::{DecodeLimits, GifImage, decode_rgb, decode_rgb_exif_transposed, format, invalid};
+use crate::processor::DecodedMedia;
 use crate::{MmError, Result};
 use image::ImageFormat;
 use std::io::Cursor;
@@ -32,8 +33,53 @@ pub fn decode_rgb_on_white(data: &[u8], limits: &DecodeLimits) -> Result<(Vec<u8
     Ok((rgb, height, width))
 }
 
+/// `Image.open(f)` with no EXIF transpose, then `convert("RGBA")` when Pillow's
+/// `has_transparency_data` holds (an alpha band, or a `transparency` entry in
+/// any mode), else `convert("RGB")`.
+pub(crate) fn decode_with_transparency(data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+    let format = format(data)?;
+    refuse_header_gaps(data, format)?;
+    if format == ImageFormat::Gif {
+        refuse_gray_ramp(&GifImage::new(data)?)?;
+    }
+    let Some(key) = pillow_key(data)? else {
+        let image = decode_native(data, limits)?;
+        let (height, width) = (image.height, image.width);
+        return Ok(if image.alpha {
+            DecodedMedia::ImageRgba {
+                rgba: image.pixels,
+                height,
+                width,
+            }
+        } else {
+            DecodedMedia::Image {
+                rgb: image.pixels,
+                height,
+                width,
+            }
+        });
+    };
+    let (rgb, height, width) = decode_rgb(data, limits)?;
+    let rgba = (rgb.chunks_exact(3))
+        .flat_map(|pixel| {
+            let alpha = if key.is_some_and(|key| pixel == key) {
+                0
+            } else {
+                u8::MAX
+            };
+            [pixel[0], pixel[1], pixel[2], alpha]
+        })
+        .collect();
+    Ok(DecodedMedia::ImageRgba {
+        rgba,
+        height,
+        width,
+    })
+}
+
 /// The color of the pixels that Pillow makes transparent, `Some(None)` for none,
-/// where Pillow reads the transparency entry by other rules than the image crate.
+/// where Pillow reads the transparency entry by other rules than the image crate,
+/// and for mode `RGB`, whose entry `decode_native` drops.
 fn pillow_key(data: &[u8]) -> Result<Option<Option<[u8; 3]>>> {
     match format(data)? {
         ImageFormat::Png => png_key(data),
@@ -100,11 +146,13 @@ fn png_key(data: &[u8]) -> Result<Option<Option<[u8; 3]>>> {
         (ColorType::Grayscale, BitDepth::Two | BitDepth::Four | BitDepth::Eight) => {
             Some(Some([sample(0)?[1]; 3]))
         }
-        // Pillow reads a key of 0 as black and any other key as white, which stays white.
+        // Pillow reads a key of 0 as black and any other key as white.
         (ColorType::Grayscale, BitDepth::One) => {
-            let black = sample(0)? == [0, 0];
-            Some(black.then_some([0; 3]))
+            let white = sample(0)? != [0, 0];
+            Some(Some([u8::from(white) * u8::MAX; 3]))
         }
+        // Mode `RGB` compares the low byte of each sample with the 8-bit pixel.
+        (ColorType::Rgb, _) => Some(Some([sample(0)?[1], sample(1)?[1], sample(2)?[1]])),
         _ => None,
     })
 }
@@ -234,7 +282,8 @@ mod tests {
             let limits = DecodeLimits::default();
             for result in [
                 decode_rgb_on_white(&corpus(name), &limits).map(|_| ()),
-                super::super::decode_native(&corpus(name), &limits).map(|_| ()),
+                super::decode_native(&corpus(name), &limits).map(|_| ()),
+                super::super::decode_native_image(&corpus(name), &limits, true).map(|_| ()),
             ] {
                 assert!(
                     matches!(&result, Err(MmError::Unsupported { message, .. }) if message == refusal),
@@ -244,7 +293,8 @@ mod tests {
         }
     }
 
-    /// The keys that Pillow 12.3.0 reads by other rules than the image crate.
+    /// The keys that Pillow 12.3.0 reads by other rules than the image crate, and
+    /// the mode `RGB` keys that `decode_native` drops.
     #[test]
     fn finds_the_keys_that_pillow_reads_otherwise() {
         for (name, key) in [
@@ -252,10 +302,10 @@ mod tests {
             ("gray4_trns_64x48.png", Some(Some([5, 5, 5]))),
             ("palette_trns_newline_40x30.png", Some(Some([203, 170, 59]))),
             ("two_controls_40x30.gif", Some(Some([204, 102, 51]))),
-            ("bilevel_trns_64x48.png", Some(None)),
+            ("bilevel_trns_64x48.png", Some(Some([255, 255, 255]))),
             ("gray16_trns_40x30.png", None),
-            ("rgb_trns_64x48.png", None),
-            ("rgb48_trns_40x30.png", None),
+            ("rgb_trns_64x48.png", Some(Some([64, 64, 64]))),
+            ("rgb48_trns_40x30.png", Some(Some([52, 205, 128]))),
             ("palette_transparency_70x50.png", None),
             ("transparent_56x56.gif", None),
             ("palette_64x48.png", None),

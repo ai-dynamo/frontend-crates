@@ -5770,3 +5770,36 @@ records:
           arguments: '{"symbol":"NVDA","count":"3","live":"true"}'
           complete: true
       - expected: []
+  reject_native_tool_complete:
+    case_key: UNIFIED.5-reject_native_tool_complete
+    request: 4119dba4045862a90437da79696544beb087ac3b2a5c750a09da57d55d97b5ce
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+      - expected: []
+  reject_native_tool_confirmed_eos:
+    case_key: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 85a9c0222bb41fae01746713a9c80937ded10de6c46be1e4dc948af154a6d1f8
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_incomplete_body_at_eos:
+    case_key: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: c15d7c2c64b650fcbf78f129d88cc70030fa5eda0c55c479c86472f6062cc6e0
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_truncated:
+    case_key: UNIFIED.5-reject_native_tool_truncated
+    request: 82b665363b8cc1f85c67400320bee96cfd59b80d1da264f1301e01ffb9a390dd
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: unterminated tool call'

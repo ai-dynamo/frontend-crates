@@ -108,6 +108,16 @@ def response_framing_cfg(lib: str) -> list[str]:
     return [] if "ResponseFraming" in lib else ["conformance_no_response_framing"]
 
 
+def native_tool_policy_cfg(source: Path, lib: str) -> list[str]:
+    required = ("fn set_tool_call_policy", "fn finish_at_eos")
+    for path in (source / "src/unified").glob("*.rs"):
+        text = path.read_text()
+        if ("trait UnifiedParser" in text and all(symbol in text for symbol in required)
+                and "MalformedToolCall" in lib):
+            return []
+    return ["conformance_no_native_tool_policy"]
+
+
 def declares_request_init(source: Path) -> bool:
     # 0.10.16 moved the UnifiedParser trait from src/unified/mod.rs to src/unified/parser.rs.
     trait = re.compile(r"\btrait UnifiedParser\b")
@@ -128,6 +138,8 @@ def prepare(target: dict, work: Path, target_dir: Path) -> dict:
     if muse_guided_json_unsupported(source):
         flags.append("conformance_muse_guided_unsupported")
     flags.extend(response_framing_cfg(lib))
+    flags.extend(native_tool_policy_cfg(source, lib))
+    flags.append("conformance_versioned_capture")
     if "create_unified_parser_for_family" not in lib:
         flags.append("conformance_split_only")
     if "create_unified_parser_for_family" in lib and "UnifiedParserEvent" not in lib:

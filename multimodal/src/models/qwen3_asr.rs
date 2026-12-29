@@ -11,13 +11,14 @@ use crate::audio::features::{
     LogMelFeatures, MelScale, WindowFunction,
 };
 use crate::audio::waveform::{self, ResamplePolicy, WaveformConfig, WaveformLimits};
+use crate::engine_fields::EngineField;
 use crate::processor::{
     Capabilities, DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, PositionOutput,
-    ProcessedItem, Tensor, TensorData, TokenLayout,
+    ProcessedItem, Tensor, TensorData, TokenLayout, try_name, try_vec,
 };
 use crate::{MmError, Result, token_layout::layout_by_placeholder};
 
-const SAMPLE_RATE: u32 = 16_000;
+pub(crate) const SAMPLE_RATE: u32 = 16_000;
 const HOP: usize = 160;
 const N_FFT: usize = 400;
 const MELS: usize = 128;
@@ -120,6 +121,22 @@ fn token_frames(samples: usize) -> usize {
 }
 
 impl MmFamilyProcessor for Qwen3AsrProcessor {
+    /// The padded features and mask of one clip, and its valid frame count,
+    /// by which the engine cuts the padding.
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, scalar, take_aux, unbatch};
+        let mask = unbatch(take_aux(&mut item, "feature_attention_mask")?);
+        let TensorData::I64(valid) = &mask.data else {
+            return Err(MmError::internal("qwen3_asr mask is not int64"));
+        };
+        let frames = valid.iter().filter(|&&flag| flag != 0).count();
+        Ok(vec![
+            batched("audio_feature_lengths", true, scalar(frames)),
+            batched("feature_attention_mask", true, mask),
+            batched("input_audio_features", false, unbatch(item.feature)),
+        ])
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(false, false, true)
     }
@@ -177,16 +194,16 @@ impl MmFamilyProcessor for Qwen3AsrProcessor {
             modality: Modality::Audio,
             feature_token_count: encoder_tokens(valid_samples),
             feature: Tensor {
-                shape: vec![1, MELS, frames],
+                shape: try_vec([1, MELS, frames])?,
                 data: TensorData::F32(features.data),
             },
-            aux: vec![(
-                "feature_attention_mask".into(),
+            aux: try_vec([(
+                try_name("feature_attention_mask")?,
                 Tensor {
-                    shape: vec![1, frames],
-                    data: TensorData::I64(features.plan.frame_anchor_mask()),
+                    shape: try_vec([1, frames])?,
+                    data: TensorData::I64(try_vec(features.plan.frame_anchors())?),
                 },
-            )],
+            )])?,
             geometry: None,
         })
     }
@@ -314,6 +331,36 @@ mod tests {
         let features = processor.extract_features(&samples, &plan).unwrap();
         assert_eq!(features.plan.num_frames, 4);
         assert!(features.data.iter().all(|&value| value == -1.5));
+    }
+
+    #[test]
+    fn a_resampled_clip_counts_the_tokens_of_hugging_face() {
+        let processor = Qwen3AsrProcessor::new(Qwen3AsrSpec {
+            audio_token_id: 2,
+            audio_start_id: 1,
+            audio_end_id: 3,
+        })
+        .unwrap();
+        for (sample_rate, frames, tokens) in [
+            (48_000, 48_478, 13),
+            (48_000, 48_479, 14),
+            (44_100, 44_539, 13),
+            (44_100, 44_540, 14),
+        ] {
+            let metadata = MediaMetadata::Audio {
+                num_samples: frames as u64,
+                sample_rate,
+            };
+            assert_eq!(processor.num_media_tokens(&metadata).unwrap(), tokens);
+            let item = processor
+                .process_item(&DecodedMedia::Audio {
+                    samples: vec![0.0; frames],
+                    sample_rate,
+                    channels: 1,
+                })
+                .unwrap();
+            assert_eq!(item.feature_token_count, tokens);
+        }
     }
 
     #[test]

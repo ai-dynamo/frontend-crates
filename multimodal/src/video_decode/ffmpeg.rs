@@ -370,7 +370,7 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
             MmError::invalid_input("ffmpeg returned more frames than the file has")
         })?;
         if let Ok(index) = shown.binary_search(&at) {
-            sampler.push_turned_rgb(rgb, frames[at as usize].pts, index as u64);
+            sampler.push_turned_rgb(rgb, frames[at as usize].pts, index as u64)?;
         }
         Ok(())
     })?;
