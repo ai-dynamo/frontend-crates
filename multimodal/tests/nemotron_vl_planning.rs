@@ -146,11 +146,9 @@ fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_five_fields()
     let spec = resolve("hf", &config, &pre, &tokenizer).unwrap();
     assert_eq!(spec, with_video(&fixture["hf_spec"], video()));
 
-    // What SGLang resolved under `--context-length 16384`: config.json has no
-    // `video_target_num_patches`, its `video_pruning_rate` is 0.7, and the loader
-    // applies the EXIF orientation.
+    // What SGLang resolved under `--context-length 16384`: config.json's
+    // `video_pruning_rate` is 0.7, and the loader applies the EXIF orientation.
     let sglang_video = NemotronVlVideoSpec {
-        target_num_patches: 0,
         pruning_rate: 0.7,
         missing_fps: NemotronVlMissingFps::Zero,
         ..video()

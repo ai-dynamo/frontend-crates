@@ -7,9 +7,9 @@ rebuilds. SGLang's `NanoNemotronVLImageProcessor` samples the clip itself
 (`sample_video_frames` at 2 fps); every case feeds the frames it picked, with
 their indices and the clip's frame rate, to one reference:
 
-- `sglang`: `process_mm_data_async` on the CPU with the checkpoint's config,
-  which resolves no `video_target_num_patches`. A case may set the processor's
-  `video_target_num_patches` or turn EVS off, as another config would.
+- `sglang`: `process_mm_data_async` on the CPU with the checkpoint's config, but
+  with `video_target_num_patches` 0, or the value that a case sets. A case may
+  turn EVS off, as another config would.
 - `hf`: the checkpoint's remote-code processor, with `video_metadata` or
   without it.
 
@@ -49,6 +49,8 @@ CLIPS = {
     "single_frame": (7, 64, 64, 24.0),
     "thin": (45, 100, 300, 15.0),
     "wide_b": (40, 90, 160, 25.0),
+    "three_two": (15, 40, 60, 10.0),
+    "three_two_b": (10, 80, 120, 10.0),
 }
 # name: (reference, clip or clips, options)
 CASES = {
@@ -61,6 +63,7 @@ CASES = {
     "sglang_no_evs_portrait_odd": ("sglang", "portrait_odd", {"no_evs": True}),
     "sglang_two_videos": ("sglang", ["wide", "portrait_odd"], {}),
     "sglang_target_1024_two_videos": ("sglang", ["wide", "wide_b"], {"target_num_patches": 1024}),
+    "sglang_target_1024_two_sizes": ("sglang", ["three_two", "three_two_b"], {"target_num_patches": 1024}),
     "hf_wide": ("hf", "wide", {}),
     "hf_portrait_odd": ("hf", "portrait_odd", {}),
     "hf_single_frame": ("hf", "single_frame", {}),
@@ -179,7 +182,7 @@ def main(model_dir):
     newline = tokenizer.encode("\n", add_special_tokens=False)
     after = tokenizer.encode(AFTER, add_special_tokens=False)
     sglang = sglang_processor(model_dir)
-    defaults = dict(target=sglang.video_target_num_patches, evs=sglang.evs.evs_config)
+    evs_config = sglang.evs.evs_config
     sglang_commit = subprocess.run(["git", "-C", os.path.dirname(sys.modules["sglang"].__file__),
                                     "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
 
@@ -198,8 +201,8 @@ def main(model_dir):
         text = BEFORE + "\n".join(["<video>"] * len(clips)) + AFTER
         record = dict(media=media, prompt_ids=prompt_ids)
         if reference == "sglang":
-            sglang.video_target_num_patches = options.get("target_num_patches", defaults["target"])
-            sglang.evs.evs_config = None if options.get("no_evs") else defaults["evs"]
+            sglang.video_target_num_patches = options.get("target_num_patches", 0)
+            sglang.evs.evs_config = None if options.get("no_evs") else evs_config
 
             async def load(**_):
                 return SimpleNamespace(images=[], videos=clips, audios=[])

@@ -21,7 +21,7 @@ use dynamo_multimodal::processor::{
 };
 use dynamo_multimodal::token_layout::{ExpandedPrompt, apply_layout};
 
-const CASES: [&str; 14] = [
+const CASES: [&str; 15] = [
     "sglang_wide",
     "sglang_portrait_odd",
     "sglang_single_frame",
@@ -31,6 +31,7 @@ const CASES: [&str; 14] = [
     "sglang_no_evs_portrait_odd",
     "sglang_two_videos",
     "sglang_target_1024_two_videos",
+    "sglang_target_1024_two_sizes",
     "hf_wide",
     "hf_portrait_odd",
     "hf_single_frame",
@@ -283,7 +284,7 @@ fn refuses_malformed_video_requests() {
     assert!(target.process_items(&two, &[size(2), size(2)]).is_ok());
     assert!(matches!(
         target.process_items(&two, &[size(2), size(4)]),
-        Err(MmError::Unsupported { .. })
+        Err(MmError::InvalidInput { .. })
     ));
     let clip = |width| NemotronVlVideo {
         width,
@@ -293,7 +294,7 @@ fn refuses_malformed_video_requests() {
     };
     assert!(matches!(
         target.video_layout(&two, &[clip(2), clip(4)], &Recorded(HashMap::new())),
-        Err(MmError::Unsupported { .. })
+        Err(MmError::InvalidInput { .. })
     ));
     let hf = NemotronVlProcessor::new(NemotronVlSpec {
         tile_rule: NemotronVlTileRule::ClosestPatch,
