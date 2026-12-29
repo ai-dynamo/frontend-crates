@@ -188,3 +188,54 @@ fn an_armed_mp4_decode_fails_like_the_inline_decode() {
         assert_eq!(decode(), execution::in_pool(decode));
     }
 }
+
+#[cfg(feature = "video-decode")]
+#[test]
+fn an_armed_lenient_decode_keeps_the_frames_the_inline_decode_keeps() {
+    use dynamo_multimodal::video_decode::{RgbConversion, Video, VideoBackend, VideoDecodeLimits};
+    execution::init_pool(2).unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/video_decode/gop_vp9.mp4");
+    let mut bytes = std::fs::read(path).unwrap();
+    // Forty frames, a key frame every eight, their packets back to back in
+    // `mdat` (it ends where `moov` starts). Zero a stretch in the middle of
+    // it, longer than the largest packet (753 bytes), so that it covers the
+    // start of one: a packet that starts with zeros is no VP9 frame.
+    let media = bytes.windows(4).position(|w| w == b"mdat").unwrap() + 4;
+    let end = bytes.windows(4).position(|w| w == b"moov").unwrap() - 4;
+    let middle = media + (end - media) / 2;
+    bytes[middle..middle + 800].fill(0);
+    let all: Vec<u64> = (0..40).collect();
+    // On the CPU, in parts on the pool: NVDEC stops at its first failure.
+    let mut cpu = VideoDecodeLimits::default();
+    cpu.backend = VideoBackend::Cpu;
+    let output = 160 * 160 * 3 * all.len();
+    // The default room fits every part at once; no room leaves one thread.
+    for max_output_bytes in [cpu.max_output_bytes, output] {
+        let mut limits = cpu;
+        limits.max_output_bytes = max_output_bytes;
+        let decode = || {
+            let video = Video::open(&bytes, &limits).unwrap();
+            assert!(video.decode(&all, None, &limits).is_err());
+            video
+                .decode_lenient(&all, None, &limits, RgbConversion::Float)
+                .unwrap()
+        };
+        let armed = decode();
+        // On a pool thread the decode sends no part to the pool.
+        let inline = execution::in_pool(decode);
+        assert_eq!(armed.indices, inline.indices);
+        assert_eq!(armed.dropped, inline.dropped);
+        assert!(armed.frames.rgb() == inline.frames.rgb());
+        assert_eq!(armed.frames.timestamps(), inline.frames.timestamps());
+        assert_eq!(
+            armed.first_failure.map(|e| e.to_string()),
+            inline.first_failure.map(|e| e.to_string())
+        );
+        // The first and last groups of pictures are sound; the damage drops
+        // whole groups' tails, nothing else.
+        assert!(armed.dropped > 0 && armed.dropped < 24, "{}", armed.dropped);
+        assert_eq!(armed.indices.len() + armed.dropped, 40);
+        assert!(armed.indices[..8] == all[..8] && armed.indices.ends_with(&all[32..]));
+    }
+}
