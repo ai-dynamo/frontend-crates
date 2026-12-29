@@ -3,6 +3,7 @@
 
 #[cfg(feature = "baseten")]
 pub mod basetenkenizer;
+mod byte_pair;
 pub mod cache;
 pub mod ergo;
 #[cfg(feature = "fastokens")]

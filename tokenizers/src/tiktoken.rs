@@ -6,6 +6,7 @@ use std::path::Path;
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use base64::Engine as _;
+use fancy_regex::Regex;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -13,6 +14,7 @@ use tiktoken_rs::CoreBPE;
 
 use super::{
     EncodeSegment, Encoding, Error, Result, TokenIdType,
+    byte_pair::OrdinaryEncoder,
     traits::{DecodeResult, Decoder, Encoder, Tokenizer},
 };
 
@@ -85,16 +87,18 @@ const QWEN4_PROFILE: TiktokenProfile = TiktokenProfile {
 };
 
 pub struct TikTokenTokenizer {
+    /// Only decodes; see [`OrdinaryEncoder`].
     bpe: CoreBPE,
+    ordinary: OrdinaryEncoder,
+    added_token_ids: FxHashMap<String, u32>,
     special_token_ids: HashSet<u32>,
     special_tokens: Vec<String>,
     /// Built with [`KIMI_PATTERN`]: ordinary segments follow
     /// [`crate::cache::OrdinaryChunking::KimiReference`].
     kimi_pattern: bool,
     segment_cut: SegmentCut,
-    /// Finds the special tokens in text that recognizes them, for
-    /// [`split_long_runs_between_special_tokens`]. Set for [`SegmentCut::LongRuns`] when
-    /// the checkpoint has special tokens.
+    /// Finds the special tokens in text that recognizes them. Set when the checkpoint has
+    /// special tokens.
     special_token_matcher: Option<AhoCorasick>,
 }
 
@@ -123,6 +127,18 @@ pub(crate) fn sorted_special_token_strings(special_tokens: &FxHashMap<String, u3
     strings
 }
 
+fn build_bpe(
+    encoder: FxHashMap<Vec<u8>, u32>,
+    special_tokens: &FxHashMap<String, u32>,
+    pattern: &str,
+) -> Result<(CoreBPE, OrdinaryEncoder)> {
+    let split_regex = Regex::new(pattern)
+        .map_err(|err| Error::msg(format!("Error creating tiktoken split regex: {err}")))?;
+    let bpe = CoreBPE::new(encoder.clone(), special_tokens.clone(), pattern)
+        .map_err(|err| Error::msg(format!("Error creating tiktoken BPE: {err}")))?;
+    Ok((bpe, OrdinaryEncoder::new(split_regex, encoder)))
+}
+
 impl TikTokenTokenizer {
     /// Create a TikTokenTokenizer from a tiktoken model file.
     ///
@@ -139,16 +155,18 @@ impl TikTokenTokenizer {
         let special_token_ids: HashSet<u32> = special_tokens.values().copied().collect();
         let special_token_strings = sorted_special_token_strings(&special_tokens);
 
-        let bpe = CoreBPE::new(encoder, special_tokens, pattern)
-            .map_err(|err| Error::msg(format!("Error creating tiktoken BPE: {err}")))?;
+        let special_token_matcher = special_token_matcher(&special_token_strings)?;
+        let (bpe, ordinary) = build_bpe(encoder, &special_tokens, pattern)?;
 
         Ok(Self {
             bpe,
+            ordinary,
+            added_token_ids: special_tokens,
             special_token_ids,
             special_tokens: special_token_strings,
             kimi_pattern: pattern == KIMI_PATTERN,
             segment_cut: SegmentCut::KimiReference,
-            special_token_matcher: None,
+            special_token_matcher,
         })
     }
 
@@ -172,16 +190,13 @@ impl TikTokenTokenizer {
             profile.num_reserved_special_tokens,
         )?;
         let special_token_strings = sorted_special_token_strings(&tokens);
-        let special_token_matcher = match profile.segment_cut {
-            SegmentCut::KimiReference => None,
-            SegmentCut::LongRuns => special_token_matcher(&special_token_strings)?,
-        };
-
-        let bpe = CoreBPE::new(encoder, tokens, profile.pattern)
-            .map_err(|err| Error::msg(format!("Error creating tiktoken BPE: {err}")))?;
+        let special_token_matcher = special_token_matcher(&special_token_strings)?;
+        let (bpe, ordinary) = build_bpe(encoder, &tokens, profile.pattern)?;
 
         Ok(Self {
             bpe,
+            ordinary,
+            added_token_ids: tokens,
             special_token_ids: skip_ids,
             special_tokens: special_token_strings,
             kimi_pattern: profile.pattern == KIMI_PATTERN,
@@ -199,22 +214,39 @@ impl TikTokenTokenizer {
     pub fn special_tokens(&self) -> &[String] {
         &self.special_tokens
     }
+
+    fn encode_special_into(&self, input: &str, token_ids: &mut Vec<u32>) -> Result<()> {
+        let mut end = 0;
+        let matcher = self.special_token_matcher.iter();
+        for matched in matcher.flat_map(|matcher| matcher.find_iter(input)) {
+            self.ordinary
+                .encode_into(&input[end..matched.start()], token_ids)?;
+            end = matched.end();
+            token_ids.push(self.added_token_ids[&input[matched.start()..end]]);
+        }
+        self.ordinary.encode_into(&input[end..], token_ids)
+    }
 }
 
 impl Encoder for TikTokenTokenizer {
     fn encode(&self, input: &str) -> Result<Encoding> {
-        let token_ids: Vec<u32> = match self.segment_cut {
-            SegmentCut::KimiReference => self.bpe.encode_with_special_tokens(input),
+        let mut token_ids = Vec::new();
+        match self.segment_cut {
+            SegmentCut::KimiReference => self.encode_special_into(input, &mut token_ids)?,
             SegmentCut::LongRuns => {
-                let mut token_ids = Vec::new();
+                let mut result = Ok(());
                 split_long_runs_between_special_tokens(
                     input,
                     self.special_token_matcher.as_ref(),
-                    &mut |piece| token_ids.extend(self.bpe.encode_with_special_tokens(piece)),
+                    &mut |piece| {
+                        if result.is_ok() {
+                            result = self.encode_special_into(piece, &mut token_ids);
+                        }
+                    },
                 );
-                token_ids
+                result?;
             }
-        };
+        }
         Ok(Encoding::Sp(token_ids))
     }
 
@@ -227,12 +259,16 @@ impl Encoder for TikTokenTokenizer {
         let mut token_ids = Vec::new();
         for segment in segments {
             let start = token_ids.len();
+            let mut result = Ok(());
             let mut encode_piece = |piece: &str| {
-                if segment.allow_special {
-                    token_ids.extend(self.bpe.encode_with_special_tokens(piece));
-                } else {
-                    token_ids.extend(self.bpe.encode_ordinary(piece));
+                if result.is_err() {
+                    return;
                 }
+                result = if segment.allow_special {
+                    self.encode_special_into(piece, &mut token_ids)
+                } else {
+                    self.ordinary.encode_into(piece, &mut token_ids)
+                };
             };
             match (self.segment_cut, segment.allow_special) {
                 (SegmentCut::KimiReference, _) => {
@@ -245,6 +281,7 @@ impl Encoder for TikTokenTokenizer {
                 ),
                 (SegmentCut::LongRuns, false) => split_long_runs(segment.text, &mut encode_piece),
             }
+            result?;
             if !segment.allow_special {
                 crate::reject_control_ids_in_ordinary_segment(
                     &token_ids[start..],
@@ -1400,6 +1437,29 @@ mod tests {
         let r4 = stream.step(203).unwrap();
         assert!(r4.is_some(), "byte 4/4 should complete the emoji");
         assert_eq!(r4.unwrap(), "😀");
+    }
+
+    #[test]
+    fn encoding_matches_core_bpe() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/sample-models");
+        let path = format!("{data}/mock-tiktoken-bpe/tiktoken.model");
+        let tokenizer = TikTokenTokenizer::from_file_auto(&path).unwrap();
+        let special = &tokenizer.special_tokens()[0];
+        // Lengths on both sides of the switch to heap merging.
+        for run in ["the ing", " ", "-=", "中文字", "é"] {
+            for repeats in [1, 20, 100, 400] {
+                let run = run.repeat(repeats);
+                let text = format!("{special}{run}{special}{special} a{run}");
+                assert_eq!(
+                    tokenizer.encode(&text).unwrap().token_ids(),
+                    tokenizer.bpe.encode_with_special_tokens(&text)
+                );
+                let ordinary = tokenizer
+                    .encode_segments(&[EncodeSegment::ordinary(&run)])
+                    .unwrap();
+                assert_eq!(ordinary.token_ids(), tokenizer.bpe.encode_ordinary(&run));
+            }
+        }
     }
 
     #[test]
