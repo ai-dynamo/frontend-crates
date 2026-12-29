@@ -8,6 +8,7 @@
 
 #![cfg(any(feature = "fetch", feature = "fetch-native-tls"))]
 
+use std::net::ToSocketAddrs;
 use std::sync::{Arc, Mutex};
 
 use dynamo_multimodal::MmError;
@@ -53,6 +54,9 @@ fn env_proxy_follows_the_proxy_variables() {
     let origin_addr = origin.local_addr().unwrap();
     let by_address = format!("http://proxy-user:SENTINEL_SECRET@127.0.0.1:{proxy_port}");
     let by_name = format!("http://localhost:{proxy_port}");
+    // A sandbox without `/etc/hosts` (the Bazel test sandbox is one) has no
+    // answer for `localhost`. Ask before the environment is changed.
+    let localhost_resolves = ("localhost", 0).to_socket_addrs().is_ok();
     // SAFETY: this is the only test in the binary, and it has started no
     // thread yet, so nothing else reads or writes the environment.
     unsafe {
@@ -136,8 +140,16 @@ fn env_proxy_follows_the_proxy_variables() {
         // private address. The DNS filter refuses it, as it would an origin.
         let r = strict.fetch("https://8.8.8.8/clip.mp4".to_string()).await;
         let cause = FetchFailure::of(r.as_ref().unwrap_err());
-        assert_eq!(cause, Some(FetchFailure::PolicyRefused), "{r:?}");
-        assert!(format!("{r:?}").contains("localhost"), "{r:?}");
+        if localhost_resolves {
+            assert_eq!(cause, Some(FetchFailure::PolicyRefused), "{r:?}");
+            assert!(format!("{r:?}").contains("localhost"), "{r:?}");
+        } else {
+            // With no answer for the name there is no address to refuse:
+            // the lookup of the proxy fails instead.
+            assert!(matches!(r, Err(MmError::Internal { .. })), "{r:?}");
+            assert_eq!(cause, None, "{r:?}");
+        }
+        // Either way the proxy is not asked.
         assert_eq!(via_proxy.lock().unwrap().len(), 2);
 
         // NO_PROXY: this host is fetched directly, in origin form.

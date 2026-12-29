@@ -345,7 +345,7 @@ The engine scatters the ViT's 12 output embeddings into positions `2..14`
 | per video, Gemma 4 | `plan_frames` (the row above), then `process_item` or `process_items`, `layout_with_text` | the decoded frames, their source indices and fps, and a `TextEncoder` → `[frames, max_soft_tokens * 9, 768]` features, `video_position_ids` and the expanded prompt; needs a `Gemma4Spec.video` (§16) |
 | per video, HY4-VL | `plan_frames` (the row above), then `process_item`, `layout_with_text`, `positions_with_features` | the decoded frames, their source indices and fps, and a `TextEncoder` → features, grid, timestamps, expanded prompt and M-RoPE; needs a `HyV4VlSpec.video` (§17) |
 | per video, a pre-resize that keeps an even frame count | `plan_frames` with `CountRule::FloorToFactor(2)` and `Rounding::TruncF64Unique`, then `models::qwen_vl::VideoPreResize::resize` | the kept frame count and the decoded frame size (after any rotation, not the coded size) → the size that the frames get before the Qwen3-VL processor sizes them again |
-| per video, Nemotron 3.5 Super VL and Nemotron 3 Nano Omni | `rewrite_prompt`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
+| per video, Nemotron 3.5 Super VL and Nemotron 3 Nano Omni | `rewrite_prompt_with_media`, `process_items`, `layout_with_text`; `NemotronVlProcessor::rewrite_video_prompt` and `video_layout` from metadata | sampled frames, their source indices and fps, and a `TextEncoder` that can decode → features and expanded prompt (§8); needs a `NemotronVlSpec.video` |
 
 `fit` is optional: `None` keeps the selected frames at the source size;
 `FrameResize` is a fixed size, `models::qwen_vl::Qwen3VlVideoFit` the
@@ -479,7 +479,7 @@ with the host. No SHM transport changes are part of this crate.
 only when the crate runs the whole pipeline for that modality: decode,
 resize, patch, the token count and the named fields below. On
 `Err(Unsupported)`, the host uses its own path. The entry holds the facts that
-a host reads at load (`marker`, `reads_alpha`, `sample_rate`), in place of a
+a host reads at load (`marker`, `reads_alpha`, `sample_rate`, `around`), in place of a
 match on the family. `MmFamilyProcessor::engine_fields(item)` names the inputs
 of one processed item as the model reads them, each with a layout (`Batched`,
 `Flat` or `List`) and a placement. They depend on that item alone, so a host
@@ -1237,17 +1237,20 @@ can stay longer than the context. With `request_budget = per_image`, the patch
 budget of each image depends on the number of images in the call. As a result:
 
 - An engine calls `process_items(input_ids, media)` with the ids of the
-  request; a placeholder count that differs from the image count is
-  `InvalidInput`. `process_item` returns `Unsupported`: one image alone has
-  no request to size it by.
+  request. More items than placeholders is `InvalidInput`. With
+  `request_budget = strict`, it sizes the items it gets, as vLLM does with the
+  items that its processor cache lacks, and the layout refuses a placeholder
+  count that differs from the item count. The other profiles need one item
+  per placeholder (`InvalidInput`). `process_item` returns `Unsupported`:
+  one image alone has no request to size it by.
 - With videos, the host first calls `rewrite_prompt(input_ids, modalities,
   text)` and expands the ids it returns. The chat template writes
   `video_context_token` (`<video>`) as text, not as one token. The family
   replaces the first one per video with `<image>` and encodes the text
   between (`prompt = split_spans`). `text` must implement `decode`.
   With `prompt = inline_replacement`, `rewrite_prompt` returns `Unsupported`
-  for a video, and the host calls `NemotronVlProcessor::rewrite_video_prompt(input_ids,
-  videos, text)` with the request's videos instead. It puts `VIDEO_SLOT_MARKER`,
+  for a video, and the host calls `rewrite_prompt_with_media(input_ids, media, text)`
+  with each item's metadata instead. It puts `VIDEO_SLOT_MARKER`,
   an id that no tokenizer gives, at each video, so a literal `<image>` in the
   text stays text. It first replaces the first run of the ids of `<video>` for
   each video. When the prompt holds fewer runs, it takes the text path. The
@@ -1392,8 +1395,13 @@ less 10 text tokens) 1344 each. `num_media_tokens` returns `Unsupported`; a
 router calls `layout_from_metadata` or `plan_images`, and an engine calls
 `process_items`.
 vLLM's processor cache runs the processor only on the images that miss the
-cache (`_cached_apply_hf_processor`), so fewer images can share the budget.
-The crate mirrors a request where every image misses the cache.
+cache (`_cached_apply_hf_processor`), so fewer images share the budget, and the
+prompt can pass `max_model_len`: one uncached 1920x1080 image of the three above
+gets 2040 tokens. `process_items` sizes the items of the call in the same way,
+because it does not know the sizes of the cached images. To keep the budget of
+the whole request, a host passes every image when one misses, or keys its cache
+by the whole request. `ModalityEntry::count_depends_on_request` names the
+families that need this.
 
 Nano Omni pixels. `decode_image` applies the EXIF orientation and puts an
 image with transparency over white, as vLLM's `MediaConnector` does.
@@ -2073,9 +2081,16 @@ The `mm_parity` test replays the 59 cases of
 **Video.** `Gemma4Spec.video` holds the `<|video|>` id and the
 `video_processor` knobs of `processor_config.json` (`max_soft_tokens`,
 `num_frames`). The resolver leaves video off (`capabilities()` reports none)
-for a block that it cannot honor, for `gemma4_unified`, and for a checkpoint
-without `video_token_id`. In a model directory, the tokenizer's `<|video|>`
-must also have that id, because the model finds video slots by it.
+for a block that it cannot honor, for `gemma4_unified`, for a checkpoint
+without `video_token_id`, and for a `configuration_files` list that can select
+another config. In a model directory, the tokenizer's `<|video|>`, start and end
+tokens must also have the ids of `config.json`: the model finds video slots by
+the first, and vLLM writes the other two around each frame. A non-empty
+`fast_tokenizer_files` also leaves video off. So does a `<|video|>` that
+`model.vocab`, `added_tokens` or a given `added_tokens_decoder` lacks: vLLM's
+tokenizer and the `tokenizers` library can then encode it as different ids.
+A `<|video|>` with `single_word` set also leaves video off: next to a word, it
+encodes as text.
 `Gemma4VideoSpec` selects each behavior by a field.
 The defaults follow transformers' `Gemma4VideoProcessor`:
 
@@ -2119,7 +2134,10 @@ of `processor_config.json`, but the crate does not read it.
 
 `models::hy_v4_vl::HyV4VlProcessor` (`ProcessorSpec::HyV4Vl`, JSON
 `"family": "hy_v4_vl"`) mirrors the image processor of vLLM 0.35.0, the engine
-that serves Hy4, for the images of `model_type: hy_v4_vl`. transformers'
+that serves Hy4, for the images of `model_type: hy_v4_vl`. Hy4-Flash
+and Hy4.1-Flash (`hy_v4_flash_vl`, or `hy_v4_flash` with a `vision_config`) take the
+same spec: vLLM loads `HYV4VLProcessor` for them, whatever processor class their
+files name. transformers'
 `HYV4VLProcessor` differs from it in the alpha decode, a request's `size` and
 the PIL backend. The resolver reads the image, start and end
 token ids from `config.json`, and the image processor from
@@ -2141,11 +2159,12 @@ token ids: the image start, end, pad and newline, and the video start, end and
 pad. For each id, it takes the token that the tokenizer names, else the token
 of the id. That token must have the id of `config.json`, or the
 `HYV4VLConfig` default. The resolver reads that id from one source only:
-exactly one added token in `tokenizer.json`, with an id of its own, which
-`model.vocab` and `added_tokens_decoder` do not contradict. It refuses the
-other cases as `Unsupported`, because vLLM can take some of them: an id that
-is not an integer, an id or a named token without such an added token, a
-`model.vocab` or `added_tokens_decoder` id that differs, a null
+exactly one added token in `tokenizer.json`, with an id of its own. That id
+must be the one that `tokenizers` gives the token on load (its `model.vocab`
+id, or the next id from the vocabulary size up), and `added_tokens_decoder`
+must not contradict it. It refuses the other cases as `Unsupported`, because
+vLLM can take some of them: an id that is not an integer, an id or a named
+token without such an added token, a loaded or `added_tokens_decoder` id that differs, a null
 `added_tokens_decoder`, a map of `additional_special_tokens`, and an
 `extra_special_tokens` entry that is not a string. `tokenizer_config.json`
 must not name versioned tokenizer files. The resolver also reads the video
@@ -2226,6 +2245,8 @@ because the image layout would count that wrapper as an image.
   `<{t:.1f} seconds>`, which the crate encodes alone as vLLM does, the image
   start token, `rows * (cols + 1)` video tokens and the image end token. The
   chat template puts the video start and end tokens around the placeholder.
+  When a start or end id equals the image or video placeholder id, `entry()`
+  has no entry for that modality: the layout counts the id as a second item.
 - **Positions.** Each frame takes an image's block of M-RoPE positions. The
   end token, label and start token between two frames advance as text.
 - **Engine fields.** As vLLM's own binder sends them: `pixel_values_videos`

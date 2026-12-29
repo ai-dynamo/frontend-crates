@@ -12,6 +12,8 @@
   "image_std": [0.5, 0.5, 0.5],
   "video": {
    "video_token_id": 120124,
+   "video_start_token_id": 120122,
+   "video_end_token_id": 120123,
    "fps": 2,
    "min_frames": 2,
    "max_frames": 1024,
