@@ -37,6 +37,9 @@ fn decode_composited(
         ImageFormat::Jpeg => return decode_rgb_exif_transposed(data, limits),
         // dimensions() reads one ICO entry, but the image crate decodes another.
         ImageFormat::Ico => return Err(MmError::unsupported("image: ICO is not supported here")),
+        ImageFormat::Tga if super::tga::declares_no_alpha(data) => {
+            return decode_rgb_exif_transposed(data, limits);
+        }
         ImageFormat::Tga if super::tga::five_bit_color(data) => {
             return Err(MmError::unsupported(
                 "tga: the alpha bit of 5-bit color is not mirrored",

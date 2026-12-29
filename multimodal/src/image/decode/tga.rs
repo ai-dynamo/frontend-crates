@@ -35,6 +35,19 @@ pub(super) fn looks_like_tga(data: &[u8]) -> bool {
     footer || start + minimum <= data.len() as u64
 }
 
+/// A true-color TGA whose TGA 2.0 extension sets the attributes type to 0, no
+/// alpha. Pillow then makes every pixel opaque, and the image crate keeps the alpha.
+pub(super) fn declares_no_alpha(data: &[u8]) -> bool {
+    let (Some(h), Some(footer)) = (data.first_chunk::<18>(), data.last_chunk::<26>()) else {
+        return false;
+    };
+    if h[2] & !8 != 2 || !matches!(h[16], 16 | 32) || !footer.ends_with(b"TRUEVISION-XFILE.\0") {
+        return false;
+    }
+    let offset = u32::from_le_bytes([footer[0], footer[1], footer[2], footer[3]]) as usize;
+    offset != 0 && data.get(offset.saturating_add(494)) == Some(&0)
+}
+
 /// A TGA with 15- or 16-bit pixels or color map entries. Pillow reads the top
 /// bit of each as inverted alpha, and the image crate drops that bit.
 pub(super) fn five_bit_color(data: &[u8]) -> bool {

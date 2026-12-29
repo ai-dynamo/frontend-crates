@@ -1824,4 +1824,52 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn tga_extension_without_alpha_makes_pixels_opaque_where_alpha_is_composited() {
+        let tga = |kind: u8, depth: u8, pixels: &[u8], attributes: Option<u8>| {
+            let mut out = vec![
+                0, 0, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, depth, 0x20,
+            ];
+            out.extend(pixels);
+            let offset = attributes.map_or(0, |_| out.len() as u32);
+            if let Some(attributes) = attributes {
+                let mut extension = vec![0; 495];
+                extension[..2].copy_from_slice(&495u16.to_le_bytes());
+                extension[494] = attributes;
+                out.extend(extension);
+            }
+            out.extend(offset.to_le_bytes());
+            out.extend([0; 4]);
+            out.extend(b"TRUEVISION-XFILE.\0");
+            out
+        };
+        // Red, then blue, each with alpha 0.
+        let bgra = [0, 0, 255, 0, 255, 0, 0, 0];
+        // Red with the alpha bit set, then blue with it clear.
+        let five_bit = [0x00, 0xfc, 0x1f, 0x00];
+        let red_blue = [255, 0, 0, 0, 0, 255].to_vec();
+        for (data, expected) in [
+            (tga(2, 32, &bgra, Some(0)), Some(red_blue.clone())),
+            (
+                tga(10, 32, &[[1].as_slice(), &bgra].concat(), Some(0)),
+                Some(red_blue.clone()),
+            ),
+            (tga(2, 16, &five_bit, Some(0)), Some(red_blue.clone())),
+            (tga(2, 32, &bgra, Some(3)), Some(vec![255; 6])),
+            (tga(2, 32, &bgra, None), Some(vec![255; 6])),
+            (tga(2, 16, &five_bit, Some(3)), None),
+        ] {
+            for decode in [decode_rgb_smart, decode_rgb_on_white] {
+                let result = decode(&data, &DecodeLimits::default());
+                match &expected {
+                    Some(rgb) => assert_eq!(result.unwrap(), (rgb.clone(), 1, 2)),
+                    None => assert!(
+                        matches!(result, Err(MmError::Unsupported { .. })),
+                        "{result:?}"
+                    ),
+                }
+            }
+        }
+    }
 }
