@@ -113,13 +113,15 @@ pub enum Glm5NextVideoFit {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Glm5NextVideoBudget {
+    /// Each video gets all of `max_image_tokens`, as the checkpoint's own
+    /// processor does, so a video's size does not depend on the request's
+    /// other videos.
+    /// Parity reference: transformers 5.19.0.
+    #[default]
+    PerVideo,
     /// Each of `n` videos gets `max_image_tokens / n`. Parity reference:
     /// SGLang 25c1c439.
-    #[default]
     Split,
-    /// Each video gets all of `max_image_tokens`. Parity reference:
-    /// transformers 5.19.0.
-    PerVideo,
 }
 
 /// GLM-5.3-Flash metadata-only processor. Pixel preprocessing is explicitly

@@ -267,6 +267,7 @@ impl Encoder for HuggingFaceTokenizer {
         Ok(Encoding::Sp(ids.into_iter().map(tk::Token::id).collect()))
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         let options = self.encode_options(self.options.add_special_tokens);
         let batch = self

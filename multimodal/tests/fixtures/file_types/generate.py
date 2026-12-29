@@ -33,6 +33,7 @@ spec = {
     "max_pixels": ip.size["longest_edge"],
     "image_mean": ip.image_mean,
     "image_std": ip.image_std,
+    "exif_transpose": True,
 }
 image_cases = []
 for names in [

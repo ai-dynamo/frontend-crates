@@ -25,7 +25,7 @@ import unified_history
 from replay_latest import PINNED_LATEST_V1
 import generation_workers
 from viewer_catalog import _index_unified_families
-from capture_stimulus import execution_outcome, select_peer_observation
+from capture_stimulus import execution_outcome, requires_native_tool_policy, select_peer_observation
 from replay_latest import latest_records
 from viewer_codec import typed_equal
 from capture_unified_job import build_job
@@ -214,10 +214,12 @@ def test_v1_history_refreshes_current_family_snapshots(family):
         assert {case["scenario"] for case in active.values()} == {
             case_id[len("UNIFIED."):].rsplit(".", 1)[0] for case_id in golden.build_cases(family)
         }
+    # Pinned replay verifies that the adapter rejects each omitted native-only request.
+    supported = {key for key, case in active.items() if not requires_native_tool_policy(case["request"]["init"])}
     for implementation in implementations:
         version, records = latest_records(ROOT, family, implementation, catalog=current)
         assert version == PINNED_LATEST_V1
-        assert records.keys() == active.keys()
+        assert records.keys() == supported
         for key, record in records.items():
             assert typed_equal(record["capture_input"], active[key]["request"])
             origin = record.get("producer_origin") or record[f"{implementation}_capture_provenance"]

@@ -3,9 +3,9 @@
 
 //! GLM-5.3-Flash video parity: `tests/fixtures/glm5_next_video/generate.py`
 //! records SGLang's GLM processor and transformers' `Glm5NextProcessor` on the
-//! same clips. With its default fields and `SparseClip::Walk` the crate must
-//! equal SGLang at each stage; with transformers' fields and the checkpoint's
-//! frame rule it must equal transformers.
+//! same clips. With the `Split` budget, the default fit and `SparseClip::Walk`
+//! the crate must equal SGLang at each stage; with the default budget,
+//! transformers' fit and the checkpoint's frame rule it must equal transformers.
 
 use std::collections::HashMap;
 
@@ -132,11 +132,15 @@ fn grid(item: &ProcessedItem) -> Vec<i64> {
     grid.clone()
 }
 
-/// The fields of transformers' `Glm5NextVideoProcessor`.
+/// The fit of transformers' `Glm5NextVideoProcessor`.
 fn follow_hf(mut pixels: Glm5NextImageSpec) -> Glm5NextImageSpec {
-    let video = pixels.planner.video.as_mut().unwrap();
-    video.fit = Glm5NextVideoFit::Pad;
-    video.budget = Glm5NextVideoBudget::PerVideo;
+    pixels.planner.video.as_mut().unwrap().fit = Glm5NextVideoFit::Pad;
+    pixels
+}
+
+/// SGLang's budget, which splits `max_image_tokens` across a request's videos.
+fn follow_sglang(mut pixels: Glm5NextImageSpec) -> Glm5NextImageSpec {
+    pixels.planner.video.as_mut().unwrap().budget = Glm5NextVideoBudget::Split;
     pixels
 }
 
@@ -149,6 +153,7 @@ fn check(
     sparse_clip: SparseClip,
     want: &Reference,
 ) -> Result<(), MmError> {
+    let split = pixels.planner.video.as_ref().unwrap().budget == Glm5NextVideoBudget::Split;
     let spec = ProcessorSpec::Glm5NextImage(pixels);
     let Some(FrameRule::GlmWalk(walk)) = spec.frame_rule()? else {
         panic!("{name}: a glm5_next spec with video has a GLM walk");
@@ -194,11 +199,22 @@ fn check(
             }
         });
     }
+    let mut alone = Vec::new();
     for item in media.iter().filter(|m| m.modality() == Modality::Video) {
-        assert!(
-            matches!(family.process_item(item), Err(MmError::Unsupported { .. })),
-            "{name}: a video needs its request (process_items)"
-        );
+        let item = family.process_item(item);
+        if split {
+            assert!(
+                matches!(item, Err(MmError::Unsupported { .. })),
+                "{name}: a split video needs its request (process_items)"
+            );
+        } else {
+            let item = item?;
+            alone.push((
+                grid(&item),
+                item.feature_token_count,
+                digest(&f32_bytes(&item)),
+            ));
+        }
     }
 
     let items = family.process_items(&case.prompt_ids, &media)?;
@@ -214,6 +230,18 @@ fn check(
         want.pixel_values_videos_blake3,
         "{name}: pixel_values_videos"
     );
+    if !split {
+        let batch: Vec<_> = (videos.iter())
+            .map(|item| {
+                (
+                    grid(item),
+                    item.feature_token_count,
+                    digest(&f32_bytes(item)),
+                )
+            })
+            .collect();
+        assert_eq!(alone, batch, "{name}: process_item equals process_items");
+    }
 
     let layout = family.layout_with_text(
         &case.prompt_ids,
@@ -270,8 +298,14 @@ fn video_pipeline_matches_sglang_and_hf() {
         assert_eq!(pixels, want, "{name}: resolved pixel spec");
         assert!(case.sglang.mrope_blake3.is_some(), "{name}: SGLang M-RoPE");
 
-        check(name, &case, pixels.clone(), SparseClip::Walk, &case.sglang)
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        check(
+            name,
+            &case,
+            follow_sglang(pixels.clone()),
+            SparseClip::Walk,
+            &case.sglang,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
         let hf = follow_hf(pixels);
         match &case.hf {
             Outcome::Items(want) => check(

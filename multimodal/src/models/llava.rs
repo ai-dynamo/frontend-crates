@@ -7,14 +7,16 @@
 //! ([`crate::models::clip`]) gives one `[1, 3, H, W]` crop per image, and each
 //! `<image>` expands to one copy of itself per vision feature.
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::models::clip::ClipPipeline;
 use crate::models::qwen_vl::Resampler;
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
+    try_vec,
 };
 use crate::token_layout::layout_by_placeholder;
-use crate::{MmError, Result};
+use crate::{MmError, Result, error_text};
 
 /// Resolved processor params: the ids and the vision tower from `config.json`,
 /// the knobs from `preprocessor_config.json`.
@@ -116,6 +118,11 @@ impl LlavaProcessor {
 }
 
 impl MmFamilyProcessor for LlavaProcessor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, unbatch};
+        Ok(vec![batched("pixel_values", false, unbatch(item.feature))])
+    }
+
     /// `transformers.image_utils.load_image`: the EXIF orientation applied,
     /// then `convert("RGB")`.
     fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
@@ -141,7 +148,9 @@ impl MmFamilyProcessor for LlavaProcessor {
 
     fn process_item(&self, media: &DecodedMedia) -> Result<ProcessedItem> {
         let DecodedMedia::Image { rgb, height, width } = media else {
-            return Err(MmError::unsupported("llava: expects an RGB image"));
+            return Err(MmError::unsupported(error_text(format_args!(
+                "llava: expects an RGB image"
+            ))));
         };
         let pixel_values = self.clip.pixel_values(rgb, *height, *width)?;
         let [crop_h, crop_w] = self.clip.crop_size();
@@ -149,7 +158,7 @@ impl MmFamilyProcessor for LlavaProcessor {
             modality: media.modality(),
             feature_token_count: self.count,
             feature: Tensor {
-                shape: vec![1, 3, crop_h, crop_w],
+                shape: try_vec([1, 3, crop_h, crop_w])?,
                 data: TensorData::F32(pixel_values),
             },
             aux: Vec::new(),

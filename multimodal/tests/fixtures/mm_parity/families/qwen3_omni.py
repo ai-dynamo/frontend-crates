@@ -71,7 +71,7 @@ def cases(model_dir):
 
 
 def spec(image_processor, config):
-    """The spec `spec_from_hf_configs` resolves for this processor."""
+    """The spec `spec_from_hf_configs` resolves for this processor, with the EXIF switch on."""
     assert type(image_processor).__name__ == "Qwen2VLImageProcessor"
     assert image_processor.resample == 3 and image_processor.rescale_factor == 1 / 255
     return {
@@ -85,6 +85,8 @@ def spec(image_processor, config):
         "max_pixels": image_processor.size.longest_edge,
         "image_mean": [float(x) for x in image_processor.image_mean],
         "image_std": [float(x) for x in image_processor.image_std],
+        # transformers' `load_image` applies the EXIF orientation.
+        "exif_transpose": True,
     }
 
 

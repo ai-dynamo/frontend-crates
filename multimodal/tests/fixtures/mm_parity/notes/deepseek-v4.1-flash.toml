@@ -2,3 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # One sentence for each difference from HF in deepseek-v4.1-flash.json. README.md, "The report",
 # gives the format. A comment names the code that the sentence rests on.
+
+[sglang]
+# sglang 011488691a srt/multimodal/media_io.py load_image: _apply_exif_orientation by default;
+# the checkpoint's inference/image_processor.py load_image runs only convert("RGB").
+"features, ids, offsets, n_vit_h, n_vit_w" = "SGLang applies the EXIF orientation of an image before the processor runs, and HF's reference does not, so an image with an EXIF turn gets another ViT grid and another number of image tokens."

@@ -40,8 +40,10 @@ use crate::models::step3_vl::{Step3VlProcessor, Step3VlSizing, Step3VlSpec};
 use crate::{MmError, Result};
 use serde_json::{Map, Value, json};
 
+mod entry;
 mod facts;
 mod media_settings;
+pub use entry::{Marker, ModalityEntry};
 pub use facts::{MediaTokenIds, ModelFacts, PositionKind, ResizeOwner};
 pub use media_settings::{
     MediaSettings, MediaSpecs, MediaStage, MediaStageKind, ModalitySettings, ModalitySpec,
@@ -71,8 +73,8 @@ pub enum ProcessorSpec {
     /// Inkling and Inkling-Small images: a Lanczos rescale of the long edge, no
     /// EXIF transpose, and bfloat16 patches. Parity reference: SGLang a8f2d96a8f.
     Inkling(InklingSpec),
-    /// Inkling 2 image counts as transformers' `Inkling2Processor` gives them;
-    /// pixel processing is unsupported.
+    /// Inkling 2 images as vLLM's `Inkling2ImageProcessor` gives them: no EXIF
+    /// orientation, transparency over a checkerboard, no resize, and raw patches.
     Inkling2(Inkling2Spec),
     /// Kimi-K3 and K3.1 images. The prompt expansion prints each image's size,
     /// which `layout_with_text` and `layout_from_metadata_with_text` encode
@@ -197,6 +199,7 @@ impl TryFrom<Value> for ProcessorSpec {
 pub fn build_processor(
     spec: ProcessorSpec,
 ) -> Result<Box<dyn crate::processor::MmFamilyProcessor>> {
+    crate::buffers::limit();
     match spec {
         #[cfg(feature = "audio")]
         ProcessorSpec::Qwen3Asr(spec) => Ok(Box::new(Qwen3AsrProcessor::new(spec)?)),
@@ -346,7 +349,9 @@ fn spec_from_sources(config: &Value, sources: &ProcessorSources) -> Result<Proce
             sources,
             !sources.processor.is_empty(),
         )?)),
-        Some("hy_v4_vl") => Ok(ProcessorSpec::HyV4Vl(resolve_hy_v4_vl(config, sources)?)),
+        Some(_) if hy_v4_vl_model(config) => {
+            Ok(ProcessorSpec::HyV4Vl(resolve_hy_v4_vl(config, sources)?))
+        }
         Some("gemma4" | "gemma4_unified") => {
             // The one processor file: processor_config.json, else the flat image file.
             let file = if sources.processor.is_empty() {
@@ -457,6 +462,7 @@ fn resolve_deepseek_v41(config: &Value, pre: &Value) -> Result<DeepseekV41Spec> 
     Ok(DeepseekV41Spec {
         image_token_id,
         geometry,
+        exif_transpose: false,
     })
 }
 
@@ -852,6 +858,7 @@ fn resolve_inkling(config: &Value) -> Result<InklingSpec> {
         // OpenAI CLIP's, which SGLang names `IMAGE_MEAN` and `IMAGE_STD`.
         image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
         image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+        exif_transpose: false,
     };
     InklingProcessor::new(spec.clone())?;
     Ok(spec)
@@ -933,6 +940,7 @@ const INKLING2_IMAGE_KEYS: &[&str] = &[
 /// processor's `size`, and the `tokenizer.json` id of the image token. The
 /// tokenizer's own `image_token` names that token, else `processor_config.json`
 /// does, else it is `<|unused_200054|>`. `config.json` gives only `model_type`.
+/// The id of `<|content_image|>` is the one that vLLM's renderer writes.
 fn resolve_inkling2(
     dir: &ModelDir,
     config: &Value,
@@ -1656,7 +1664,12 @@ fn resolve_inkling2(
             "inkling2: tokenizer.json has a flag or a merge that tokenizers refuses",
         ));
     }
-    let loaded = loaded_ids(&added.model.vocab, &added.added_tokens);
+    let vocab = &added.model.vocab;
+    let loaded = loaded_ids(
+        vocab.len(),
+        |content| vocab.get(content).copied(),
+        added.added_tokens.iter().map(|row| row.content.as_str()),
+    );
     let decoder = (tokenizer_config["added_tokens_decoder"]
         .as_object()
         .into_iter()
@@ -1764,10 +1777,23 @@ fn resolve_inkling2(
             "inkling2: image token id {image_token_id} is not below text_config.vocab_size {rows}"
         )));
     }
+    // vLLM's renderer takes the id from `get_vocab`, where an added token wins over the vocabulary.
+    let content_image_id = (loaded.get("<|content_image|>"))
+        .or_else(|| added.model.vocab.get("<|content_image|>"))
+        .map(|id| {
+            i32::try_from(*id)
+                .map_err(|_| MmError::invalid_input("inkling2: <|content_image|> is not an i32 id"))
+        })
+        .transpose()?;
     Ok(Inkling2Spec {
         image_token_id,
+        content_image_id,
         patch_height,
         patch_width,
+        image_mean: None,
+        image_std: None,
+        bfloat16: false,
+        temporal_patch_size: 1,
     })
 }
 
@@ -2058,7 +2084,8 @@ fn processor_sources_in(dir: &ModelDir) -> Result<ProcessorSources> {
 /// placeholder count from `config.json` and refuses a `processor_config.json`
 /// field that disagrees. It also refuses the processor class that `AutoProcessor`
 /// selects when that class belongs to another family, and so does an `hy_v4_vl` directory.
-/// An `hy_v4_vl` directory also needs `tokenizer.json`: the image token that
+/// An HY4-VL directory (`hy_v4_vl`, `hy_v4_flash_vl`, or `hy_v4_flash` with a
+/// `vision_config`) also needs `tokenizer.json`: the image token that
 /// `HYV4VLProcessor` takes from the tokenizer must have the `config.json` id, which
 /// [`spec_from_hf_configs`] takes as it is.
 /// A directory without `config.json`, or with one that says `mistral_large4`,
@@ -2206,6 +2233,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                         Some(AddedToken {
                             id: id.parse().ok()?,
                             content,
+                            single_word: token["single_word"].clone(),
                         })
                     }));
             }
@@ -2221,7 +2249,7 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                 resolve_llava_next(&config, &sources, processor_file).map(ProcessorSpec::LlavaNext)
             }
         }
-        Some("hy_v4_vl") => {
+        Some(_) if hy_v4_vl_model(&config) => {
             let sources = processor_sources_in(dir)?;
             check_auto_processor_class(dir, &config, &sources)?;
             let spec = resolve_hy_v4_vl(&config, &sources)?;
@@ -2255,7 +2283,8 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                     "hy_v4_vl: additional_special_tokens {tokens} cannot be honored"
                 )));
             }
-            let tokenizer = NemotronTokenizer::<Value>::parse(&tokenizer()?)?;
+            let tokenizer = NemotronTokenizer::<ModelVocab>::parse(&tokenizer()?)?;
+            let loaded = tokenizer.loaded_ids();
             // vLLM's `HYV4VLProcessor` takes the token that the tokenizer names for each id,
             // else the id's own token, and refuses the id when the token maps elsewhere.
             for (key, _) in HY_V4_VL_TOKEN_IDS {
@@ -2303,20 +2332,11 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                         "hy_v4_vl: tokenizer_config.json added_tokens_decoder gives {token} another id than tokenizer.json, which cannot be honored"
                     )));
                 }
-                // The tokenizer encodes the token by its `model.vocab` entry when it has one,
-                // the last one in a Unigram list.
-                let vocab = &tokenizer.model["vocab"];
-                let entry = match vocab.as_array() {
-                    Some(pieces) => (pieces.iter())
-                        .rposition(|piece| piece[0] == token)
-                        .map(|at| json!(at)),
-                    None => vocab.get(&token).cloned(),
-                };
-                if let Some(vocab) = entry
-                    && vocab.as_i64() != Some(mapped.into())
+                if let Some(encoded) = loaded.get(token.as_str())
+                    && i64::from(*encoded) != i64::from(mapped)
                 {
                     return Err(MmError::unsupported(format!(
-                        "hy_v4_vl: tokenizer.json maps {token} to {mapped} in added_tokens and to {vocab} in model.vocab, which cannot be honored"
+                        "hy_v4_vl: tokenizer.json maps {token} to {mapped} in added_tokens but tokenizers loads it as {encoded}, which cannot be honored"
                     )));
                 }
                 if mapped != id {
@@ -2350,7 +2370,8 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
             ];
             // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
             let added = NemotronTokenizer::<ModelVocab>::parse(&tokenizer()?)?;
-            let token_id = |content: &str| match added.model.vocab[content].as_i64() {
+            let vocab = &added.model.vocab;
+            let token_id = |content: &str| match vocab[content].as_i64() {
                 Some(id) => i32::try_from(id).map_err(|_| {
                     MmError::invalid_input(format!("gemma4: tokenizer.json maps {content} to {id}"))
                 }),
@@ -2375,28 +2396,56 @@ fn spec_from_files(dir: &ModelDir) -> Result<ProcessorSpec> {
                 token_id(content)
             };
             let mut config = config.clone();
-            for (field, key) in [
-                ("image_token_id", "image_token"),
-                ("boi_token_id", "boi_token"),
-                ("eoi_token_id", "eoi_token"),
+            let mut wrappers_agree = true;
+            for (field, key, default) in [
+                ("image_token_id", "image_token", 258_880),
+                ("boi_token_id", "boi_token", 255_999),
+                ("eoi_token_id", "eoi_token", 258_882),
             ] {
                 let id = json!(token(key)?);
-                // The model finds image slots by config.json's image_token_id, which
-                // Gemma4Config sets to 258880 when absent.
-                let model_id = config.get(field).cloned().unwrap_or_else(|| json!(258_880));
+                // The model reads config.json's ids, which Gemma4Config defaults when absent:
+                // image slots by image_token_id, and vLLM's frame wrappers by boi and eoi.
+                let model_id = config.get(field).cloned().unwrap_or_else(|| json!(default));
                 if field == "image_token_id" && !model_id.is_null() && model_id != id {
                     return Err(MmError::invalid_input(format!(
                         "gemma4: the model's image_token_id {model_id} is not the tokenizer's image_token {id}"
                     )));
                 }
+                wrappers_agree &= field == "image_token_id" || model_id == id;
                 config[field] = id;
             }
-            // Gemma4Processor names <|video|> itself, and the model finds video slots by
-            // config.json's video_token_id: unless both name one token, the video stays off.
-            let video = (token_id("<|video|>").ok())
-                .map(|id| json!(id))
-                .filter(|id| *id == config["video_token_id"]);
-            config["video_token_id"] = video.unwrap_or(Value::Null);
+            // transformers may load a fast_tokenizer_files entry in place of tokenizer.json,
+            // which can move the ids that each frame takes.
+            let versioned = (tokenizer_config.as_ref())
+                .map(|document| &document["fast_tokenizer_files"])
+                .is_some_and(|files| {
+                    !files.is_null() && files.as_array().is_none_or(|files| !files.is_empty())
+                });
+            // Loaders number a token that the vocabulary lacks in different orders, transformers
+            // reads added_tokens_decoder first, and a `single_word` marker next to a word is text.
+            let whole = |single_word: Vec<&Value>| {
+                !single_word.is_empty() && single_word.iter().all(|flag| **flag != true)
+            };
+            let rows = (added.added_tokens.iter())
+                .filter(|token| token.content == "<|video|>")
+                .map(|token| &token.single_word);
+            let added_everywhere = whole(rows.collect())
+                && (tokenizer_config.as_ref())
+                    .and_then(|document| document.get("added_tokens_decoder"))
+                    .is_none_or(|decoder| {
+                        let rows = (decoder.as_object().into_iter())
+                            .flat_map(Map::values)
+                            .filter(|token| marker(token) == Some("<|video|>"))
+                            .map(|token| &token["single_word"]);
+                        whole(rows.collect())
+                    });
+            if !wrappers_agree
+                || versioned
+                || !added_everywhere
+                || vocab["<|video|>"] != config["video_token_id"]
+            {
+                config["video_token_id"] = Value::Null;
+            }
             resolve_gemma4(&config, &sources, &selectors).map(ProcessorSpec::Gemma4)
         }
         _ => spec_from_sources(&config, &processor_sources_in(dir)?),
@@ -2549,6 +2598,7 @@ fn resolve_qwen_vl(config: &Value, knobs: &Map<String, Value>) -> Result<QwenVlS
         vision_start_token_id: optional_token_id(config, "vision_start_token_id")?,
         vision_end_token_id: optional_token_id(config, "vision_end_token_id")?,
         video: None,
+        exif_transpose: false,
     })
 }
 
@@ -2720,6 +2770,8 @@ const NEMOTRON_VL_VIDEO: &[&str] = &["video_target_num_patches", "video_maintain
 struct AddedToken {
     id: i32,
     content: String,
+    #[serde(default)]
+    single_word: Value,
 }
 
 /// An Inkling 2 `tokenizer.json`, read apart from the shared reader so that the
@@ -2810,18 +2862,18 @@ fn flag<'de, D: serde::Deserializer<'de>>(
 /// ignores a declared id: a vocabulary entry keeps its id, and each new token
 /// takes the next id from the vocabulary size up.
 fn loaded_ids<'a>(
-    vocab: &std::collections::HashMap<String, u32>,
-    added: &'a [Inkling2Row],
+    vocab_size: usize,
+    vocab_id: impl Fn(&str) -> Option<u32>,
+    added: impl Iterator<Item = &'a str>,
 ) -> std::collections::HashMap<&'a str, u32> {
-    let mut next = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
+    let mut next = u32::try_from(vocab_size).unwrap_or(u32::MAX);
     let mut ids = std::collections::HashMap::new();
-    for token in added.iter().filter(|token| !token.content.is_empty()) {
-        let content = token.content.as_str();
+    for content in added.filter(|content| !content.is_empty()) {
         if ids.contains_key(content) {
             continue;
         }
-        let id = match vocab.get(content) {
-            Some(id) => *id,
+        let id = match vocab_id(content) {
+            Some(id) => id,
             None => {
                 let id = next;
                 next = next.saturating_add(1);
@@ -2833,12 +2885,37 @@ fn loaded_ids<'a>(
     ids
 }
 
-/// The vocabulary of a `tokenizer.json` model. `tokenizers` gives an added
-/// token the vocabulary's id when the vocabulary has the token.
+/// The vocabulary of a `tokenizer.json` model: a map, or a Unigram list.
 #[derive(Default, serde::Deserialize)]
 struct ModelVocab {
     #[serde(default)]
     vocab: Value,
+}
+
+impl ModelVocab {
+    /// The id of `content`, the last one in a Unigram list.
+    fn id(&self, content: &str) -> Option<u32> {
+        let id = match self.vocab.as_array() {
+            Some(pieces) => pieces.iter().rposition(|piece| piece[0] == content)? as u64,
+            None => self.vocab[content].as_u64()?,
+        };
+        u32::try_from(id).ok()
+    }
+
+    fn len(&self) -> usize {
+        match &self.vocab {
+            Value::Array(pieces) => pieces.len(),
+            Value::Object(ids) => ids.len(),
+            _ => 0,
+        }
+    }
+}
+
+impl NemotronTokenizer<ModelVocab> {
+    fn loaded_ids(&self) -> std::collections::HashMap<&str, u32> {
+        let added = self.added_tokens.iter().map(|token| token.content.as_str());
+        loaded_ids(self.model.len(), |content| self.model.id(content), added)
+    }
 }
 
 /// The parts of a Nemotron `tokenizer.json` that resolution reads. The image
@@ -2992,6 +3069,7 @@ fn resolve_nemotron_vl(
         max_model_len: knobs.max_model_len,
         image_mean: knobs.norm_mean,
         image_std: knobs.norm_std,
+        exif_transpose: false,
         tile_rule: NemotronVlTileRule::ClosestPatch,
         request_budget: NemotronVlBudget::PerImage,
         // A placeholder that is one token or empty takes another expansion, which
@@ -3112,6 +3190,7 @@ fn resolve_nemotron_nano_omni(
         max_model_len,
         image_mean: geometry.norm_mean,
         image_std: geometry.norm_std,
+        exif_transpose: false,
         tile_rule: NemotronVlTileRule::ClosestPatch,
         request_budget: NemotronVlBudget::Strict,
         video: resolve_nano_omni_video(config),
@@ -3347,6 +3426,7 @@ fn resolve_muse_spark(
         max_image_tokens: 4096,
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
+        exif_transpose: false,
     };
     let mut spec = MuseSparkOmniSpec {
         image,
@@ -4515,9 +4595,14 @@ fn resolve_gemma4(
         )
     })?;
     spec.resample = default_resampler(knobs);
-    // A video setting never fails a resolve: an unhonored block leaves video off.
-    spec.video =
-        (sources.video.as_ref()).and_then(|video| resolve_gemma4_video(&spec, video, config).ok());
+    // A video setting never fails a resolve: an unhonored block leaves video off. vLLM wraps
+    // frames in the ids of the config that `configuration_files` selects for its version.
+    let versioned = (config.get("configuration_files")).is_some_and(|files| {
+        (files.as_array()).is_none_or(|files| files.iter().any(|file| *file != "config.json"))
+    });
+    spec.video = (sources.video.as_ref())
+        .filter(|_| !versioned)
+        .and_then(|video| resolve_gemma4_video(&spec, video, config).ok());
     // The vision tower takes patches only at the geometry of config.json
     // vision_config; gemma4_unified takes each merged window of patches.
     let vision = |key: &str, default: u64| match &config["vision_config"][key] {
@@ -4559,6 +4644,9 @@ const HY_V4_VL_PINNED: &[(&str, Predicate)] = &[
     ("spatial_patch_size", |v| v.as_u64() == Some(1)),
     // vLLM resizes LANCZOS as BICUBIC.
     ("resample", |v| matches!(v.as_u64(), Some(1 | 3))),
+    ("resize_mode", |v| {
+        v.is_null() || v.as_str() == Some("stretch")
+    }),
     // On another device, torchvision resizes with another kernel.
     ("device", |v| v.is_null() || v.as_str() == Some("cpu")),
     // `AutoImageProcessor` reads a null class as missing.
@@ -4577,6 +4665,7 @@ const HY_V4_VL_FREE: &[&str] = &[
     "min_pixels",
     "max_pixels",
     "max_image_size",
+    "pad_value",
     "image_mean",
     "image_std",
     "do_sample_frames",
@@ -4597,6 +4686,16 @@ fn hy_v4_vl_image_class(class: &Value) -> bool {
         class.as_str(),
         Some("HYV4VLImageProcessor" | "HYV4VLImageProcessorFast" | "HYV4VLImageProcessorPil")
     )
+}
+
+/// `HYV4FlashConfig` loads an `hy_v4_flash` config with a `vision_config` as
+/// `hy_v4_flash_vl`, which takes the HY4-VL processor.
+fn hy_v4_vl_model(config: &Value) -> bool {
+    match config["model_type"].as_str() {
+        Some("hy_v4_vl" | "hy_v4_flash_vl") => true,
+        Some("hy_v4_flash") => !config["vision_config"].is_null(),
+        _ => false,
+    }
 }
 
 fn check_hy_v4_vl_knobs(knobs: &Map<String, Value>) -> Result<()> {
@@ -4772,20 +4871,60 @@ fn resolve_hy_v4_vl(config: &Value, sources: &ProcessorSources) -> Result<HyV4Vl
         "image_mean": knob("image_mean", json!([0.48145466, 0.4578275, 0.40821073])),
         "image_std": knob("image_std", json!([0.26862954, 0.26130258, 0.27577711])),
     });
+    // vLLM builds `HYV4VLVideoProcessor` from the image processor section too.
+    let video = json!({
+        "video_token_id": id("video_token_id"),
+        "video_start_token_id": id("video_start_token_id"),
+        "video_end_token_id": id("video_end_token_id"),
+        "fps": knob("fps", json!(2)),
+        "min_frames": knob("min_frames", json!(4)),
+        "max_frames": knob("max_frames", json!(100)),
+        "timestamp_token_per_frame": knob("timestamp_token_per_frame", json!(4)),
+        "timestamp_token_reserve": knob("timestamp_token_reserve", json!(2000)),
+        "video_max_image_size": knob("video_max_image_size", json!(1024)),
+        "max_pixels": bound("max_pixels", "longest_edge", 33_554_432),
+    });
     let mut spec: HyV4VlSpec = serde_json::from_value(fields).map_err(|error| {
         MmError::invalid_input_with_source(
-            "hy_v4_vl: config.json (image_token_id) or the image processor (patch_size, \
-             merge_size, size, image_mean, image_std) lacks a valid field",
+            "hy_v4_vl: config.json (image_token_id, video_token_id) or the image processor \
+             (patch_size, merge_size, size, image_mean, image_std) lacks a valid field",
             error,
         )
     })?;
+    // vLLM's `HYV4VLProcessor` refuses a null token id.
+    if let Some((key, _)) =
+        (HY_V4_VL_TOKEN_IDS.iter()).find(|(key, _)| config.get(*key).is_some_and(Value::is_null))
+    {
+        return Err(MmError::unsupported(format!(
+            "hy_v4_vl: config.json {key} = null cannot be honored"
+        )));
+    }
     spec.resample = default_resampler(knobs);
+    // A video mode that the crate does not run leaves video off and images on. The video
+    // processor defaults a missing mean or std to 0.5, and `num_frames` samples a count.
+    if ["image_mean", "image_std"]
+        .iter()
+        .all(|key| knobs.contains_key(*key))
+        && knobs.get("num_frames").is_none_or(Value::is_null)
+    {
+        spec.video = serde_json::from_value(video).ok();
+        // An image id that names a video wrapper would read the wrapper as an image.
+        let wrapper = ["video_start_token_id", "video_end_token_id"]
+            .into_iter()
+            .any(|key| id(key).as_i64() == Some(spec.image_token_id.into()));
+        if wrapper || HyV4VlProcessor::new(spec.clone()).is_err() {
+            spec.video = None;
+        }
+    }
     // The text embedding has `vocab_size` rows: a larger id fails the model. `HYV4VLConfig`
     // fills a missing text_config key from the top level, then from `HYV4Config`.
     let ids = [
         Some(spec.image_token_id),
         spec.image_start_token_id,
         spec.image_end_token_id,
+        spec.video.as_ref().map(|video| video.video_token_id),
+        (spec.video.as_ref()).and_then(|video| video.video_start_token_id),
+        (spec.video.as_ref()).and_then(|video| video.video_end_token_id),
     ];
     let vocab = match (config["text_config"].get("vocab_size")).or(config.get("vocab_size")) {
         None => 120832,
@@ -4906,6 +5045,7 @@ fn resolve_gemma4_video(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::hy_v4_vl::HyV4VlVideoSpec;
     use crate::models::qwen_vl::Qwen3VlVideo;
 
     /// The shared reader ignores a repeated key that it does not read, as transformers takes
@@ -5757,7 +5897,7 @@ mod tests {
             format!("{spec:?}"),
             "KimiK25Spec { image_token_id: 163605, patch_size: 14, merge_kernel_size: 2, \
              in_patch_limit: 16384, patch_limit_on_one_side: 512, image_mean: [0.5, 0.5, 0.5], \
-             image_std: [0.5, 0.5, 0.5], fixed_output_tokens: None }"
+             image_std: [0.5, 0.5, 0.5], fixed_output_tokens: None, exif_transpose: false }"
         );
         // save_pretrained nests the file and adds the video-only num_frames_per_chunk.
         let saved = KIMI_K25_PREPROCESSOR.replacen('{', r#"{"num_frames_per_chunk": 4,"#, 1);
@@ -6004,7 +6144,9 @@ mod tests {
     const GEMMA4_TOKENIZER: &str = r#"{"added_tokens": [
         {"id": 255999, "content": "<|image>"}, {"id": 258880, "content": "<|image|>"},
         {"id": 258882, "content": "<image|>"}, {"id": 258884, "content": "<|video|>"}
-    ]}"#;
+    ], "model": {"vocab": {
+        "<|image>": 255999, "<|image|>": 258880, "<image|>": 258882, "<|video|>": 258884
+    }}}"#;
 
     const HY4_CONFIG: &str = include_str!("../tests/fixtures/hy_v4_vl/config.json");
     const HY4_PROCESSOR: &str = include_str!("../tests/fixtures/hy_v4_vl/processor_config.json");
@@ -6024,12 +6166,16 @@ mod tests {
             {"id": 120122, "content": "<｜hy_video▁start:opensource｜>"},
             {"id": 120123, "content": "<｜hy_video▁end:opensource｜>"},
             {"id": 120124, "content": HY4_VIDEO_TOKEN},
-        ]})
+        ], "model": {"vocab": {
+            HY4_IMAGE_START: 120118, HY4_IMAGE_END: 120119, HY4_IMAGE_TOKEN: 120120,
+            HY4_IMAGE_NEWLINE: 120121, "<｜hy_video▁start:opensource｜>": 120122,
+            "<｜hy_video▁end:opensource｜>": 120123, HY4_VIDEO_TOKEN: 120124,
+        }}})
         .to_string()
     }
 
     #[test]
-    fn hy_v4_flash_has_no_native_spec() {
+    fn hy_v4_flash_takes_the_hy4_vl_spec() {
         // tencent/Hy4-flash at 1e3e4005: Hy4's files with these values.
         let mut config: Value = serde_json::from_str(HY4_CONFIG).unwrap();
         config["model_type"] = json!("hy_v4_flash");
@@ -6040,21 +6186,51 @@ mod tests {
         video["max_pixels"] = json!(61_440_000);
         video["min_pixels"] = json!(16384);
         video["size"] = json!({"longest_edge": 61_440_000, "shortest_edge": 16384});
+        // tencent/Hy4.1-flash at e0835510 adds these image values.
+        let mut flash41 = processor.clone();
+        flash41["image_processor"]["pad_value"] = json!(0);
+        flash41["image_processor"]["resize_mode"] = json!("stretch");
+        let mut padded = flash41.clone();
+        padded["image_processor"]["resize_mode"] = json!("pad");
         let (config, processor) = (config.to_string(), processor.to_string());
         let dir =
             std::env::temp_dir().join(format!("mm-registry-hy4-flash-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.json"), &config).unwrap();
         std::fs::write(dir.join("processor_config.json"), &processor).unwrap();
+        std::fs::write(dir.join("tokenizer.json"), hy4_tokenizer()).unwrap();
         let from_dir = spec_from_model_dir(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
-        for result in [spec_from_hf_configs(&config, &processor), from_dir] {
-            assert!(matches!(
-                result,
-                Err(MmError::Unsupported { message, .. })
-                    if message == r#"no native processor for model_type "hy_v4_flash""#
-            ));
+        // The video knobs come from the image section, as `HYV4VLProcessor.from_pretrained`
+        // reads them, so they are Hy4's.
+        let Ok(ProcessorSpec::HyV4Vl(want)) = spec_from_hf_configs(HY4_CONFIG, HY4_PROCESSOR)
+        else {
+            panic!("tencent/Hy4 resolves no HY4-VL spec");
+        };
+        let flash_vl = config.replace(r#""hy_v4_flash""#, r#""hy_v4_flash_vl""#);
+        for result in [
+            spec_from_hf_configs(&config, &processor),
+            spec_from_hf_configs(&flash_vl, &processor),
+            spec_from_hf_configs(&config, &flash41.to_string()),
+            from_dir,
+        ] {
+            assert!(
+                matches!(&result, Ok(ProcessorSpec::HyV4Vl(spec)) if *spec == want),
+                "{result:?}"
+            );
         }
+        assert!(matches!(
+            spec_from_hf_configs(&config, &padded.to_string()),
+            Err(MmError::Unsupported { message, .. })
+                if message == r#"hy_v4_vl: image processor knob resize_mode = "pad" cannot be honored"#
+        ));
+        let mut text: Value = serde_json::from_str(&config).unwrap();
+        text.as_object_mut().unwrap().remove("vision_config");
+        assert!(matches!(
+            spec_from_hf_configs(&text.to_string(), &processor),
+            Err(MmError::Unsupported { message, .. })
+                if message == r#"no native processor for model_type "hy_v4_flash""#
+        ));
     }
 
     #[test]
@@ -6214,11 +6390,11 @@ mod tests {
         let added: Value = serde_json::from_str(&hy4_tokenizer()).unwrap();
         let mut conflict = added.clone();
         conflict["model"]["vocab"][HY4_IMAGE_TOKEN] = json!(120000);
-        let mut agrees = added.clone();
-        agrees["model"]["vocab"][HY4_IMAGE_TOKEN] = json!(120120);
+        let mut absent = added.clone();
+        (absent["model"]["vocab"].as_object_mut().unwrap()).remove(HY4_IMAGE_TOKEN);
         // A Unigram vocab gives each piece the id of its position.
         let mut unigram = added.clone();
-        unigram["model"]["vocab"] = json!([["<unk>", 0.0], [HY4_IMAGE_TOKEN, 0.0]]);
+        unigram["model"]["vocab"] = json!([["<unk>", 0.0], [HY4_IMAGE_START, 0.0]]);
         let mut repeated = added.clone();
         repeated["added_tokens"][4]["id"] = json!(120124);
         let image_token = json!({"image_token": HY4_IMAGE_TOKEN});
@@ -6234,6 +6410,7 @@ mod tests {
                 &added,
             ),
             resolve(image_token.clone(), &conflict),
+            resolve(image_token.clone(), &absent),
             resolve(image_token.clone(), &unigram),
             resolve(with("video_start_token", json!(video_start)), &repeated),
             resolve(with("video_start_token", json!("!")), &added),
@@ -6259,7 +6436,7 @@ mod tests {
                 ),
                 &added,
             ),
-            resolve(image_token.clone(), &agrees),
+            resolve(image_token.clone(), &added),
         ];
         std::fs::remove_dir_all(&dir).unwrap();
         let [refused @ .., agrees] = results;
@@ -6274,8 +6451,9 @@ mod tests {
             messages,
             [
                 r#"hy_v4_vl: tokenizer_config.json fast_tokenizer_files ["tokenizer.5.0.0.json"] cannot be honored"#,
-                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens and to 120000 in model.vocab, which cannot be honored",
-                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens and to 1 in model.vocab, which cannot be honored",
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens but tokenizers loads it as 120000, which cannot be honored",
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁pad:opensource｜> to 120120 in added_tokens but tokenizers loads it as 6, which cannot be honored",
+                "hy_v4_vl: tokenizer.json maps <｜hy_image▁start:opensource｜> to 120118 in added_tokens but tokenizers loads it as 1, which cannot be honored",
                 "hy_v4_vl: tokenizer.json added_tokens give video_start_token <｜hy_video▁start:opensource｜> no single id, which cannot be honored",
                 "hy_v4_vl: tokenizer.json added_tokens give video_start_token ! no single id, which cannot be honored",
                 r#"hy_v4_vl: additional_special_tokens {"video_start_token":"<｜hy_video▁start:opensource｜>"} cannot be honored"#,
@@ -6381,6 +6559,25 @@ mod tests {
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
             resample: Resampler::AtenU8,
+            video: Some(HyV4VlVideoSpec {
+                video_token_id: 120124,
+                video_start_token_id: Some(120122),
+                video_end_token_id: Some(120123),
+                fps: 2.0,
+                min_frames: 2,
+                max_frames: 1024,
+                timestamp_token_per_frame: 6,
+                timestamp_token_reserve: 1000,
+                video_max_image_size: 1024,
+                max_pixels: 4_194_304,
+            }),
+        };
+        // The video processor reads the image's `max_pixels` and `size` as well.
+        let video_max = |max_pixels| {
+            Some(HyV4VlVideoSpec {
+                max_pixels,
+                ..spec.video.clone().unwrap()
+            })
         };
         assert_eq!(resolved(&config, &processor).unwrap(), spec);
         let without = |keys: &[&str]| {
@@ -6466,11 +6663,13 @@ mod tests {
                 spec.clone(),
                 HyV4VlSpec {
                     max_pixels: 65536,
+                    video: video_max(65536),
                     ..spec.clone()
                 },
                 HyV4VlSpec {
                     min_pixels: 1024,
                     max_pixels: 8192,
+                    video: video_max(8192),
                     ..spec.clone()
                 },
                 spec.clone(),
@@ -6480,6 +6679,52 @@ mod tests {
         // vLLM resizes LANCZOS as BICUBIC.
         let bicubic = edited(|p| p["image_processor"]["resample"] = json!(3));
         assert_eq!(resolved(&config, &bicubic).unwrap(), spec);
+        // A video mode that the crate does not run leaves video off and images on.
+        let images_only = HyV4VlSpec {
+            video: None,
+            ..spec.clone()
+        };
+        for processor in [
+            edited(|p| p["image_processor"]["fps"] = json!(0)),
+            // vLLM refuses `num_frames` next to an fps, and samples a count without one.
+            edited(|p| p["image_processor"]["num_frames"] = json!(3)),
+            edited(|p| {
+                p["image_processor"]["fps"] = Value::Null;
+                p["image_processor"]["num_frames"] = json!(3);
+            }),
+        ] {
+            assert_eq!(resolved(&config, &processor).unwrap(), images_only);
+        }
+        // The video processor defaults a missing mean or std to 0.5, not to CLIP's values.
+        for key in ["image_mean", "image_std"] {
+            let mut processor = processor.clone();
+            processor["image_processor"]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            assert_eq!(resolved(&config, &processor).unwrap().video, None, "{key}");
+        }
+        // A video id that names an image wrapper would read the wrapper as a video.
+        for id in [120118, 120119] {
+            let mut config = config.clone();
+            config["video_token_id"] = json!(id);
+            assert_eq!(resolved(&config, &processor).unwrap(), images_only, "{id}");
+        }
+        // An image id that names a video wrapper would read the wrapper as an image.
+        for (key, id) in [
+            ("image_token_id", 120122),
+            ("image_token_id", 120123),
+            ("video_start_token_id", 120120),
+            ("video_end_token_id", 120120),
+        ] {
+            let mut config = config.clone();
+            config[key] = json!(id);
+            let expected = HyV4VlSpec {
+                image_token_id: id,
+                ..images_only.clone()
+            };
+            assert_eq!(resolved(&config, &processor).unwrap(), expected, "{key}");
+        }
         // The crate reads no video processor.
         for processor in [
             edited(|p| p["video_processor"]["resample"] = json!(0)),
@@ -6592,17 +6837,23 @@ mod tests {
         // The text embedding of 120120 rows has no row for the image id.
         let mut vocab_120120 = config.clone();
         vocab_120120["text_config"]["vocab_size"] = json!(120120);
-        let mut vocab_120121 = config.clone();
-        vocab_120121["text_config"]["vocab_size"] = json!(120121);
+        let mut vocab_120124 = config.clone();
+        vocab_120124["text_config"]["vocab_size"] = json!(120124);
+        let mut vocab_120125 = config.clone();
+        vocab_120125["text_config"]["vocab_size"] = json!(120125);
+        let mut video_end_120125 = vocab_120125.clone();
+        video_end_120125["video_end_token_id"] = json!(120125);
         let mut top_vocab_120120 = config.clone();
         top_vocab_120120["vocab_size"] = json!(120120);
         // `HYV4VLConfig` takes the nested value first and refuses a null one.
         let mut null_vocab = config.clone();
         null_vocab["text_config"]["vocab_size"] = Value::Null;
         null_vocab["vocab_size"] = json!(120832);
-        assert_eq!(resolved(&vocab_120121, &processor).unwrap(), spec);
+        assert_eq!(resolved(&vocab_120125, &processor).unwrap(), spec);
         for (config, processor) in [
             (&vocab_120120, &processor),
+            (&vocab_120124, &processor),
+            (&video_end_120125, &processor),
             (&top_vocab_120120, &processor),
             (&null_vocab, &processor),
             (&null_image_token, &processor),
@@ -6614,6 +6865,17 @@ mod tests {
                 Err(MmError::InvalidInput { .. })
             ));
         }
+        // An omitted id takes its default; vLLM refuses a null one, as the directory loader does.
+        let mut null_video_start = config.clone();
+        null_video_start["video_start_token_id"] = Value::Null;
+        let Err(MmError::Unsupported { message, .. }) = resolved(&null_video_start, &processor)
+        else {
+            panic!("a null video_start_token_id must be refused");
+        };
+        assert_eq!(
+            message,
+            "hy_v4_vl: config.json video_start_token_id = null cannot be honored"
+        );
     }
 
     #[test]
@@ -7047,23 +7309,57 @@ mod tests {
             in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
             expected
         );
-        // Gemma4Processor takes its tokens from the tokenizer, not from config.json.
-        let boi_42 = GEMMA4_CONFIG.replace("255999", "42");
-        assert_eq!(
-            in_dir(&boi_42, GEMMA4_PROCESSOR, &json!({})).unwrap(),
-            expected
-        );
+        // Gemma4Processor takes its tokens from the tokenizer, not from config.json. vLLM
+        // wraps each frame in config.json's boi and eoi ids, so a mismatch leaves video off.
+        for config in [
+            GEMMA4_CONFIG.replace("255999", "42"),
+            GEMMA4_CONFIG.replace("258882", "42"),
+        ] {
+            assert_eq!(
+                in_dir(&config, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                image_only,
+                "{config}"
+            );
+        }
         let mut absent: Value = serde_json::from_str(GEMMA4_CONFIG).unwrap();
         let mut null = absent.clone();
         for key in ["image_token_id", "boi_token_id", "eoi_token_id"] {
             absent.as_object_mut().unwrap().remove(key);
             null[key] = Value::Null;
         }
-        for config in [absent, null] {
+        for (config, want) in [(absent, &expected), (null, &image_only)] {
             assert_eq!(
                 in_dir(&config.to_string(), GEMMA4_PROCESSOR, &json!({})).unwrap(),
-                expected,
+                *want,
                 "{config}"
+            );
+        }
+        // transformers may load another config or tokenizer for its version, so a list that
+        // can select one leaves video off.
+        let versioned =
+            GEMMA4_CONFIG.replace('}', r#", "configuration_files": ["config.5.0.0.json"]}"#);
+        assert_eq!(
+            in_dir(&versioned, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            image_only
+        );
+        assert_eq!(
+            gemma4(spec_from_hf_configs(&versioned, GEMMA4_PROCESSOR)).unwrap(),
+            image_only
+        );
+        let root_only = GEMMA4_CONFIG.replace('}', r#", "configuration_files": ["config.json"]}"#);
+        assert_eq!(
+            in_dir(&root_only, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+            expected
+        );
+        for (files, want) in [
+            (json!(["tokenizer.5.0.0.json"]), &image_only),
+            (json!([]), &expected),
+        ] {
+            let tokenizer = json!({ "fast_tokenizer_files": files });
+            assert_eq!(
+                in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &tokenizer).unwrap(),
+                *want,
+                "{tokenizer}"
             );
         }
         // The model finds video slots by config.json's video_token_id.
@@ -7077,20 +7373,92 @@ mod tests {
                 "{config}"
             );
         }
-        // tokenizers takes the vocabulary's id when the vocabulary has the token.
-        let vocab =
-            GEMMA4_TOKENIZER.replacen('{', r#"{"model": {"vocab": {"<|video|>": 258885}}, "#, 1);
-        std::fs::write(dir.join("tokenizer.json"), vocab).unwrap();
+        // The vocabulary's id wins over the declared one. For a token that the vocabulary lacks,
+        // transformers and tokenizers can assign different ids, so video stays off.
+        let video_moved =
+            GEMMA4_TOKENIZER.replace(r#""<|video|>": 258884"#, r#""<|video|>": 258885"#);
+        let video_absent = GEMMA4_TOKENIZER.replace(r#", "<|video|>": 258884"#, "");
+        for (tokenizer, moved_id, on) in [(video_moved, 258885, true), (video_absent, 3, false)] {
+            std::fs::write(dir.join("tokenizer.json"), tokenizer).unwrap();
+            assert_eq!(
+                in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                image_only,
+                "{moved_id}"
+            );
+            let moved = GEMMA4_CONFIG.replace("258884", &moved_id.to_string());
+            let video = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap().video;
+            assert_eq!(
+                video.map(|video| video.video_token_id),
+                on.then_some(moved_id)
+            );
+        }
+        std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
+        for (token, want) in [
+            (json!({"content": "<|video|>"}), &expected),
+            (
+                json!({"content": "<|video|>", "single_word": false}),
+                &expected,
+            ),
+            (
+                json!({"content": "<|video|>", "single_word": true}),
+                &image_only,
+            ),
+            (json!({"content": "<|audio|>"}), &image_only),
+        ] {
+            let decoder = json!({"added_tokens_decoder": {"258884": token}});
+            assert_eq!(
+                in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &decoder).unwrap(),
+                *want,
+                "{decoder}"
+            );
+        }
+        let single_word = GEMMA4_TOKENIZER.replace(
+            r#""content": "<|video|>"}"#,
+            r#""content": "<|video|>", "single_word": true}"#,
+        );
+        assert_ne!(single_word, GEMMA4_TOKENIZER);
+        // tokenizers keeps the flags of the last row.
+        let repeated = |single_word: bool| {
+            let mut tokenizer: Value = serde_json::from_str(GEMMA4_TOKENIZER).unwrap();
+            tokenizer["added_tokens"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id": 258884, "content": "<|video|>", "single_word": single_word}));
+            tokenizer.to_string()
+        };
+        for (tokenizer, want) in [
+            (single_word, &image_only),
+            (repeated(true), &image_only),
+            (repeated(false), &expected),
+        ] {
+            std::fs::write(dir.join("tokenizer.json"), &tokenizer).unwrap();
+            assert_eq!(
+                in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
+                *want,
+                "{tokenizer}"
+            );
+        }
+        std::fs::write(dir.join("tokenizer.json"), GEMMA4_TOKENIZER).unwrap();
+        let decoder = json!({"added_tokens_decoder": {
+            "258884": {"content": "<|video|>"},
+            "258885": {"content": "<|video|>", "single_word": true}
+        }});
+        assert_eq!(
+            in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &decoder).unwrap(),
+            image_only
+        );
+        // Text gives a vocabulary entry's id only when the entry is also an added token.
+        let vocab_only =
+            GEMMA4_TOKENIZER.replace(r#", {"id": 258884, "content": "<|video|>"}"#, "");
+        assert_ne!(vocab_only, GEMMA4_TOKENIZER);
+        std::fs::write(dir.join("tokenizer.json"), vocab_only).unwrap();
         assert_eq!(
             in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({})).unwrap(),
             image_only
         );
-        let moved = GEMMA4_CONFIG.replace("258884", "258885");
-        let video = in_dir(&moved, GEMMA4_PROCESSOR, &json!({})).unwrap().video;
-        assert_eq!(video.unwrap().video_token_id, 258885);
-        let vocab =
-            GEMMA4_TOKENIZER.replacen('{', r#"{"model": {"vocab": {"<|image|>": 258885}}, "#, 1);
-        std::fs::write(dir.join("tokenizer.json"), vocab).unwrap();
+        let image_moved =
+            GEMMA4_TOKENIZER.replace(r#""<|image|>": 258880"#, r#""<|image|>": 258885"#);
+        std::fs::write(dir.join("tokenizer.json"), image_moved).unwrap();
         for config in [
             GEMMA4_CONFIG.to_owned(),
             GEMMA4_CONFIG.replace(r#""image_token_id": 258880,"#, ""),
@@ -7127,8 +7495,12 @@ mod tests {
             ),
             (json!({"extra_special_tokens": ["<|video|>"]}), 255999),
         ] {
-            let resolved = in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &tokenizer);
-            assert_eq!(resolved.unwrap().boi_token_id, boi, "{tokenizer}");
+            let resolved = in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &tokenizer).unwrap();
+            assert_eq!(
+                (resolved.boi_token_id, resolved.video.is_some()),
+                (boi, boi == 255999),
+                "{tokenizer}"
+            );
         }
         assert!(matches!(
             in_dir(GEMMA4_CONFIG, GEMMA4_PROCESSOR, &json!({"boi_token": null})),

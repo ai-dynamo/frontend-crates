@@ -117,8 +117,20 @@ fn capture_record(
         Err(CaptureFailure::Unavailable(reason)) => {
             record.insert("unavailable".into(), reason.into());
         }
-        Err(CaptureFailure::Error(error)) => {
-            record.insert("error".into(), error.into());
+        Err(failure) => {
+            let observation = failure.error_observation().unwrap();
+            if let Some(detail) = observation
+                .get("detail")
+                .and_then(serde_json::Value::as_str)
+            {
+                record.insert("error".into(), detail.into());
+                record.insert(
+                    "capture_observation".into(),
+                    common::json_to_yaml_value(&serde_json::json!({"error": observation})),
+                );
+            } else {
+                record.insert("error".into(), common::json_to_yaml_value(&observation));
+            }
         }
     }
     serde_yaml::Value::Mapping(record)
@@ -130,6 +142,8 @@ fn requires_request_init(init: &common::Init) -> bool {
         || init.named_tool.is_some()
         || init.structural_tag.is_some()
         || init.model_context.is_some()
+        || init.reject_malformed_tool_calls
+        || init.finish_at_eos
 }
 
 fn unavailable_init(init: &common::Init, native: bool, family: &str) -> bool {

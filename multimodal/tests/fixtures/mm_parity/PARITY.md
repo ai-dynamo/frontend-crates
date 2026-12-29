@@ -11,12 +11,12 @@ included, and one for each known gap of the crate.
 
 | model | cases | crate gaps | dynamo-multimodal | SGLang | vLLM | llm-multimodal |
 | --- | ---: | ---: | --- | --- | --- | --- |
-| [DeepSeek-V4.1-Flash](parity/deepseek-v4.1-flash.md) | 32 | 0 | same | same | - | - |
+| [DeepSeek-V4.1-Flash](parity/deepseek-v4.1-flash.md) | 32 | 0 | same | features, ids, n_vit_h, n_vit_w, offsets | - | - |
 | [gemma-4-12B](parity/gemma-4-12B.md) | 49 | 0 | same | - | features | features, shapes, positions, omits mrope |
 | [gemma-4-31B-it](parity/gemma-4-31B-it.md) | 59 | 0 | same | - | features | omits mrope, features, positions |
 | [GLM-5.3-Flash](parity/glm-5.3-flash.md) | 26 | 0 | mrope, features | mrope, features | features | features, omits mrope, grid, rejects |
 | [Hy4](parity/hy4.md) | 71 | 8 | features, shapes, grid, ids, mrope, offsets, known gaps | - | features, shapes, grid, ids, mrope, offsets | - |
-| [Inkling-2-Mini](parity/inkling-2-mini.md) | 31 | 0 | same | - | - | - |
+| [Inkling-2-Mini](parity/inkling-2-mini.md) | 84 | 10 | features, grid, shapes, ids, offsets, known gaps | - | features, grid, shapes, ids, offsets, accepts | - |
 | [Inkling-Small](parity/inkling-small.md) | 27 | 0 | features, shapes, ids, offsets | features, shapes, ids, offsets | - | - |
 | [Kimi-K2.5](parity/kimi-k2.5.md) | 64 | 0 | same | - | - | cannot run |
 | [Kimi-K3](parity/kimi-k3.md) | 66 | 9 | known gaps | same | features, n/a, accepts | cannot run |
@@ -24,7 +24,7 @@ included, and one for each known gap of the crate.
 | [llava-1.5-7b-hf](parity/llava-1.5.md) | 47 | 1 | known gaps | - | - | - |
 | [llava-v1.6-mistral-7b-hf](parity/llava-v1.6-mistral-7b.md) | 50 | 0 | same | - | - | - |
 | [Mistral-Large-4-1T-A52B](parity/mistral-large-4.md) | 41 | 3 | known gaps | cannot run | features, rejects | cannot run |
-| [Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16](parity/nemotron-3-nano-omni.md) | 35 | 2 | ids, offsets, rejects, known gaps | - | ids, offsets, accepts, rejects | - |
+| [Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16](parity/nemotron-3-nano-omni.md) | 36 | 2 | features, shapes, imgs_sizes, ids, offsets, rejects, known gaps | - | features, shapes, imgs_sizes, ids, offsets, accepts, rejects | - |
 | [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](parity/nemotron-3.5-super-vl.md) | 33 | 1 | features, shapes, ids, offsets, rejects | features, shapes, ids, offsets, accepts, rejects | features, shapes, ids, offsets, accepts, rejects | cannot run |
 | [Phi-3.5-vision-instruct](parity/phi-3.5-vision.md) | 34 | 0 | same | - | - | - |
 | [Qwen2-VL-2B-Instruct](parity/qwen2-vl.md) | 5 | 0 | same | same | same | omits mrope, features |

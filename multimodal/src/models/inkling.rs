@@ -13,13 +13,16 @@
 //! token per patch. Parity reference: SGLang a8f2d96a8f, `InklingImageProcessor`.
 //! README section 11 compares it with transformers' `InklingImageProcessor`.
 
+use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize::{scaled_dims, try_resize_lanczos_rgb};
 use crate::models::qwen_vl::bf16_bits;
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor, TensorData, TokenLayout,
+    decode_rgb_image, try_vec,
 };
 use crate::token_layout::layout_by_placeholder;
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, buffers, execution};
 
 /// SGLang's `vision_patches_bthwc` repeats each patch on this time axis.
 const TIME: usize = 2;
@@ -38,6 +41,9 @@ pub struct InklingSpec {
     pub rescale_image_max_upscaled_long_edge: Option<u32>,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+    /// Apply the EXIF orientation before `convert("RGB")`.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// Inkling image processor: SGLang's `InklingImageProcessor` pixels and
@@ -162,6 +168,18 @@ impl InklingProcessor {
 }
 
 impl MmFamilyProcessor for InklingProcessor {
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, rows, scalar};
+        Ok(vec![
+            batched("num_patches", true, scalar(rows(&item.feature))),
+            flat("pixel_values", false, item.feature),
+        ])
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         self.patches(media)
     }
@@ -194,52 +212,61 @@ impl MmFamilyProcessor for InklingProcessor {
             .ok_or_else(|| MmError::limit_exceeded("inkling: feature size overflows usize"))?;
         let len = (rows.checked_mul(row_len))
             .ok_or_else(|| MmError::limit_exceeded("inkling: feature size overflows usize"))?;
-        let mut feature = Vec::new();
-        feature
-            .try_reserve_exact(len)
-            .map_err(|_| MmError::limit_exceeded("inkling: feature allocation failed"))?;
-        feature.resize(len, 0u16);
-        let resized;
-        let pixels = if (sw, sh) != (w, h) {
-            resized = try_resize_lanczos_rgb(rgb, h, w, sh, sw)?;
-            &resized
+        let mut feature = buffers::try_empty::<u16>(len)
+            .map_err(|_| MmError::allocation_failed("inkling: feature allocation failed"))?;
+        let resized = if (sw, sh) != (w, h) {
+            Some(try_resize_lanczos_rgb(rgb, h, w, sh, sw)?)
         } else {
-            rgb.as_slice()
+            None
         };
-        execution::for_chunks_mut(&mut feature, row_len, |row, out| {
-            for (col, slot) in out.chunks_exact_mut(TIME * frame).enumerate() {
-                let (first, rest) = slot.split_at_mut(frame);
-                for (y, line) in first.chunks_exact_mut(patch * 3).enumerate() {
-                    let (iy, x0) = (row * patch + y, col * patch);
-                    let inside = if iy < sh {
-                        sw.saturating_sub(x0).min(patch)
-                    } else {
-                        0
-                    };
-                    let (body, tail) = line.split_at_mut(inside * 3);
-                    if inside > 0 {
-                        let src = &pixels[(iy * sw + x0) * 3..][..inside * 3];
-                        for (out, pixel) in body.chunks_exact_mut(3).zip(src.chunks_exact(3)) {
-                            for ((out, value), lut) in out.iter_mut().zip(pixel).zip(&self.lut) {
-                                *out = lut[*value as usize];
+        let pixels = resized.as_deref().unwrap_or(rgb);
+        // Every value is written below, so the feature skips a serial zero fill.
+        execution::for_chunks_mut(
+            &mut feature.spare_capacity_mut()[..len],
+            row_len,
+            |row, out| {
+                for (col, slot) in out.chunks_exact_mut(TIME * frame).enumerate() {
+                    let (first, rest) = slot.split_at_mut(frame);
+                    for (y, line) in first.chunks_exact_mut(patch * 3).enumerate() {
+                        let (iy, x0) = (row * patch + y, col * patch);
+                        let inside = if iy < sh {
+                            sw.saturating_sub(x0).min(patch)
+                        } else {
+                            0
+                        };
+                        let (body, tail) = line.split_at_mut(inside * 3);
+                        if inside > 0 {
+                            let src = &pixels[(iy * sw + x0) * 3..][..inside * 3];
+                            for (out, pixel) in body.chunks_exact_mut(3).zip(src.chunks_exact(3)) {
+                                for ((out, value), lut) in out.iter_mut().zip(pixel).zip(&self.lut)
+                                {
+                                    out.write(lut[*value as usize]);
+                                }
+                            }
+                        }
+                        for out in tail.chunks_exact_mut(3) {
+                            for (out, &pad) in out.iter_mut().zip(&self.pad) {
+                                out.write(pad);
                             }
                         }
                     }
-                    for out in tail.chunks_exact_mut(3) {
-                        out.copy_from_slice(&self.pad);
+                    for copy in rest.chunks_exact_mut(frame) {
+                        copy.copy_from_slice(first);
                     }
                 }
-                for copy in rest.chunks_exact_mut(frame) {
-                    copy.copy_from_slice(first);
-                }
-            }
-        });
+            },
+        );
+        // SAFETY: the rows tile all `len` values, and each slot writes all of its own.
+        unsafe { feature.set_len(len) };
+        if let Some(resized) = resized {
+            buffers::give_back(resized);
+        }
         let count = rows * cols;
         Ok(ProcessedItem {
             modality: media.modality(),
             feature_token_count: count,
             feature: Tensor {
-                shape: vec![count, TIME, patch, patch, 3],
+                shape: try_vec([count, TIME, patch, patch, 3])?,
                 data: TensorData::Bf16(feature),
             },
             aux: Vec::new(),
@@ -266,6 +293,7 @@ mod tests {
             rescale_image_max_upscaled_long_edge: Some(2048),
             image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
             image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
+            exif_transpose: false,
         }
     }
 
