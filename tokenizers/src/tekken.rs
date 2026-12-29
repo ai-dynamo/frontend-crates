@@ -601,6 +601,18 @@ mod tests {
     }
 
     #[test]
+    fn heap_split_never_merges_the_maximum_rank() {
+        let ranks = [("a", 0), ("b", 1), ("ab", TokenIdType::MAX)]
+            .map(|(token, rank)| (token.as_bytes().to_vec(), rank))
+            .into_iter()
+            .collect();
+        let piece = "ab".repeat(128);
+        let parts = heap_byte_pair_split(piece.as_bytes(), &ranks);
+        assert_eq!(parts, byte_pair_split(piece.as_bytes(), &ranks));
+        assert_eq!(parts.len(), 256);
+    }
+
+    #[test]
     fn long_runs_do_not_take_quadratic_time() {
         let tokenizer = fixture();
         let text = "-".repeat(500_000);

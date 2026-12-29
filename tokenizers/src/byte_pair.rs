@@ -38,7 +38,9 @@ pub(crate) fn heap_byte_pair_split<'a>(
     let mut prev: Vec<usize> = (0..len).map(|i| i.saturating_sub(1)).collect();
     let rank_at = |next: &[usize], i: usize| {
         let end = *next.get(next[i])?;
-        ranks.get(&piece[i..end]).copied()
+        // `byte_pair_split` reads the maximum rank as "no merge".
+        let rank = ranks.get(&piece[i..end]).copied();
+        rank.filter(|&rank| rank != TokenIdType::MAX)
     };
     let mut pair_rank: Vec<_> = (0..len).map(|i| rank_at(&next, i)).collect();
     let mut heap: BinaryHeap<_> = (0..len)
