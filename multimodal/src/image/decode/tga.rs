@@ -34,3 +34,16 @@ pub(super) fn looks_like_tga(data: &[u8]) -> bool {
     };
     footer || start + minimum <= data.len() as u64
 }
+
+/// A TGA with 15- or 16-bit pixels or color map entries. Pillow reads the top
+/// bit of each as inverted alpha, and the image crate drops that bit.
+pub(super) fn five_bit_color(data: &[u8]) -> bool {
+    let Some(h) = data.first_chunk::<18>() else {
+        return false;
+    };
+    match h[2] & !8 {
+        1 => matches!(h[7], 15 | 16),
+        2 => matches!(h[16], 15 | 16),
+        _ => false,
+    }
+}

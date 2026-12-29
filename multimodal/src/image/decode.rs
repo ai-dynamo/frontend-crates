@@ -1782,4 +1782,46 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn five_bit_tga_is_refused_only_where_alpha_is_composited() {
+        let tga = |kind: u8, map: &[u8], map_bits: u8, depth: u8, pixels: &[u8]| {
+            let mut out = vec![0, u8::from(!map.is_empty()), kind, 0, 0];
+            let entries = map
+                .len()
+                .checked_div(usize::from(map_bits / 8))
+                .unwrap_or(0);
+            out.extend((entries as u16).to_le_bytes());
+            out.extend([map_bits, 0, 0, 0, 0, 2, 0, 1, 0, depth, 0x20]);
+            [out, map.to_vec(), pixels.to_vec()].concat()
+        };
+        // Red with the alpha bit set, then blue with it clear.
+        let five_bit = [0x00, 0xfc, 0x1f, 0x00];
+        let red_blue = [255, 0, 0, 0, 0, 255];
+        for (data, refused) in [
+            (tga(2, &[], 0, 16, &five_bit), true),
+            (
+                tga(10, &[], 0, 16, &[[1].as_slice(), &five_bit].concat()),
+                true,
+            ),
+            (tga(1, &five_bit, 16, 8, &[0, 1]), true),
+            (tga(1, &[0, 0, 255, 255, 0, 0], 24, 8, &[0, 1]), false),
+        ] {
+            assert_eq!(
+                decode_rgb(&data, &DecodeLimits::default()).unwrap(),
+                (red_blue.to_vec(), 1, 2)
+            );
+            for decode in [decode_rgb_smart, decode_rgb_on_white] {
+                let result = decode(&data, &DecodeLimits::default());
+                if refused {
+                    assert!(
+                        matches!(result, Err(MmError::Unsupported { .. })),
+                        "{result:?}"
+                    );
+                } else {
+                    assert_eq!(result.unwrap(), (red_blue.to_vec(), 1, 2));
+                }
+            }
+        }
+    }
 }
