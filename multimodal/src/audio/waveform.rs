@@ -59,9 +59,21 @@ pub struct PreparedAudio {
     pub plan: AudioPlan,
 }
 
+/// Length that TorchCodec gives a clip longer than FFmpeg's filter: at the end,
+/// `resample_flush` mirrors half of the samples it still holds, at most half a filter.
+fn resampled_len(frames: usize, from: u32, to: u32) -> u128 {
+    let (frames, from, to) = (frames as u128, u128::from(from), u128::from(to));
+    // Half of a 32-tap filter with cutoff 0.97, which a lower target rate widens.
+    let half = (1600 * from).div_ceil(97 * to).max(16);
+    let ready = frames.saturating_sub(half);
+    let next = (ready * to).div_ceil(from) * from / to;
+    let missing = (next - ready).div_ceil(2);
+    ((frames - missing) * to).div_ceil(from)
+}
+
 /// Metadata-only planning. The same integer length rules drive processing.
-/// Output length after resampling is `ceil(source_frames * dst_rate/src_rate)`;
-/// filter latency is removed, and flushing never adds model-visible samples.
+/// A clip longer than FFmpeg's filter resamples to TorchCodec's length; filter
+/// latency is removed, and flushing never adds model-visible samples.
 pub fn plan(
     source_frames: usize,
     source_rate: u32,
@@ -97,9 +109,11 @@ pub fn plan(
             "audio: length bounds must be positive and padding must not exceed truncation limit",
         ));
     }
-    let resampled_samples = usize::try_from(
-        (source_frames as u128 * u128::from(config.sample_rate)).div_ceil(u128::from(source_rate)),
-    )
+    let resampled_samples = usize::try_from(resampled_len(
+        source_frames,
+        source_rate,
+        config.sample_rate,
+    ))
     .map_err(|_| MmError::limit_exceeded("audio: resampled length overflow"))?;
     // Bound intermediates, not just the model-visible truncated prefix.
     if resampled_samples > limits.max_output_samples {
@@ -249,10 +263,7 @@ mod tests {
                 let samples = vec![0.0; n * 2];
                 let output = prepare(&samples, src, 2, &config(dst), &limits).unwrap();
                 assert_eq!(output.plan, plan(n, src, &config(dst), &limits).unwrap());
-                assert_eq!(
-                    output.samples.len(),
-                    (n as u64 * u64::from(dst)).div_ceil(u64::from(src)) as usize
-                );
+                assert_eq!(output.samples.len(), output.plan.resampled_samples);
                 assert!(output.samples.iter().all(|&x| x == 0.0));
                 assert_eq!(output.samples.capacity(), output.samples.len());
             }
@@ -268,6 +279,32 @@ mod tests {
         let truncated = prepare(&[0.5; 10], 16000, 1, &cfg, &limits).unwrap();
         assert!(truncated.plan.truncated);
         assert_eq!(truncated.samples, [0.5; 8]);
+    }
+
+    #[test]
+    fn resampled_length_is_that_of_torchcodec() {
+        // `AudioDecoder(wav, sample_rate=16000, num_channels=1)` of TorchCodec 0.17.0, FFmpeg 6.1.1.
+        for (rate, frames, expected) in [
+            (8_000, 10_003, 20_006),
+            (11_025, 10_003, 14_517),
+            (22_050, 10_003, 7_259),
+            (24_000, 48_238, 32_159),
+            (24_000, 48_239, 32_160),
+            (32_000, 32_319, 16_160),
+            (44_100, 44_539, 16_159),
+            (44_100, 44_540, 16_160),
+            (48_000, 48_478, 16_159),
+            (48_000, 48_479, 16_160),
+            (48_000, 48_480, 16_160),
+            (96_000, 96_955, 16_159),
+            (96_000, 96_956, 16_160),
+        ] {
+            assert_eq!(
+                resampled_len(frames, rate, 16_000),
+                expected,
+                "{frames} at {rate} Hz"
+            );
+        }
     }
 
     #[test]

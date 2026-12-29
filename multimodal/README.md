@@ -399,8 +399,9 @@ Qwen3-ASR family below composes them with model-specific prompt geometry.
    length arithmetic. Preparation averages stereo channels in f64, optionally
    resamples, truncates to `max_samples`, then zero-pads to `pad_to_samples`.
    `ResamplePolicy::Reject` refuses rate mismatch; `RubatoFft` explicitly picks
-   that CPU backend. Resampling removes filter latency and returns exactly
-   `ceil(source_frames * target_rate/source_rate)` samples. Limits apply to
+   that CPU backend. Resampling removes filter latency. A clip longer than
+   FFmpeg's resampling filter (a few milliseconds) gets as many samples as
+   TorchCodec returns; a shorter one keeps at least one sample. Limits apply to
    intermediate lengths as well as the final waveform. Rates above 384 kHz
    are currently unsupported.
 3. **Feature geometry:** `LogMelConfig::plan(samples, valid_samples, limits)`

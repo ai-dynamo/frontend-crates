@@ -334,6 +334,36 @@ mod tests {
     }
 
     #[test]
+    fn a_resampled_clip_counts_the_tokens_of_hugging_face() {
+        let processor = Qwen3AsrProcessor::new(Qwen3AsrSpec {
+            audio_token_id: 2,
+            audio_start_id: 1,
+            audio_end_id: 3,
+        })
+        .unwrap();
+        for (sample_rate, frames, tokens) in [
+            (48_000, 48_478, 13),
+            (48_000, 48_479, 14),
+            (44_100, 44_539, 13),
+            (44_100, 44_540, 14),
+        ] {
+            let metadata = MediaMetadata::Audio {
+                num_samples: frames as u64,
+                sample_rate,
+            };
+            assert_eq!(processor.num_media_tokens(&metadata).unwrap(), tokens);
+            let item = processor
+                .process_item(&DecodedMedia::Audio {
+                    samples: vec![0.0; frames],
+                    sample_rate,
+                    channels: 1,
+                })
+                .unwrap();
+            assert_eq!(item.feature_token_count, tokens);
+        }
+    }
+
+    #[test]
     fn tone_features_match_the_sglang_whisper_reference() {
         let processor = Qwen3AsrProcessor::new(Qwen3AsrSpec {
             audio_token_id: 2,
