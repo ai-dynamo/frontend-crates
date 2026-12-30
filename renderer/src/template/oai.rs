@@ -970,6 +970,12 @@ impl HfTokenizerConfigJsonFormatter {
         // before the server's own rewrites add their markers, and are restored
         // after rendering as ordinary text.
         let tmpl = self.env.get_template(template_name)?;
+        if let Some(messages) = messages_for_template.as_array_mut()
+            && messages.len() >= 3
+            && crate::inkling::is_inkling_template(tmpl.source())
+        {
+            crate::inkling::order_tool_results(messages);
+        }
         let mut literals = ControlLiterals::default();
         let mut tool_json = tools.map(crate::python::template_json).transpose()?;
         let mut response_format = req
@@ -2603,6 +2609,49 @@ mod tests {
 
     fn render_raw_shape(f: &SysFormatter, messages: serde_json::Value) -> Result<String> {
         f.render(&RawMessagesRequest(Value::from_serialize(&messages)))
+    }
+
+    #[test]
+    fn repeated_inkling_calls_pair_results_by_id() {
+        let mut messages = json!([
+            {"role": "assistant", "tool_calls": [
+                {"id": "b", "function": {"name": "lookup", "arguments": {"key": 1}}},
+                {"id": "a", "function": {"name": "lookup", "arguments": {"key": 2}}}
+            ]},
+            {"role": "tool", "tool_call_id": "a", "content": "two"},
+            {"role": "tool", "tool_call_id": "b", "content": "one"}
+        ]);
+        let request = RawMessagesRequest(Value::from_serialize(&messages));
+        let native = crate::inkling::InklingFormatter.render(&request).unwrap();
+        let expected = concat!(
+            "<|message_tool|>lookup<|content_text|>one<|end_message|>",
+            "<|message_tool|>lookup<|content_text|>two<|end_message|>"
+        );
+        let (_, actual) = native.split_once("<|content_model_end_sampling|>").unwrap();
+        assert_eq!(actual, expected);
+
+        let results = "{% for m in messages if m.role == 'tool' %}{{ m.content }}|{% endfor %}";
+        let prefix = "<|content_invoke_tool_json|><|message_tool|>";
+        let inkling = formatter_for(&format!("{prefix}{results}"));
+        assert_eq!(formatter_for(results).render(&request).unwrap(), "two|one|");
+        let rendered = inkling.render(&request).unwrap();
+        assert_eq!(rendered, format!("{prefix}one|two|"));
+
+        let unchanged =
+            |input| render_raw_shape(&inkling, input).unwrap() == format!("{prefix}two|one|");
+        let mut incomplete = messages.clone();
+        let calls = incomplete[0]["tool_calls"].as_array_mut().unwrap();
+        calls.push(json!({"id": "c", "function": {"name": "lookup"}}));
+        assert!(unchanged(incomplete));
+        for id in ["a", "unknown", ""] {
+            let mut ambiguous = messages.clone();
+            ambiguous[2]["tool_call_id"] = json!(id);
+            assert!(unchanged(ambiguous));
+        }
+        messages[2]["name"] = json!("other");
+        assert!(unchanged(messages.clone()));
+        messages[0]["tool_calls"][0]["function"]["name"] = json!("other");
+        assert!(unchanged(messages));
     }
 
     #[test]
