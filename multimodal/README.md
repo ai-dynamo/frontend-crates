@@ -18,7 +18,7 @@ against the mirrored HF processor.
 | `fetch-native-tls` | off | `fetch` on the system TLS library (OpenSSL on Linux) and its root store instead of rustls; adds no rustls or ring. By default, building on Linux needs the OpenSSL development files. On macOS and Windows the system certificate check can download missing intermediate certificates itself, outside the fetch policy. It wins when both fetch features are on. `fetch` alone follows reqwest's default: the system library when any crate in the build turns on its native-tls or default features, unless a crate also turns on its http3, which gives rustls precedence |
 | `video-decode` | off | `video_decode`: MP4 / WebM / Matroska demuxing and decoding to RGB frames, through NVDEC or (VP8 / VP9) libvpx, both loaded at runtime; links `matroska-demuxer`. 64-bit Linux only |
 | `audio` | off | experimental, model-independent PCM validation/import, mono conversion, explicit Rubato FFT resampling, length planning and configurable CPU log-mel features |
-| `audio-decode` | off | includes `audio`; in-memory WAV/FLAC/MP3/Ogg-Vorbis decoding through Symphonia; preserves source rate and mono/stereo channels |
+| `audio-decode` | off | includes `audio`; bounded encoded audio (native Symphonia plus a serving-image FFmpeg fallback) |
 
 **The boundary.** The crate carries what HF ships, plus what a router and an
 engine must compute *identically* or routing keys and token accounting
@@ -431,22 +431,22 @@ Qwen3-ASR family below composes them with model-specific prompt geometry.
 
 1. **Ingress:** `audio::decode::decode(bytes, limits)` (feature `audio-decode`)
    yields owned `DecodedMedia::Audio { samples, sample_rate, channels }`.
-   Samples are interleaved f32, frame/channel order, at the source rate.
-   WAV written to a pipe with unknown lengths is decoded through EOF, with
-   complete PCM frames required. WAV with a declared frame count must match it.
-   MP3 decoding honors gapless metadata when present. Without it, the frame
-   count comes from decoded packets and can include encoder delay and padding.
-   `audio::from_f32le(bytes, rate, channels, frames, max_frames)` instead
-   copies and validates decoded PCM from any transport, without a decoder.
-   Both accept mono/stereo only; surround downmix requires an explicit future
-   channel-layout policy. NaN/Inf, incomplete frames, empty input and caps fail
-   with typed errors. Finite PCM is not clipped to [-1, 1].
+   Native mono and stereo are interleaved f32 at the source rate. FFmpeg
+   from the serving image decodes additional formats (including Opus) and
+   applies MP4 edit lists; this path keeps mono or stereo at the source rate.
+   WAV with an unknown length decodes through EOF. General decode may
+   recover complete frames from a truncated PCM WAV; `decode_wav_pcm16`
+   does not allow this recovery. MP3 honors gapless metadata when present.
+   `audio::from_f32le(bytes, rate, channels, frames, max_frames)` validates
+   mono/stereo PCM supplied without a decoder. Nonfinite PCM and limit
+   violations fail with typed errors; finite PCM is not clipped to [-1, 1].
 2. **Waveform policy:** `waveform::plan` and `waveform::prepare` share integer
    length arithmetic. Preparation averages stereo channels in f64, optionally
    resamples, truncates to `max_samples`, then zero-pads to `pad_to_samples`.
    `ResamplePolicy::Reject` refuses rate mismatch; `RubatoFft` explicitly picks
-   that CPU backend. Resampling removes filter latency and returns exactly
-   `ceil(source_frames * target_rate/source_rate)` samples. Limits apply to
+   that CPU backend. Resampling removes filter latency. A clip longer than
+   FFmpeg's resampling filter (a few milliseconds) gets as many samples as
+   TorchCodec returns; a shorter one keeps at least one sample. Limits apply to
    intermediate lengths as well as the final waveform. Rates above 384 kHz
    are currently unsupported.
 3. **Feature geometry:** `LogMelConfig::plan(samples, valid_samples, limits)`
@@ -549,7 +549,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `video_decode::Video::decode_with(.., RgbConversion::Swscale)` | torchcodec 0.17.0 `VideoDecoder` on an x86-64 CPU (FFmpeg 6.1 swscale) | **bitwise** on the BT.601 and BT.709 VP9 fixtures (`swscale_conversion_matches_torchcodec`); frames of odd height are refused |
 | `video_decode::VideoInfo::average_fps` | torchcodec's `metadata.average_fps` | WebM / Matroska from the packet scan; MP4 gives `fps` (the gaps are in its rustdoc) |
 | normalize LUT (family-internal) | slow path `rescale→normalize` vs fast path `_fuse_mean_std_and_rescale_factor` | **bitwise** — the roundings differ on 128 of 256 u8 inputs; the spec selects which to mirror |
-| `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
+| `image::decode::decode_rgb` | `PIL.Image.open(...).convert("RGB")` | same accepted formats; a 16-bit PNG or TIFF gives Pillow's pixels (gray clips at 255, other color types keep the high byte), and other samples deeper than 8 bits are rejected |
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
@@ -2308,16 +2308,16 @@ What remains:
 
 With the `audio` feature, select `qwen3_asr` using a typed `Qwen3AsrSpec`
 or the existing JSON spec with `audio_token_id`, `audio_start_id` and
-`audio_end_id` taken from the checkpoint. The explicit profile accepts mono
-16 kHz PCM up to 30 seconds and emits Whisper features and the named
-`feature_attention_mask`. Consumers that require PCM16 WAV can use
+`audio_end_id` taken from the checkpoint. The profile downmixes stereo and
+resamples to 16 kHz before computing Whisper features and
+`feature_attention_mask`. Consumers that require strict PCM16 WAV can use
 `audio::decode::decode_wav_pcm16` with `audio-decode` before processing.
 
-The profile rejects clips longer than 30 seconds. For accepted clips, it pads
-to 30 seconds and counts `ceil(samples / 160)` valid frames. Parity reference:
-SGLang's Python processor. Hugging Face `AutoProcessor` with `padding=True` can
-count `floor(samples / 160)` frames for a single clip. For example, 160,096 samples
-give 131 audio tokens with this profile and 130 with that AutoProcessor path.
+Short clips are padded to 30 seconds; longer clips retain their frames
+within the waveform and feature caps. For token accounting the profile
+matches Hugging Face's complete 10 ms frames, with one frame kept for a
+nonempty sub-hop clip. For example, 160,096 samples count as 130 tokens,
+rather than 131 under the prior SGLang ceil convention.
 
 As in [#607](https://github.com/ai-dynamo/frontend-crates/issues/607), metadata
 planning and decoded media processing share the token count and prompt layout.

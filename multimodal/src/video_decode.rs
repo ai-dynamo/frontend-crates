@@ -26,7 +26,7 @@
 //!
 //! Decoding runs in NVIDIA's driver when it can: `libcuda.so.1` and
 //! `libnvcuvid.so.1` are loaded at runtime (see `nvdec`) and GPU 0 is used.
-//! When NVDEC cannot decode a VP8 or VP9 stream (no driver, a GPU without the
+//! When NVDEC cannot decode a VP8 or VP9 stream (no usable GPU, a GPU without the
 //! codec, or VP8, which NVDEC is not used for), it is decoded by libvpx, also
 //! loaded at runtime (see `vpx`): on the calling thread, or with the crate's
 //! pool armed (`execution::init_pool`), one key-frame segment per pool thread.
@@ -399,7 +399,7 @@ pub enum RgbConversion {
 /// each resized to the size `fit` gives, if any. An index may repeat; the
 /// list must not decrease, since frames are kept as they are decoded.
 ///
-/// Errors: [`MmError::Unsupported`] for a stream neither NVDEC (no driver, or
+/// Errors: [`MmError::Unsupported`] for a stream neither NVDEC (no usable GPU, or
 /// a GPU without the codec) nor, for VP8 and VP9, libvpx (not installed) can
 /// decode here, and for anything other than 8-bit 4:2:0 in a supported colour
 /// matrix; [`MmError::LimitExceeded`] when a source or resized frame, or the
