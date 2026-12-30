@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.57](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.56...dynamo-multimodal-v0.2.57) - 2026-12-30
+
+### Bug fixes
+
+- *(multimodal)* Size Nemotron video frames like the checkpoint ([#919](https://github.com/ai-dynamo/frontend-crates/pull/919))
+
+### Features
+
+- *(multimodal)* Add MiniMax-M3 image token planner ([#802](https://github.com/ai-dynamo/frontend-crates/pull/802))
+- *(multimodal)* Decode more image and audio formats ([#873](https://github.com/ai-dynamo/frontend-crates/pull/873))
+- *(multimodal)* Host-named placeholders and the image marker ([#857](https://github.com/ai-dynamo/frontend-crates/pull/857))
+- *(multimodal)* Typed fetch errors, ranged fetch, opt-in env proxies ([#848](https://github.com/ai-dynamo/frontend-crates/pull/848))
+
 ## [0.2.56](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.55...dynamo-multimodal-v0.2.56) - 2026-12-30
 
 ### Features
