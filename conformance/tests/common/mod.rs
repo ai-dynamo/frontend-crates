@@ -84,6 +84,10 @@ macro_rules! unified_family_tests {
                 $runner("inkling");
             }
             #[test]
+            fn intellect4() {
+                $runner("intellect4");
+            }
+            #[test]
             fn jamba() {
                 $runner("jamba");
             }
@@ -200,6 +204,10 @@ macro_rules! native_family_tests {
             #[test]
             fn hermes() {
                 $runner("hermes");
+            }
+            #[test]
+            fn intellect4() {
+                $runner("intellect4");
             }
             #[test]
             fn kimi_k2() {

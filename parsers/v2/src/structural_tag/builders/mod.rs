@@ -6,6 +6,7 @@ mod deepseek_dsml;
 mod glm47;
 #[cfg(feature = "harmony")]
 mod harmony;
+mod intellect4;
 mod kimi;
 mod minimax_m3;
 mod muse_spark;
@@ -18,6 +19,7 @@ pub(crate) use deepseek_dsml::{DEEPSEEK_DSML, DEEPSEEK_DSML_V41};
 pub(crate) use glm47::GLM47;
 #[cfg(feature = "harmony")]
 pub(crate) use harmony::HARMONY;
+pub(crate) use intellect4::INTELLECT4;
 pub(crate) use kimi::{KIMI_K2, KIMI_K3};
 pub(crate) use minimax_m3::MINIMAX_M3;
 pub(crate) use muse_spark::MUSE_SPARK;

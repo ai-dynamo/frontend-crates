@@ -1,0 +1,4764 @@
+document:
+  mode: unified
+schema_version: 3
+contexts:
+  context_cdf0b3c0134ec96f:
+    mode: unified
+    record_metadata:
+      parser_path: unified
+record_defaults:
+  context: context_cdf0b3c0134ec96f
+records:
+  adjacent_calls_partial_header:
+    case_key: UNIFIED.2-adjacent_calls_partial_header
+    request: c23ca58ec71ac360df1ac8203dd5e924c554d39a45a2c5bdefea711ea5e967d3
+    output:
+      assembled:
+      - kind: tool_call
+        name: f
+        arguments: '{"a": "1"}'
+      - kind: tool_call
+        name: g
+        arguments: '{"b": "2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{"a": "1"}'
+          complete: true
+      - expected:
+        - kind: tool_call
+          name: g
+          arguments: '{"b": "2"}'
+          complete: true
+      - expected: []
+      - expected: []
+  arg_array_quoted_parameter_close:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_array_quoted_parameter_close
+    request: 1347f60df41f0179477114fe54b7ea7512926185010b297b96197f1e1a8a4b2f
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": ["<｜tool｜>"]}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": ["<｜tool｜>"]}'
+          complete: true
+      - expected: []
+  arg_json_null:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_json_null
+    request: 5ca8466078f625c8610d4446fb2944edb18438c87a4623945fc8c34a76167aa1
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": null}'
+          complete: true
+      - expected: []
+  arg_json_null_anyof:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_json_null_anyof
+    request: 70bd6dedee166a55f5bb0d807271384b1a3bd53605145d8956b5542623b1d17e
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": null}'
+          complete: true
+      - expected: []
+  arg_json_null_const:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_json_null_const
+    request: 7996807954d588c747bb490cd873630759d04611abad2bb98d7e66c1e0507706
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": null}'
+          complete: true
+      - expected: []
+  arg_json_null_nullable:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_json_null_nullable
+    request: dde3bc36a9cd1135be3a66e056ee755db0ae35f69d1194a6429bca167ff517e7
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": null}'
+          complete: true
+      - expected: []
+  arg_json_null_oneof:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_json_null_oneof
+    request: 3a80a898b87208368a5ee5992b1000767f69b5b1dd39cfab139704f34498c941
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": null}'
+          complete: true
+      - expected: []
+  arg_json_null_ref:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_json_null_ref
+    request: e7c8a6a08bb295019f067a860e8508bbd22ce8afc087a1931dc2f26ef8ff769d
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": null}'
+          complete: true
+      - expected: []
+  arg_marker_in_string:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_marker_in_string
+    request: 5e187cd95fc6ec83e3b1ba0ce3c45820491e532d53da9943869193ba3ec20c03
+    output:
+      assembled:
+      - kind: tool_call
+        name: run
+        arguments: '{"cmd": "git log <｜tool｜> --oneline"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"cmd": "git log <｜tool｜> --oneline"}'
+          complete: true
+      - expected: []
+  arg_null_mixed_labels:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_null_mixed_labels
+    request: 6e67e47f4ab8b6978bb45b7468da83d01adb394c0cb5751e3b285fb0f56e5542
+    output:
+      assembled:
+      - kind: tool_call
+        name: set_labels
+        arguments: '{"label": null, "note": null, "literal": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: set_labels
+          arguments: '{"label": null, "note": null, "literal": "null"}'
+          complete: true
+      - expected: []
+  arg_numeric_14_const_decimal:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_const_decimal
+    request: f863d18c58d747ed93714849e5cc430955a9422347d6d5183635e8fcc04963a6
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 42.0}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 42.0}'
+          complete: true
+      - expected: []
+  arg_numeric_14_const_exponent:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_const_exponent
+    request: a46f8495275768253359f597593eaa8a519ced4f4929ec46c6f52f1335c7cf1a
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 4.2e1}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 4.2e1}'
+          complete: true
+      - expected: []
+  arg_numeric_14_enum_decimal:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_enum_decimal
+    request: 9bff1f12fa6eb5af56654783b7bcea7224775ec46a442b1284e4e24c66eb55c8
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 42.0}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 42.0}'
+          complete: true
+      - expected: []
+  arg_numeric_14_enum_exponent:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_enum_exponent
+    request: 3918c386818ae787e77ab64395b27030cb478d4c684558a478f8223c6c8c6533
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 4.2e1}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 4.2e1}'
+          complete: true
+      - expected: []
+  arg_numeric_14_large_decimal:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_large_decimal
+    request: 67069de0d80852e2f150dadeb90e7aa53bbcadd232bcddb036190c9c5741d99f
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": "9007199254740993.0"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": "9007199254740993.0"}'
+          complete: true
+      - expected: []
+  arg_numeric_14_large_exponent:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_large_exponent
+    request: 009b43e721c948a3ff21eb36a972cd73eb1f1e63511602542edcff468b313ccd
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": "9.007199254740993e15"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": "9.007199254740993e15"}'
+          complete: true
+      - expected: []
+  arg_numeric_14_negative:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_negative
+    request: c9d252c4f8f1bfff593c7aacecc13d64fda3208caead971ca986b07a58ceb0f6
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": "-4.2E+1"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": "-4.2E+1"}'
+          complete: true
+      - expected: []
+  arg_numeric_14_negative_exponent:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_negative_exponent
+    request: 7393297428e4bb53fcf9e02f05fa5d092c66f32a55af45cca4b3fd6c5a8cbdce
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": "4200e-2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": "4200e-2"}'
+          complete: true
+      - expected: []
+  arg_numeric_14_zero_underflow:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_14_zero_underflow
+    request: ed0b4d259520503ce5dcaa29e9350b8ee71106f8e4e6634715b4c4673d71be4d
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": "0.0e-400"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": "0.0e-400"}'
+          complete: true
+      - expected: []
+  arg_numeric_15_exponent:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_exponent
+    request: 11ee6f95dcc3be6699ebd75ade502512f1446135adc3eafb08b7ed51c47e4c50
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 9.0071992547409925e15}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 9.0071992547409925e15}'
+          complete: true
+      - expected: []
+  arg_numeric_15_negative:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_negative
+    request: 98b4b256a4f13bcb35b2d026c6f1e0cfb94c665623011fc449d9db267b62e1ab
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": -9007199254740992.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": -9007199254740992.5}'
+          complete: true
+      - expected: []
+  arg_numeric_15_ordinary:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_ordinary
+    request: e485cfd7c270c56e329dad400d104b09be0258fe12f7cb1d72a84f547203f6aa
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 42.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 42.5}'
+          complete: true
+      - expected: []
+  arg_numeric_15_quarter:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_quarter
+    request: 043b990abb46db9f2a36736fa810e7d66379807ec6eac434caf4fe5cb75d4edb
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 9007199254740993.25}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 9007199254740993.25}'
+          complete: true
+      - expected: []
+  arg_numeric_15_round_down:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_round_down
+    request: a10890b5df649a8ce5883a8497a772c4d519b179e354db671be959ce7ecdd0d4
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 9007199254740992.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 9007199254740992.5}'
+          complete: true
+      - expected: []
+  arg_numeric_15_round_up:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_round_up
+    request: aa9442d05e857aa5f061c2cdb234bfef7287e79d79dc8fda5e9d1cbea78a5df4
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 9007199254740993.1}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 9007199254740993.1}'
+          complete: true
+      - expected: []
+  arg_numeric_15_small:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_15_small
+    request: 7fbe41c663c74f81a93a3b858f794c3d6bcaae6599971fed6e2d4ad68cbd06c2
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": 0.10000000000000000001}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": 0.10000000000000000001}'
+          complete: true
+      - expected: []
+  arg_numeric_nested_exact:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_nested_exact
+    request: fabeac81292c76ab4a7bf9e2c4bfa49d472982bc3ebba7ba33fa5559a9239f28
+    output:
+      assembled:
+      - kind: tool_call
+        name: inspect
+        arguments: '{"nested": {"fraction": 9007199254740992.5, "tiny": 1e-400}, "values": [9007199254740993, -9007199254740993]}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: inspect
+          arguments: '{"nested": {"fraction": 9007199254740992.5, "tiny": 1e-400}, "values": [9007199254740993, -9007199254740993]}'
+          complete: true
+      - expected: []
+  arg_numeric_overflow_siblings_finite:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_finite
+    request: 46d04384be55cc9e8f9609100536dc3df9d45a3dbc904a4ccf8e872940c8cf94
+    output:
+      assembled:
+      - kind: tool_call
+        name: echo
+        arguments: '{"city": "Paris", "value": 1.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: echo
+          arguments: '{"city": "Paris", "value": 1.5}'
+          complete: true
+      - expected: []
+  arg_numeric_overflow_siblings_negative:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_negative
+    request: 35bb937e23ec5b60cfb6b0d0ab426f2ffce9356891271e235ff377c088f5e6d6
+    output:
+      assembled:
+      - kind: tool_call
+        name: echo
+        arguments: '{"city": "Paris", "value": -1E+400}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: echo
+          arguments: '{"city": "Paris", "value": -1E+400}'
+          complete: true
+      - expected: []
+  arg_numeric_overflow_siblings_positive:
+    case_key: UNIFIED.7-tool-argument-numeric-precision-arg_numeric_overflow_siblings_positive
+    request: a343d1f1c225505485e0abe09a5da79857b94fc1d4b688dc3ee1209852e6c407
+    output:
+      assembled:
+      - kind: tool_call
+        name: echo
+        arguments: '{"city": "Paris", "value": 1e400}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: echo
+          arguments: '{"city": "Paris", "value": 1e400}'
+          complete: true
+      - expected: []
+  arg_object_quoted_parameter_close:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_object_quoted_parameter_close
+    request: 028c8625c34323630a5823e133cc95ab93327f6da39f633f2554f31454205401
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"value": {"note": "<｜tool｜>"}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"value": {"note": "<｜tool｜>"}}'
+          complete: true
+      - expected: []
+  arg_string_null:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_string_null
+    request: 846fa7dda6b24b27474f831747f424d89b17438cede496abd51425251a680892
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "null"}'
+          complete: true
+      - expected: []
+  arg_string_null_const:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_string_null_const
+    request: bd98a9a2a7f3f13f59aed77e66aef9dd49f25faffa1682830d5f36b88c9ef44d
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "null"}'
+          complete: true
+      - expected: []
+  arg_string_null_enum:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_string_null_enum
+    request: 7c95010c55644eaa0587c3d319c150f5d5e3fd950f16555f611bc893f19126bf
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "null"}'
+          complete: true
+      - expected: []
+  arg_string_null_ref:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_string_null_ref
+    request: bb7dd9b186d088960b56476bf3e81661cb64a9fff9dd4a4110fd72cf2e68e880
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "null"}'
+          complete: true
+      - expected: []
+  arg_string_null_sibling_anyof:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_string_null_sibling_anyof
+    request: 18610ab7c3a8a7c78e71d8dcbd9277d9bc2fd8dbccc50c78540b21d8d845ddbb
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "null"}'
+          complete: true
+      - expected: []
+  arg_string_null_sibling_oneof:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_string_null_sibling_oneof
+    request: d332ae6e79f55a4a5ed3a43a923d81acd0e1fd0a7fd8a4a728561ec5302e1121
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "null"}'
+          complete: true
+      - expected: []
+  arg_string_null_union:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_string_null_union
+    request: 9d43f430455900cd6cdb756c22ec83dfea22dd0705fe585ebe9a5bab031ccd14
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "null"}'
+          complete: true
+      - expected: []
+  arg_string_null_untyped_branch:
+    case_key: UNIFIED.7-tool-argument-nullability-arg_string_null_untyped_branch
+    request: 433d8c1b28ad72f7485ba72fbe3f78ec41b14dcc443ea3d66cf35e94c51d3fe4
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "null"}'
+          complete: true
+      - expected: []
+  arg_unicode:
+    case_key: UNIFIED.7-tool-argument-text-preservation-arg_unicode
+    request: 72a27880f5898128cb21811cb566cd431608918f8d600003f1f395cd7c3a3af7
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "São Paulo 東京"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "São Paulo 東京"}'
+          complete: true
+      - expected: []
+  blank_framing_after_reasoning:
+    case_key: UNIFIED.11-blank_framing_after_reasoning
+    request: a82bd217e46197753521cdec103d7ded5cabfb49bff797d23e318c156cd0b613
+    output:
+      assembled:
+      - kind: reasoning
+        text: Check weather.
+      - kind: text
+        text: '
+
+
+          '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: '
+
+          '
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Check weather.
+        - kind: text
+          text: '
+
+
+            '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: text
+          text: '
+
+            '
+      - expected: []
+  blank_framing_between_calls_single_chunk:
+    case_key: UNIFIED.8-blank_framing_between_calls_single_chunk
+    request: 49837b9e240c88fb9f9dbcee86126881723fd742d035bfb789c651572e7ff14f
+    output:
+      assembled:
+      - kind: text
+        text: '
+
+          '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: '
+
+
+          '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Tokyo"}'
+      - kind: text
+        text: '
+
+          '
+      chunks:
+      - expected:
+        - kind: text
+          text: '
+
+            '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: text
+          text: '
+
+
+            '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Tokyo"}'
+          complete: true
+        - kind: text
+          text: '
+
+            '
+      - expected: []
+  blank_framing_prose_after_call:
+    case_key: UNIFIED.8-blank_framing_prose_after_call
+    request: ce7e3c6a915475b1d5ac62720973a182ab05f2778e67a1d00b5bfd0203f6ebd6
+    output:
+      assembled:
+      - kind: text
+        text: '
+
+          '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: '
+
+          Done.'
+      chunks:
+      - expected:
+        - kind: text
+          text: '
+
+            '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: text
+          text: '
+
+            Done.'
+      - expected: []
+  blank_framing_tool_only:
+    case_key: UNIFIED.8-blank_framing_tool_only
+    request: 1d75c70b06e5257fffd61ba9d0834f0dfadf5550089b61c364308b57e024ee6f
+    output:
+      assembled:
+      - kind: text
+        text: '
+
+          '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: '
+
+          '
+      chunks:
+      - expected:
+        - kind: text
+          text: '
+
+            '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: text
+          text: '
+
+            '
+      - expected: []
+  blank_framing_with_prose:
+    case_key: UNIFIED.8-blank_framing_with_prose
+    request: 1071bc0c5d522bb22ce0be1872fee266835737a9d57ee824c9740a9a2b6643ec
+    output:
+      assembled:
+      - kind: text
+        text: 'Pressing it now.
+
+
+          '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: '
+
+          '
+      chunks:
+      - expected:
+        - kind: text
+          text: 'Pressing it now.
+
+
+            '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: text
+          text: '
+
+            '
+      - expected: []
+  blank_output_without_call:
+    case_key: UNIFIED.3-blank_output_without_call
+    request: fdf4b5c791985101108f4ce06401e4e8d580fccba6f7830e72a89deb2811e2ae
+    output:
+      assembled:
+      - kind: text
+        text: '
+
+
+          '
+      chunks:
+      - expected:
+        - kind: text
+          text: '
+
+
+            '
+      - expected: []
+  closed_command_quote_before_reasoning_closer:
+    case_key: UNIFIED.40-closed_command_quote_before_reasoning_closer
+    request: 8bbeab3a97f96d81866700782594d5e1571663b285f2c9f12c1fbe9d520f4404
+    output:
+      assembled:
+      - kind: reasoning
+        text: Let me think, I should run this command "grep -v '
+      - kind: text
+        text: ''' ..."'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Let me think, I should run this command "grep -v '
+        - kind: text
+          text: ''' ..."'
+      - expected: []
+  conditional_schema_number_types:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-conditional_schema_number_types
+    request: af44a04d68cba4db74a7d4b6c52332617084f7b135f6b074a4a76d8d3bbb686b
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"amount": 21.5, "retries": 37}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"amount": 21.5, "retries": 37}'
+          complete: true
+      - expected: []
+  content_then_reason:
+    case_key: UNIFIED.11-content_then_reason
+    request: ae4bfa081f391d2636d545fb7709701a0bd88ff9a174bf399ba43a58dce8e08d
+    output:
+      assembled:
+      - kind: text
+        text: 'Hello there. '
+      - kind: reasoning
+        text: let me recall
+      - kind: text
+        text: The capital is Paris.
+      chunks:
+      - expected:
+        - kind: text
+          text: 'Hello there. '
+        - kind: reasoning
+          text: let me recall
+        - kind: text
+          text: The capital is Paris.
+      - expected: []
+  content_then_reason_then_tool:
+    case_key: UNIFIED.11-content_then_reason_then_tool
+    request: 1f569932fa94b317ced6d701483c4b0f5774ad1bd9e74ef5a655ea1029adec3a
+    output:
+      assembled:
+      - kind: text
+        text: 'Sure, one sec. '
+      - kind: reasoning
+        text: checking the forecast
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: 'Sure, one sec. '
+        - kind: reasoning
+          text: checking the forecast
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  decade_apostrophe_before_reasoning_closer:
+    case_key: UNIFIED.40-decade_apostrophe_before_reasoning_closer
+    request: abb13972a769c2a26a34ffe65c3b7cad2b3848905caed2036ee27b6aa5461951
+    output:
+      assembled:
+      - kind: reasoning
+        text: Let me think, the year is 80s'
+      - kind: text
+        text: 'Yes'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Let me think, the year is 80s'
+        - kind: text
+          text: 'Yes'
+      - expected: []
+  decade_apostrophe_before_reasoning_closer_leading_apostrophe:
+    case_key: UNIFIED.40-decade_apostrophe_before_reasoning_closer_leading_apostrophe
+    request: 21625032d8f019842ab8b47da0ad419bb85f4e3f8f14f8f733ab8ddd86000226
+    output:
+      assembled:
+      - kind: reasoning
+        text: '''90s'
+      - kind: text
+        text: '''Answer'''
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '''90s'
+        - kind: text
+          text: '''Answer'''
+      - expected: []
+  decade_apostrophe_before_reasoning_closer_mixed_quotes:
+    case_key: UNIFIED.40-decade_apostrophe_before_reasoning_closer_mixed_quotes
+    request: 6a8e802348cfce995f56a6c80ce12dd101c7e32006355d0a658a9c2efc25dc64
+    output:
+      assembled:
+      - kind: reasoning
+        text: Let me think, the reference is 80s' music
+      - kind: text
+        text: '''Yes'''
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Let me think, the reference is 80s' music
+        - kind: text
+          text: '''Yes'''
+      - expected: []
+  deepseek_v41_mixed_control_text_in_string:
+    case_key: UNIFIED.7-tool-argument-text-preservation-deepseek_v41_mixed_control_text_in_string
+    request: 4261bd6039902969aeb4b1619ba5e3579fcb18642c492f5c8d21920d0753dd4e
+    output:
+      assembled:
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "雪 <｜tool｜> literal"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "雪 <｜tool｜> literal"}'
+          complete: true
+      - expected: []
+  dotted_name_minimal:
+    case_key: UNIFIED.1-dotted_name_minimal
+    request: d3b820eb1cf73a4842ed8ccfef7bdb7520982e6db31aeae7ceb4abb6b97bbff4
+    output:
+      assembled:
+      - kind: tool_call
+        name: a.b
+        arguments: '{}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: a.b
+          arguments: '{}'
+          complete: true
+      - expected: []
+  dotted_name_mixed_punctuation:
+    case_key: UNIFIED.1-dotted_name_mixed_punctuation
+    request: dcabd059428bfe77e30a4c7b94863591259ec451510703d901202fc7bd651db1
+    output:
+      assembled:
+      - kind: tool_call
+        name: my-tool.v2
+        arguments: '{"location": "Beijing"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: my-tool.v2
+          arguments: '{"location": "Beijing"}'
+          complete: true
+      - expected: []
+  dotted_name_multiple_segments:
+    case_key: UNIFIED.1-dotted_name_multiple_segments
+    request: d9824e8bd86b7db7d76750b29c4324497af58e230d745fc0c6432c6536fbeb95
+    output:
+      assembled:
+      - kind: tool_call
+        name: server.tools.weather
+        arguments: '{"location": "Beijing"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: server.tools.weather
+          arguments: '{"location": "Beijing"}'
+          complete: true
+      - expected: []
+  dotted_name_shared_prefix:
+    case_key: UNIFIED.2-dotted_name_shared_prefix
+    request: 912663f326f14e5721ba5a1a069fbaf81a05babf52540d2dbd0ba7af3116c0ae
+    output:
+      assembled:
+      - kind: tool_call
+        name: server.weather
+        arguments: '{"location": "Beijing"}'
+      - kind: tool_call
+        name: server.time
+        arguments: '{"timezone": "Asia/Shanghai"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: server.weather
+          arguments: '{"location": "Beijing"}'
+          complete: true
+        - kind: tool_call
+          name: server.time
+          arguments: '{"timezone": "Asia/Shanghai"}'
+          complete: true
+      - expected: []
+  empty_args:
+    case_key: UNIFIED.6-empty_args
+    request: fc7e1da3450084569019b97962a87df95b9fc94e67a7b60ca5575b5dffc8ce5a
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{}'
+          complete: true
+      - expected: []
+  enum_contradicting_declared_type:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_contradicting_declared_type
+    request: 7d517c3277ab8e1cc93786165f030989fc6d7706132581120f705a4e819b9581
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"metrics": ["temperature", "humidity"], "count": 5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"metrics": ["temperature", "humidity"], "count": 5}'
+          complete: true
+      - expected: []
+  glm_ref_encoded_targets:
+    case_key: UNIFIED.7-tool-argument-schema-references-glm_ref_encoded_targets
+    request: 5cd6290fc49e3cd9a8fac5370f4ab8b44b85c8ed4c0a3325ff2fad20f0944eea
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"space": 42, "utf8_plus": 42, "pointer": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"space": 42, "utf8_plus": 42, "pointer": 42}'
+          complete: true
+      - expected: []
+  glm_ref_json_looking_strings:
+    case_key: UNIFIED.7-tool-argument-schema-references-glm_ref_json_looking_strings
+    request: 7f6c66707f5d7c3c2043d616a4a898eba38d4a0ff488ea8626a893ecfc5b6478
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"object_text": "{\"x\":1}", "array_text": "[1,2]", "quoted_text": "\"hello\"", "inline_text": "{\"x\":1}"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"object_text": "{\"x\":1}", "array_text": "[1,2]", "quoted_text": "\"hello\"", "inline_text": "{\"x\":1}"}'
+          complete: true
+      - expected: []
+  glm_ref_object:
+    case_key: UNIFIED.7-tool-argument-schema-references-glm_ref_object
+    request: a31553227e14421ac206cb5a8f4be38bf3df1885f77d1f267af43a7fbc470eff
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"payload": {"x": 1}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"payload": {"x": 1}}'
+          complete: true
+      - expected: []
+  glm_ref_scalar_types:
+    case_key: UNIFIED.7-tool-argument-schema-references-glm_ref_scalar_types
+    request: f2bdd499ecd52cadcde966f87c0a57ec40377ec6123767f4266c5b609afa5ccf
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"count": 42, "ratio": 3.5, "flag": true, "narrowed": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"count": 42, "ratio": 3.5, "flag": true, "narrowed": 42}'
+          complete: true
+      - expected: []
+  gpt_oss_multiple_unknown_and_empty_tools:
+    case_key: UNIFIED.2-two_calls_empty_body_and_unoffered_names
+    request: c216a0f1910fba95ddd6b27fc88d41e27bfe4102a201a5273f2374a27974f180
+    output:
+      assembled:
+      - kind: tool_call
+        name: unknown_tool
+        arguments: '{"value": 123}'
+      - kind: tool_call
+        name: empty_tool
+        arguments: '{}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: unknown_tool
+          arguments: '{"value": 123}'
+          complete: true
+        - kind: tool_call
+          name: empty_tool
+          arguments: '{}'
+          complete: true
+      - expected: []
+  gpt_oss_quoted_call_header_then_visible_prose:
+    case_key: UNIFIED.8-native_quoted_control_in_response_json_string_then_prose
+    request: f05cfeb98026eb756cd4c74bb191895bafadfbcb4a54ec516dd619ca3fce8a28
+    output:
+      assembled:
+      - kind: text
+        text: '"<｜tool｜><｜name｜>lookup</｜name｜><｜content｜><｜arg｜><｜name｜>q</｜name｜><｜content｜>x'
+      chunks:
+      - expected:
+        - kind: text
+          text: '"<｜tool｜><｜name｜>lookup</｜name｜><｜content｜><｜arg｜><｜name｜>q</｜name｜><｜content｜>x'
+      - expected: []
+  inch_mark_before_reasoning_closer:
+    case_key: UNIFIED.40-inch_mark_before_reasoning_closer
+    request: 0f58b6b2bcedcd916e54b4e2fa13e0431571fde3bfe0dc6b738e309c0bcd391f
+    output:
+      assembled:
+      - kind: reasoning
+        text: Let me think, the TV size is 40"
+      - kind: text
+        text: 'Yes'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Let me think, the TV size is 40"
+        - kind: text
+          text: 'Yes'
+      - expected: []
+  inch_mark_before_reasoning_closer_quoted_answer:
+    case_key: UNIFIED.40-inch_mark_before_reasoning_closer_quoted_answer
+    request: b4b62771d8cabf450ffcf7f5f609a9359b71d93273cd5abdbc59aba3ad02be81
+    output:
+      assembled:
+      - kind: reasoning
+        text: 27"
+      - kind: text
+        text: '"Answer"'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: 27"
+        - kind: text
+          text: '"Answer"'
+      - expected: []
+  intellect4_additional_properties_typed:
+    case_key: UNIFIED.intellect4-additional_properties_typed
+    request: 9e8572a311889603aa79ca2ea989a3ee2fd11d5c730cf8596307f50c49f5d3d7
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "42", "days": 3}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "42", "days": 3}'
+          complete: true
+      - expected: []
+  intellect4_duplicate_key_last_value:
+    case_key: UNIFIED.intellect4-duplicate_key_last_value
+    request: 2c96e41f8e0edc51d1712233ece94aa31639a777f5568cc52c210fc4d04ff594
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "b", "days": 1}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "b", "days": 1}'
+          complete: true
+      - expected: []
+  intellect4_header_text_at_eof_is_content:
+    case_key: UNIFIED.intellect4-header_text_at_eof_is_content
+    request: 5595497cc6c1b8623de0282547437e07c48415c98ee2bf30308770f694a89b26
+    output:
+      assembled:
+      - kind: reasoning
+        text: r
+      - kind: text
+        text: tail
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: r
+      - expected:
+        - kind: text
+          text: tail
+  intellect4_message_header_text_dropped:
+    case_key: UNIFIED.intellect4-message_header_text_dropped
+    request: 64a727f634cc9afa923acd901b0c43edfd2977c411eeb100496c8700f1358ca3
+    output:
+      assembled:
+      - kind: reasoning
+        text: r
+      - kind: text
+        text: hi
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: r
+        - kind: text
+          text: hi
+      - expected: []
+  intellect4_name_whitespace_trimmed:
+    case_key: UNIFIED.intellect4-name_whitespace_trimmed
+    request: a19b5db7e7e3b4a9156af0ee0a4491ddcde7667caa81566ecc7d99e4ffac2fc6
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  intellect4_nameless_call_dropped:
+    case_key: UNIFIED.intellect4-nameless_call_dropped
+    request: c256bd9f7e54615190f87e257c365253ac5ee91143ed57df10547d55a322bef8
+    output:
+      assembled:
+      - kind: text
+        text: done
+      chunks:
+      - expected:
+        - kind: text
+          text: done
+      - expected: []
+  intellect4_reasoning_message_call_return:
+    case_key: UNIFIED.intellect4-reasoning_message_call_return
+    request: 091752b52ff03ebb455c4096f0e2f6be1294802df0ae8e78c2cdc0fb74cc8928
+    output:
+      assembled:
+      - kind: reasoning
+        text: I should check.
+      - kind: text
+        text: On it.
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: I should check.
+        - kind: text
+          text: On it.
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  intellect4_return_after_closed_arguments:
+    case_key: UNIFIED.intellect4-return_after_closed_arguments
+    request: 6c34869ce161e9c1767f23a85649cef29cae131b9067b933c5c97ed271a20220
+    output:
+      assembled:
+      - kind: reasoning
+        text: r
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: r
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+  intellect4_return_inside_arguments_drops_call:
+    case_key: UNIFIED.intellect4-return_inside_arguments_drops_call
+    request: a60e0a6d5b197384768a7c241b1e7603bdb38bcb4872738ce6ddd30cdc519a09
+    output:
+      assembled:
+      - kind: reasoning
+        text: r
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: r
+      - expected: []
+  intellect4_return_token_dropped:
+    case_key: UNIFIED.intellect4-return_token_dropped
+    request: 8599f53733cbc185f6ad807ef7821241fbd4fb10fbb1b27dc75beaadef9d5979
+    output:
+      assembled:
+      - kind: reasoning
+        text: ab
+      - kind: text
+        text: xy
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: ab
+        - kind: text
+          text: xy
+      - expected: []
+  intellect4_schema_typed_values:
+    case_key: UNIFIED.intellect4-schema_typed_values
+    request: f4022c024d6ff890f37db59f82a67efddf1d8e6289f13e04caaa6eb2a545a951
+    output:
+      assembled:
+      - kind: tool_call
+        name: configure
+        arguments: '{"label": "42", "count": 7, "ratio": 2.5, "enabled": true, "tags": ["a", "b"], "options": {"mode": "fast"}, "note": null, "quoted": "\"hi\""}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: configure
+          arguments: '{"label": "42", "count": 7, "ratio": 2.5, "enabled": true, "tags": ["a", "b"], "options": {"mode": "fast"}, "note": null, "quoted": "\"hi\""}'
+          complete: true
+      - expected: []
+  intellect4_tags_split_across_chunks:
+    case_key: UNIFIED.intellect4-tags_split_across_chunks
+    request: 4e8cae43d444eb3fda8878f9bfe79c70313605efaa2693db88aacc8498559040
+    output:
+      assembled:
+      - kind: reasoning
+        text: plan
+      - kind: text
+        text: ok
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: plan
+      - expected: []
+      - expected:
+        - kind: text
+          text: ok
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  intellect4_unknown_tool_values_decoded:
+    case_key: UNIFIED.intellect4-unknown_tool_values_decoded
+    request: 895ce3ccb9b733501095c4a27035c133420e2568bb2352af14ab7480972e99e6
+    output:
+      assembled:
+      - kind: tool_call
+        name: lookup_stock
+        arguments: '{"symbol": "NVDA", "count": 3, "live": true}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: lookup_stock
+          arguments: '{"symbol": "NVDA", "count": 3, "live": true}'
+          complete: true
+      - expected: []
+  intellect4_unread_tags_are_text:
+    case_key: UNIFIED.intellect4-unread_tags_are_text
+    request: 9fd96fe4a5188132a073cee6ceeb06cc525c048049f3425968eb4e6fec889d0a
+    output:
+      assembled:
+      - kind: reasoning
+        text: a</｜tool｜>b<｜content｜>c
+      - kind: text
+        text: x<｜arg｜>y<｜tool｜>z
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: a</｜tool｜>b<｜content｜>c
+        - kind: text
+          text: x<｜arg｜>y<｜tool｜>z
+      - expected: []
+  intellect4_value_owns_tags:
+    case_key: UNIFIED.intellect4-value_owns_tags
+    request: 49b3b038f86fc095ddd54de6e98c039eea34df1dd4b786685e917df1705a20dd
+    output:
+      assembled:
+      - kind: tool_call
+        name: write_file
+        arguments: '{"content": "x<｜user｜>y<｜tool｜>z</｜content｜>w<｜arg｜><｜name｜>k</｜name｜>"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write_file
+          arguments: '{"content": "x<｜user｜>y<｜tool｜>z</｜content｜>w<｜arg｜><｜name｜>k</｜name｜>"}'
+          complete: true
+      - expected: []
+  interstitial_text:
+    case_key: UNIFIED.11-interstitial_text
+    request: 8d03c10f640d9142fe15200fc7cb65249356bc020db590a1a42c60b515edf35e
+    output:
+      assembled:
+      - kind: reasoning
+        text: a
+      - kind: text
+        text: 'Here you go: '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: a
+        - kind: text
+          text: 'Here you go: '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  local_schema_id_preserves_type:
+    case_key: UNIFIED.7-tool-argument-schema-references-local_schema_id_preserves_type
+    request: 3d4a924b2638a034c42a1c7f5987512a7eb535ac53bc39cf04fad29e3a276015
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"count": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"count": 42}'
+          complete: true
+      - expected: []
+  mixed_quotes_before_reasoning_closer:
+    case_key: UNIFIED.40-mixed_quotes_before_reasoning_closer
+    request: 1a8b5fe23da04608ee672379e4e2a958b9e497c3f92693b58854b8742e4a5606
+    output:
+      assembled:
+      - kind: reasoning
+        text: 'f''" OR x -- ''
+
+          '
+      - kind: text
+        text: '"Answer"'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: 'f''" OR x -- ''
+
+            '
+        - kind: text
+          text: '"Answer"'
+      - expected: []
+  narrated_calls:
+    case_key: UNIFIED.8-narrated_calls
+    request: 98578b0e7168c57f345b776dd10fafb96d3b00c3d4be306cbe0be225860d9096
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: ' then I''ll run '
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "1"}'
+      - kind: text
+        text: ' and '
+      - kind: tool_call
+        name: g
+        arguments: '{"y": "2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: text
+          text: ' then I''ll run '
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "1"}'
+          complete: true
+        - kind: text
+          text: ' and '
+        - kind: tool_call
+          name: g
+          arguments: '{"y": "2"}'
+          complete: true
+      - expected: []
+  native_quoted_complete_call_default:
+    case_key: UNIFIED.8-native_quoted_complete_call_default
+    request: 7752e924c98fad32fedcc0d3b736adb4a361067c4b79dc8baa92d97f44565010
+    output:
+      assembled:
+      - kind: text
+        text: 'Example: "'
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: '".'
+      chunks:
+      - expected:
+        - kind: text
+          text: 'Example: "'
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected:
+        - kind: text
+          text: '".'
+      - expected: []
+  native_quoted_control_in_reasoning:
+    case_key: UNIFIED.40-native_quoted_control_in_reasoning
+    request: ab91d764be7c6d724f5c8cb723274f81ba08511078f69b622a3ddeef58a2d78d
+    output:
+      assembled:
+      - kind: reasoning
+        text: The literal "
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: The literal "
+      - expected: []
+  native_quoted_control_in_response:
+    case_key: UNIFIED.8-native_quoted_control_in_response
+    request: c8d43667bb6bb37bde6491831ac386faa12b941c06188d332db3230a5de577f3
+    output:
+      assembled:
+      - kind: text
+        text: The literal "<｜tool｜>" marker is part of the explanation.
+      chunks:
+      - expected:
+        - kind: text
+          text: The literal "<｜tool｜>" marker is part of the explanation.
+      - expected: []
+  native_quoted_control_then_call:
+    case_key: UNIFIED.8-native_quoted_control_then_call
+    request: ae9a9978ad94fe939303fd2206d3fbfb9a0e7f8c1e4bc1b68762b30e9047634d
+    output:
+      assembled:
+      - kind: text
+        text: The literal "<｜tool｜>" marker is part of the explanation.
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: The literal "<｜tool｜>" marker is part of the explanation.
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  native_quoted_control_then_call_progress:
+    case_key: UNIFIED.8-native_quoted_control_then_call_progress
+    request: 75f4e9e119bcc1f2bb1fb7bc641c8d8993a1eabc9eaa74773b46aef880b89052
+    output:
+      assembled:
+      - kind: text
+        text: 'The literal "<｜tool｜>" marker is part of the explanation. '
+      - kind: tool_call
+        name: run
+        arguments: '{"cmd": "Paris"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: 'The literal "<｜tool｜>" marker is part of the explanation. '
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: run
+          arguments: '{"cmd": "Paris"}'
+          complete: true
+      - expected: []
+  native_quoted_incomplete_header:
+    case_key: UNIFIED.8-native_quoted_incomplete_header
+    request: f09489972193423b17d36095a34d3662da0795c2fa8e49333e0e51ab2ae4c36b
+    output:
+      assembled:
+      - kind: text
+        text: The literal `<｜tool｜><｜name｜>get_weather</｜name｜><｜content｜><｜arg｜><｜name｜>city</｜name｜><｜content｜>` header is part of the explanation.
+      chunks:
+      - expected:
+        - kind: text
+          text: The literal `<｜tool｜><｜name｜>get_weather</｜name｜><｜content｜><｜arg｜><｜name｜>city</｜name｜><｜content｜>` header is part of the explanation.
+      - expected: []
+  native_quoted_reasoning_closer_default:
+    case_key: UNIFIED.40-native_quoted_reasoning_closer_default
+    request: 3f6f36d6e989ffc922b552f90d1fa54f05a7dd3cf2bbb25d471994593bc12a34
+    output:
+      assembled:
+      - kind: reasoning
+        text: analysis "
+      - kind: text
+        text: Answer"
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: analysis "
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: text
+          text: Answer"
+      - expected: []
+  native_quoted_reasoning_closer_in_sentence:
+    case_key: UNIFIED.40-native_quoted_reasoning_closer_in_sentence
+    request: 5e130dc59c5c9ac3967cb3940e749212fce492f483a6eada439b256585a5edea
+    output:
+      assembled:
+      - kind: reasoning
+        text: The special "
+      - kind: text
+        text: '" marker is used to delineate parser paths'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: The special "
+        - kind: text
+          text: '" marker is used to delineate parser paths'
+      - expected: []
+  native_quoted_reasoning_closer_then_answer:
+    case_key: UNIFIED.40-native_quoted_reasoning_closer_then_answer
+    request: 88ee3b3b8b4fdb6f8c777026a9edae066d2de6d7af8df00ab062eb798d51c6aa
+    output:
+      assembled:
+      - kind: reasoning
+        text: ''''
+      - kind: text
+        text: '''Answer'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: ''''
+        - kind: text
+          text: '''Answer'
+      - expected: []
+  native_raw_string_before_reasoning_closer:
+    case_key: UNIFIED.40-native_raw_string_before_reasoning_closer
+    request: 4257bd019cb7dbb38db494a2b5730d13f19b07fea3777f400f7dfdbc378b5a6d
+    output:
+      assembled:
+      - kind: reasoning
+        text: Use re.split(r'(\s)', text). Let's final.
+      - kind: text
+        text: The code prints ['a', ' ', 'b'].
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Use re.split(r'(\s)', text). Let's final.
+      - expected: []
+      - expected: []
+      - expected:
+        - kind: text
+          text: The code prints ['a', ' ', 'b'].
+      - expected: []
+  native_reasoning_closer_in_quoted_sentence:
+    case_key: UNIFIED.40-native_reasoning_closer_in_quoted_sentence
+    request: 880ca6e600bd1d88dee4b88f198377e20ca21fc8facc9a31b1014cc611549585
+    output:
+      assembled:
+      - kind: reasoning
+        text: 'Let me think, "The marker '
+      - kind: text
+        text: ' is a special marker"'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: 'Let me think, "The marker '
+        - kind: text
+          text: ' is a special marker"'
+      - expected: []
+  native_single_quote_contraction_reasoning:
+    case_key: UNIFIED.40-native_single_quote_contraction_reasoning
+    request: b877bd538ef449d965037f3901c0d635eece4c6e67371e8695b5ba8a777975fd
+    output:
+      assembled:
+      - kind: reasoning
+        text: 'The literal ''doesn''t '
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: 'The literal ''doesn''t '
+      - expected: []
+  native_single_quote_contraction_response:
+    case_key: UNIFIED.8-native_single_quote_contraction_response
+    request: 41e68734171f944999b46481bcddae139265ca7c759dbb885bdc238245831e30
+    output:
+      assembled:
+      - kind: text
+        text: The literal 'doesn't <｜tool｜> marker' stays quoted.
+      chunks:
+      - expected:
+        - kind: text
+          text: The literal 'doesn't <｜tool｜> marker' stays quoted.
+      - expected: []
+  native_single_quoted_word_control:
+    case_key: UNIFIED.8-native_single_quoted_word_control
+    request: 606d69aec8ba4cf9816f5625af6ebbc00672ba1cff410bc97e677ae001babd65
+    output:
+      assembled:
+      - kind: text
+        text: The literal 'example <｜tool｜> marker' is part of the explanation.
+      chunks:
+      - expected:
+        - kind: text
+          text: The literal 'example <｜tool｜> marker' is part of the explanation.
+      - expected: []
+  native_unmatched_quote_then_call:
+    case_key: UNIFIED.8-native_unmatched_quote_then_call
+    request: cdb96bee3d46ac7e212029ba172719f49d882f163c948916edacadb84bceb537
+    output:
+      assembled:
+      - kind: text
+        text: He said "maybe
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: He said "maybe
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  native_unquoted_reasoning_closer_in_sentence:
+    case_key: UNIFIED.40-native_unquoted_reasoning_closer_in_sentence
+    request: 2dc61a79f3f066add825d5e1b5cebe756519341efdbd7bbf1f1bc52bb3bf4694
+    output:
+      assembled:
+      - kind: reasoning
+        text: 'Let me think, the marker '
+      - kind: text
+        text: ' is a special marker'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: 'Let me think, the marker '
+        - kind: text
+          text: ' is a special marker'
+      - expected: []
+  native_unquoted_reasoning_closer_in_sentence_then_closer:
+    case_key: UNIFIED.40-native_unquoted_reasoning_closer_in_sentence_then_closer
+    request: 75b3523296f3d2ebccc472f85d4c8f6dcb4d8fe6094d91bee679cd96b56eaf1e
+    output:
+      assembled:
+      - kind: reasoning
+        text: 'Let me think, user is asking if '
+      - kind: text
+        text: ' is specialYes'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: 'Let me think, user is asking if '
+        - kind: text
+          text: ' is specialYes'
+      - expected: []
+  not_keyword_type_complement:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-not_keyword_type_complement
+    request: 86c1a34881b1c6ce8e25354c6daa4991331301aad2af3636482f0a0d72e678d4
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"count": -2500, "text": "42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"count": -2500, "text": "42"}'
+          complete: true
+      - expected: []
+  nullable_reference_alias_literals:
+    case_key: UNIFIED.7-tool-argument-schema-references-nullable_reference_alias_literals
+    request: b7f80a8b1b73dd59d1375732b483d2d2a3e06bf9e23993a764f773b588d53c20
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"const_text": "null", "enum_text": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"const_text": "null", "enum_text": "null"}'
+          complete: true
+      - expected: []
+  prefilled_reasoning_then_text:
+    case_key: UNIFIED.40-prefilled_reasoning_then_text
+    request: 53101901c348ec4d47f3e570f707afa106f2775305a1e5ab320cf403cb661092
+    output:
+      assembled:
+      - kind: reasoning
+        text: checking
+      - kind: text
+        text: done
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: checking
+        - kind: text
+          text: done
+      - expected: []
+  prefilled_reasoning_then_text_then_tool:
+    case_key: UNIFIED.40-prefilled_reasoning_then_text_then_tool
+    request: 21a7fe34568dbc958d6c76766ce200bcb0cf485f5a7ef96743957ffe5d41b751
+    output:
+      assembled:
+      - kind: reasoning
+        text: checking
+      - kind: text
+        text: done
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: checking
+        - kind: text
+          text: done
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  prefilled_reasoning_truncated:
+    case_key: UNIFIED.41-prefilled_reasoning_truncated
+    request: 2c05c0f75c1370b71946792a1d3765465df92ed5b26efde1e46e3e1187475b9e
+    output:
+      assembled:
+      - kind: reasoning
+        text: checking
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: checking
+      - expected: []
+  prefilled_reasoning_with_tool:
+    case_key: UNIFIED.40-prefilled_reasoning_with_tool
+    request: 5e46cef9828b3e4999dc02dc0811bb5b6be47d6a1bbd2f926ce67120fcdc02b7
+    output:
+      assembled:
+      - kind: reasoning
+        text: checking
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: checking
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  prefilled_response_reasoning_markers_literal:
+    case_key: UNIFIED.50-prefilled_response_reasoning_markers_literal
+    request: c2197fb4ab3a82756bffcfbbe5725fd3e85e5d6aec39fa5e4f989dac2daacc63
+    output:
+      assembled:
+      - kind: text
+        text: literal
+      chunks:
+      - expected:
+        - kind: text
+          text: literal
+      - expected: []
+  quoted_name_backtick_nonpossessive_s_name:
+    case_key: UNIFIED.40-quoted_name_backtick_nonpossessive_s_name
+    request: 0109168664f224919a4547fbb83d8831a3860f5fcf6a9adda5ecc247622e415c
+    output:
+      assembled:
+      - kind: reasoning
+        text: '`load_config`''s_name '
+      - kind: text
+        text: ' marker'' stays quoted.
+
+
+          I''ve found the bug in `app.py`.'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '`load_config`'
+      - expected:
+        - kind: reasoning
+          text: ''''
+      - expected:
+        - kind: reasoning
+          text: s_name
+      - expected:
+        - kind: reasoning
+          text: ' '
+      - expected:
+        - kind: text
+          text: ' marker'' stays quoted.'
+      - expected:
+        - kind: text
+          text: '
+
+
+            I''ve found the bug in `app.py`.'
+      - expected: []
+  quoted_name_backtick_nonpossessive_some:
+    case_key: UNIFIED.40-quoted_name_backtick_nonpossessive_some
+    request: aebee262e017b503579800c4846594e19b026f9e52b1d1c6aaaeb146694b9d98
+    output:
+      assembled:
+      - kind: reasoning
+        text: '`load_config`''some '
+      - kind: text
+        text: ' marker'' stays quoted.
+
+
+          I''ve found the bug in `app.py`.'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '`load_config`'
+      - expected:
+        - kind: reasoning
+          text: ''''
+      - expected:
+        - kind: reasoning
+          text: some
+      - expected:
+        - kind: reasoning
+          text: ' '
+      - expected:
+        - kind: text
+          text: ' marker'' stays quoted.'
+      - expected:
+        - kind: text
+          text: '
+
+
+            I''ve found the bug in `app.py`.'
+      - expected: []
+  quoted_name_backtick_possessive_reasoning:
+    case_key: UNIFIED.40-quoted_name_backtick_possessive_reasoning
+    request: 7500223ae7736df488f5132fb764f7314d190944b704bc0ac697c42a02caba63
+    output:
+      assembled:
+      - kind: reasoning
+        text: '`load_config`''s check is fine, but `open(''/tmp/x'')` is not.
+
+          '
+      - kind: text
+        text: '
+
+
+          I''ve found the bug in `app.py`.'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '`load_config`'
+      - expected:
+        - kind: reasoning
+          text: ''''
+      - expected:
+        - kind: reasoning
+          text: s
+      - expected:
+        - kind: reasoning
+          text: ' check is fine, but `open(''/tmp/x'')` is not.
+
+            '
+      - expected:
+        - kind: text
+          text: '
+
+
+            I''ve found the bug in `app.py`.'
+      - expected: []
+  quoted_name_backtick_possessive_then_call:
+    case_key: UNIFIED.40-quoted_name_backtick_possessive_then_call
+    request: c7c50f045c96acdcff051b491b13d56a6773490975573ee80a6833bb5652ba49
+    output:
+      assembled:
+      - kind: reasoning
+        text: '`load_config`''s check is fine, but `open(''/tmp/x'')` is not.
+
+          '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: '
+
+
+          I''ve found the bug in `app.py`.'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '`load_config`'
+      - expected:
+        - kind: reasoning
+          text: ''''
+      - expected:
+        - kind: reasoning
+          text: s
+      - expected:
+        - kind: reasoning
+          text: ' check is fine, but `open(''/tmp/x'')` is not.
+
+            '
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected:
+        - kind: text
+          text: '
+
+
+            I''ve found the bug in `app.py`.'
+      - expected: []
+  quoted_name_double_quote_nonpossessive_s_name:
+    case_key: UNIFIED.40-quoted_name_double_quote_nonpossessive_s_name
+    request: 36fb5b36f189d6777573ee2961daf1da409589d972a0c2cda7d486f93a84c1b6
+    output:
+      assembled:
+      - kind: reasoning
+        text: '"load_config"''s_name '
+      - kind: text
+        text: ' marker'' stays quoted.
+
+
+          I''ve found the bug in `app.py`.'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '"load_config"'
+      - expected:
+        - kind: reasoning
+          text: ''''
+      - expected:
+        - kind: reasoning
+          text: s_name
+      - expected:
+        - kind: reasoning
+          text: ' '
+      - expected:
+        - kind: text
+          text: ' marker'' stays quoted.'
+      - expected:
+        - kind: text
+          text: '
+
+
+            I''ve found the bug in `app.py`.'
+      - expected: []
+  quoted_name_double_quote_nonpossessive_some:
+    case_key: UNIFIED.40-quoted_name_double_quote_nonpossessive_some
+    request: c3fa9b618566906bb214d0478403285826e4ac3c3be496b58f1ba743d1588ec6
+    output:
+      assembled:
+      - kind: reasoning
+        text: '"load_config"''some '
+      - kind: text
+        text: ' marker'' stays quoted.
+
+
+          I''ve found the bug in `app.py`.'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '"load_config"'
+      - expected:
+        - kind: reasoning
+          text: ''''
+      - expected:
+        - kind: reasoning
+          text: some
+      - expected:
+        - kind: reasoning
+          text: ' '
+      - expected:
+        - kind: text
+          text: ' marker'' stays quoted.'
+      - expected:
+        - kind: text
+          text: '
+
+
+            I''ve found the bug in `app.py`.'
+      - expected: []
+  quoted_name_double_quote_possessive_reasoning:
+    case_key: UNIFIED.40-quoted_name_double_quote_possessive_reasoning
+    request: f87738cbe40fc364cefcb923916b73cc192c89e0421576b35029b1e153e30b66
+    output:
+      assembled:
+      - kind: reasoning
+        text: '"load_config"''s check is fine, but `open(''/tmp/x'')` is not.
+
+          '
+      - kind: text
+        text: '
+
+
+          I''ve found the bug in `app.py`.'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '"load_config"'
+      - expected:
+        - kind: reasoning
+          text: ''''
+      - expected:
+        - kind: reasoning
+          text: s
+      - expected:
+        - kind: reasoning
+          text: ' check is fine, but `open(''/tmp/x'')` is not.
+
+            '
+      - expected:
+        - kind: text
+          text: '
+
+
+            I''ve found the bug in `app.py`.'
+      - expected: []
+  quoted_name_double_quote_possessive_then_call:
+    case_key: UNIFIED.40-quoted_name_double_quote_possessive_then_call
+    request: fdad14368a624924dbac1c72e4f3438ee6dd2f4d55ed56675db75bf899ecb9a2
+    output:
+      assembled:
+      - kind: reasoning
+        text: '"load_config"''s check is fine, but `open(''/tmp/x'')` is not.
+
+          '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: '
+
+
+          I''ve found the bug in `app.py`.'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '"load_config"'
+      - expected:
+        - kind: reasoning
+          text: ''''
+      - expected:
+        - kind: reasoning
+          text: s
+      - expected:
+        - kind: reasoning
+          text: ' check is fine, but `open(''/tmp/x'')` is not.
+
+            '
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected:
+        - kind: text
+          text: '
+
+
+            I''ve found the bug in `app.py`.'
+      - expected: []
+  quoted_name_possessive_inline_closer:
+    case_key: UNIFIED.40-quoted_name_possessive_inline_closer
+    request: e8180e9af401899d910cd1707583b04bab1c3a48581e0d35c4df3f4547032f1d
+    output:
+      assembled:
+      - kind: reasoning
+        text: '`name`''s path.'
+      - kind: text
+        text: '''Answer'''
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '`name`''s path.'
+        - kind: text
+          text: '''Answer'''
+      - expected: []
+  reason_after_tool:
+    case_key: UNIFIED.11-reason_after_tool
+    request: 688a322c45e4083ece4f62429c8b470f04b26640aa685e95e9f35b50437e23d3
+    output:
+      assembled:
+      - kind: reasoning
+        text: Look it up.
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: reasoning
+        text: Now answer.
+      - kind: text
+        text: It's 18C.
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Look it up.
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: reasoning
+          text: Now answer.
+        - kind: text
+          text: It's 18C.
+      - expected: []
+  reason_between_calls:
+    case_key: UNIFIED.11-reason_between_calls
+    request: 2b0680d844fe05c635cd166e8316e8dc20ce39f465897e6b3c8bdc31775a1f11
+    output:
+      assembled:
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "1"}'
+      - kind: reasoning
+        text: mid
+      - kind: tool_call
+        name: g
+        arguments: '{"y": "2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "1"}'
+          complete: true
+        - kind: reasoning
+          text: mid
+        - kind: tool_call
+          name: g
+          arguments: '{"y": "2"}'
+          complete: true
+      - expected: []
+  reason_interleaved:
+    case_key: UNIFIED.11-reason_interleaved
+    request: 4db8065ab0272f9e9af04fb4c35e980b6e80c006b24da48ab40180cf3c43574d
+    output:
+      assembled:
+      - kind: reasoning
+        text: A
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "1"}'
+      - kind: reasoning
+        text: B
+      - kind: tool_call
+        name: g
+        arguments: '{"y": "2"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: A
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "1"}'
+          complete: true
+        - kind: reasoning
+          text: B
+        - kind: tool_call
+          name: g
+          arguments: '{"y": "2"}'
+          complete: true
+      - expected: []
+  reason_markup_in_arg:
+    case_key: UNIFIED.12-reason_markup_in_arg
+    request: 0bf49a90137ab9e912214b27da385ba15aaf2162e4fdee9efc51aa680367ddce
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "literal"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "literal"}'
+          complete: true
+      - expected: []
+  reason_markup_in_arg_empty_span_then_text:
+    case_key: UNIFIED.12-reason_markup_in_arg_empty_span_then_text
+    request: 0e9376d2f577cf2c9c6b6a51adc403b1a9d680f99d72a24f6b196f48f69f165f
+    output:
+      assembled:
+      - kind: tool_call
+        name: write_file
+        arguments: '{"content": "<think></think>answer"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write_file
+          arguments: '{"content": "<think></think>answer"}'
+          complete: true
+      - expected: []
+  reason_markup_in_arg_empty_span_then_text_with_path:
+    case_key: UNIFIED.12-reason_markup_in_arg_empty_span_then_text_with_path
+    request: 57b772547031dc6dbcb1cbf086b05d6f15bd12ab6c04c0bca5f12238e648c2a0
+    output:
+      assembled:
+      - kind: tool_call
+        name: write_file
+        arguments: '{"path": "/tmp/literal.txt", "content": "<think></think>answer"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write_file
+          arguments: '{"path": "/tmp/literal.txt", "content": "<think></think>answer"}'
+          complete: true
+      - expected: []
+  reason_markup_in_arg_with_text:
+    case_key: UNIFIED.12-reason_markup_in_arg_with_text
+    request: 5be77c97fb3cb32fcf586d930213b8011b98fd0bde141a65efb79cabe4027076
+    output:
+      assembled:
+      - kind: text
+        text: before
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "literal"}'
+      - kind: text
+        text: after
+      chunks:
+      - expected:
+        - kind: text
+          text: before
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "literal"}'
+          complete: true
+        - kind: text
+          text: after
+      - expected: []
+  reason_only:
+    case_key: UNIFIED.10-reason_only
+    request: 851fcd4f80265fcca038eb5a11ba82daa00999608a0fea52b508dc11a6ef271d
+    output:
+      assembled:
+      - kind: reasoning
+        text: just thinking, no answer
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: just thinking, no answer
+      - expected: []
+  reason_then_content:
+    case_key: UNIFIED.10-reason_then_content
+    request: 6cf00658a6748757a74cc1cc2f88c8569e3153255524e6076f3387f3566ecd2f
+    output:
+      assembled:
+      - kind: reasoning
+        text: let me think
+      - kind: text
+        text: The answer is 42.
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: let me think
+        - kind: text
+          text: The answer is 42.
+      - expected: []
+  reason_then_tool:
+    case_key: UNIFIED.11-reason_then_tool
+    request: 9c136c1ee9b25b213c8bd518dc5abb6cbc98c7ea4c0cc093c2363e1bb301e837
+    output:
+      assembled:
+      - kind: reasoning
+        text: Check weather.
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Check weather.
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  reason_tool_reason_tool_reason:
+    case_key: UNIFIED.11-reason_tool_reason_tool_reason
+    request: 2bb2a8cd7b5ee1a1cbed3609613862eb7bab1492a1e2e9eb38fb7224972713b7
+    output:
+      assembled:
+      - kind: reasoning
+        text: A
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "1"}'
+      - kind: reasoning
+        text: B
+      - kind: tool_call
+        name: g
+        arguments: '{"y": "2"}'
+      - kind: reasoning
+        text: C
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: A
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "1"}'
+          complete: true
+        - kind: reasoning
+          text: B
+        - kind: tool_call
+          name: g
+          arguments: '{"y": "2"}'
+          complete: true
+        - kind: reasoning
+          text: C
+      - expected: []
+  reason_tool_text_reason_tool:
+    case_key: UNIFIED.11-reason_tool_text_reason_tool
+    request: 0c01b24fd793cc7e60b97c7515d7be405b7857113b1571f38394aa00a6c3a7a5
+    output:
+      assembled:
+      - kind: reasoning
+        text: A
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "1"}'
+      - kind: text
+        text: working on it
+      - kind: reasoning
+        text: B
+      - kind: tool_call
+        name: g
+        arguments: '{"y": "2"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: A
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "1"}'
+          complete: true
+        - kind: text
+          text: working on it
+        - kind: reasoning
+          text: B
+        - kind: tool_call
+          name: g
+          arguments: '{"y": "2"}'
+          complete: true
+      - expected: []
+  reason_unterminated:
+    case_key: UNIFIED.10-reason_unterminated
+    request: 0ce620ae1200b612274d4803737dbb0d53615e56aca21f1837bc3857c6ce6c6f
+    output:
+      assembled:
+      - kind: reasoning
+        text: checking
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: checking
+      - expected: []
+  reference_object_recursive_and_composed_types:
+    case_key: UNIFIED.7-tool-argument-schema-references-reference_object_recursive_and_composed_types
+    request: 9893125ede31f34354936da77737e5579c703f80854e7ce9798c57aca425f720
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"category": {"label": "Garden Tools", "children": []}, "tree": {"label": "root", "children": [{"label": "leaf", "children": []}]}, "retries": 37, "dry_run": false}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"category": {"label": "Garden Tools", "children": []}, "tree": {"label": "root", "children": [{"label": "leaf", "children": []}]}, "retries": 37, "dry_run": false}'
+          complete: true
+      - expected: []
+  schema_const_array_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_array_allof
+    request: 8da4b1b1cf14281bf08fe92aa6b93e757f9f9f336e299db487b0463de4f86f03
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "[1,2]"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "[1,2]"}'
+          complete: true
+      - expected: []
+  schema_const_array_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_array_bare
+    request: 4d9efbef3f89cb2d7f6a7bb0526c0239aa88ff627c006748ef9252f17c201826
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "[1,2]"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "[1,2]"}'
+          complete: true
+      - expected: []
+  schema_const_array_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_array_ref
+    request: 9e6de537fd7459cc08d14526fb1563daea7fd3f0a57e476d47df8c84fbbbda22
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "[1,2]"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "[1,2]"}'
+          complete: true
+      - expected: []
+  schema_const_array_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_array_typed
+    request: a40416424bf22b862de3ed6bbacd21f5bc3ad15eefe11cbd2f74d83c85efffbe
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "[1,2]"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "[1,2]"}'
+          complete: true
+      - expected: []
+  schema_const_boolean_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_boolean_allof
+    request: 7aa7775f35d35ab0abc0e4c75c56459bb59853382d90ea965dc7baf967404fd4
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "true"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "true"}'
+          complete: true
+      - expected: []
+  schema_const_boolean_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_boolean_bare
+    request: d16f230eb42a1018c6a1743935f6760a8673f163d491345edaaf3b4d3278507b
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "true"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "true"}'
+          complete: true
+      - expected: []
+  schema_const_boolean_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_boolean_ref
+    request: a9cdd290e56877bc9864c21ef19b0accf83ab63187795ad7a6b71a65d88cec38
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "true"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "true"}'
+          complete: true
+      - expected: []
+  schema_const_boolean_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_boolean_typed
+    request: 9117ca13d382c6ef6981abcb6d974dad77b3bc05f2450f006e8f56bb3a212a4a
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "true"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "true"}'
+          complete: true
+      - expected: []
+  schema_const_entity_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_entity_allof
+    request: 0d86748d5bd64d3d3e074b36082a1a061382b53077770ecb213d3a6e81ea76d1
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "&lt;"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "&lt;"}'
+          complete: true
+      - expected: []
+  schema_const_entity_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_entity_bare
+    request: 865ac3ea41bfe6eee8c11324146efeb4a9908b732a0e56afeede2c55207cac12
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "&lt;"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "&lt;"}'
+          complete: true
+      - expected: []
+  schema_const_entity_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_entity_ref
+    request: dd209c71ff619e44048ef7a990f322a63b6f6f4039bf265a44d6ee70a36677ef
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "&lt;"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "&lt;"}'
+          complete: true
+      - expected: []
+  schema_const_entity_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_entity_typed
+    request: 4eea96e44ab9b97c66bb9055b417cff4d554bd1301ec8639a051d62adabb9f6f
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "&lt;"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "&lt;"}'
+          complete: true
+      - expected: []
+  schema_const_null_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_null_allof
+    request: 808f8ea7d5ef269def59bbadbc61fcef612836ff10276c8ba3eaaadd154dd0ca
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "null"}'
+          complete: true
+      - expected: []
+  schema_const_null_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_null_bare
+    request: 05a97c492644702b74de7f0d7264edb6fe99d9066a7fc138cc0ee4d450aff4ce
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "null"}'
+          complete: true
+      - expected: []
+  schema_const_null_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_null_ref
+    request: 133ea2a5832fcc686e3a1358ed740e2421004d58158992f7c42415b247b35e69
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "null"}'
+          complete: true
+      - expected: []
+  schema_const_null_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_null_typed
+    request: 25dc7753cfdf9e255f7fa25e25d4802461f15c3f7b76273924b6b4d83b200837
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "null"}'
+          complete: true
+      - expected: []
+  schema_const_number_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_number_allof
+    request: 8c926e0fd8f9eb98e098ddfece2fe5572a3ee906e98551c04ee97ced5b5a6b7c
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "42"}'
+          complete: true
+      - expected: []
+  schema_const_number_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_number_bare
+    request: 356fbde63b5462beedd7b03f3157bbaa125f4077d07db496aaf1ce3d954a09dd
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "42"}'
+          complete: true
+      - expected: []
+  schema_const_number_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_number_ref
+    request: 884b139ab5369cea66a5b1c4ef2d8a5bd69344a6d4f4896c53b2df097241f402
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "42"}'
+          complete: true
+      - expected: []
+  schema_const_number_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_number_typed
+    request: 51a3d3dc35e45422f487b551485b9ae46e1c7899d6c297c0728a5c7e6f250955
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "42"}'
+          complete: true
+      - expected: []
+  schema_const_numeric_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_numeric_bare
+    request: 17c8a05f6084bc201f37f3945b2755f458321f5c85a25b89c5a723e25697ded5
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 3}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 3}'
+          complete: true
+      - expected: []
+  schema_const_object_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_object_allof
+    request: 37a86785b8f5a3683befd2c4ec09537bf145d6e185670d240a1e8bcac0a84984
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "{\"x\":1}"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "{\"x\":1}"}'
+          complete: true
+      - expected: []
+  schema_const_object_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_object_bare
+    request: 6f42a882956437d75020b0f89faf3a8db6e4c4b676dab949100613ed4d13ce28
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "{\"x\":1}"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "{\"x\":1}"}'
+          complete: true
+      - expected: []
+  schema_const_object_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_object_ref
+    request: 3e9c0d76631e2e47ee7fbb5d1b749829d0b06977612de2ccb7bee993dfa74248
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "{\"x\":1}"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "{\"x\":1}"}'
+          complete: true
+      - expected: []
+  schema_const_object_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_object_typed
+    request: 7cb67cc8a466dbb9d6bf5787abad6b001e1bfe77dc29a4da1a2101bb2313d756
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "{\"x\":1}"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "{\"x\":1}"}'
+          complete: true
+      - expected: []
+  schema_const_plain_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_plain_allof
+    request: 0b6e423d0485bd751293201098a31aa49b1aef2a9fb16fa4bd6c948f2672d52e
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_const_plain_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_plain_bare
+    request: c8950f9f2c659ac879e1aba90e3b9a547627f963599036eb4671b0ef0d3385dc
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_const_plain_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_plain_ref
+    request: 2d23d76e26da14e343f7062a57cb753cf0ecd5603036b53a9fe9324e74b74c60
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_const_plain_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_plain_typed
+    request: 5ca7951d80f166020df116b79a4c4fb6f79383f1b56bcca147d979ec4f0d49fc
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_const_quoted_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_quoted_allof
+    request: f4c40bf8c8a66f6ed75210d883f77085c1f4fa8d3ae45defb69632efc360c281
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "\"hello\""}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "\"hello\""}'
+          complete: true
+      - expected: []
+  schema_const_quoted_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_quoted_bare
+    request: bbf939166a86f557f71bbb9a10a82bf99fb74a6a9325161dae5aab9ae5792afa
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "\"hello\""}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "\"hello\""}'
+          complete: true
+      - expected: []
+  schema_const_quoted_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_quoted_ref
+    request: cf9b5554fbe91617180d9a584b40984776037b3d38d4d4f851c9d8572d5f3649
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "\"hello\""}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "\"hello\""}'
+          complete: true
+      - expected: []
+  schema_const_quoted_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_quoted_typed
+    request: ab984f666cf2afde483b8d8c60ec4b50157a46b6d81889349b891482d5003d73
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "\"hello\""}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "\"hello\""}'
+          complete: true
+      - expected: []
+  schema_const_space_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_space_allof
+    request: b2473034308353566bd0f880a84ab94f204d75433d31a69a5a5857b8b3952c55
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "  spaced  "}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "  spaced  "}'
+          complete: true
+      - expected: []
+  schema_const_space_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_space_bare
+    request: 697c1c0d2c1ccfa731ee6509014ffe2377d5484e89561a7bb08b787d25937a97
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "  spaced  "}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "  spaced  "}'
+          complete: true
+      - expected: []
+  schema_const_space_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_space_ref
+    request: b011309a437fdfee2f2ea70d10fc2df2d77eb805cdc8b9020f15401aa86c95d1
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "  spaced  "}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "  spaced  "}'
+          complete: true
+      - expected: []
+  schema_const_space_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_space_typed
+    request: 7f08d470fe7712d9e0cbc8320845299b38536abe66a4b2a7b9f782cf821f3f85
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "  spaced  "}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "  spaced  "}'
+          complete: true
+      - expected: []
+  schema_const_unicode_allof:
+    case_key: UNIFIED.7-tool-argument-constants-const_unicode_allof
+    request: 0dd5168a77ce246a7eabf4eeb04b527d2892e4340d06f074fff08508790c778b
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "café"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "café"}'
+          complete: true
+      - expected: []
+  schema_const_unicode_bare:
+    case_key: UNIFIED.7-tool-argument-constants-const_unicode_bare
+    request: e7dabbb615c39ace569fc1b022c2fb1ef6a3674787ffcb0b310250782582b54b
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "café"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "café"}'
+          complete: true
+      - expected: []
+  schema_const_unicode_ref:
+    case_key: UNIFIED.7-tool-argument-constants-const_unicode_ref
+    request: 72854beb5b3606b5588a0ac79166fd1a204ffc04a95ac6b910203c01700be1c0
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "café"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "café"}'
+          complete: true
+      - expected: []
+  schema_const_unicode_typed:
+    case_key: UNIFIED.7-tool-argument-constants-const_unicode_typed
+    request: ac3c95346944bb3d14cc62997904332b3ca85c0c4d9e93896b911aa44841b2ac
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "café"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "café"}'
+          complete: true
+      - expected: []
+  schema_declared_array:
+    case_key: UNIFIED.7-tool-argument-declared-types-declared_array
+    request: d91fbabfb7b8b0d1e3fe8ae2bb8d269db25b7e9d4b042a51d0d72ffb1ad641a1
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": [1, 2]}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": [1, 2]}'
+          complete: true
+      - expected: []
+  schema_declared_boolean:
+    case_key: UNIFIED.7-tool-argument-declared-types-declared_boolean
+    request: a831ac058a6ab12b7d0484cd0a05e4d1f5a84da1e83526f1d832ed65c91a0d10
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": true}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": true}'
+          complete: true
+      - expected: []
+  schema_declared_integer:
+    case_key: UNIFIED.7-tool-argument-declared-types-declared_integer
+    request: daf5f6242e3f6999e75d8e0e7918c3044eff886d21aed7dd83083979868bc208
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_declared_integer_boolean_number_order:
+    case_key: UNIFIED.7-tool-argument-declared-types-declared_integer_boolean_number_order
+    request: d7d000518b084134db240bca53313ab8330f65c6c2a7d06bf6bc228f53bafa74
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 1}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 1}'
+          complete: true
+      - expected: []
+  schema_declared_null:
+    case_key: UNIFIED.7-tool-argument-declared-types-declared_null
+    request: 71318f5f2a9d1e6c959979b1d17bb76dbf793857b5e611f63ab69873618de521
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": null}'
+          complete: true
+      - expected: []
+  schema_declared_number:
+    case_key: UNIFIED.7-tool-argument-declared-types-declared_number
+    request: 919a6a4cb0edf3f790acf52ab8663016a060fd005df129144531dacbf648b7f4
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 3.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 3.5}'
+          complete: true
+      - expected: []
+  schema_declared_object:
+    case_key: UNIFIED.7-tool-argument-declared-types-declared_object
+    request: f0bce3a09e7c190969fbc21050027a7244712f93aedd85648cceb1c26de05687
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": {"x": 1}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": {"x": 1}}'
+          complete: true
+      - expected: []
+  schema_declared_string:
+    case_key: UNIFIED.7-tool-argument-declared-types-declared_string
+    request: f91f3cbc9d85475bea7de61e3f63e47ae54966d8d32ac1b4f9f470a1c9283a0a
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "plain"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "plain"}'
+          complete: true
+      - expected: []
+  schema_enum_const_narrowing:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_const_narrowing
+    request: c7cec6b5a63a324f25ff26c9478bc096aee20539bf662a5db65b651e699cf7bb
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 1}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 1}'
+          complete: true
+      - expected: []
+  schema_enum_inferred_integer:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_inferred_integer
+    request: 2e381d137d4c86259e4f202756e80db6a5628b2cf91e5856070f8331f158f1b6
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 2}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 2}'
+          complete: true
+      - expected: []
+  schema_enum_integer:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_integer
+    request: e62cbe8c7b4b5f97da4ae3641392ba991e8da123f286877d6943708523b39fc8
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_enum_string:
+    case_key: UNIFIED.7-tool-argument-declared-types-enum_string
+    request: 1b02da5682f4a4d7e3197d0b65187086208c6e984e33cad67faabe33c4a55309
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "42"}'
+          complete: true
+      - expected: []
+  schema_escaped_ref_const:
+    case_key: UNIFIED.7-tool-argument-schema-references-escaped_ref_const
+    request: 679e53a736ed9c168e5035e9f73dc70d435cfa24989c62b7a92864ab8b5e0f03
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "\"hello\""}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "\"hello\""}'
+          complete: true
+      - expected: []
+  schema_id_direct_integer:
+    case_key: UNIFIED.7-tool-argument-declared-types-id_direct_integer
+    request: 8df48802dc0b5df245ffed58c072768a6acd8bce7194464edefb10def865d9ce
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_integer_const_ambiguous:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-integer_const_ambiguous
+    request: 0a5deafde0b604028b1f5e6fda5b0cdae56f4fdf049d0b4e5bcb97303850a680
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_intersection_anyOf:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-intersection_anyOf
+    request: adbc36bbbd16245185639efccc480203625faecd6321a52069ece8cb30636ec4
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_intersection_oneOf:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-intersection_oneOf
+    request: 60838b25746be7ca003fcef3fe6cd0d34d5ba40f2f73e5a441cad4e91659bd70
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_null_union_ambiguous:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-null_union_ambiguous
+    request: e1dcc225f9ba0b2047f6272ee922eba5213399e3d02c963747d3482824c9fd13
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": null}'
+          complete: true
+      - expected: []
+  schema_nullable_string:
+    case_key: UNIFIED.7-tool-argument-nullability-nullable_string
+    request: 2197d235fc952e80bb8c4017e008d4981178cad56dd05615d825a9642159f88c
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": null}'
+          complete: true
+      - expected: []
+  schema_object_const_union:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-object_const_union
+    request: 9ec9322916fbcb92edd184680d8781fb2058d776e9e6544d7a9e214b17f8eca7
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": {"x": 1}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": {"x": 1}}'
+          complete: true
+      - expected: []
+  schema_percent_ref_const:
+    case_key: UNIFIED.7-tool-argument-schema-references-percent_ref_const
+    request: 8edbeb25cf8efe67224c1398099457ab690a3645d28adce54cc2111e4c029b91
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "42"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "42"}'
+          complete: true
+      - expected: []
+  schema_ref_sibling_integer:
+    case_key: UNIFIED.7-tool-argument-schema-references-ref_sibling_integer
+    request: d773c499b84770f3611090db4bf218e4aa7b551acb0ea9b433894dfed6aa1584
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_ref_union_anyOf_integer:
+    case_key: UNIFIED.7-tool-argument-schema-references-ref_union_anyOf_integer
+    request: 78a43d8466a02884bb7cf6d48d6a5c41ab34c8e8952e5a9d9c5f14139aa9fb2c
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": -7}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": -7}'
+          complete: true
+      - expected: []
+  schema_ref_union_anyOf_string:
+    case_key: UNIFIED.7-tool-argument-schema-references-ref_union_anyOf_string
+    request: 4afbb533e7ad6e8b0a716cf394220aaa6e0ff313b4f509a3163b44a985d4068b
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_ref_union_oneOf_integer:
+    case_key: UNIFIED.7-tool-argument-schema-references-ref_union_oneOf_integer
+    request: e75142a7710317559cc38abd57410c4a87133bdc712babda8418d7c878476d16
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": -7}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": -7}'
+          complete: true
+      - expected: []
+  schema_ref_union_oneOf_string:
+    case_key: UNIFIED.7-tool-argument-schema-references-ref_union_oneOf_string
+    request: bb86c689076acb930e34f14729824e34352c9c49de3659760f1242cfc7758a35
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_type_array_integer_null:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_integer_null
+    request: 7815e52fb9b2b0c86f07d64e38dfcd01cb2c88091eae3e3bc304e42280aa7bc1
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_type_array_integer_null_null:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_integer_null_null
+    request: 0d20c1f8d30302f38666dda12abc5d1924619a0fa9e70a65be9b95d759f3fac8
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": null}'
+          complete: true
+      - expected: []
+  schema_type_array_string_integer:
+    case_key: UNIFIED.7-tool-argument-nullability-type_array_string_integer
+    request: c4e9d7d4939720749a79e47de711de1db6c0221a665d98a58adbeeb7ae0d05ee
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_array_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_reverse_string
+    request: c7724d7e97f306fbef2ca253a9d3db3fc381bdd19fab45bbbf89c572284b0775
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_array_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_reverse_typed
+    request: b8a74d092b5a410b26f21afcc5e0049ff52ec248851837822f7883f79d3c202b
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": [1, 2]}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": [1, 2]}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_array_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_string
+    request: f59e82533212f6b01c99918be61ef7d64874d50617c9607709bd71a8efe3aa20
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_array_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_array_typed
+    request: 30f6575bb8922ddb393532b171d4504e400d5c09e0a44e68ea078226498526af
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": [1, 2]}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": [1, 2]}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_boolean_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_reverse_string
+    request: 41e8fe7eb8d1feced760427a9d7f565d0b497bb503b7130226a28fb0c8b72540
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_boolean_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_reverse_typed
+    request: c40d04c0634d6c657ea19cdf3df0cfa747e29e049c73f6056998f2a1ee1e443a
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": true}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": true}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_boolean_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_string
+    request: c9a180b6a95be157c8b95a29b41071ed5d0378ff0f57ebc56148fcd9b0fec96c
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_boolean_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_boolean_typed
+    request: e7414c463ddeba3e191acc7e5789c4ff4135a8ace71d67fa234f54947e16ee98
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": true}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": true}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_integer_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_reverse_string
+    request: d94a748a18e96b162dbf32a2002ea011c9d4706fff0ba5fee8ff0c81ec0b9c19
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_integer_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_reverse_typed
+    request: 33f39a23f306ff1c35c8af9abefd194b08b3654e30acb32cf0a6178230144594
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_integer_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_string
+    request: bb207d8d523c1bbd208c923e33fc86d808b6b516c45a0cc9671004726623c889
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_integer_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_integer_typed
+    request: 69c21016b012545d2b00b600391986c32d4b59edc3b06d2d916953d19e418bbc
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_null_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_reverse_string
+    request: f5c04f9d5cbd3552f4a816a0bd2e422443daffc559c92118b8c4ec334204475a
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_null_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_reverse_typed
+    request: f789bbc368357160f3f79daeb62dc4b70e45a79c08486dcd4efbc078b1c16d59
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": null}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_null_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_string
+    request: 5d6fd7a2557a604500cfad6e48c84f161ece9f3c5b1b13316f44390440fddc85
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_null_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_null_typed
+    request: 181754787c157b164186fdd91d81a046fe0aa6476bcbfed421c35726aa92dd58
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": null}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_number_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_reverse_string
+    request: ad7be163889aaa11b6f8c7c89a3af74c5d15299a4627567f68d5c5b4ec8060a7
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_number_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_reverse_typed
+    request: 826e6ba2302650c8a10024066d96ed39ac1a7b6ba7650fca34c6aff97cb2abff
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 3.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 3.5}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_number_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_string
+    request: d0972e90d590dce3fdfc4dde29de9fe3b2e354d8bcab3bb5a5d431247379ef41
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_number_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_number_typed
+    request: c44ea7f859a960ce0822bbdac111a624998d40433f7ae25beed671e250a5043a
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 3.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 3.5}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_object_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_reverse_string
+    request: 3f617ec7a53c5e1bb4392f30bc023fa2ee13e541f9e00dd4010e1328a383cb74
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_object_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_reverse_typed
+    request: a97d30ebd4b437bed62c03b7c631ac1bee04c10e752359a7e0a1406a0e42225e
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": {"x": 1}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": {"x": 1}}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_object_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_string
+    request: a838afeb29e3e20621e1c95731085d77b70f52207dd3fd558a019db3b1741e09
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_anyOf_object_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_anyOf_object_typed
+    request: c694921ac607eac829b93107212aa29f7dcf83c70f4d323ad87f964b2d9a95ac
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": {"x": 1}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": {"x": 1}}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_array_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_reverse_string
+    request: a97b31f5cad4f9194e9d367575989dd7cb673960c6cf8a3e71e36c3602ffddac
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_array_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_reverse_typed
+    request: e5fe0a2d9a46ab6cf9bb3732fb7421ce83e6867fc90d0e667137870f0acc4af8
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": [1, 2]}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": [1, 2]}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_array_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_string
+    request: 0e1613b033b000913d70cde9a14260d6e646d94349f74ab57cda205a2e376668
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_array_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_array_typed
+    request: c9b642dfc4ce98f3ab3e0f44d9038e7a4e03dc1f58d08db9f880210e6436eaa6
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": [1, 2]}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": [1, 2]}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_boolean_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_reverse_string
+    request: c7f879955990a1df07a211e488f02b1d77e8e41a15a854655b1439ba5dc0cedb
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_boolean_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_reverse_typed
+    request: b00b2a93772beffeea01261abd4c987ccb5b392e8bd3cdaa5112bacb2cb2a126
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": true}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": true}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_boolean_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_string
+    request: 118262caac99984311e6320a083b968236a2884ddb699a9172d37c6f7b2af1cf
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_boolean_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_boolean_typed
+    request: 4ae37cc54d058ff6b75d47c32024acbdbbf28bd586adabfd1cadb101fa112b83
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": true}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": true}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_integer_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_reverse_string
+    request: f707a90a24cf8c515760da43f974544065de4592cee6dbf768bb1ccaac0d71e2
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_integer_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_reverse_typed
+    request: c6bcf87a1e74cdbda252159974ef58db698d310dcfbb85b736b2052618e2b3d5
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_integer_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_string
+    request: a5a315e4686e8ec98390a9ee4bdad3782ac5634e34c8f2b010791f45915177d0
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_integer_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_integer_typed
+    request: 250424e5ea5c3e9f12b2a0d9958fe9eae6a9caba949e55bb580b41e70d3d05a5
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 42}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 42}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_null_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_reverse_string
+    request: 86b84dbf6d23454552d21acf6d628934b262b7bd6f4c6e47abffd4a31cb389cd
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_null_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_reverse_typed
+    request: 902398047a43d32cfa7048dc93c132db0b787450f1799e2fa5ce522c1bbb6425
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": null}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_null_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_string
+    request: d20acf93794b706fd0b7a74bc5e1e0adc04b2e2717065338c6234dd1d13910cd
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_null_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_null_typed
+    request: 8d65e447b9c6e34f718c2e54d1bb500e9d82bf79d08fd73d1a44890b8d35f84e
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": null}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": null}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_number_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_reverse_string
+    request: de65279e61b60d256c04ae13d9d25e950e8bd5195011b84271284ce118b0be0c
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_number_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_reverse_typed
+    request: db2a8b72b63c8ee4a1f52b49e9d1f8dd7fbc402b37f5f2060c68d54a8d377ede
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 3.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 3.5}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_number_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_string
+    request: 12d315c3f739072d3ed70ae4f944dcdce109c72b6cf83d3dd88325aff206eb37
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_number_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_number_typed
+    request: cd0e700a0776421735bd0ca9e6aa154e5caa692affd72945f3c75284da22b88a
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": 3.5}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": 3.5}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_object_reverse_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_reverse_string
+    request: 5575935da34ae36d5bafc4268247ab27520bf9ed3c40b51c2f062a10510369ff
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_object_reverse_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_reverse_typed
+    request: 65f3ec4c52d5938c7685d24faba691b3963478d96317b8a5f02d7c9b2ac644b9
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": {"x": 1}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": {"x": 1}}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_object_string:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_string
+    request: dd590dbee9be44aaa5964a22f91c43e8d453f008ce1ac7681974323f264c144c
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "auto"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "auto"}'
+          complete: true
+      - expected: []
+  schema_union_oneOf_object_typed:
+    case_key: UNIFIED.7-tool-argument-unions-and-intersections-union_oneOf_object_typed
+    request: db47e898e9c1fbb2d80394fd8f2c4b6cca55ded279f20432538c92eb90f69b99
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": {"x": 1}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": {"x": 1}}'
+          complete: true
+      - expected: []
+  sql_fragment_before_reasoning_closer:
+    case_key: UNIFIED.40-sql_fragment_before_reasoning_closer
+    request: ac029b7a203884d40a60fccc40c7d5d3d41f8af75013e984b391c8b245923adc
+    output:
+      assembled:
+      - kind: reasoning
+        text: Let me think, this SQL fragment is '1'='1
+      - kind: text
+        text: '''Yes'''
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Let me think, this SQL fragment is '1'='1
+        - kind: text
+          text: '''Yes'''
+      - expected: []
+  text_before_tool:
+    case_key: UNIFIED.8-text_before_tool
+    request: dd2eed09e1b4a1bb7b0bce9211fa9223c3025bfe4d81cb50332298c3ea9da0fd
+    output:
+      assembled:
+      - kind: text
+        text: 'On it: '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: 'On it: '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  text_between_calls:
+    case_key: UNIFIED.8-text_between_calls
+    request: a43e950e56d3ba0fb7fa59c6659f742087a7d64494093707feab6912cc27ad7a
+    output:
+      assembled:
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "1"}'
+      - kind: text
+        text: ' then '
+      - kind: tool_call
+        name: g
+        arguments: '{"y": "2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "1"}'
+          complete: true
+        - kind: text
+          text: ' then '
+        - kind: tool_call
+          name: g
+          arguments: '{"y": "2"}'
+          complete: true
+      - expected: []
+  text_only:
+    case_key: UNIFIED.3-text_only
+    request: 967ffb3491542f7f9658fc890de325b12e80165ea57530e94a0afcb9b795ec60
+    output:
+      assembled:
+      - kind: text
+        text: The answer is 42, no tools needed.
+      chunks:
+      - expected:
+        - kind: text
+          text: The answer is 42, no tools needed.
+      - expected: []
+  text_reason_tool_text_reason_tool:
+    case_key: UNIFIED.11-text_reason_tool_text_reason_tool
+    request: 8053992c7227485765e6686d03af4f0bc1c53350d15e7f65ca9988ca18edfb8d
+    output:
+      assembled:
+      - kind: text
+        text: 'Sure. '
+      - kind: reasoning
+        text: check A
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "1"}'
+      - kind: text
+        text: ' and '
+      - kind: reasoning
+        text: check B
+      - kind: tool_call
+        name: g
+        arguments: '{"y": "2"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: 'Sure. '
+        - kind: reasoning
+          text: check A
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "1"}'
+          complete: true
+        - kind: text
+          text: ' and '
+        - kind: reasoning
+          text: check B
+        - kind: tool_call
+          name: g
+          arguments: '{"y": "2"}'
+          complete: true
+      - expected: []
+  text_sandwich:
+    case_key: UNIFIED.8-text_sandwich
+    request: 037383fe231b295d01c3353102441f83eafb03e01c19d52e7eae1febef9bc3df
+    output:
+      assembled:
+      - kind: text
+        text: 'Before. '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: ' After.'
+      chunks:
+      - expected:
+        - kind: text
+          text: 'Before. '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: text
+          text: ' After.'
+      - expected: []
+  three_calls_partial_header:
+    case_key: UNIFIED.2-three_calls_partial_header
+    request: af598556695efc3a99b5537096bc0631e9f8b81535a11d770b4ecc6bfdde8401
+    output:
+      assembled:
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "1"}'
+      - kind: tool_call
+        name: g
+        arguments: '{"x": "2"}'
+      - kind: tool_call
+        name: h
+        arguments: '{"x": "3"}'
+      chunks:
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "1"}'
+          complete: true
+        - kind: tool_call
+          name: g
+          arguments: '{"x": "2"}'
+          complete: true
+      - expected:
+        - kind: tool_call
+          name: h
+          arguments: '{"x": "3"}'
+          complete: true
+      - expected: []
+      - expected: []
+  tool_block_never_closed_then_text:
+    case_key: UNIFIED.4-tool_block_never_closed_then_text
+    request: e75a86d1a9670acf6ed6ff4a442f3414ffd0d752827d3e55f77b99ca3d1ccb2f
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
+  tool_call_ids_unique:
+    case_key: UNIFIED.2-tool_call_ids_unique
+    request: 83f2c928db89fc05647be508244d73041c4f41c5caf26e8657472930e340066c
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  tool_in_reason:
+    case_key: UNIFIED.12-tool_in_reason
+    request: 2e04896f6e4779e6ce0e4674854eb9e31be833b2813b7dc9b85c29e941f811ee
+    output:
+      assembled:
+      - kind: reasoning
+        text: 'I should check. '
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: reasoning
+        text: ' now answer'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: 'I should check. '
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: reasoning
+          text: ' now answer'
+      - expected: []
+  tool_in_reason_with_text:
+    case_key: UNIFIED.12-tool_in_reason_with_text
+    request: d47bd6e3aea67a45eaa51d7b1181a11c7611285029cf0450dc8bc31d6c53e0b8
+    output:
+      assembled:
+      - kind: text
+        text: before
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: after
+      chunks:
+      - expected:
+        - kind: text
+          text: before
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: text
+          text: after
+      - expected: []
+  tool_no_close:
+    case_key: UNIFIED.5-tool_no_close
+    request: 6633570eb260fb72923058bc4502dab40f35dc45841f8a0c90d095c9c2ff1959
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+  tool_only:
+    case_key: UNIFIED.1-tool_only
+    request: 68ccdda428adcd7734e0b06383b8c158eedc62eaf466675c93938477e4e6c6fa
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+      - expected: []
+  trailing_text_after_tool:
+    case_key: UNIFIED.8-trailing_text_after_tool
+    request: a3080146ba020b96cb6eb237ec3a352199081a2aea19740145ed05c4de28324a
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: text
+        text: The forecast shows clear skies for the rest of the week.
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: text
+          text: The forecast shows clear skies for the rest of the week.
+      - expected: []
+  truncated_tool_eof:
+    case_key: UNIFIED.5-truncated_tool_eof
+    request: e47d466c377907b56111ac0add1d947649f9428934c0a4b6da31c0566f05b04b
+    output:
+      assembled: []
+      chunks:
+      - expected: []
+      - expected: []
+  two_calls:
+    case_key: UNIFIED.2-two_calls
+    request: d3c3c18d81ad8badd64c5c23b49de58ccd15a6912a9cf674b79e9fc13099a880
+    output:
+      assembled:
+      - kind: tool_call
+        name: f
+        arguments: '{"x": "1"}'
+      - kind: tool_call
+        name: g
+        arguments: '{"y": "2"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: f
+          arguments: '{"x": "1"}'
+          complete: true
+        - kind: tool_call
+          name: g
+          arguments: '{"y": "2"}'
+          complete: true
+      - expected: []
+  two_calls_same_name:
+    case_key: UNIFIED.2-two_calls_same_name
+    request: c9eecceb1dd3f4c812adb593a2c305f15566eae746df5ca88707d7948c9dc5d4
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Paris"}'
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city": "Tokyo"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Paris"}'
+          complete: true
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city": "Tokyo"}'
+          complete: true
+      - expected: []
+  two_reason_spans:
+    case_key: UNIFIED.10-two_reason_spans
+    request: 2a0a266db83b6c4a3461f1692f81b4b004d32294ea1e0845df8ed3651a9e3400
+    output:
+      assembled:
+      - kind: reasoning
+        text: first thought
+      - kind: text
+        text: 'interlude '
+      - kind: reasoning
+        text: second thought
+      - kind: text
+        text: done
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: first thought
+        - kind: text
+          text: 'interlude '
+        - kind: reasoning
+          text: second thought
+        - kind: text
+          text: done
+      - expected: []
+  unclosed_backtick_before_reasoning_closer:
+    case_key: UNIFIED.40-unclosed_backtick_before_reasoning_closer
+    request: 8de6813abf0eb020b32cc6b9f214a2518ebb44c1a6f5ca4d4585750486fb5881
+    output:
+      assembled:
+      - kind: reasoning
+        text: '`name'
+      - kind: text
+        text: '`Answer`'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '`name'
+        - kind: text
+          text: '`Answer`'
+      - expected: []
+  unclosed_command_backtick_before_reasoning_closer:
+    case_key: UNIFIED.40-unclosed_command_backtick_before_reasoning_closer
+    request: 8b89abe10d11c9cd3c8984c553d1f073bea57f1a54e3f83d7dcab368977d0cc9
+    output:
+      assembled:
+      - kind: reasoning
+        text: Let me think, I should try `pytest -x
+      - kind: text
+        text: Run pytest
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Let me think, I should try `pytest -x
+        - kind: text
+          text: Run pytest
+      - expected: []
+  unclosed_command_backtick_before_reasoning_closer_later_backticks:
+    case_key: UNIFIED.40-unclosed_command_backtick_before_reasoning_closer_later_backticks
+    request: ce7fcf21265b21b4439ac28a5b41d3ecb8e50b7a8edd1606cdb5b8399e21b26e
+    output:
+      assembled:
+      - kind: reasoning
+        text: '`pytest -x'
+      - kind: text
+        text: Run `pytest`
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: '`pytest -x'
+        - kind: text
+          text: Run `pytest`
+      - expected: []
+  unclosed_command_quote_before_reasoning_closer:
+    case_key: UNIFIED.40-unclosed_command_quote_before_reasoning_closer
+    request: 391fb9dfecbbc27a292ff387eb0609f6d157c16a97db6810bb14dbf1a3cdf85b
+    output:
+      assembled:
+      - kind: reasoning
+        text: Let me think, I should run this command "grep -v '
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Let me think, I should run this command "grep -v '
+      - expected: []
+  unused_reference_graph_parameter_types:
+    case_key: UNIFIED.7-tool-argument-schema-references-unused_reference_graph_parameter_types
+    request: 28e5929053853448daa936026f524ab43fbf3b60683ae945b199f53f9154aaaf
+    output:
+      assembled:
+      - kind: tool_call
+        name: capture_payload
+        arguments: '{"count": 42, "flag": false, "text": "null"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: capture_payload
+          arguments: '{"count": 42, "flag": false, "text": "null"}'
+          complete: true
+      - expected: []
+  xml_string_type_double_quoted_object:
+    case_key: UNIFIED.7-tool-argument-declared-types-xml_string_type_double_quoted_object
+    request: 3a2709df38fed98de5ab01494b0debf9a1af5ff8f70ae0f4c55c71c0f358abca
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "{\"a\":1}"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "{\"a\":1}"}'
+          complete: true
+      - expected: []
+  xml_string_type_single_quoted_object:
+    case_key: UNIFIED.7-tool-argument-declared-types-xml_string_type_single_quoted_object
+    request: 5ca9f39f2ac889432fb2ca79ac7c4102d4449523df2aac6663f1f1149a8f9e53
+    output:
+      assembled:
+      - kind: tool_call
+        name: schema_probe
+        arguments: '{"value": "{''a'':1}"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: schema_probe
+          arguments: '{"value": "{''a'':1}"}'
+          complete: true
+      - expected: []

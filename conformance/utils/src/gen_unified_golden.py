@@ -128,6 +128,7 @@ GRAMMAR_NOTE = {
     "mistral_4": "reasoning `[THINK]...[/THINK]`, tool `[TOOL_CALLS]NAME[ARGS]{json}` repeated per call with no end marker (v11+; `[TOOL_CALLS]NAME{json}` is also accepted). Text or reasoning after a call's JSON is that call's leftover and is dropped.",
     "muse_glimmer": "recipient-routed messages `<|start|>assistant to=RCPT<|message|>...<|eom|>`: `self` is reasoning, `user` is visible content, any other recipient opens a tool channel whose body is ATEM XML `<atem:function_calls><atem:invoke name=\"NAME\"><atem:parameter name=\"KEY\">VALUE</atem:parameter></atem:invoke></atem:function_calls>`. `<|eom|>` closes a message with more to follow, `<|eot|>` ends the turn. Spec: https://huggingface.co/meta-models/Muse-Glimmer-30B.",
     "gpt_oss": "GPT-OSS 20B and 120B templates allow `analysis`, `commentary`, and `final` channels. Reasoning uses `analysis`; visible output uses `final`; tool calls use `assistant to=functions.NAME<|channel|>commentary json<|message|>...<|call|>`. Specs: https://huggingface.co/openai/gpt-oss-20b/blob/main/chat_template.jinja and https://huggingface.co/openai/gpt-oss-120b/blob/main/chat_template.jinja.",
+    "intellect4": "untagged reasoning from the start of the turn to the first message or call tag; visible text `<｜user｜><｜content｜>TEXT</｜content｜></｜user｜>`; call `<｜tool｜><｜name｜>NAME</｜name｜><｜content｜><｜arg｜><｜name｜>KEY</｜name｜><｜content｜>VALUE</｜content｜></｜arg｜></｜content｜></｜tool｜>`, one envelope per call; the turn ends with `<｜return｜>`. Values are literal text typed by the tool schema (a string verbatim, anything else as JSON). Every tag is one special token. Spec: vLLM vllm-project/vllm@50e9608d `vllm/parser/intellect4.py` and `vllm/renderers/intellect4_encoding.py` (#73587).",
     "solar_open2": "reasoning `<|think:start|>...<|think:end|>` (the medium/high-effort prompt ends with `<|think:start|>`, so output starts inside reasoning), tool `<|tool_call:start|>NAME\\n<|tool_arg:start|>KEY<|tool_arg:value|>VALUE<|tool_arg:end|>\\n...<|tool_call:end|>`, one envelope per call, parallel calls separated by `\\n`. Values are literal text typed by the tool schema. Markers are ordinary tokens. Spec: https://huggingface.co/nota-ai/Solar-Open2-250B-Nota-NVFP4/blob/3cc673335f4c2f41181e05a98fc2b8324d586a64/chat_template.jinja; supplier vLLM UpstageAI/vllm@00907fc9 `vllm/tool_parsers/solar_open2_tool_parser.py` and `vllm/reasoning/solar_open2_reasoning_parser.py`.",
     "muse_spark": "Muse Glimmer's recipient-routed ATEM grammar plus the reserved `commentary` recipient, which is user-visible intermediate text rather than a tool channel. `self` is reasoning and `user` is final visible content.",
 }
@@ -166,6 +167,9 @@ def r_reason(fam, text):
         return f"[THINK]{text}[/THINK]"
     if fam == "solar_open2":
         return f"<|think:start|>{text}<|think:end|>"
+    if fam == "intellect4":
+        # Reasoning has no tags: it is everything before the first message or call.
+        return text
     return f"<think>{text}</think>"
 
 
@@ -187,7 +191,29 @@ def r_text(fam, text):
         return f"<|start|>assistant<|channel|>final<|message|>{text}<|return|>"
     if fam == "kimi_k3":
         return k3_channel("response", text)
+    if fam == "intellect4":
+        return int4_text(text)
     return text
+
+
+def int4_text(text):
+    """INTELLECT-4 visible text: the content field of an assistant `user` message."""
+    return f"<｜user｜><｜content｜>{text}</｜content｜></｜user｜>"
+
+
+# INTELLECT-4 starts in Response only inside a content field the prompt left open:
+# every tag but this field's closers is text there, so an answer that goes on to
+# a call closes the field first.
+INT4_CLOSE_ANSWER = "</｜content｜></｜user｜>"
+
+
+def int4_call(name, raw_arguments):
+    """One INTELLECT-4 call from raw argument spellings, in order."""
+    args = "".join(
+        f"<｜arg｜><｜name｜>{key}</｜name｜><｜content｜>{value}</｜content｜></｜arg｜>"
+        for key, value in raw_arguments
+    )
+    return f"<｜tool｜><｜name｜>{name}</｜name｜><｜content｜>{args}</｜content｜></｜tool｜>"
 
 
 def _atem_value(val):
@@ -356,6 +382,9 @@ def r_tool_arguments(fam, name, arguments, idx, raw_arguments=None):
         args = (json_with_numeric_literals(arguments) if _contains_numeric_literal(arguments)
                 else json.dumps(arguments, ensure_ascii=False))
         return f"[TOOL_CALLS]{name}[ARGS]{args}"
+    if fam == "intellect4":
+        # The renderer writes a string value verbatim and any other value as JSON.
+        return int4_call(name, raw.items())
     if fam == "solar_open2":
         # The chat template writes a string value verbatim and any other value as JSON,
         # each argument followed by a newline.
@@ -884,6 +913,8 @@ _VLLM_CAVEATS = {
     "muse_spark": V_MUSE_SPARK,
     # Only the supplier's public vLLM fork (UpstageAI/vllm, branch v0.22.0-solar-open2) carries a Solar Open2 parser.
     "solar_open2": D("UNSUPPORTED", "no released vLLM or SGLang Solar Open2 parser; supplier vLLM UpstageAI/vllm@00907fc9 is not captured, so no peer verdict is claimed"),
+    # vLLM main carries the parser (vllm-project/vllm#73587); no release does yet.
+    "intellect4": D("UNSUPPORTED", "no released vLLM or SGLang INTELLECT-4 parser; vLLM main (vllm-project/vllm@50e9608d) is not captured, so no peer verdict is claimed"),
     # The model builder's reference is the grammar's source of truth, not a peer engine,
     # and no released vLLM or SGLang parser reads this channel grammar.
     "beam": D("UNSUPPORTED", "no released vLLM or SGLang Beam parser; no peer capture exists, so no peer verdict is claimed"),
@@ -4199,6 +4230,14 @@ def _native_quoted_control_cases():
             if suffix_call:
                 raw += r_tool(family, "get_weather", "city", "Paris", 0)
                 golden.append({"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}})
+            if family == "intellect4" and state == "Response":
+                # The open content field owns the quoted tag and the prose after it;
+                # a real call follows only once the field is closed.
+                golden = [{"kind": "text", "text": prose}]
+                raw = prose
+                if suffix_call:
+                    raw += INT4_CLOSE_ANSWER + r_tool(family, "get_weather", "city", "Paris", 0)
+                    golden.append({"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}})
             if family == "beam" and scenario != "native_unmatched_quote_then_call":
                 # Beam's markers are special tokens the engine emits as such, so a
                 # quotation is no protection: the quoted header is a header. The
@@ -4294,7 +4333,8 @@ def _default_quoted_complete_call_case():
     # Unified implementation. Author its request without claiming a native run.
     for family in sorted((UNIFIED_FAMILIES & _TEXT_MANIFEST.keys()) | {"minimax_m2"}):
         prefix, suffix = 'Example: "', '".'
-        pieces = [prefix, r_tool(family, "get_weather", "city", "Paris", 0), r_text(family, suffix)]
+        pieces = [prefix + (INT4_CLOSE_ANSWER if family == "intellect4" else ""),
+                  r_tool(family, "get_weather", "city", "Paris", 0), r_text(family, suffix)]
         golden = [
             {"kind": "text", "text": prefix},
             {"kind": "tool_call", "name": "get_weather", "arguments": {"city": "Paris"}},
@@ -4367,6 +4407,10 @@ def _quoted_name_possessive_cases() -> Iterator[tuple]:
                 tail = " marker' stays quoted."
                 reasoning = prefix + closer + tail
                 pieces = [name, "'", word, " ", closer, tail, closer, r_text(family, answer)]
+                if family == "intellect4":
+                    # No closer token ends reasoning: the first message does, and
+                    # the later text is a second message.
+                    pieces = [name, "'", word, " ", r_text(family, tail), r_text(family, answer)]
                 golden = [{"kind": "reasoning", "text": prefix},
                           {"kind": "text", "text": tail + answer}]
                 inputs[family] = ("".join(pieces), M, M, golden)
@@ -4452,7 +4496,8 @@ def _issue595_cases():
         arguments["content"] = "<think></think>answer"
         inputs, chunks = {}, {}
         for family in sorted(_TEXT_MANIFEST):
-            wire = r_tool_arguments(family, "write_file", arguments, 0)
+            wire = ((INT4_CLOSE_ANSWER if family == "intellect4" else "")
+                    + r_tool_arguments(family, "write_file", arguments, 0))
             inputs[family] = (wire, M, M, [{"kind": "tool_call", "name": "write_file", "arguments": arguments}])
             chunks[family] = [wire]
         tools = [{"name": "write_file", "parameters": {
@@ -4477,9 +4522,13 @@ def _issue595_cases():
             continue
         prefix = f'The literal "{marker}" marker is part of the explanation. '
         call = r_tool_arguments(family, "run", {"cmd": "Paris"}, 0)
+        visible = 'The literal "'
+        if family == "intellect4":
+            # The open content field owns the quoted tag; the call follows the field.
+            visible, prefix = prefix, prefix + INT4_CLOSE_ANSWER
         wire = prefix + call
         inputs[family] = (wire, M, M, [
-            {"kind": "text", "text": 'The literal "'},
+            {"kind": "text", "text": visible},
             {"kind": "tool_call", "name": "run", "arguments": {"cmd": "Paris"}},
         ])
         cut = call.index("Paris")
@@ -5562,6 +5611,12 @@ def _native_review_variants(scenario):
                 arguments = {"q": "x" if family == "glm47" else r"\nx\n"}
             elif family in {"gemma4", "kimi_k2"}:
                 arguments = {}
+            elif family == "intellect4":
+                # A content field owns every tag but its closer, so the quoted call
+                # is text up to its first `</｜content｜>`, which ends the answer.
+                # The rest of the message is header text, dropped at `</｜user｜>`.
+                call = r_tool_arguments(family, "lookup", {"q": "x"}, 0)
+                return [{"kind": "text", "text": '"' + call[:call.index("</｜content｜>")]}]
             else:
                 return [{"kind": "text", "text": '"" trailing'}]
             return [{"kind": "text", "text": '"'},
@@ -5664,6 +5719,9 @@ def _native_scenario_entries(family):
     # Select a tool fence that actually occurs in this native invocation.
     pair = next(((left, right) for left, right in pairs if left in call and right in call), None)
     marker = pair[1] if pair else next(iter(declarations.get("singletons", [])), ")]" )
+    if family == "intellect4":
+        # `</｜tool｜>` ends a call wherever it appears; a value owns every other tag.
+        marker = pair[0]
     value = "git log " + marker + " --oneline"
     mixed = "雪 " + marker + " " + (r_reason(family, "literal")
              if _MANIFEST[family].get("reasoning_grammar") != "none" else marker)
@@ -5677,7 +5735,9 @@ def _native_scenario_entries(family):
     empty = {"kind": "tool_call", "name": "empty_tool", "arguments": {}}
     entries["gpt_oss_multiple_unknown_and_empty_tools"] = (
         r_tool_arguments(family, unknown["name"], unknown["arguments"], 0)
-        + r_tool_arguments(family, empty["name"], {}, 1), M, M, [unknown, empty])
+        + r_tool_arguments(family, empty["name"], {}, 1), M, M,
+        # With no schema INTELLECT-4 reads a value as JSON when it parses.
+        [{**unknown, "arguments": {"value": 123}} if family == "intellect4" else unknown, empty])
     for scenario, value in (
         ("arg_object_quoted_parameter_close", {"note": marker}),
         ("arg_array_quoted_parameter_close", [marker]),
@@ -5785,6 +5845,8 @@ def _registered_native_cases(fam):
             "prefilled_reasoning_truncated": ("checking" + closer + call[:call.index("Paris")], [reason], prefilled),
             "prefilled_reasoning_with_guided_json": ("checking" + closer + GUIDED_ONE_CALL, [reason, weather], {**prefilled, "tool_output_mode": "GuidedJson"}),
         }
+        if not _MANIFEST[fam].get("guided_tool_output", True):
+            del reasoning_cases["prefilled_reasoning_with_guided_json"]
         if _MANIFEST[fam].get("reasoning_grammar") != "none":
             literal = r_reason(fam, "literal")
             reasoning_cases["prefilled_response_reasoning_markers_literal"] = (
@@ -5810,6 +5872,12 @@ def _registered_native_cases(fam):
             }
             wire = (r_text(fam, before) if before else "") + r_reason(fam, call) + (r_text(fam, after) if after else "")
             events = ([{"kind": "text", "text": before}] if before else []) + [weather] + ([{"kind": "text", "text": after}] if after else [])
+            if fam == "intellect4" and not suffix:
+                # INTELLECT-4 reasoning is untagged, so an empty thought around a
+                # call is `tool_only`; give the thought text that resumes after it.
+                wire = r_reason(fam, "I should check. ") + call + r_reason(fam, " now answer")
+                events = [{"kind": "reasoning", "text": "I should check. "}, weather,
+                          {"kind": "reasoning", "text": " now answer"}]
             cases[f"UNIFIED.tool_in_reason{suffix}.{fam}"] = {
                 "description": "A native tool envelope inside reasoning remains structural and emits a tool call; surrounding text keeps its order.",
                 "policy": ["I3"], "input": wire, "golden": events, "init": native,
@@ -5829,6 +5897,9 @@ def _registered_native_cases(fam):
             cases.update(authored)
             continue
         if f"UNIFIED.{edge[0]}.{fam}" in cases and not _MANIFEST[fam].get("shared_scenarios"):
+            continue
+        if init.get("tool_output_mode", "Native") != "Native" and not _MANIFEST[fam].get("guided_tool_output", True):
+            # The family's parser refuses guided tool output.
             continue
         if isinstance(mapping, FamilyInputs) and init.get("tool_output_mode", "Native") != "Native":
             if fam == "pythonic":
@@ -6330,6 +6401,137 @@ SOLAR_CASES = [
         init=_SOLAR_THOUGHT),
 ]
 EDGE += SOLAR_CASES
+
+
+_INT4_INIT = {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None}
+_INT4_REFERENCE = D("UNSUPPORTED", "vLLM main (vllm-project/vllm@50e9608d) carries the reference parser, but no release does; no capture recorded")
+_INT4_RETURN = "<｜return｜>"
+
+
+def _int4_case(name, description, golden, raw, policy=(), chunks=None, tools=None):
+    finish = {"finish_reason": "stop"}
+    if chunks is not None:
+        assert "".join(chunks) == raw, name
+        finish["input_chunks"] = {"intellect4": chunks}
+    case = (name, description, list(policy), golden, _INT4_INIT, finish,
+            OnlyFamilies({"intellect4": (raw, _INT4_REFERENCE, M)}))
+    return case if tools is None else (*case, {"intellect4": tools})
+
+
+def _int4_tool(name, properties, **extra):
+    return {"name": name, "parameters": {"type": "object", "properties": properties, **extra}}
+
+
+_INT4_PARIS = int4_call("get_weather", [("city", "Paris")])
+_INT4_TYPED_TOOL = _int4_tool("configure", {
+    "label": {"type": "string"}, "count": {"type": "integer"}, "ratio": {"type": "number"},
+    "enabled": {"type": "boolean"}, "tags": {"type": "array", "items": {"type": "string"}},
+    "options": {"type": "object"}, "note": {"type": ["string", "null"]},
+    "quoted": {"type": ["string", "null"]},
+})
+_INT4_VALUE = "x<｜user｜>y<｜tool｜>z</｜content｜>w<｜arg｜><｜name｜>k</｜name｜>"
+
+INTELLECT4_CASES = [
+    _int4_case(
+        "intellect4_reasoning_message_call_return",
+        "A completion as the renderer writes it: untagged reasoning, a `<｜user｜>` message whose `<｜content｜>` field is the visible text, one `<｜tool｜>` call, and the `<｜return｜>` stop token, which is never output (I2).",
+        [{"kind": "reasoning", "text": "I should check."}, {"kind": "text", "text": "On it."}, _weather("Paris")],
+        "I should check." + int4_text("On it.") + _INT4_PARIS + _INT4_RETURN,
+        ["I2"]),
+    _int4_case(
+        "intellect4_tags_split_across_chunks",
+        "Every tag of a message and a call is split across deltas, as text input can deliver it (I5).",
+        [{"kind": "reasoning", "text": "plan"}, {"kind": "text", "text": "ok"}, _weather("Paris")],
+        "plan" + int4_text("ok") + _INT4_PARIS,
+        ["I5"],
+        chunks=["plan<｜us", "er｜><｜cont", "ent｜>ok</｜content", "｜></｜user｜><｜to", "ol｜><｜name｜>get_wea",
+                "ther</｜na", "me｜><｜content｜><｜arg｜><｜name｜>city</｜name｜><｜content｜>Pa",
+                "ris</｜content｜></｜ar", "g｜></｜content｜></｜tool", "｜>"]),
+    _int4_case(
+        "intellect4_return_token_dropped",
+        "`<｜return｜>` is dropped wherever it appears, in reasoning and inside a message, and cuts nothing off by itself.",
+        [{"kind": "reasoning", "text": "ab"}, {"kind": "text", "text": "xy"}],
+        "a" + _INT4_RETURN + "b" + int4_text("x" + _INT4_RETURN + "y"),
+        ["I2"]),
+    _int4_case(
+        "intellect4_message_header_text_dropped",
+        "Text in a message header, around its fields, is not content: each header tag drops what came before it, and `</｜user｜>` drops the rest. Only the `<｜content｜>` field is visible.",
+        [{"kind": "reasoning", "text": "r"}, {"kind": "text", "text": "hi"}],
+        "r<｜user｜>junk<｜name｜>assistant</｜name｜><｜content｜>hi</｜content｜>more</｜user｜>",
+        ["I2"]),
+    _int4_case(
+        "intellect4_header_text_at_eof_is_content",
+        "Output that ends inside a message header keeps the header text as visible content.",
+        [{"kind": "reasoning", "text": "r"}, {"kind": "text", "text": "tail"}],
+        "r<｜user｜>tail",
+        ["P2"]),
+    _int4_case(
+        "intellect4_unread_tags_are_text",
+        "A tag the current state does not read is text: `</｜tool｜>` and `<｜content｜>` in reasoning, and `<｜arg｜>` and `<｜tool｜>` in a content field.",
+        [{"kind": "reasoning", "text": "a</｜tool｜>b<｜content｜>c"},
+         {"kind": "text", "text": "x<｜arg｜>y<｜tool｜>z"}],
+        "a</｜tool｜>b<｜content｜>c" + int4_text("x<｜arg｜>y<｜tool｜>z"),
+        ["I7"]),
+    _int4_case(
+        "intellect4_value_owns_tags",
+        "A value runs to the `</｜content｜></｜arg｜>` that ends it, so every other tag inside it, a lone `</｜content｜>` included, is argument data (I7).",
+        [{"kind": "tool_call", "name": "write_file", "arguments": {"content": _INT4_VALUE}}],
+        int4_call("write_file", [("content", _INT4_VALUE)]),
+        ["I7"], tools=[_int4_tool("write_file", {"content": {"type": "string"}})]),
+    _int4_case(
+        "intellect4_schema_typed_values",
+        "Values are literal text typed by the offered schema: a string-only schema keeps `42` a string; otherwise text that parses as JSON of an admitted type is that value, so `7`, `2.5`, `true`, an array, an object, and `null` under a nullable string are typed, while `\"hi\"` under the same nullable string stays the literal text.",
+        [{"kind": "tool_call", "name": "configure", "arguments": {
+            "label": "42", "count": 7, "ratio": 2.5, "enabled": True, "tags": ["a", "b"],
+            "options": {"mode": "fast"}, "note": None, "quoted": '"hi"'}}],
+        int4_call("configure", [
+            ("label", "42"), ("count", "7"), ("ratio", "2.5"), ("enabled", "true"), ("tags", '["a", "b"]'),
+            ("options", '{"mode": "fast"}'), ("note", "null"), ("quoted", '"hi"')]),
+        ["I7"], tools=[_INT4_TYPED_TOOL]),
+    _int4_case(
+        "intellect4_unknown_tool_values_decoded",
+        "A call to a tool the request does not offer keeps its name; with no schema a value that parses as JSON is that value and any other text stays a string.",
+        [{"kind": "tool_call", "name": "lookup_stock", "arguments": {"symbol": "NVDA", "count": 3, "live": True}}],
+        int4_call("lookup_stock", [("symbol", "NVDA"), ("count", "3"), ("live", "true")]),
+        ["I7"], tools=[_int4_tool("get_weather", {"city": {"type": "string"}})]),
+    _int4_case(
+        "intellect4_additional_properties_typed",
+        "A key the schema does not list is typed by `additionalProperties`.",
+        [{"kind": "tool_call", "name": "get_weather", "arguments": {"city": "42", "days": 3}}],
+        int4_call("get_weather", [("city", "42"), ("days", "3")]),
+        ["I7"], tools=[_int4_tool("get_weather", {"city": {"type": "string"}}, additionalProperties={"type": "integer"})]),
+    _int4_case(
+        "intellect4_duplicate_key_last_value",
+        "A key given twice keeps its first position and its last value.",
+        [{"kind": "tool_call", "name": "get_weather", "arguments": {"city": "b", "days": 1}}],
+        int4_call("get_weather", [("city", "a"), ("days", "1"), ("city", "b")]),
+        ["I7"], tools=[_int4_tool("get_weather", {"city": {"type": "string"}, "days": {"type": "integer"}})]),
+    _int4_case(
+        "intellect4_name_whitespace_trimmed",
+        "Whitespace around the tool name inside `<｜name｜>` is not part of the name.",
+        [_weather("Paris")],
+        _INT4_PARIS.replace("get_weather", " get_weather\n", 1),
+        ["P4"]),
+    _int4_case(
+        "intellect4_nameless_call_dropped",
+        "A call whose name is empty is dropped; the message after it is kept.",
+        [{"kind": "text", "text": "done"}],
+        int4_call(" ", [("city", "Paris")]) + int4_text("done"),
+        ["P3"]),
+    _int4_case(
+        "intellect4_return_after_closed_arguments",
+        "`<｜return｜>` before `</｜tool｜>`, once the call's argument field has closed, still emits the call; one cut off inside its arguments is dropped (P2).",
+        [{"kind": "reasoning", "text": "r"}, _weather("Paris")],
+        "r" + _INT4_PARIS.removesuffix("</｜tool｜>") + _INT4_RETURN,
+        ["P2"]),
+    _int4_case(
+        "intellect4_return_inside_arguments_drops_call",
+        "`<｜return｜>` inside a value ends the output before the call's arguments close, so the cut call is dropped and the reasoning before it kept (P2).",
+        [{"kind": "reasoning", "text": "r"}],
+        "r" + _INT4_PARIS[:_INT4_PARIS.index("Paris")] + "Par" + _INT4_RETURN,
+        ["P2"]),
+]
+EDGE += INTELLECT4_CASES
 
 
 

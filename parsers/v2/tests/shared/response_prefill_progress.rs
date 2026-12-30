@@ -25,7 +25,7 @@ fn tools() -> Vec<Tool> {
 /// Families whose unified parser refuses guided tool output.
 /// `native_only_families_refuse_guided_output` checks each one, so the
 /// exclusion cannot hide a family that stopped honouring guided output.
-const NATIVE_ONLY_FAMILIES: &[&str] = &["mistral_4"];
+const NATIVE_ONLY_FAMILIES: &[&str] = &["intellect4", "mistral_4"];
 
 fn guided_families() -> impl Iterator<Item = &'static str> {
     dynamo_parsers_v2::REGISTERED_UNIFIED_FAMILIES

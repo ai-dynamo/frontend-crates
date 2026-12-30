@@ -22,6 +22,9 @@ families:
   gemma4:         {vllm_python: gemma4,         vllm_rust: gemma4,       sglang_python: gemma4,      dynamo_v2: gemma4,      preferred_input: text}
   glm47:          {vllm_python: glm47,          vllm_rust: glm47,        sglang_python: glm47,       dynamo_v2: glm47,       preferred_input: text}
   hermes:         {vllm_python: hermes,         vllm_rust: hermes,       sglang_python: hermes,      dynamo_v2: hermes,      preferred_input: text}
+  # vLLM main carries INTELLECT-4's unified parser (vllm-project/vllm#73587,
+  # vllm/parser/intellect4.py) but no release does yet, so no peer capture runs.
+  intellect4:     {vllm_python: null,           vllm_rust: null,         sglang_python: null,        dynamo_v2: intellect4,  preferred_input: text}
   # inkling uses vLLM's unified parser (vllm/parser/inkling.py), not the legacy ToolParserManager
   # the capture harness drives, so a `check.sh vllm` refresh needs unified-parser support.
   inkling:        {vllm_python: inkling,        vllm_rust: null,         sglang_python: inkling,     dynamo_v2: null,        preferred_input: text}
@@ -186,6 +189,18 @@ markers:
       - ["<|tool_arg:start|>", "<|tool_arg:end|>"]
     singletons: ["<|tool_arg:value|>"]
     opaque: [{from: "<|tool_arg:value|>", to: "<|tool_arg:end|>"}]
+  # INTELLECT-4: untagged reasoning, then messages. `<｜user｜><｜content｜>TEXT</｜content｜></｜user｜>`
+  # is visible text and `<｜tool｜><｜name｜>NAME</｜name｜><｜content｜><｜arg｜><｜name｜>KEY</｜name｜><｜content｜>VALUE</｜content｜></｜arg｜></｜content｜></｜tool｜>`
+  # is a call. Every tag is one special token. A value runs to the `</｜content｜></｜arg｜>`
+  # that ends it, so tags inside it are data (`I7`).
+  intellect4:
+    pairs:
+      - ["<｜user｜>", "</｜user｜>"]
+      - ["<｜tool｜>", "</｜tool｜>"]
+      - ["<｜name｜>", "</｜name｜>"]
+      - ["<｜content｜>", "</｜content｜>"]
+      - ["<｜arg｜>", "</｜arg｜>"]
+    singletons: ["<｜return｜>"]
   phi4:
     leak: ["functools["]
   # Pythonic output is a bare `[func(...)]` python list — no grammar markup exists to
@@ -585,6 +600,27 @@ unified:
     golden_spec: solar_open2.yaml
     leak_markers: ["<|think:start|>", "<|think:end|>", "<|tool_call:start|>", "<|tool_call:end|>", "<|tool_arg:start|>", "<|tool_arg:value|>", "<|tool_arg:end|>"]
 
+  # INTELLECT-4's native UnifiedParser (v2 only: no Dynamo v1 parser, no released
+  # peer). Output starts in untagged reasoning that runs to the first message or call
+  # tag, so the shared reasoning-pair scenarios do not apply; the family-native
+  # profile and the `intellect4_*` cases cover it.
+  intellect4:
+    registry: intellect4
+    native: true
+    scenario_profile: native
+    # A call needs its native tags; the unified parser refuses guided JSON tool output.
+    guided_tool_output: false
+    scenario_exclusions:
+      orphan_close_after_prose: An INTELLECT-4 tag outside the state that reads it is text, as in the reference parser; `intellect4_unread_tags_are_text` covers it.
+      tool_markup_only_emits_nothing: An INTELLECT-4 tag outside the state that reads it is text, as in the reference parser; `intellect4_unread_tags_are_text` covers it.
+      prefilled_reasoning_redundant_opener: INTELLECT-4 reasoning has no opener to repeat; `prefilled_reasoning_then_text` covers it.
+      two_adjacent_reason_spans: INTELLECT-4 reasoning has no markers, so two adjacent thoughts are one span; `reason_unterminated` covers it.
+    spec: https://github.com/vllm-project/vllm/blob/50e9608daf9f947c2c43d482c926f3a52b4c0cf5/vllm/parser/intellect4.py
+    reasoning_parser: intellect4
+    tool_parser: intellect4
+    golden_spec: intellect4.yaml
+    leak_markers: ["<｜user｜>", "</｜user｜>", "<｜tool｜>", "</｜tool｜>", "<｜name｜>", "</｜name｜>", "<｜content｜>", "</｜content｜>", "<｜arg｜>", "</｜arg｜>", "<｜return｜>"]
+
   deepseek_v3:
     registry: deepseek_v3
     native: false
@@ -894,6 +930,7 @@ unified_display:
     minimax_m3: 'Single Family Test: MiniMax M3 native recovery'
     mistral: 'Single Family Test: Mistral calls without an end marker'
     solar: 'Single Family Test: Solar Open2 key/value calls'
+    intellect4: 'Single Family Test: INTELLECT-4 messages and calls'
     muse: 'Single Family Test: Muse-specific'
     muse_spark: 'Single Family Test: Muse Spark message phases'
     gpt_oss: 'Single Family Test: GPT-OSS Harmony'

@@ -641,6 +641,7 @@ mod tests {
                 "glm47",
                 #[cfg(feature = "harmony")]
                 "gpt_oss",
+                "intellect4",
                 "mistral_4",
                 "muse_spark",
             ]

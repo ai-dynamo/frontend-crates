@@ -59,6 +59,7 @@ mod guided_cursor;
 #[cfg(feature = "harmony")]
 pub mod harmony;
 pub mod hermes;
+pub mod intellect4;
 pub mod kimi_k2;
 pub mod kimi_k3;
 pub mod minimax_m3;
@@ -586,6 +587,25 @@ unified_registry! {
         d.structural_tag_builder = Some(&crate::structural_tag::builders::GLM47);
     }),
     "hermes" => (hermes::hermes_unified, |_| {}),
+    "intellect4" => (intellect4::intellect4_unified, |d| {
+        d.thinking = thinking::ThinkingDecl::new(&[], thinking::Thinking::On);
+        d.thinking.reasoning_when_off = thinking::ReasoningWhenOff::AlwaysParse;
+        d.thinking.silent = thinking::SilentStart::InReasoning;
+        // Guided JSON is refused, so a forced call needs the native structural tag.
+        d.guidance.forced_tool_choice = ForcedToolGuidance::RequireTagForForced;
+        d.guidance.from_reasoning_selector = true;
+        // Reasoning has no closing marker for an external gate to watch for: the
+        // grammar holds it up to the tag that opens a message or a call.
+        d.guidance.owns_reasoning_boundary = true;
+        // A structured answer is the content of a `<｜user｜>` message.
+        d.guidance.frames_structured_output = true;
+        d.prompt_style = prefill::PromptStyle::NoPrefill;
+        d.reasoning_markers = None;
+        d.batch_prefill = BatchPrefill::ModelOpensChannels;
+        d.marker_free_batch_response = false;
+        d.native_tool_call_marker = Some(intellect4::TOOL_START);
+        d.structural_tag_builder = Some(&crate::structural_tag::builders::INTELLECT4);
+    }),
     "solar_open2" => (solar_open2::solar_open2_unified, |d| {
         d.thinking = thinking::ThinkingDecl::new(thinking::SOLAR_SWITCH_KEYS, thinking::Thinking::On);
         d.thinking.effort_levels = Some(&["medium", "high"]);
@@ -3235,6 +3255,13 @@ mod initialize_preflight_tests {
                 "Plan.<|think:end|>",
                 ["<|think:end|>", "<|think:start|>", "<|tool_call:start|>"],
                 "",
+            ),
+            (
+                "intellect4",
+                None,
+                "Plan.<｜user｜><｜content｜>",
+                ["</｜content｜>", "</｜user｜>", "<｜tool｜>"],
+                "</｜content｜></｜user｜>",
             ),
         ]
     }

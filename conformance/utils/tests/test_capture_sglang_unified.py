@@ -124,10 +124,10 @@ def test_glm_uses_the_registered_reasoning_detector_name():
 
 def test_all_authored_families_have_explicit_detector_pairs():
     module = _load(_Released)
-    # Harmony has no split pair; Hermes and Solar Open2 have no SGLang pipeline.
-    # Ergo requires model-bound admitted pieces rather than these text-only split
-    # detectors.
-    unpaired = {"gpt_oss", "hermes", "ergo", "solar_open2"}
+    # Harmony has no split pair; Hermes, Solar Open2, and INTELLECT-4 have no
+    # SGLang pipeline. Ergo requires model-bound admitted pieces rather than these
+    # text-only split detectors.
+    unpaired = {"gpt_oss", "hermes", "ergo", "solar_open2", "intellect4"}
     assert not unpaired & set(module.FAMILY_PARSERS)
     assert set(module.FAMILY_PARSERS) | unpaired == UNIFIED_FAMILIES
     assert module.FAMILY_PARSERS["nemotron_v3"] == ("nemotron_3", "qwen3_coder")

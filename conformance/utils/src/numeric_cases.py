@@ -128,7 +128,9 @@ def numeric_expected(family, label, raw, expected):
 
 def unified_numeric_expected(family, label, raw, expected):
     """Keep schema coercion separate from JSON-native numeric preservation."""
-    if (family == "beam" and numeric_group(label) == "7-14"
+    # Beam and INTELLECT-4 type a value by its JSON literal: a decimal is a number,
+    # which an integer/string union does not admit, so the text stays a string.
+    if (family in ("beam", "intellect4") and numeric_group(label) == "7-14"
             and not label.split(".", 1)[1].startswith(("const_", "enum_"))):
         return json.dumps(raw)
     if numeric_group(label) == "7-14" and family in NUMERIC_SCHEMA_DIRECTED_FAMILIES:
