@@ -40,7 +40,8 @@ def multimodal_tests():
         "media_file_types": _fixtures("file_types/hf.json"),
         "pixtral_planning": _fixtures("pixtral/geometry.json"),
         "pool_alloc": _fixtures("mm_parity/images/lossy_90x70.webp"),
-        "unit_test": _fixtures("decode/**", "hy_v4_vl/config.json", "hy_v4_vl/processor_config.json", "transforms/*.f32le", "video/glm_walk_frames.txt"),
+        "unit_test": _fixtures("decode/**", "hy_v4_vl/config.json", "hy_v4_vl/processor_config.json", "transforms/*.f32le", "video/engine_loader_frames.txt", "video/glm_walk_frames.txt"),
+        "video_engine_loader": _fixtures("video_decode/loader_facts.txt"),
         "video_golden": _fixtures("video/qwen3_vl_frames.txt", "video/even_frames_pre_resize.txt", "video/round_f32_frames.txt"),
         "webp_threads": _fixtures("mm_parity/images/lossy_90x70.webp"),
     }
@@ -121,8 +122,10 @@ def multimodal_tests():
         test_data_by_test = test_data | {
             "armed_pool": video_data,
             "unit_test": test_data["unit_test"] + video_data,
+            "video_cpu_only": video_data,
+            "video_engine_loader": video_data,
         },
-        test_env_by_test = {"armed_pool": runtime_env, "unit_test": runtime_env},
+        test_env_by_test = {"armed_pool": runtime_env, "unit_test": runtime_env, "video_cpu_only": runtime_env, "video_engine_loader": runtime_env},
         test_shards = parity_shards,
         doc_test = False,
     )
