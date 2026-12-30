@@ -17,9 +17,11 @@ video, and the blake3 of `pixel_values_videos` (little-endian f32), plus SGLang'
 M-RoPE (little-endian i64, `[3, len]`) and delta. `sglang_differs` names the fields
 where SGLang and HF differ. The Rust test gates on `sglang`.
 
-    python multimodal/tests/fixtures/glm5_next_video/generate.py <GLM-5.3-Flash dir>
+    python multimodal/tests/fixtures/glm5_next_video/generate.py <checkpoint dir>
 
-The directory needs the checkpoint's json and jinja files, not the weights.
+The directory needs the checkpoint's json and jinja files, not the weights. A run
+writes the cases of the directory's `model_type`: `glm_loop` (GLM-5.4) needs an
+engine version that has that model.
 """
 
 import asyncio
@@ -45,7 +47,10 @@ from frameworks import reason, spans  # noqa: E402
 from frameworks.sglang import SglangPath  # noqa: E402
 from frameworks.sglang import version as sglang_version  # noqa: E402
 
-MODEL, REVISION = "zai-org/GLM-5.3-Flash", "46a050bec13002ad29ee795c16e61cf4fa3c4a9c"
+CHECKPOINTS = {
+    "glm5_next": "zai-org/GLM-5.3-Flash@46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
+    "glm_loop": "zai-org/GLM-5.4@e123c583d8cea643b7fec941d9b4b925a4ca4c2b",
+}
 IMAGE_TOKEN, VIDEO_TOKEN = 154854, 154855
 VIDEO_START, VIDEO_END = 154832, 154833
 V = "<|begin_of_video|><|video|><|end_of_video|>"
@@ -74,6 +79,12 @@ CASES = {
                                      ("image", (48, 80)),
                                      ("video", (8, 140, 112), 4.0)],
                               max_image_tokens=80),
+    # GLM-5.4: frames resized and padded under a split budget.
+    "glm_loop_pad": dict(prompt=f"{V}then {I} and {V}Compare.", model_type="glm_loop",
+                         media=[("video", (12, 90, 160), 4.0),
+                                ("image", (48, 80)),
+                                ("video", (8, 112, 60), 4.0)],
+                         max_image_tokens=80),
 }
 
 
@@ -259,17 +270,23 @@ def rust_spec(files):
                 video=dict(image_start_token_id=config["image_start_token_id"],
                            image_end_token_id=config["image_end_token_id"],
                            fps=video["fps"], max_frames=2048, **{k: video[k] for k in knobs},
-                           image_mean=video["image_mean"], image_std=video["image_std"]))
+                           image_mean=video["image_mean"], image_std=video["image_std"],
+                           **({"fit": "pad_float"} if config["model_type"] == "glm_loop" else {})))
 
 
 def main(model_dir):
+    import sglang.srt.configs.all_configs  # noqa: F401 -- registers glm_loop with AutoConfig
+
     tokenizer = transformers.AutoTokenizer.from_pretrained(model_dir)
     assert tokenizer.convert_tokens_to_ids(
         ["<|image|>", "<|video|>", "<|begin_of_video|>", "<|end_of_video|>"]
     ) == [IMAGE_TOKEN, VIDEO_TOKEN, VIDEO_START, VIDEO_END]
     with open(os.path.join(model_dir, "config.json")) as f:
-        mrope_section = '"mrope_section"' in f.read()
+        text = f.read()
+    mrope_section, model_type = '"mrope_section"' in text, json.loads(text)["model_type"]
     for name, case in CASES.items():
+        if case.get("model_type", "glm5_next") != model_type:
+            continue
         variant = model_variant(model_dir, case.get("max_image_tokens"))
         media = media_of(name, case)
         hf = run_hf(variant, case, media, tokenizer)
@@ -293,7 +310,7 @@ def main(model_dir):
             timestamp_ids={t: tokenizer.encode(t, add_special_tokens=False) for t in sorted(texts)},
             sglang=sglang, hf=hf, sglang_differs=differs,
             provenance={"generator": "multimodal/tests/fixtures/glm5_next_video/generate.py",
-                        "checkpoint": f"{MODEL}@{REVISION}", "config_mrope_section": mrope_section,
+                        "checkpoint": CHECKPOINTS[model_type], "config_mrope_section": mrope_section,
                         "sglang": sglang_version(), "transformers": transformers.__version__,
                         "torch": torch.__version__, "torchvision": torchvision.__version__,
                         "numpy": np.__version__})

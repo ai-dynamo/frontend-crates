@@ -137,7 +137,10 @@ impl ModalitySettings {
                 "the engine's {name} token count depends on a setting that it does not state"
             )));
         }
-        let files = ModelDir::new(dir, &self.config_patches);
+        let files = ModelDir {
+            spec_patch: Some(&self.spec_patch),
+            ..ModelDir::new(dir, &self.config_patches)
+        };
         let spec = spec_from_files(&files)?;
         files.check_patches_applied()?;
         let served = run_stages(spec.merge_patch(&self.spec_patch)?, &self.stages, modality)?;
