@@ -1114,12 +1114,17 @@ The two references differ for videos too:
 
 | | SGLang d51c5aa9 | HF remote code |
 | --- | --- | --- |
-| frame size | the HF size. `video_target_num_patches` comes from `config.json`'s `vision_config`, which this checkpoint lacks, then from `preprocessor_config.json` | `video_target_num_patches` 1024 with the aspect ratio kept: 672x384 for 16:9 |
+| frame size | the HF size, for the target and the aspect policy that SGLang resolves (below) | `video_target_num_patches` 1024 with the aspect ratio kept: 672x384 for 16:9 |
 | `<image>` per group | 252 for 16:9, then EVS keeps `max(252, int(252 * groups * (1 - 0.7)))` in all, the remainder in the last group: 126 and 126 for 4 frames | 252 for 16:9, no pruning in the prompt |
 | pixels | PIL bicubic, bfloat16, mirrored bitwise | torch antialias bicubic in float32, not mirrored |
 
-For the SGLang profile, set `video.target_num_patches` to the value SGLang
-resolves: 1024 for these checkpoints, or 0 before d51c5aa9, which gives one
+For the SGLang profile, set `video.target_num_patches` and
+`video.maintain_aspect_ratio` to the values that SGLang resolves. When
+`video_target_num_patches` in `config.json`'s `vision_config` is above 0,
+SGLang takes both from `vision_config`, where an absent
+`video_maintain_aspect_ratio` is true. Otherwise it takes both from the image
+processor that transformers loads, as `spec_from_model_dir` does: 1024 and true
+for these checkpoints. Before d51c5aa9, set the target to 0, which gives one
 square `image_size` (224) tile per frame. `process_items` returns
 `[frames, 3, H, W]` bfloat16 per video, with `Geometry::FrameGroups`.
 With EVS (`pruning_rate` above 0), the `<image>` count of each group is
@@ -1128,7 +1133,8 @@ its processor's. Its engine then prunes the features and moves the
 `<image>` runs between groups (`redistribute_pruned_frames_placeholders`).
 For that step it needs the expanded ids and, for each video, the number of
 groups and the frame height and width in feature tokens
-(`H / patch_size / 2`, `W / patch_size / 2`).
+(`H / patch_size / 2`, `W / patch_size / 2`). A video that keeps fewer tokens
+than it has groups is `InvalidInput`, because SGLang fails to embed it.
 `NemotronVlProcessor::video_layout` gives the same layout from the frame
 size, indices and fps alone, for every profile, and `plan_video` gives the
 frame size and the count of each group. `num_media_tokens` and

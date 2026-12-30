@@ -784,6 +784,13 @@ impl NemotronVlProcessor {
                     group_tokens[0] = kept as u32;
                 }
                 NemotronVlPrunedTokens::Spread => {
+                    // SGLang fails to embed a pruned video that has an empty frame group.
+                    if kept < groups as u64 {
+                        return Err(MmError::invalid_input(
+                            "nemotron_vl: pruning_rate keeps fewer tokens than the video has \
+                             frame groups; raise target_num_patches or lower pruning_rate",
+                        ));
+                    }
                     let base = kept / groups as u64;
                     group_tokens.fill(base as u32);
                     group_tokens[groups - 1] = (base + kept % groups as u64) as u32;
