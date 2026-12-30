@@ -40,7 +40,6 @@ fn kind(error: &MmError) -> &'static str {
 /// The fields `decode_channels.py` records from Pillow, from the crate's output.
 fn decode(column: &str, data: &[u8]) -> Result<Value> {
     let options = DecodeOptions {
-        other_formats: true,
         exif: (column == "decode_channels_exif").then(ExifOptions::default),
         ..DecodeOptions::default()
     };
@@ -62,15 +61,10 @@ fn decode(column: &str, data: &[u8]) -> Result<Value> {
 /// A cell holds Pillow's output; or the error kind of a refusal; or Pillow's
 /// output with a `diverges` reason, where the crate must keep decoding
 /// something else; or Pillow's error with an `accepted` reason, where the
-/// crate must keep decoding. A refusal that also holds Pillow's output
-/// applies only when the build has no `image` decoder for the format.
-fn check(cell: &Value, actual: &Result<Value>, decoder: bool) -> std::result::Result<(), String> {
+/// crate must keep decoding.
+fn check(cell: &Value, actual: &Result<Value>) -> std::result::Result<(), String> {
     let mut pillow = cell.clone();
     let fields = pillow.as_object_mut().unwrap();
-    if decoder && fields.contains_key("width") {
-        fields.remove("rejected");
-        fields.remove("known_gap");
-    }
     let diverges = fields.remove("diverges");
     if fields.remove("accepted").is_some() {
         return match actual {
@@ -118,7 +112,6 @@ fn decode_channels_matches_pillow() {
     let mut crate_cells: BTreeMap<&str, BTreeMap<&str, Value>> = BTreeMap::new();
     for (name, row) in rows {
         let data = std::fs::read(fixtures().join(name)).unwrap();
-        let decoder = image::guess_format(&data).is_ok_and(|format| format.reading_enabled());
         for column in COLUMNS {
             let cell = &row[column];
             assert!(cell.is_object(), "{name} {column}");
@@ -128,18 +121,15 @@ fn decode_channels_matches_pillow() {
                 let cells = crate_cells.entry(name).or_default();
                 cells.insert(column, actual.clone());
             }
-            if let Err(error) = check(cell, &actual, decoder) {
+            if let Err(error) = check(cell, &actual) {
                 failures.push(format!("{name} {column}: {error}"));
             }
         }
     }
     // A cell that differs pins the crate's own output too, so a change to it
-    // fails. The cells of a format behind `image-extra-formats` exist only in
-    // a build with its decoder.
+    // fails.
     let path = fixtures().join("decode_channels_crate.json");
-    let complete = cfg!(feature = "image-extra-formats");
     if std::env::var_os("MM_DECODE_CHANNELS_RECORD_CRATE").is_some() {
-        assert!(complete, "record with --features image-extra-formats");
         let rows = crate_cells.iter();
         let rows: Vec<String> = rows
             .map(|(name, cells)| format!("  {}: {}", json!(name), json!(cells)))
@@ -147,20 +137,11 @@ fn decode_channels_matches_pillow() {
         std::fs::write(&path, format!("{{\n{}\n}}\n", rows.join(",\n"))).unwrap();
     } else {
         let pinned = read_json("decode_channels_crate.json");
-        let pinned = pinned.as_object().unwrap();
-        let stale = crate_cells.iter().any(|(name, cells)| {
-            let pinned = pinned.get(*name);
-            let differs = |(column, cell): (&&str, &Value)| {
-                pinned.and_then(|row| row.get(*column)) != Some(cell)
-            };
-            cells.iter().any(differs)
-        });
-        let unused = complete && json!(crate_cells) != json!(pinned);
-        if stale || unused {
+        if json!(crate_cells) != pinned {
             failures.push(
                 "the crate's output where it differs from Pillow is not that of \
-                 decode_channels_crate.json; MM_DECODE_CHANNELS_RECORD_CRATE=1 with \
-                 --features image-extra-formats records it and git diff names the cells"
+                 decode_channels_crate.json; MM_DECODE_CHANNELS_RECORD_CRATE=1 records it \
+                 and git diff names the cells"
                     .into(),
             );
         }
