@@ -668,7 +668,7 @@ fn over_cap(cap: u64) -> crate::MmError {
 }
 
 /// The reqwest client that enforces `policy`: redirect revalidation, a DNS
-/// resolver that drops blocked addresses, the user agent, the request timeout
+/// resolver that drops blocked addresses, the user agent
 /// and the policy's proxy (system proxies are never used). No `Referer` is
 /// sent on redirects: reqwest's would carry the previous URL's query string,
 /// which can hold a presigned token, to the redirect target.
@@ -681,7 +681,10 @@ fn client_builder(policy: &FetchPolicy) -> crate::Result<reqwest::ClientBuilder>
             Err(e) => attempt.error(e),
         }
     });
-    let mut builder = reqwest::Client::builder()
+    // The client has no timeout of its own. The fetcher bounds each whole
+    // call with the policy's `timeout`, and a client timer of the same length
+    // would race it: the same stall would fail with one of two messages.
+    let builder = reqwest::Client::builder()
         .user_agent(&policy.user_agent)
         .redirect(redirects)
         .referer(false)
@@ -689,14 +692,9 @@ fn client_builder(policy: &FetchPolicy) -> crate::Result<reqwest::ClientBuilder>
             allow_private_ips: policy.allow_private_ips,
             proxy_host: proxy.as_ref().map(|(host, _)| host.clone()),
         }));
-    if let Some(timeout) = policy.timeout {
-        builder = builder.timeout(timeout);
-    }
     // reqwest defaults to rustls when any crate in the build turns on its `http3`.
     #[cfg(feature = "fetch-native-tls")]
-    {
-        builder = builder.use_native_tls();
-    }
+    let builder = builder.use_native_tls();
     // An explicit proxy also turns off reqwest's environment lookup, and
     // `Proxy::all` has no `NO_PROXY` exceptions.
     Ok(match proxy {
@@ -1280,7 +1278,11 @@ mod fetcher_tests {
         });
         let started = std::time::Instant::now();
         let r = f.fetch(format!("http://{addr}/slow")).await;
-        assert!(matches!(r, Err(MmError::Internal { .. })), "{r:?}");
+        // One timer bounds the call, so the failure always reads the same.
+        let Err(MmError::Internal { message, .. }) = &r else {
+            panic!("not Internal: {r:?}");
+        };
+        assert_eq!(message, "media fetch timed out");
         let waited = started.elapsed();
         assert!(
             waited >= Duration::from_millis(150),
