@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
 use anyhow::Context;
 
 use serde_json::Value;
@@ -110,6 +113,11 @@ struct ValueCloses<'a> {
     body: &'a str,
     /// Offset just past each `PARAMETER_END` in `body`, ascending.
     ends: Vec<usize>,
+    /// Index into `ends` of the first close that can end a value starting at
+    /// each byte position.
+    first: Vec<usize>,
+    /// First non-whitespace byte at or after each byte position.
+    non_whitespace: Vec<usize>,
     /// For each close, whether the text after it parses as a run of
     /// parameters when their names are not compared.
     parses: Vec<bool>,
@@ -128,8 +136,29 @@ impl<'a> ValueCloses<'a> {
             .match_indices(PARAMETER_END)
             .map(|(at, _)| at + PARAMETER_END.len())
             .collect();
+        let mut first = vec![ends.len(); body.len() + 1];
+        let mut next_close = 0;
+        for (at, first_at) in first.iter_mut().enumerate() {
+            while ends
+                .get(next_close)
+                .is_some_and(|&end| end < at.saturating_add(PARAMETER_END.len()))
+            {
+                next_close += 1;
+            }
+            *first_at = next_close;
+        }
+        let mut non_whitespace = vec![body.len(); body.len() + 1];
+        for (at, ch) in body.char_indices().rev() {
+            non_whitespace[at] = if ch.is_whitespace() {
+                non_whitespace[at + ch.len_utf8()]
+            } else {
+                at
+            };
+        }
         let mut closes = Self {
             body,
+            first,
+            non_whitespace,
             parses: vec![false; ends.len()],
             next: vec![None; ends.len() + 1],
             selected: Vec::new(),
@@ -149,24 +178,28 @@ impl<'a> ValueCloses<'a> {
         closes
     }
 
+    /// `body[at..]` without its leading whitespace.
+    fn rest(&self, at: usize) -> &'a str {
+        &self.body[self.non_whitespace[at]..]
+    }
+
     /// Whether `body[at..]` starts, after whitespace, with a parameter opener
     /// whose header does not parse.
     fn malformed_header_at(&self, at: usize) -> bool {
-        let rest = self.body[at..].trim_start();
+        let rest = self.rest(at);
         rest.starts_with(PARAMETER_START) && parameter_header(rest).is_none()
     }
 
     /// Index into `ends` of the first close at or after `value_start`.
     fn first_close(&self, value_start: usize) -> usize {
-        self.ends
-            .partition_point(|&end| end < value_start + PARAMETER_END.len())
+        self.first[value_start]
     }
 
     /// The parameter opening `body[at..]` after whitespace: its name, whether
     /// it is a string, where its value starts, and the earliest close its
     /// value can end at.
     fn parameter_at(&self, at: usize) -> Option<(&'a str, bool, usize, usize)> {
-        let (name, string, value) = parameter_header(self.body[at..].trim_start())?;
+        let (name, string, value) = parameter_header(self.rest(at))?;
         let value_start = self.body.len() - value.len();
         let first = self.first_close(value_start);
         let close = if string { self.next[first]? } else { first };
@@ -183,7 +216,7 @@ impl<'a> ValueCloses<'a> {
     /// Whether `body[at..]` parses as a run of parameters with valid
     /// `string="false"` values, without comparing their names.
     fn parses_from(&self, at: usize) -> bool {
-        self.body[at..].trim_start().is_empty() || self.parameter_at(at).is_some()
+        self.rest(at).is_empty() || self.parameter_at(at).is_some()
     }
 
     /// The parse of the whole body to use, as `(value start, close)` pairs.
@@ -207,11 +240,12 @@ impl<'a> ValueCloses<'a> {
         // Parameters taken so far: name, whether it is a string, value start,
         // chosen close.
         let mut taken: Vec<(&'a str, bool, usize, usize)> = Vec::new();
+        let mut names = HashSet::new();
         let mut at = 0;
         'search: while steps > 0 {
             steps -= 1;
             let mut advanced = false;
-            if self.body[at..].trim_start().is_empty() {
+            if self.rest(at).is_empty() {
                 let parse: Vec<(usize, usize)> = taken
                     .iter()
                     .map(|&(_, _, value_start, close)| (value_start, close))
@@ -236,9 +270,8 @@ impl<'a> ValueCloses<'a> {
                 if cost == Some(0) || parses_left == 0 {
                     break;
                 }
-            } else if let Some(parameter) = self
-                .parameter_at(at)
-                .filter(|&(name, ..)| taken.iter().all(|&(seen, ..)| seen != name))
+            } else if let Some(parameter) = self.parameter_at(at)
+                && names.insert(parameter.0)
             {
                 at = self.ends[parameter.3];
                 taken.push(parameter);
@@ -249,6 +282,7 @@ impl<'a> ValueCloses<'a> {
             }
             // Move the latest string value that has one to its next close.
             while let Some((name, string, value_start, close)) = taken.pop() {
+                names.remove(name);
                 let later = self.next[close + 1].filter(|&later| self.parses[later]);
                 if let Some(later) = later.filter(|_| string) {
                     at = self.ends[later];
@@ -335,46 +369,155 @@ fn invocation_is_well_formed(invoke: &str) -> bool {
 /// needs one or two.
 const MAX_CLOSE_CANDIDATES: usize = 16;
 
-/// Offset just past the calls block when `text[at..]` holds zero or more
-/// well-formed invocations followed by its close.
-fn block_end_after(text: &str, mut at: usize) -> Option<usize> {
-    loop {
-        at = text.len() - text[at..].trim_start().len();
-        let rest = &text[at..];
-        if rest.starts_with(BLOCK_END) {
-            return Some(at + BLOCK_END.len());
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallsMarkerKind {
+    Open,
+    Close,
+    BlockEnd,
+}
+
+struct CallsMarker {
+    at: usize,
+    kind: CallsMarkerKind,
+}
+
+/// Linear-time lookahead for quoted-close resolution.
+///
+/// Marker summaries answer trailing-coherence queries in O(1). Cached block
+/// and invocation results avoid parsing the same following call once for every
+/// candidate close.
+struct CoherentInvocations<'a> {
+    text: &'a str,
+    non_whitespace: Vec<usize>,
+    next_marker: Vec<usize>,
+    coherent_at_marker: Vec<bool>,
+    block_ends: RefCell<HashMap<usize, Option<usize>>>,
+    invocation_ends: RefCell<HashMap<usize, Option<usize>>>,
+}
+
+impl<'a> CoherentInvocations<'a> {
+    fn new(text: &'a str) -> Self {
+        let mut non_whitespace = vec![text.len(); text.len() + 1];
+        for (at, ch) in text.char_indices().rev() {
+            non_whitespace[at] = if ch.is_whitespace() {
+                non_whitespace[at + ch.len_utf8()]
+            } else {
+                at
+            };
         }
-        if !rest.starts_with(INVOKE_START) {
-            return None;
+
+        let mut markers: Vec<CallsMarker> = text
+            .match_indices(BLOCK_START)
+            .map(|(at, _)| CallsMarker {
+                at,
+                kind: CallsMarkerKind::Open,
+            })
+            .chain(
+                [PARAMETER_END, INVOKE_END]
+                    .into_iter()
+                    .flat_map(|marker| text.match_indices(marker))
+                    .map(|(at, _)| CallsMarker {
+                        at,
+                        kind: CallsMarkerKind::Close,
+                    }),
+            )
+            .chain(text.match_indices(BLOCK_END).map(|(at, _)| CallsMarker {
+                at,
+                kind: CallsMarkerKind::BlockEnd,
+            }))
+            .collect();
+        markers.sort_unstable_by_key(|marker| marker.at);
+
+        let mut next_marker = vec![markers.len(); text.len() + 1];
+        let mut next = 0;
+        for (at, next_at) in next_marker.iter_mut().enumerate() {
+            while markers.get(next).is_some_and(|marker| marker.at < at) {
+                next += 1;
+            }
+            *next_at = next;
         }
-        at += rest
+
+        // At a close, the suffix is incoherent. At a calls opener, skip its
+        // first block close and use the state already computed after it.
+        let mut next_block_end = vec![None; markers.len()];
+        let mut block_end = None;
+        for index in (0..markers.len()).rev() {
+            if markers[index].kind == CallsMarkerKind::BlockEnd {
+                block_end = Some(index);
+            }
+            next_block_end[index] = block_end;
+        }
+        let mut coherent_at_marker = vec![false; markers.len()];
+        for index in (0..markers.len()).rev() {
+            if markers[index].kind == CallsMarkerKind::Open {
+                coherent_at_marker[index] = next_block_end[index]
+                    .is_none_or(|end| end + 1 == markers.len() || coherent_at_marker[end + 1]);
+            }
+        }
+
+        Self {
+            text,
+            non_whitespace,
+            next_marker,
+            coherent_at_marker,
+            block_ends: RefCell::new(HashMap::new()),
+            invocation_ends: RefCell::new(HashMap::new()),
+        }
+    }
+
+    fn trimmed(&self, at: usize) -> usize {
+        self.non_whitespace[at]
+    }
+
+    /// Whether no DSML closer is stranded in `text[at..]`.
+    fn trailing_is_coherent(&self, at: usize) -> bool {
+        let next = self.next_marker[at];
+        next == self.coherent_at_marker.len() || self.coherent_at_marker[next]
+    }
+
+    /// First well-formed invocation close after an opener, with the same
+    /// per-invocation candidate limit as the uncached implementation.
+    fn invocation_end(&self, start: usize) -> Option<usize> {
+        if let Some(result) = self.invocation_ends.borrow().get(&start) {
+            return *result;
+        }
+        let rest = &self.text[start..];
+        let result = rest
             .match_indices(INVOKE_END)
             .map(|(close, _)| close + INVOKE_END.len())
             .take(MAX_CLOSE_CANDIDATES)
-            .find(|&end| invocation_is_well_formed(&rest[..end]))?;
+            .find(|&end| invocation_is_well_formed(&rest[..end]))
+            .map(|end| start + end);
+        self.invocation_ends.borrow_mut().insert(start, result);
+        result
     }
-}
 
-/// Whether no DSML closer is stranded in `text[at..]`, i.e. every closer sits
-/// inside a later calls block. One linear pass.
-fn trailing_is_coherent(text: &str, mut at: usize) -> bool {
-    loop {
-        let rest = &text[at..];
-        let Some(close) = [PARAMETER_END, INVOKE_END, BLOCK_END]
-            .into_iter()
-            .filter_map(|marker| rest.find(marker))
-            .min()
-        else {
-            return true;
+    /// Offset just past the calls block when `text[at..]` holds zero or more
+    /// well-formed invocations followed by its close.
+    fn block_end_after(&self, at: usize) -> Option<usize> {
+        let mut visited = Vec::new();
+        let mut at = self.trimmed(at);
+        let result = loop {
+            if let Some(result) = self.block_ends.borrow().get(&at) {
+                break *result;
+            }
+            let rest = &self.text[at..];
+            if rest.starts_with(BLOCK_END) {
+                break Some(at + BLOCK_END.len());
+            }
+            if !rest.starts_with(INVOKE_START) {
+                break None;
+            }
+            let Some(end) = self.invocation_end(at) else {
+                break None;
+            };
+            visited.push(at);
+            at = self.trimmed(end);
         };
-        let Some(open) = rest.find(BLOCK_START).filter(|&open| open < close) else {
-            return false;
-        };
-        let after_open = at + open + BLOCK_START.len();
-        let Some(end) = text[after_open..].find(BLOCK_END) else {
-            return true;
-        };
-        at = after_open + end + BLOCK_END.len();
+        for start in visited {
+            self.block_ends.borrow_mut().insert(start, result);
+        }
+        result
     }
 }
 
@@ -386,9 +529,19 @@ fn trailing_is_coherent(text: &str, mut at: usize) -> bool {
 /// as structure) and a later invocation close yields a well-formed invocation
 /// and calls block with nothing stranded after it.
 fn coherent_invocation_end(text: &str, first: usize) -> usize {
-    let coherent = |end: usize| {
+    let index = CoherentInvocations::new(text);
+    // Cheap suffix checks can reject arbitrarily many literal closes. Only a
+    // candidate with a coherent block and trailing stream needs a full parse.
+    let mut validations_left = MAX_CLOSE_CANDIDATES;
+    let mut coherent = |end: usize| {
+        let Some(block) = index.block_end_after(end) else {
+            return false;
+        };
+        if !index.trailing_is_coherent(block) || validations_left == 0 {
+            return false;
+        }
+        validations_left -= 1;
         invocation_is_well_formed(&text[..end])
-            && block_end_after(text, end).is_some_and(|block| trailing_is_coherent(text, block))
     };
     if coherent(first) {
         return first;
@@ -396,7 +549,6 @@ fn coherent_invocation_end(text: &str, first: usize) -> usize {
     text.match_indices(INVOKE_END)
         .map(|(at, _)| at + INVOKE_END.len())
         .filter(|&end| end > first)
-        .take(MAX_CLOSE_CANDIDATES)
         .find(|&end| coherent(end))
         .unwrap_or(first)
 }
@@ -1525,6 +1677,21 @@ mod tests {
             &format!("Writing it.\n\n{}", write_call(value)),
             UnifiedParserStartingState::None,
             vec![text("Writing it."), call("write", write_arguments(value))],
+        );
+    }
+
+    #[test]
+    fn repeated_literal_blocks_beyond_the_full_parse_limit_are_data() {
+        let unit = concat!(
+            "```\n<｜DSML｜ calls><｜DSML｜ invoke name=\"read\">",
+            "<｜DSML｜ parameter name=\"path\" string=\"true\">app/main.py</｜DSML｜ parameter>",
+            "</｜DSML｜ invoke></｜DSML｜ calls>\n```\n"
+        );
+        let value = unit.repeat(20);
+        assert_every_split(
+            &write_call(&value),
+            UnifiedParserStartingState::None,
+            vec![call("write", write_arguments(&value))],
         );
     }
 
