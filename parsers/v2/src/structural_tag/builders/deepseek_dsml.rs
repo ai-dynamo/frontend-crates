@@ -6,7 +6,7 @@ use crate::unified::deepseek_v41;
 
 use super::{StructuralTagBuilder, ToolCallGrammar, triggered_calls_format};
 use crate::structural_tag::policy::{
-    ResolvedToolCallingPolicy, ToolCallingMode, resolve_tool_schema,
+    ResolvedToolCallingPolicy, ToolCallingMode, resolve_tool_schema, xml_map_schema,
 };
 use crate::structural_tag::wire::{
     ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, SequenceFormat, TagFormat,
@@ -88,7 +88,13 @@ impl DeepSeekDsmlFormat {
             .map(|tool| TagFormat {
                 begin: [self.invoke_start(), &tool.name, "\">\n"].concat(),
                 content: Box::new(Format::JsonSchema(JsonSchemaFormat {
-                    json_schema: resolve_tool_schema(tool, policy.schema_mode),
+                    json_schema: {
+                        let schema = resolve_tool_schema(tool, policy.schema_mode);
+                        match self.dialect {
+                            DsmlDialect::V4 => xml_map_schema(schema, r#"^[^"<>\r\n]+$"#),
+                            DsmlDialect::V41 => schema,
+                        }
+                    },
                     style: self.argument_style(),
                     any_order: tool_arguments_any_order,
                     max_whitespace_cnt: None,

@@ -4,13 +4,14 @@
 use super::{ToolCallGrammar, triggered_calls_format};
 use crate::Tool;
 use crate::structural_tag::policy::{
-    ResolvedToolCallingPolicy, ToolCallingMode, declared_tool_schema, resolve_tool_schema,
+    ResolvedToolCallingPolicy, ToolCallingMode, has_open_properties, resolve_tool_schema,
+    uses_declared_tool_schema, xml_map_schema,
 };
 use crate::structural_tag::wire::{
     ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, SequenceFormat, TagFormat,
     TagsWithSeparatorFormat,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Structural-tag grammar for flat, repeated tool-call formats.
 ///
@@ -133,6 +134,26 @@ fn is_closed_empty_object(schema: &Value) -> bool {
         })
 }
 
+// Keep XML delimiters out of keys. Edge padding and quotes are ambiguous
+// in both native parsers.
+const XML_NAME_PATTERN: &str = r#"^[^<>"'\s]([^<>\r\n]*[^<>"'\s])?$"#;
+
+fn needs_open_xml_names(tool: &Tool) -> bool {
+    has_open_properties(&tool.parameters)
+        || tool.parameters.get("propertyNames").is_some()
+        || tool.parameters.get("patternProperties").is_some()
+        || tool
+            .parameters
+            .get("properties")
+            .and_then(Value::as_object)
+            .is_some_and(|properties| {
+                properties.keys().any(|key| {
+                    key.starts_with(|c: char| c.is_ascii_digit())
+                        || key.bytes().any(|b| !b.is_ascii_alphanumeric() && b != b'_')
+                })
+            })
+}
+
 impl TemplatedToolCallFormat {
     fn tool_tag(
         &self,
@@ -152,7 +173,25 @@ impl TemplatedToolCallFormat {
         begin.push_str(&tool.name);
         begin.push_str(self.tool_call_begin_suffix);
 
-        let json_schema = resolve_tool_schema(tool, policy.schema_mode);
+        let enforce = uses_declared_tool_schema(tool, policy.schema_mode);
+        let mut json_schema = resolve_tool_schema(tool, policy.schema_mode);
+        if matches!(
+            self.arguments_style,
+            JsonSchemaStyle::QwenXml | JsonSchemaStyle::GlmXml
+        ) {
+            json_schema = if !enforce && needs_open_xml_names(tool) {
+                json!({"type":"object", "propertyNames":{"pattern":XML_NAME_PATTERN}})
+            } else {
+                // These native parsers recover undeclared values as strings.
+                // Leave maps requiring other scalar types on their existing path.
+                match json_schema.get("additionalProperties") {
+                    Some(v) if v == true || v.get("type").is_some_and(|ty| ty == "string") => {
+                        xml_map_schema(json_schema, XML_NAME_PATTERN)
+                    }
+                    _ => json_schema,
+                }
+            };
+        }
         if matches!(self.arguments_style, JsonSchemaStyle::QwenXml) {
             use dynamo_structural_tag::format as native;
             let content = if is_closed_empty_object(&json_schema) {
@@ -161,20 +200,24 @@ impl TemplatedToolCallFormat {
                 })
             } else {
                 native::Format::JsonSchema(native::JsonSchemaFormat {
-                    json_schema: json_schema.clone(),
+                    json_schema,
                     style: native::JsonSchemaStyle::QwenXml,
                 })
             };
             // Validate the policy-resolved original schema, not the backend's
             // rewritten references, which would be JSON-Pointer-decoded twice.
-            let eligibility_schema = declared_tool_schema(tool, policy.schema_mode);
+            let eligibility_schema = if enforce {
+                &tool.parameters
+            } else {
+                &Value::Bool(true)
+            };
             let tag = dynamo_structural_tag::qwen_xml::with_native_empty_call(
                 native::TagFormat {
                     begin,
                     content: Box::new(content),
                     end: self.tool_call_end.to_string(),
                 },
-                &eligibility_schema,
+                eligibility_schema,
             );
             return crate::structural_tag::wire::import_tag(tag, tool_arguments_any_order);
         }
