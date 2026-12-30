@@ -690,16 +690,45 @@ fn json_value_schema(schema: &Value, parameters: &Map<String, Value>) -> Value {
 }
 
 /// JSON unless the schema is unsupported. (No call closer is ambiguous with JSON syntax.)
-fn json_format(schema: Value) -> Option<ValueFormat> {
-    xgrammar_compiles(&schema).then_some(ValueFormat::Json(schema))
+fn json_format(mut schema: Value) -> Option<ValueFormat> {
+    prepare_xgrammar(&mut schema).then_some(ValueFormat::Json(schema))
 }
 
-/// Whether XGrammar is expected to compile `schema`: every keyword is one it accepts and
-/// every reference is local.
-fn xgrammar_compiles(schema: &Value) -> bool {
+/// XGrammar requires whole bounds on integers. Preserve the same set of integers
+/// on the grammar copy: x >= 0.5 means x >= 1, but x > 0.5 means x > 0.
+fn normalize_integer_bounds(schema: &mut Map<String, Value>) {
+    let integer = match schema.get("type") {
+        Some(Value::Array(types)) => types.len() == 1 && types[0] == "integer",
+        Some(ty) => ty == "integer",
+        None => false,
+    };
+    if !integer {
+        return;
+    }
+    for (key, round) in [
+        ("minimum", f64::ceil as fn(f64) -> f64),
+        ("maximum", f64::floor),
+        ("exclusiveMinimum", f64::floor),
+        ("exclusiveMaximum", f64::ceil),
+    ] {
+        if let Some(value) = schema.get_mut(key)
+            && let Some(bound) = value.as_f64()
+            && bound.fract() != 0.0
+        {
+            // A fractional f64 has magnitude below 2^52. Leave whole bounds exact.
+            *value = Value::from(round(bound) as i64);
+        }
+    }
+}
+
+/// Prepare only schema nodes, checking supported keywords and local references.
+fn prepare_xgrammar(schema: &mut Value) -> bool {
+    if let Value::Object(object) = schema {
+        normalize_integer_bounds(object);
+    }
     match schema {
         Value::Bool(_) => true,
-        Value::Object(schema) => schema.iter().all(|(key, value)| {
+        Value::Object(schema) => schema.iter_mut().all(|(key, value)| {
             if ANNOTATIONS.contains(&key.as_str()) {
                 return true;
             }
@@ -711,15 +740,15 @@ fn xgrammar_compiles(schema: &Value) -> bool {
                     .as_str()
                     .is_some_and(|reference| reference.starts_with("#/")),
                 "properties" | "$defs" | "definitions" => match value {
-                    Value::Object(entries) => entries.values().all(xgrammar_compiles),
+                    Value::Object(entries) => entries.values_mut().all(prepare_xgrammar),
                     _ => false,
                 },
                 "items" | "additionalProperties" => match value {
-                    Value::Array(items) => items.iter().all(xgrammar_compiles),
-                    other => xgrammar_compiles(other),
+                    Value::Array(items) => items.iter_mut().all(prepare_xgrammar),
+                    other => prepare_xgrammar(other),
                 },
                 "prefixItems" | "anyOf" | "oneOf" | "allOf" => match value {
-                    Value::Array(items) => items.iter().all(xgrammar_compiles),
+                    Value::Array(items) => items.iter_mut().all(prepare_xgrammar),
                     _ => false,
                 },
                 _ => true,
@@ -1359,6 +1388,41 @@ mod tests {
             turn(&[required_extra], Auto, true).unwrap(),
             fixture!("auto_required_extra")
         );
+    }
+
+    #[test]
+    fn fractional_integer_bounds_in_tool_grammar() {
+        let build = |bounds: Value| {
+            let parameters = object(json!({"retries": bounds}), Some(vec!["retries"]));
+            turn(&[tool("retry", Some(parameters), false)], Auto, true).unwrap()
+        };
+        assert_eq!(
+            build(json!({"type": "integer", "minimum": 0.5, "maximum": 3.5})),
+            build(json!({"type": "integer", "minimum": 1, "maximum": 3}))
+        );
+    }
+
+    #[test]
+    fn nested_integer_bounds_preserve_exclusions_and_literal_data() {
+        let mut schema = json!({
+            "$defs": {"range": {"type": "integer", "exclusiveMinimum": -3.5, "exclusiveMaximum": -0.5}},
+            "properties": {
+                "minimum": {"type": "array", "items": {"type": ["integer"], "minimum": -3.5, "maximum": -0.5}},
+                "empty": {"type": "integer", "minimum": 0.1, "maximum": 0.9},
+                "large": {"type": "integer", "maximum": 9007199254740993_u64},
+                "other": {"type": ["integer", "number"], "minimum": 0.5},
+                "ratio": {"type": "number", "maximum": 3.5},
+                "data": {"const": {"type": "integer", "minimum": 0.5}}
+            }
+        });
+        let mut expected = schema.clone();
+        expected["$defs"]["range"] =
+            json!({"type": "integer", "exclusiveMinimum": -4, "exclusiveMaximum": 0});
+        expected["properties"]["minimum"]["items"] =
+            json!({"type": ["integer"], "minimum": -3, "maximum": -1});
+        expected["properties"]["empty"] = json!({"type": "integer", "minimum": 1, "maximum": 0});
+        assert!(prepare_xgrammar(&mut schema));
+        assert_eq!(schema, expected);
     }
 
     #[test]
