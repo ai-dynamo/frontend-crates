@@ -21,9 +21,8 @@ The rows are the files of `images/` (which `corpus.py` builds), the image files
 of `../decode/`, and the files of `decode_channels/`, which `FILES` builds.
 The cases where the crate differs are in `REJECTED` (both refuse), `ACCEPTED`
 (the crate decodes what Pillow refuses), `KNOWN_GAPS` (the crate refuses what
-Pillow decodes), `DECODER_GAPS` (the crate decodes only with the `image`
-crate's decoder for the format) and `DIVERGES` (the crate decodes other
-pixels, other channels or another size). The script never runs the crate.
+Pillow decodes) and `DIVERGES` (the crate decodes other pixels, other channels
+or another size). The script never runs the crate.
 
 `--check` writes nothing and fails when a committed file differs.
 
@@ -279,6 +278,12 @@ def exif_png(orientation, mode="RGB", late=False, both=None):
     if both is not None:
         return png(px, 8, color_type, before=[(b"eXIf", tiff_exif(both))], after=chunk)
     return png(px, 8, color_type, before=() if late else chunk, after=chunk if late else ())
+
+
+def ico_of_png(data, width, height):
+    """An ICO with one entry, the PNG `data` of 24 bits per pixel."""
+    entry = struct.pack("<BBBBHHII", width, height, 0, 0, 1, 24, len(data), 22)
+    return struct.pack("<HHH", 0, 1, 1) + entry + data
 
 
 def riff_chunk(tag, data):
@@ -626,7 +631,8 @@ FILES = {
     "xmp6_compressed_12x8.png": lambda: png(
         gradient(12, 8, 66), 8, 2, before=[(b"iTXt", xmp_text(xmp(6), compress=True))]
     ),
-    # The formats behind `DecodeOptions::other_formats`.
+    # TIFF, ICO and PNM, which the crate decodes as its `decode_rgb` functions
+    # do, and QOI, which it does not decode.
     "gray_12x8.tiff": lambda: tiff("L"),
     "bilevel_12x8.tiff": lambda: tiff("1"),
     "gray_alpha_12x8.tiff": lambda: tiff("LA"),
@@ -644,6 +650,8 @@ FILES = {
     "bmp_entry_16x16.ico": lambda: encode(
         picture("RGBA", 16, 16, 47), "ICO", sizes=[(16, 16)], bitmap_format="bmp"
     ),
+    # Pillow keeps no EXIF of an icon: the entry is a PNG with an eXIf chunk.
+    "png_entry_exif6_12x8.ico": lambda: ico_of_png(exif_png(6), 12, 8),
     "bilevel_12x8.pbm": pbm,
     "gray_12x8.pgm": lambda: pnm("P5", 12, 8, 255, gradient(12, 8, 48)[..., 0].tobytes()),
     "gray16_12x8.pgm": lambda: pnm("P5", 12, 8, 65535, noise16(12, 8, 1, 49).astype(">u2").tobytes()),
@@ -715,6 +723,29 @@ KNOWN_GAPS = {
         "Unsupported",
         "the image crate's TIFF decoder refuses a palette, which Pillow opens as mode P",
     ),
+    "decode_channels/cmyk_12x8.tiff": (
+        "Unsupported",
+        "the crate refuses a CMYK TIFF, as its decode_rgb functions do: the image crate converts it "
+        "other than Pillow",
+    ),
+    **dict.fromkeys(
+        [
+            "decode_channels/gray16_12x8.pgm",
+            "decode_channels/gray_maxval15_12x8.pgm",
+            "decode_channels/gray_maxval1023_12x8.pgm",
+            "decode_channels/rgb48_12x8.ppm",
+            "decode_channels/rgb_maxval1023_12x8.ppm",
+        ],
+        (
+            "Unsupported",
+            "the crate refuses a PNM whose maxval is not 255, as its decode_rgb functions do: the image "
+            "crate scales such samples with other rounding than Pillow",
+        ),
+    ),
+    **dict.fromkeys(
+        ["decode_channels/rgb_12x8.qoi", "decode_channels/rgba_12x8.qoi"],
+        ("Unsupported", "the crate does not decode QOI, and neither do its decode_rgb functions"),
+    ),
     **dict.fromkeys(
         [
             "decode_channels/rgb_dxt1_12x8.dds",
@@ -764,23 +795,8 @@ KNOWN_GAPS = {
     ),
 }
 
-# The crate decodes these only when the build has the `image` crate's decoder
-# for the format (the crate feature `image-extra-formats`, or another crate of
-# the build that turns the decoder on): suffix -> format. Without the decoder
-# the crate refuses the file as `Unsupported`.
-DECODER_GAPS = {
-    ".tiff": "TIFF",
-    ".ico": "ICO",
-    ".pbm": "PNM",
-    ".pgm": "PNM",
-    ".ppm": "PNM",
-    ".qoi": "QOI",
-}
-DECODER_GAP = "the crate decodes {} only in a build with the image crate's decoder for it"
-
 # The crate decodes other pixels or other channels than Pillow, with no error:
 # file -> ([columns], reason).
-PNM_SCALE = "Pillow scales a PNM sample over 8 bits by 255 / maxval and rounds; the crate keeps the high byte"
 DIVERGES = {
     "images/bmp16_555_50x40.bmp": (BOTH, "the image crate rounds 5-bit fields where Pillow truncates"),
     "images/bmp16_565_50x40.bmp": (
@@ -796,8 +812,6 @@ DIVERGES = {
         BOTH,
         "Pillow reads an 8-bit BMP with a black and white palette as mode 1, one bit per pixel",
     ),
-    "decode_channels/rgb48_12x8.ppm": (BOTH, PNM_SCALE),
-    "decode_channels/rgb_maxval1023_12x8.ppm": (BOTH, PNM_SCALE),
 }
 
 # A loader gets other pixels from the cell than from the file: file -> reason.
@@ -839,8 +853,6 @@ def decode_row(name, data):
         cell, facts, error = pillow_cell(data, column)
         gap = KNOWN_GAPS.get(name)
         gap = gap if gap and column in (*gap, BOTH)[2] else None
-        decoder_gap = DECODER_GAPS.get(Path(name).suffix)
-        decoder_gap = decoder_gap and DECODER_GAP.format(decoder_gap)
         diverges = DIVERGES.get(name)
         diverges = diverges if diverges and column in diverges[0] else None
         if error is not None and name in ACCEPTED:
@@ -862,10 +874,6 @@ def decode_row(name, data):
             row[column] = {"rejected": gap[0], "known_gap": gap[1]}
         elif diverges:
             row[column] = {"diverges": diverges[1], **cell}
-            if decoder_gap:
-                row[column] = {"rejected": "Unsupported", "known_gap": decoder_gap, **row[column]}
-        elif decoder_gap:
-            row[column] = {"rejected": "Unsupported", "known_gap": decoder_gap, **cell}
         else:
             row[column] = cell
     # The facts first, then the columns.
