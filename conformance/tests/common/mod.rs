@@ -132,6 +132,10 @@ macro_rules! unified_family_tests {
                 $runner("nemotron_nano");
             }
             #[test]
+            fn nemotron_shortcut() {
+                $runner("nemotron_shortcut");
+            }
+            #[test]
             fn nemotron_v3() {
                 $runner("nemotron_v3");
             }
@@ -224,6 +228,10 @@ macro_rules! native_family_tests {
             #[test]
             fn muse_spark() {
                 $runner("muse_spark");
+            }
+            #[test]
+            fn nemotron_shortcut() {
+                $runner("nemotron_shortcut");
             }
             #[test]
             fn nemotron_v3() {

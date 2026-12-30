@@ -134,7 +134,7 @@ fn is_closed_empty_object(schema: &Value) -> bool {
 }
 
 impl TemplatedToolCallFormat {
-    fn tool_tag(
+    pub(super) fn tool_tag(
         &self,
         tool: &Tool,
         policy: &ResolvedToolCallingPolicy<'_>,

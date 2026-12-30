@@ -22,6 +22,109 @@ fn tools() -> Vec<Tool> {
     }]
 }
 
+#[test]
+fn nemotron_guided_reasoning_uses_token_boundaries() {
+    use dynamo_parsers_v2::UnifiedParserOutput;
+
+    for family in ["nemotron_v3", "nemotron_v4"] {
+        for named in [false, true] {
+            let payload = if named {
+                r#"{"path":"x","content":"</think>"}"#
+            } else {
+                r#"[{"name":"write_file","arguments":{"path":"x","content":"</think>"}}]"#
+            };
+            let pieces = [
+                "<think>",
+                "quote ",
+                "</",
+                "think>",
+                " stays in reasoning ",
+                "<",
+                "think>",
+                "</think>",
+                payload,
+            ];
+            let expected = vec![
+                UnifiedEvent::Reasoning {
+                    text: "quote </think> stays in reasoning <think>".into(),
+                },
+                UnifiedEvent::ToolCall {
+                    name: "write_file".into(),
+                    arguments: serde_json::json!({"path":"x","content":"</think>"}),
+                },
+            ];
+            for split in 0..=pieces.len() {
+                let mut parser = create_unified_parser_for_family(family, &tools()).unwrap();
+                parser
+                    .initialize_request(UnifiedParserInit {
+                        starting_state: UnifiedParserStartingState::Reasoning,
+                        tool_output_mode: mode(named),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                let mut output = UnifiedParserOutput::default();
+                for batch in [&pieces[..split], &pieces[split..]] {
+                    parser.parse_token_texts_into(batch, &mut output).unwrap();
+                }
+                output.events.extend(parser.finish().unwrap().events);
+                assert_eq!(
+                    assemble(&output.events),
+                    expected,
+                    "{family} named={named} split={split}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn nemotron_v4_guided_reasoning_cannot_reopen_after_the_first_close() {
+    use dynamo_parsers_v2::UnifiedParserOutput;
+
+    for named in [false, true] {
+        let payload = if named {
+            r#"{"path":"x","content":"ok"}"#
+        } else {
+            r#"[{"name":"write_file","arguments":{"path":"x","content":"ok"}}]"#
+        };
+        let pieces = [
+            "thought", "</think>", "<think>", "visible", "</think>", payload,
+        ];
+        let expected = vec![
+            UnifiedEvent::Reasoning {
+                text: "thought".into(),
+            },
+            UnifiedEvent::Text {
+                text: "<think>visible</think>".into(),
+            },
+            UnifiedEvent::ToolCall {
+                name: "write_file".into(),
+                arguments: serde_json::json!({"path":"x","content":"ok"}),
+            },
+        ];
+        for split in 0..=pieces.len() {
+            let mut parser = create_unified_parser_for_family("nemotron_v4", &tools()).unwrap();
+            parser
+                .initialize_request(UnifiedParserInit {
+                    starting_state: UnifiedParserStartingState::Reasoning,
+                    tool_output_mode: mode(named),
+                    ..Default::default()
+                })
+                .unwrap();
+            let mut output = UnifiedParserOutput::default();
+            for batch in [&pieces[..split], &pieces[split..]] {
+                parser.parse_token_texts_into(batch, &mut output).unwrap();
+            }
+            output.events.extend(parser.finish().unwrap().events);
+            assert_eq!(
+                assemble(&output.events),
+                expected,
+                "named={named} split={split}"
+            );
+        }
+    }
+}
+
 /// Families whose unified parser refuses guided tool output.
 /// `native_only_families_refuse_guided_output` checks each one, so the
 /// exclusion cannot hide a family that stopped honouring guided output.
@@ -948,8 +1051,10 @@ fn all_starting_channels_keep_long_field_progress_and_argument_order() {
             ] {
                 let starts_in_reasoning = state == UnifiedParserStartingState::Reasoning
                     || (state == UnifiedParserStartingState::None
-                        && dynamo_parsers_v2::canonical_unified_family(family)
-                            == Some("nemotron_v3"));
+                        && matches!(
+                            dynamo_parsers_v2::canonical_unified_family(family),
+                            Some("nemotron_v3" | "nemotron_v4")
+                        ));
                 for (args_head, args_tail) in ["", " ", "x"].into_iter().flat_map(|preceding| {
                     let path = serde_json::to_string(preceding).unwrap();
                     [

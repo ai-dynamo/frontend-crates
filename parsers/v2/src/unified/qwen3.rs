@@ -29,7 +29,7 @@
 //! reasoning payload, `I3`). A reasoning marker inside a tool ARGUMENT is data and
 //! survives byte-exact (`I7`), because the in-block scan never looks for one.
 
-use crate::tool_calling::qwen3_coder::qwen3_scanner;
+use crate::tool_calling::qwen3_coder::{Qwen3Emitter, qwen3_scanner};
 use crate::tool_calling::scan::ReasoningSpec;
 use crate::tool_calling::traits::Tool;
 use crate::unified::{
@@ -223,24 +223,28 @@ impl GuidedPrefixScanner for QwenGuidedPrefix {
 }
 
 pub(crate) fn qwen3_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
-    xml_unified(tools, false)
+    Box::new(GuidedRouted::new(qwen3_think_scanner(tools, false)))
 }
 
 pub(crate) fn nemotron_v3_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
-    xml_unified(tools, true)
+    Box::new(
+        GuidedRouted::new(qwen3_think_scanner(tools, true)).with_guided_reasoning_token_texts(),
+    )
 }
 
-fn xml_unified(tools: &[Tool], forced_start: bool) -> Box<dyn UnifiedParser> {
-    Box::new(GuidedRouted::new(
-        ScannerUnified::new(qwen3_scanner(tools).with_reasoning(ReasoningSpec {
-            start: REASONING_START,
-            end: REASONING_END,
-            forced_start,
-            preserve_special_tokens: false,
-            ..Default::default()
-        }))
-        .with_guided_prefix_policy(guided_function_prefix, qwen_guided_prefix),
-    ))
+/// The Qwen3-Coder scanner with `<think>` reasoning and the Qwen guided prefix policy.
+pub(crate) fn qwen3_think_scanner(
+    tools: &[Tool],
+    forced_start: bool,
+) -> ScannerUnified<Qwen3Emitter> {
+    ScannerUnified::new(qwen3_scanner(tools).with_reasoning(ReasoningSpec {
+        start: REASONING_START,
+        end: REASONING_END,
+        forced_start,
+        preserve_special_tokens: false,
+        ..Default::default()
+    }))
+    .with_guided_prefix_policy(guided_function_prefix, qwen_guided_prefix)
 }
 
 #[cfg(test)]

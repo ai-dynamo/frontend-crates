@@ -91,7 +91,7 @@ _NUMERIC_GROUPS = {label: "7-14.string" if label in _STRING_FALLBACK_LABELS
 SCHEMA_DIRECTED_FAMILIES = {"qwen3", "qwen3_coder", "minimax_m2", "glm47", "minimax_m3"}
 # Solar Open2 types literal values with the Qwen converter, not the supplier's first-type rule, so it keeps the
 # integer/string union (like Qwen3) rather than narrowing it.
-NUMERIC_SCHEMA_DIRECTED_FAMILIES = SCHEMA_DIRECTED_FAMILIES | {"beam", "nemotron_v3", "solar_open2"}
+NUMERIC_SCHEMA_DIRECTED_FAMILIES = SCHEMA_DIRECTED_FAMILIES | {"beam", "nemotron_v3", "nemotron_shortcut", "solar_open2"}
 
 
 def numeric_group(label):
@@ -107,7 +107,7 @@ def numeric_schema(family, label, schema):
     # The original Qwen/M2 union probes are immutable. GLM, M3, Beam, and
     # Nemotron prefer strings in that union, so numeric-fidelity probes require
     # an integer alone for those families.
-    if numeric_group(label) == "7-14" and family in {"glm47", "minimax_m3", "beam", "nemotron_v3"} and schema.get("type") == ["integer", "string"]:
+    if numeric_group(label) == "7-14" and family in {"glm47", "minimax_m3", "beam", "nemotron_v3", "nemotron_shortcut"} and schema.get("type") == ["integer", "string"]:
         return {"type": "integer"}
     return schema
 

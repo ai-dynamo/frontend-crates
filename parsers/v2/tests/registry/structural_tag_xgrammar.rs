@@ -687,6 +687,121 @@ fn run_xgrammar(requests: Vec<Value>) -> Vec<Value> {
 }
 
 #[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn nemotron_xml_arguments_keep_tool_marker_tokens() {
+    use dynamo_parsers_v2::{
+        ArgumentFraming, ToolCallPolicy, UnifiedParserOutput, unified::resolve_unified_parser,
+    };
+
+    const MARKERS: [&str; 4] = ["<tool_call>", "</tool_call>", "<think>", "</think>"];
+    let tools = [Tool {
+        name: "write_file".into(),
+        description: None,
+        parameters: json!({
+            "type": "object",
+            "properties": {"content": {"type": "string"}},
+            "required": ["content"],
+            "additionalProperties": false,
+        }),
+        strict: Some(true),
+    }];
+    let registration = resolve_unified_parser("nemotron_v4").unwrap();
+    let framing = registration.descriptor.guidance.argument_framing;
+    let builder = structural_tag_builder_for_family("nemotron_v4").unwrap();
+    let mut requests = Vec::new();
+    let mut cases = Vec::new();
+    for (choice, tool_choice) in [
+        ("auto", StructuralTagToolChoice::Auto),
+        ("required", StructuralTagToolChoice::Required),
+        ("named", StructuralTagToolChoice::Named("write_file")),
+    ] {
+        let grammar = builder
+            .build(&StructuralTagContext {
+                tool_choice,
+                tools: &tools,
+                parallel_tool_calls: Some(false),
+                schema_mode: StructuralTagSchemaMode::Strict,
+                structured_output_schema: None,
+                starts_in_reasoning: false,
+            })
+            .unwrap()
+            .unwrap();
+        for (index, marker) in MARKERS[..2].iter().copied().enumerate() {
+            for dedicated in [false, true] {
+                let id = format!("nemotron_v4/{choice}/marker-{index}/dedicated-{dedicated}");
+                let argument_ids = if dedicated {
+                    vec![256 + index as u32]
+                } else {
+                    marker.bytes().map(u32::from).collect()
+                };
+                let ids: Vec<_> = [256]
+                    .into_iter()
+                    .chain(
+                        b"\n<function=write_file>\n<parameter=content>\nhello"
+                            .iter()
+                            .copied()
+                            .map(u32::from),
+                    )
+                    .chain(argument_ids)
+                    .chain(
+                        b"there\n</parameter>\n</function>\n"
+                            .iter()
+                            .copied()
+                            .map(u32::from),
+                    )
+                    .chain([257])
+                    .collect();
+                requests.push(json!({
+                    "id": id, "grammar": grammar, "tokens": MARKERS, "token_ids": ids,
+                }));
+                cases.push((id, ids, format!("hello{marker}there")));
+            }
+        }
+    }
+
+    let results = run_xgrammar(requests);
+    for ((id, ids, content), result) in cases.into_iter().zip(results) {
+        assert_eq!(result["id"], id);
+        assert_eq!(result["complete"], true, "{result}");
+        let mut parser = create_unified_parser_for_family("nemotron_v4", &tools).unwrap();
+        parser
+            .initialize_request(UnifiedParserInit {
+                starting_state: UnifiedParserStartingState::Response,
+                ..Default::default()
+            })
+            .unwrap();
+        parser
+            .set_tool_call_policy(ToolCallPolicy {
+                argument_framing: framing.unwrap_or_default(),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut output = UnifiedParserOutput::default();
+        for token_id in ids {
+            let byte = [token_id as u8];
+            let piece = if token_id < 256 {
+                std::str::from_utf8(&byte).unwrap()
+            } else {
+                MARKERS[token_id as usize - 256]
+            };
+            parser
+                .parse_token_texts_into(&[piece], &mut output)
+                .unwrap();
+        }
+        output.append(&mut parser.finish().unwrap());
+        assert_eq!(
+            output.assembled(),
+            [UnifiedEvent::ToolCall {
+                name: "write_file".into(),
+                arguments: json!({"content": content}),
+            }],
+            "{id}"
+        );
+    }
+    assert_eq!(framing, Some(ArgumentFraming::SchemaConstrained));
+}
+
+#[test]
 fn ergo_strict_root_union_schemas_fail_closed() {
     use dynamo_parsers_v2::structural_tag::ergo::build_ergo_structural_tag;
     use dynamo_parsers_v2::unified::ergo::ErgoProtocol;

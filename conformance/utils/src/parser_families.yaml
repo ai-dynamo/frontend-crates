@@ -571,6 +571,20 @@ unified:
     tool_parser: qwen3_coder
     golden_spec: nemotron_v3.yaml
     leak_markers: *qwen_unified_leaks
+  # Nemotron Shortcut: the prompt opens `<think>`; one thought per turn, then content
+  # with Qwen3-Coder XML calls. No published peer parser exists yet.
+  nemotron_shortcut:
+    grammar: qwen3
+    default_reasoning: true
+    # Dynamo v1 has no Shortcut parser; record the Nemotron V3 pair users run today.
+    capture_pipelines:
+      dynamo_v1: ["nemotron_v3", "qwen3_coder"]
+    registry: qwen3_coder
+    native: true
+    reasoning_parser: nemotron_shortcut
+    tool_parser: nemotron_shortcut
+    golden_spec: nemotron_shortcut.yaml
+    leak_markers: *qwen_unified_leaks
   # Solar Open2's native UnifiedParser (v2 only: no Dynamo v1 parser and no peer
   # capture pipeline). The prompt decides the starting state: Dynamo starts in
   # Reasoning only when the rendered prompt ends with `<|think:start|>`.
@@ -890,6 +904,7 @@ unified_display:
     kimi_k2: 'Single Family Test: Kimi K2-specific tests'
     qwen3: 'Family-specific tests: Qwen3-compatible XML'
     nemotron_v3: 'Single Family Test: Nemotron v3 default reasoning'
+    nemotron_shortcut: 'Single Family Test: Nemotron Shortcut one thought per turn'
     kimi: 'Single Family Test: Kimi K3 XTML'
     minimax_m3: 'Single Family Test: MiniMax M3 native recovery'
     mistral: 'Single Family Test: Mistral calls without an end marker'

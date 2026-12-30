@@ -276,7 +276,9 @@ fn dynamo_events_with_tools(
     init: &Init,
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Vec<Ev> {
-    if create_unified_parser_for_family(family, tool_schemas).is_ok() {
+    if create_unified_parser_for_family(capture::native_parser_selector(family), tool_schemas)
+        .is_ok()
+    {
         return capture_native_case(
             family,
             &capture::replay_chunks(input, None),
@@ -555,7 +557,9 @@ fn dynamo_chunks_with_tools(
     init: &Init,
     tool_schemas: &[dynamo_parsers_v2::Tool],
 ) -> Vec<ChunkRow> {
-    if create_unified_parser_for_family(family, tool_schemas).is_ok() {
+    if create_unified_parser_for_family(capture::native_parser_selector(family), tool_schemas)
+        .is_ok()
+    {
         return capture_native_case(
             family,
             &capture::replay_chunks(input, None),
