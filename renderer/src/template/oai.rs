@@ -95,7 +95,7 @@ pub(crate) fn tools_before_schema_backfill(tools: Value) -> Value {
 
 /// Default media type conversions for multimodal content.
 /// Maps source types (e.g., "image_url") to target placeholder types (e.g., "image").
-const DEFAULT_MEDIA_TYPE_CONVERSIONS: &[(&str, &str)] = &[
+pub(super) const DEFAULT_MEDIA_TYPE_CONVERSIONS: &[(&str, &str)] = &[
     ("image_url", "image"),
     ("video_url", "video"),
     ("audio_url", "audio"),
@@ -877,29 +877,77 @@ impl HfTokenizerConfigJsonFormatter {
         }
     }
 
-    fn render_with_token_policy(
-        &self,
-        req: &dyn OAIChatLikeRequest,
-        protect_literals: bool,
-    ) -> Result<crate::RenderedPrompt> {
-        let mixins = Value::from_dyn_object(self.mixins.clone());
+    fn protects_control_literals(&self) -> bool {
+        self.control_markers.is_harmony
+            || self.config.request_control_tokens_as_text.unwrap_or(true)
+    }
 
+    fn selected_template_tools(&self, req: &dyn OAIChatLikeRequest) -> (bool, Option<Value>) {
         let exclude = self.exclude_tools_when_tool_choice_none
             && req.tool_choice().as_ref().and_then(Value::as_str) == Some("none");
         let flat_tools = if exclude { None } else { req.tools() };
-        // Base variant selection on flat tools so changing representations cannot change it.
         let has_tools = flat_tools
             .as_ref()
             .and_then(|tools| tools.len())
             .is_some_and(|len| len > 0);
-        // Gate the native Responses view on template support. Flat Chat tools
-        // already preserve their explicit defer flags, as vLLM and SGLang do.
-        // Reuse the catalog already converted above when selecting capabilities.
         let tools = if !exclude && self.template_handles_native_tools(has_tools) {
             req.template_tools().or(flat_tools)
         } else {
             flat_tools
         };
+        (has_tools, tools)
+    }
+
+    /// Build the effective request context used by the selected template.
+    fn template_context(
+        &self,
+        req: &dyn OAIChatLikeRequest,
+        messages: &serde_json::Value,
+        tools: Option<&serde_json::Value>,
+        response_format: Option<&serde_json::Value>,
+        effort_template: Option<super::effort::EffortTemplate>,
+    ) -> Result<Value> {
+        let mixins = Value::from_dyn_object(self.mixins.clone());
+        let ctx = context! {
+            messages => crate::python::template_value(messages),
+            tools => tools.map(crate::python::template_value),
+            response_format => response_format
+                .map(crate::python::template_value)
+                .unwrap_or(Value::UNDEFINED),
+            bos_token => self.config.bos_tok(),
+            eos_token => self.config.eos_tok(),
+            unk_token => self.config.unk_tok(),
+            add_generation_prompt => req.should_add_generation_prompt(),
+            ..mixins
+        };
+        // Preserve render's existing merge order for additional arguments.
+        let ctx = if let Some(args) = req.chat_template_args() {
+            let extra = crate::python::template_value(&serde_json::to_value(args)?);
+            context! { ..ctx, ..extra }
+        } else {
+            ctx
+        };
+        match effort_template {
+            Some(effort) => effort.context(req, ctx),
+            None => Ok(ctx),
+        }
+    }
+
+    fn template_may_reorder_tool_results(&self, has_tools: bool) -> bool {
+        if has_tools {
+            self.tool_use_template_may_reorder_tool_results
+        } else {
+            self.default_template_may_reorder_tool_results
+        }
+    }
+
+    fn render_with_token_policy(
+        &self,
+        req: &dyn OAIChatLikeRequest,
+        protect_literals: bool,
+    ) -> Result<crate::RenderedPrompt> {
+        // Flat tools select the variant before its native tools representation.
+        let (has_tools, tools) = self.selected_template_tools(req);
         let add_generation_prompt = req.should_add_generation_prompt();
 
         tracing::trace!(
@@ -944,6 +992,13 @@ impl HfTokenizerConfigJsonFormatter {
         };
 
         let mut messages_for_template = crate::messages_to_json(req)?;
+        if messages_for_template
+            .as_array()
+            .is_some_and(|messages| messages.iter().any(|message| message["role"] == "tool"))
+            && self.template_may_reorder_tool_results(has_tools)
+        {
+            super::tool_result_order::presort(&mut messages_for_template);
+        }
 
         crate::reject_unsupported_partial_assistant(&messages_for_template)?;
         crate::reject_unsupported_message_tools(&messages_for_template, &[])?;
@@ -1127,31 +1182,13 @@ impl HfTokenizerConfigJsonFormatter {
             join_reasoning_content_segments_in_messages(&mut messages_for_template);
         }
 
-        let ctx = context! {
-            messages => crate::python::template_value(&messages_for_template),
-            tools => tool_json.as_ref().map(crate::python::template_value),
-            response_format => response_format.as_ref()
-                .map(crate::python::template_value)
-                .unwrap_or(Value::UNDEFINED),
-            bos_token => self.config.bos_tok(),
-            eos_token => self.config.eos_tok(),
-            unk_token => self.config.unk_tok(),
-            add_generation_prompt => add_generation_prompt,
-            ..mixins
-        };
-
-        // Merge any additional args into the context last so they take precedence
-        let ctx = if let Some(args) = req.chat_template_args() {
-            let extra = crate::python::template_value(&serde_json::to_value(args)?);
-            context! { ..ctx, ..extra }
-        } else {
-            ctx
-        };
-
-        let ctx = match effort_template {
-            Some(effort) => effort.context(req, ctx)?,
-            None => ctx,
-        };
+        let ctx = self.template_context(
+            req,
+            &messages_for_template,
+            tool_json.as_ref(),
+            response_format.as_ref(),
+            effort_template,
+        )?;
         let rendered = tmpl.render(&ctx)?;
         if literals.values.is_empty() {
             return Ok(crate::RenderedPrompt::text(rendered));
@@ -1222,7 +1259,7 @@ pub(crate) struct ControlMarkers {
     /// when they are too many; `None` when those are too, or on a CPU without one.
     prefixes: Option<packed::Searcher>,
     /// The template writes Harmony framing (`<|start|>`, `<|message|>`).
-    is_harmony: bool,
+    pub(super) is_harmony: bool,
 }
 
 impl ControlMarkers {
@@ -1321,6 +1358,33 @@ impl ControlMarkers {
             }
         }
         markers
+    }
+
+    /// Marker spellings contained in a template-owned image constant. Include
+    /// overlapping and shorter declared prefixes, not only the longest hit.
+    pub(super) fn spellings_in<'a>(&self, text: &'a str) -> Vec<&'a str> {
+        let mut spellings = Vec::new();
+        let mut from = 0;
+        let mut unshaped = 0;
+        while let Some(hit) = self.find(text, from, false, &mut unshaped) {
+            let matched = &text[hit.clone()];
+            if !spellings.contains(&matched) {
+                spellings.push(matched);
+            }
+            for (prefix, _) in &self.spellings {
+                if matched.starts_with(prefix.as_str()) {
+                    let prefix = &matched[..prefix.len()];
+                    if !spellings.contains(&prefix) {
+                        spellings.push(prefix);
+                    }
+                }
+            }
+            from = text[hit.start..]
+                .chars()
+                .next()
+                .map_or(text.len(), |ch| hit.start + ch.len_utf8());
+        }
+        spellings
     }
 
     /// The byte range of the first marker spelling at or after byte `from`.
@@ -1430,7 +1494,7 @@ impl ControlMarkers {
     }
 
     /// Whether `text` spells a marker or ends with the start of one.
-    fn is_spelled_in(&self, text: &str, is_assistant: bool) -> bool {
+    pub(super) fn is_spelled_in(&self, text: &str, is_assistant: bool) -> bool {
         let Some(first) = self.first_start(text) else {
             // No byte a pattern begins with: nothing is spelled or begun.
             return false;
@@ -1697,16 +1761,43 @@ impl OAIPromptFormatter for HfTokenizerConfigJsonFormatter {
         self.template_handles_native_tools(self.renders_tool_use_template(request))
     }
 
+    /// Closed custom ID-ordering templates resolve their media order from IDs;
+    /// other templates and unsupported requests retain the call-order policy.
     fn media_message_order(&self, request: &dyn OAIChatLikeRequest) -> Option<Vec<usize>> {
-        let sorts = if self.renders_tool_use_template(request) {
-            self.tool_use_template_sorts_tool_results
-        } else {
-            self.default_template_sorts_tool_results
-        };
-        if !sorts {
+        if let Some(plan) = self.common_order_plan {
+            // Installing a common plan requires both legacy gates to be off.
+            // Forced formats and unsupported requests therefore retain arrival order.
+            if self.content_format != ChatTemplateContentFormat::Auto {
+                return None;
+            }
+            let state = self.env.empty_state();
+            return match super::tool_result_order::common_order(plan, request, &state, |id| {
+                self.protects_control_literals() && self.control_markers.is_spelled_in(id, false)
+            }) {
+                Ok(order) => (!order.iter().copied().eq(0..order.len())).then_some(order),
+                Err(reason) => {
+                    tracing::debug!(reason, "media order: common plan not applied");
+                    None
+                }
+            };
+        }
+        if !self.default_template_may_reorder_tool_results
+            && !self.tool_use_template_may_reorder_tool_results
+        {
             return None;
         }
-        super::tool_result_order::media_order(request)
+        let order = super::tool_result_order::media_order(request)?;
+        if order.iter().copied().eq(0..order.len()) {
+            return None;
+        }
+        let has_tools = self.renders_tool_use_template(request);
+        // Text-only runs are included here for Dynamo's continuation guard:
+        // stock GLM can move the final result while rendering its own sort.
+        // Rendering only presorts media-bearing runs, so a non-sorting flagged
+        // template may conservatively reject a text-only continuation. There
+        // is no media in those runs for the two permutations to disagree on.
+        self.template_may_reorder_tool_results(has_tools)
+            .then_some(order)
     }
 
     fn supports_add_generation_prompt(&self) -> bool {
@@ -1723,9 +1814,7 @@ impl OAIPromptFormatter for HfTokenizerConfigJsonFormatter {
     fn render_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<crate::RenderedPrompt> {
         // Harmony request text always stays apart from the template's framing;
         // other templates keep it apart unless the config turns that off.
-        let protect_literals = self.control_markers.is_harmony
-            || self.config.request_control_tokens_as_text.unwrap_or(true);
-        self.render_with_token_policy(req, protect_literals)
+        self.render_with_token_policy(req, self.protects_control_literals())
     }
 }
 
@@ -1746,6 +1835,29 @@ mod tests {
         ContextMixins as SysMixins, HfTokenizerConfigJsonFormatter as SysFormatter,
     };
 
+    #[test]
+    fn image_constant_marker_spellings_include_overlaps() {
+        let config: SysChatTemplate = serde_json::from_value(json!({
+            "chat_template": "{{ messages }}"
+        }))
+        .unwrap();
+        let added = json!({"added_tokens": [
+            {"id": 1, "content": "<img>", "special": true, "lstrip": false, "rstrip": false, "normalized": false, "single_word": false},
+            {"id": 2, "content": "<img>tail", "special": true, "lstrip": false, "rstrip": false, "normalized": false, "single_word": false},
+            {"id": 3, "content": "tail", "special": true, "lstrip": false, "rstrip": false, "normalized": false, "single_word": false}
+        ]})
+        .to_string();
+        let markers = ControlMarkers::from_config(&config.with_tokenizer_json(&added).unwrap());
+        assert_eq!(
+            markers
+                .spellings_in("<img>tail")
+                .into_iter()
+                .collect::<HashSet<_>>(),
+            HashSet::from(["<img>", "<img>tail", "tail"])
+        );
+        assert!(markers.spellings_in("ordinary text").is_empty());
+    }
+
     fn formatter_for(template: &str) -> SysFormatter {
         // Dummy tokens: real templates that append eos/bos won't render without them.
         let ct: SysChatTemplate = serde_json::from_value(json!({
@@ -1756,6 +1868,67 @@ mod tests {
         }))
         .unwrap();
         SysFormatter::new(ct, SysMixins::new(&[])).unwrap()
+    }
+
+    #[test]
+    fn media_order_uses_cached_template_policy_without_rendering_requests() {
+        struct Request(NvCreateChatCompletionRequest);
+        impl OAIChatLikeRequest for Request {
+            fn model(&self) -> String {
+                "metadata-only".to_owned()
+            }
+            fn messages(&self) -> Value {
+                panic!("typed ordering must not serialize messages")
+            }
+            fn template_messages_json_override(&self) -> Option<serde_json::Value> {
+                panic!("typed ordering must not enter request conversion")
+            }
+            fn typed_messages(&self) -> Option<&[Msg]> {
+                self.0.typed_messages()
+            }
+            fn tools(&self) -> Option<Value> {
+                None
+            }
+            fn should_add_generation_prompt(&self) -> bool {
+                true
+            }
+            fn chat_template_args(&self) -> Option<&HashMap<String, serde_json::Value>> {
+                panic!("ordering must not build a render context")
+            }
+        }
+        let formatter = formatter_for(
+            "{% for m in messages %}{% if m.role == 'tool' %}{{ m.tool_call_id }}{% endif %}{% endfor %}",
+        );
+        for (arrival, media) in [
+            ([0, 1], false),
+            ([0, 1], true),
+            ([1, 0], false),
+            ([1, 0], true),
+        ] {
+            let ids = ["a", "b"];
+            let mut messages = vec![
+                json!({"role": "user", "content": "u"}),
+                json!({"role": "assistant", "content": "", "tool_calls": ids.map(|id| {
+                    json!({"id": id, "type": "function", "function": {"name": "camera", "arguments": "{}"}})
+                })}),
+            ];
+            messages.extend(arrival.map(|i| json!({
+                "role": "tool", "tool_call_id": ids[i], "content": if media {
+                    json!([{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}])
+                } else { json!("text result") }
+            })));
+            let request = Request(
+                serde_json::from_value(json!({"model": "test", "messages": messages})).unwrap(),
+            );
+            assert_eq!(
+                formatter.media_message_order(&request),
+                (arrival == [1, 0]).then_some(vec![0, 1, 3, 2])
+            );
+        }
+        let request = Request(serde_json::from_value(json!({
+            "model": "test", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]}]
+        })).unwrap());
+        assert!(formatter.media_message_order(&request).is_none());
     }
 
     #[test]
