@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+use serde_json::{Value, json};
+
 use crate::tool_calling::dsml;
 use crate::unified::deepseek_v41;
 
@@ -40,6 +42,20 @@ const V41_BARE_INVOKE_BEGIN: &str = deepseek_v41::INVOKE_START
     .0;
 const REASONING_BEGIN: &str = "<think>";
 const REASONING_END: &str = "</think>";
+
+/// Replace the unconstrained schema `true` with an object schema that admits
+/// every parameter name DSML can carry.
+///
+/// xgrammar's DeepSeek XML styles limit a parameter name that the schema does
+/// not declare to `[a-zA-Z_][a-zA-Z0-9_]*` unless `propertyNames` says
+/// otherwise. The pattern must keep excluding the characters that end the DSML
+/// `name` attribute or start markup.
+fn open_parameter_names(schema: Value) -> Value {
+    if schema != Value::Bool(true) {
+        return schema;
+    }
+    json!({"type": "object", "propertyNames": {"pattern": "^[^\"<>\\r\\n]+$"}})
+}
 
 impl DeepSeekDsmlFormat {
     fn block_start(&self) -> &'static str {
@@ -88,7 +104,10 @@ impl DeepSeekDsmlFormat {
             .map(|tool| TagFormat {
                 begin: [self.invoke_start(), &tool.name, "\">\n"].concat(),
                 content: Box::new(Format::JsonSchema(JsonSchemaFormat {
-                    json_schema: resolve_tool_schema(tool, policy.schema_mode),
+                    json_schema: open_parameter_names(resolve_tool_schema(
+                        tool,
+                        policy.schema_mode,
+                    )),
                     style: self.argument_style(),
                     any_order: tool_arguments_any_order,
                     max_whitespace_cnt: None,
@@ -284,7 +303,10 @@ mod tests {
                                     "begin": "<｜DSML｜invoke name=\"add_numbers\">\n",
                                     "content": {
                                         "type": "json_schema",
-                                        "json_schema": true,
+                                        "json_schema": {
+                                            "type": "object",
+                                            "propertyNames": {"pattern": "^[^\"<>\\r\\n]+$"}
+                                        },
                                         "style": "deepseek_xml"
                                     },
                                     "end": "</｜DSML｜invoke>\n"

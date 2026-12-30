@@ -299,7 +299,7 @@ fn deepseek_grammar_acceptance_corpus() {
                     if constrained {
                         tools[0].parameters.clone()
                     } else {
-                        json!(true)
+                        json!({"type":"object","propertyNames":{"pattern":"^[^\"<>\\r\\n]+$"}})
                     }
                 );
                 let good = block(
