@@ -1152,7 +1152,22 @@ impl HfTokenizerConfigJsonFormatter {
             Some(effort) => effort.context(req, ctx)?,
             None => ctx,
         };
-        let rendered = tmpl.render(&ctx)?;
+        // Typed requests drop `"content": null`, which some templates concatenate.
+        // Only when the template fails, retry with the `""` vLLM and SGLang send. Turns
+        // with a call come last: a template may print the call only without content.
+        let mut rendered = tmpl.render(&ctx);
+        if rendered.is_err() && matches!(self.content_format, ChatTemplateContentFormat::Auto) {
+            for calls in [false, true] {
+                if rendered.is_err()
+                    && fill_absent_assistant_content(&mut messages_for_template, calls)
+                {
+                    let messages = crate::python::template_value(&messages_for_template);
+                    let filled = context! { messages, ..ctx.clone() };
+                    rendered = tmpl.render(&filled).or(rendered);
+                }
+            }
+        }
+        let rendered = rendered?;
         if literals.values.is_empty() {
             return Ok(crate::RenderedPrompt::text(rendered));
         }
@@ -1193,6 +1208,20 @@ impl HfTokenizerConfigJsonFormatter {
         }
         Ok(crate::RenderedPrompt::segmented(segments))
     }
+}
+
+/// Gives assistant messages without `content` an empty one, those with a call only for
+/// `calls`. False if there is none.
+fn fill_absent_assistant_content(messages: &mut serde_json::Value, calls: bool) -> bool {
+    let mut filled = false;
+    for message in messages.as_array_mut().into_iter().flatten() {
+        let call = message["function_call"].is_object() || message["tool_calls"].get(0).is_some();
+        if message["role"] == "assistant" && message.get("content").is_none() && (calls || !call) {
+            message["content"] = json!("");
+            filled = true;
+        }
+    }
+    filled
 }
 
 fn push_segment(segments: &mut Vec<crate::RenderedSegment>, text: &str, allow_special: bool) {
@@ -2528,6 +2557,70 @@ mod tests {
         }))
         .unwrap();
         SysFormatter::new(ct, SysMixins::new(&[])).unwrap()
+    }
+
+    #[test]
+    fn absent_assistant_content_is_empty_text_only_after_a_failed_render() {
+        let user = |content: serde_json::Value| json!({"role": "user", "content": content});
+        let parts = |text: &str| user(json!([{"type": "text", "text": text}]));
+        let absent = json!({"role": "assistant", "content": null});
+        let call = json!({"role": "assistant", "content": null, "tool_calls": [{"id": "call_1",
+            "type": "function", "function": {"name": "f", "arguments": "{}"}}]});
+        let tool = json!({"role": "tool", "tool_call_id": "call_1", "content": "sunny"});
+        let legacy = json!({"role": "assistant", "content": null,
+            "function_call": {"name": "f", "arguments": "{}"}});
+        let calls = json!([user(json!("w?")), &call, &tool, &absent, user(json!("v"))]);
+        let plain =
+            "{{ m.content + ';' }}{% for c in m.tool_calls %}[{{ c.function.name }}]{% endfor %}";
+        let string_arguments = "{{ m.content + ';' }}{% for c in m.tool_calls %}{% if not (c.function.arguments is string) %}\
+            {{ raise_exception('no') }}{% endif %}[{{ c.function.arguments }}]{% endfor %}";
+        let either_format = "{% if messages[0].content is string %}{{ m.content + ';' }}{% elif m.content is string %}\
+            {{ raise_exception('no') }}{% else %}{% for p in m.content %}{{ p.text }};{% endfor %}{% endif %}";
+        let call_or_text = "{% if m.content is undefined and (m.function_call or m.tool_calls) %}[f]\
+            {% else %}{{ m.content + ';' }}{% endif %}";
+        let generation = "{% if add_generation_prompt and m.content is undefined %}-{% else %}{{ m.content + ';' }}{% endif %}";
+        for (turn, messages, expected) in [
+            (
+                plain,
+                calls.clone(),
+                "<user>w?;<assistant>;[f]<tool>sunny;<assistant>;<user>v;",
+            ),
+            (
+                string_arguments,
+                calls,
+                "<user>w?;<assistant>;[{}]<tool>sunny;<assistant>;<user>v;",
+            ),
+            // Turns that the template copes with are left alone.
+            (
+                either_format,
+                json!([parts("u"), absent, parts("v")]),
+                "<user>u;<assistant><user>v;",
+            ),
+            (
+                call_or_text,
+                json!([user(json!("u")), legacy, call, tool, {"role": "assistant", "tool_calls": []}]),
+                "<user>u;<assistant>[f]<assistant>[f]<tool>sunny;<assistant>;",
+            ),
+            (
+                generation,
+                json!([user(json!("u")), absent, user(json!("v"))]),
+                "<user>u;<assistant>-<user>v;",
+            ),
+        ] {
+            let f = formatter_for(&format!(
+                "{{% for m in messages %}}<{{{{ m.role }}}}>{turn}{{% endfor %}}"
+            ));
+            assert_eq!(render_shape(&f, messages.clone()).unwrap(), expected);
+            assert_eq!(render_shape_with_tools(&f, messages).unwrap(), expected);
+        }
+
+        // The empty text does not help: the error is that of the first render.
+        let f = formatter_for(
+            "{% for m in messages %}{% if m.content is defined and m.role == 'assistant' %}\
+            {{ raise_exception('second') }}{% endif %}{{ m.content + ';' }}{% endfor %}",
+        );
+        let error = render_shape(&f, json!([user(json!("u")), absent])).unwrap_err();
+        assert!(error.to_string().contains("undefined"), "{error}");
     }
 
     #[test]
