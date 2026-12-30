@@ -14,8 +14,8 @@ Clips:
   display size) while the sample entry and bitstream are 256x256;
 * vp9_texture.webm is ten frames of a texture that moves one pixel per frame,
   so each frame is predicted from the previous one; vp9_invisible.webm is the
-  same clip with its third block flagged invisible (the decoder must still
-  decode it, or the frames after it are predicted from the wrong reference);
+  same clip with its third block flagged invisible (FFmpeg does not read
+  the flag, so the frame is shown like any other, as in the engines' loaders);
 * vp9_huge.webm is vp9.webm whose first keyframe header claims 16384x16384
   inside a 256x256 container; av1_small_container.mp4 is av1.mp4 whose sample
   entry claims 128x128 (both must be refused before a decoder allocates);
@@ -33,12 +33,20 @@ Clips:
   re-encoding, so its edit list hides the first 15, which are still decoded
   as references. Frame i is solid grey `edit_grey(i)`. Both come from the
   ffmpeg CLI, whose MP4 muxer writes the edit lists;
+* vp9_late_start.webm, vp9_short_duration.webm, vp9_cut_one.mp4,
+  vp9_uneven_early.webm and vp9_uneven_gap.webm are 32x32 clips of FFmpeg's
+  `testsrc2` whose container counts other frames than the video shows (see
+  `write_container_counts`): vLLM's loader takes the container's count
+  unless OpenCV can present fewer frames by two or more;
 * vp9_709.webm and h264_709.mp4 are two frames of `COLOR_709` encoded with the
   BT.709 matrix (limited range) and tagged BT.709, which the decoder must
   honour (read as BT.601 the colour shifts visibly);
 * vp9_odd.webm is one 130x129 frame of the quadrants (NVDEC must decode an
   odd height one row taller and crop it); vp9_odd.rgb is its exact RGB,
   computed like h264_quad.rgb;
+* vp9_odd_width.webm is two 17x16 frames of FFmpeg's `testsrc2` (see
+  `write_odd_width`): FFmpeg converts a frame of odd width as one of even
+  width, and one of odd height (vp9_odd.webm) with its scaler;
 * vp9_altref.webm is twenty 128x128 frames of a moving texture, encoded in
   two passes with alternate reference frames: hidden frames packed into
   superframes with a shown one. Frame i has its left 32 columns at grey level
@@ -57,12 +65,14 @@ Clips:
   implements (H.264 decoding is bit-exact, so NVDEC must match it).
 
 Requires PyAV (tested with av 19.0.1, whose wheels bundle the encoders),
-numpy, and for vp9_altref.webm, delay.mp4, cut.mp4 and the gop_* clips the
-ffmpeg CLI with libvpx, libx264, libx265 and libsvtav1 (tested with 6.1.1):
+numpy, and for vp9_altref.webm, delay.mp4, cut.mp4, the gop_* clips and the
+`testsrc2` clips the ffmpeg CLI with libvpx, libx264, libx265 and libsvtav1
+(tested with 6.1.1):
 
     python multimodal/tests/fixtures/video_decode/generate.py
 """
 
+import struct
 import subprocess
 import tempfile
 from fractions import Fraction
@@ -205,6 +215,94 @@ def write_edit_lists(here: Path) -> None:
              "-c", "copy", str(here / "cut.mp4")],
             check=True,
         )
+
+
+def set_segment_duration(src: Path, dst: Path, ms: float) -> None:
+    """Rewrite the Segment Duration, a float in milliseconds in these clips."""
+    data = bytearray(src.read_bytes())
+    [(_, _, segment_data, segment_size)] = [
+        e for e in elements(bytes(data), 0, len(data)) if e[0] == 0x18538067
+    ]
+    top = {e[0]: e for e in elements(bytes(data), segment_data, segment_data + segment_size)}
+    _, _, info_data, info_size = top[0x1549A966]
+    [(_, _, at, size)] = [
+        e for e in elements(bytes(data), info_data, info_data + info_size) if e[0] == 0x4489
+    ]
+    data[at : at + size] = struct.pack({4: ">f", 8: ">d"}[size], ms)
+    dst.write_bytes(bytes(data))
+
+
+def write_container_counts(here: Path) -> None:
+    """Clips whose container counts other frames than the video shows.
+
+    OpenCV reports a frame count from the container (`CAP_PROP_FRAME_COUNT`):
+    an MP4's samples, or a WebM's Segment Duration times its frame rate.
+    vLLM's loader keeps that count unless it is two or more above the frames
+    it can present. Each clip is 32x32 frames of FFmpeg's `testsrc2` at 10 fps
+    from the ffmpeg CLI:
+
+    * vp9_late_start.webm: six frames, the first at 0.1 s. The Segment
+      Duration counts from 0 (0.7 s), so the count is 7;
+    * vp9_short_duration.webm: six frames from 0 s, with the Segment Duration
+      rewritten to 0.5 s, so the count is 5;
+    * vp9_cut_one.mp4: seven frames behind one key frame, cut at 0.1 s
+      without re-encoding. The edit list hides the first sample, and the
+      sample tables still list 7.
+
+    Two clips have forty frames at uneven times, with a key frame every five
+    and a declared rate of 10 fps. OpenCV numbers the frames it can present
+    by a timestamp, so that number is not the frame count:
+
+    * vp9_uneven_early.webm: frames 0 to 19 are 0.05 s apart, frames 20 to 39
+      0.4 s apart from 1 s. The Segment Duration is 8.7 s (count 87), and
+      OpenCV's seek to the end stops at 75;
+    * vp9_uneven_gap.webm: frames 20 to 39 come 6 s late. The Segment
+      Duration is 10 s (count 100), which OpenCV's seek reaches.
+    """
+    source = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=32x32:rate={FPS}"]
+    vp9 = ["-c:v", "libvpx-vp9", "-lag-in-frames", "0", "-auto-alt-ref", "0",
+           "-pix_fmt", "yuv420p", "-an", "-fflags", "+bitexact"]
+    gops = ["-g", "3", "-keyint_min", "3"]
+    subprocess.run(
+        [*source, "-frames:v", "6", *vp9, *gops, "-output_ts_offset", "0.1",
+         str(here / "vp9_late_start.webm")],
+        check=True,
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        whole = Path(tmp) / "whole.webm"
+        subprocess.run([*source, "-frames:v", "6", *vp9, *gops, str(whole)], check=True)
+        set_segment_duration(whole, here / "vp9_short_duration.webm", 500.0)
+        full = Path(tmp) / "full.mp4"
+        subprocess.run(
+            [*source, "-frames:v", "7", *vp9, "-g", "100", "-strict", "-2", str(full)],
+            check=True,
+        )
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-ss", "0.1", "-i", str(full), "-c", "copy",
+             "-fflags", "+bitexact", str(here / "vp9_cut_one.mp4")],
+            check=True,
+        )
+    uneven = [
+        ("vp9_uneven_early.webm", r"setpts=if(lt(N\,20)\,N*0.05/TB\,(1+(N-20)*0.4)/TB)"),
+        ("vp9_uneven_gap.webm", r"setpts=if(gte(N\,20)\,PTS+6/TB\,PTS)"),
+    ]
+    for name, times in uneven:
+        subprocess.run(
+            [*source, "-frames:v", "40", "-vf", times, "-fps_mode", "passthrough", *vp9,
+             "-g", "5", "-keyint_min", "5", str(here / name)],
+            check=True,
+        )
+
+
+def write_odd_width(here: Path) -> None:
+    """vp9_odd_width.webm: two 17x16 frames at 10 fps, FFmpeg's 64x64
+    `testsrc2` scaled down by the ffmpeg CLI, each a key frame."""
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=64x64:rate={FPS}",
+         "-vf", "scale=17:16", "-frames:v", "2", "-c:v", "libvpx-vp9", "-g", "1",
+         "-pix_fmt", "yuv420p", "-an", "-fflags", "+bitexact", str(here / "vp9_odd_width.webm")],
+        check=True,
+    )
 
 
 def gop_grey(i: int) -> int:
@@ -507,6 +605,8 @@ def main() -> None:
     write_altref(here / "vp9_altref.webm")
     write(here / "av1_odd.mp4", "mp4", "libsvtav1", CLIPS[3][3], frames=quadrant_frame(130, 129))
     write_edit_lists(here)
+    write_container_counts(here)
+    write_odd_width(here)
     write_gops(here)
     for path in sorted(here.glob("*.*")):
         if path.suffix in (".mp4", ".webm"):
