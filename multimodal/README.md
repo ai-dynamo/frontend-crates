@@ -2323,8 +2323,9 @@ quarter for random noise.
   `vision_config.num_channels` other than 3, a marker with `single_word`,
   `lstrip` or `rstrip` set or inside another token, a `split_special_tokens` other than false, an
   unknown image processor key, an image key,
-  `fast_tokenizer_files`, `tokenizer_file`, `truncation`, `padding` or
-  `max_length` in `tokenizer_config.json`, a `tokenizer_class` other than
+  `fast_tokenizer_files`, `tokenizer_file`, `truncation`, `padding`,
+  `max_length` or a set `tokenizer_truncation`, `tokenizer_padding`,
+  `_json_truncation` or `_json_padding` in `tokenizer_config.json`, a `tokenizer_class` other than
   `PreTrainedTokenizerFast` or `TokenizersBackend` or an `AutoTokenizer` class in
   the `auto_map` of `tokenizer_config.json` (a class can install its own
   post-processor), a key other than a named special token in

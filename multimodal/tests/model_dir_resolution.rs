@@ -1907,6 +1907,12 @@ fn minimax_m3_resolves_only_the_remote_image_processor() {
 /// tokenizer, so the resolver refuses them.
 #[test]
 fn minimax_m3_refuses_tokenizer_config_overrides() {
+    let truncation =
+        json!({"max_length": 14, "stride": 0, "strategy": "longest_first", "direction": "left"});
+    let padding = json!({
+        "length": 14, "pad_to_multiple_of": null, "pad_id": 0, "pad_token": "]!p~[",
+        "pad_type_id": 0, "direction": "right"
+    });
     for (key, value) in [
         ("max_pixels", json!(60367)),
         ("max_pixels", json!(null)),
@@ -1929,6 +1935,10 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
         ("truncation", json!(true)),
         ("padding", json!("max_length")),
         ("tokenizer_file", json!("alt.json")),
+        ("tokenizer_truncation", truncation.clone()),
+        ("_json_truncation", truncation),
+        ("tokenizer_padding", padding.clone()),
+        ("_json_padding", padding),
         (
             "added_tokens_decoder",
             json!({"200061": {"content": "]<]image[>[Describe"}}),
@@ -1957,6 +1967,18 @@ fn minimax_m3_refuses_tokenizer_config_overrides() {
             "{key}: {refused:?}"
         );
     }
+    let mut unset = minimax_m3();
+    unset.files.push((
+        "tokenizer_config.json",
+        json!({
+            "tokenizer_truncation": null, "_json_truncation": null,
+            "tokenizer_padding": null, "_json_padding": null
+        }),
+    ));
+    assert_eq!(
+        minimax_m3_spec(&unset.files).unwrap(),
+        minimax_m3_spec(&minimax_m3().files).unwrap()
+    );
     // Without added_tokens_decoder, transformers also reads special_tokens_map.json, and it
     // adds the tokens that either file names.
     let mut checkpoint = minimax_m3();

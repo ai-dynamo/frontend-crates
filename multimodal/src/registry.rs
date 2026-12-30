@@ -5506,9 +5506,18 @@ fn resolve_minimax_m3(
         "max_length",
         "tokenizer_file",
     ];
-    if let Some(key) = overrides
-        .iter()
-        .find(|key| tokenizer_configs.iter().any(|doc| doc.get(**key).is_some()))
+    // The tokenizer takes its `max_length` from these when they are set.
+    let limits = [
+        "tokenizer_truncation",
+        "tokenizer_padding",
+        "_json_truncation",
+        "_json_padding",
+    ];
+    let has = |key: &str, set: fn(&Value) -> bool| {
+        (tokenizer_configs.iter()).any(|doc| doc.get(key).is_some_and(set))
+    };
+    if let Some(key) = (overrides.iter().find(|key| has(key, |_| true)))
+        .or_else(|| limits.iter().find(|key| has(key, |value| !value.is_null())))
     {
         return Err(MmError::unsupported(format!(
             "minimax_m3_vl: tokenizer_config.json {key} cannot be honored"
