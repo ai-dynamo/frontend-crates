@@ -13,7 +13,9 @@ use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_smart};
 use crate::image::resize::{Resample, try_resize_rgb};
 use crate::models::glm5_next::video::{self, VideoStage};
-use crate::models::glm5_next::{Glm5NextProcessor, Glm5NextSpec, Glm5NextVideoBudget};
+use crate::models::glm5_next::{
+    Glm5NextProcessor, Glm5NextSpec, Glm5NextVideoBudget, Glm5NextVideoPrompt,
+};
 use crate::models::qwen_vl::{MropeItem, Normalize, Resampler, mrope_image_only};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
@@ -250,7 +252,7 @@ impl MmFamilyProcessor for Glm5NextImageProcessor {
                     let stage = self.video_stage().ok_or_else(|| {
                         MmError::invalid_input("glm5_next: video item for a spec without video")
                     })?;
-                    video::expansion(&stage, grid, timestamps, text)?
+                    video::expansion(&stage, (input_ids, pos), grid, timestamps, text)?
                 }
                 _ => vec![ExpansionPart::Feature {
                     id,
@@ -267,6 +269,16 @@ impl MmFamilyProcessor for Glm5NextImageProcessor {
         }
         if text_start < input_ids.len() {
             segments.push(Segment::Text(text_start..input_ids.len()));
+        }
+        let retokenizes = (planner.video.as_ref())
+            .is_some_and(|video| video.prompt == Glm5NextVideoPrompt::Retokenize);
+        if retokenizes
+            && items.iter().any(|item| item.modality == Modality::Video)
+            && text.encode(&text.decode(input_ids)?)? != input_ids
+        {
+            return Err(MmError::unsupported(
+                "glm5_next: the tokenizer does not give the decoded prompt of a video the same ids",
+            ));
         }
         Ok(TokenLayout { segments })
     }
