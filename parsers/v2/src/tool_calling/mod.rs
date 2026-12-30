@@ -8,6 +8,7 @@ pub mod debug;
 pub mod dsml;
 pub mod gemma4;
 pub mod glm47;
+#[cfg(feature = "harmony")]
 pub mod harmony;
 pub(crate) mod json_prefix;
 pub mod kimi_k2;

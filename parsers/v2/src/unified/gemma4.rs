@@ -40,7 +40,10 @@
 //! inside a quoted argument value is data and survives byte-exact (`I7`, case
 //! `12-1`).
 
-use crate::tool_calling::gemma4::{gemma4_scanner, is_gemma_call_prefix_boundary};
+use crate::tool_calling::gemma4::{
+    STRING_DELIM, TOOL_CALL_END, TOOL_CALL_START, gemma4_scanner_for_input,
+    is_gemma_call_prefix_boundary,
+};
 use crate::tool_calling::scan::ReasoningSpec;
 use crate::tool_calling::traits::Tool;
 use crate::unified::{
@@ -163,24 +166,90 @@ impl GuidedPrefixScanner for GemmaGuidedPrefix {
     }
 }
 
-/// Build the Gemma 4 unified parser for one stream.
+const TOOL_MARKERS: [&str; 4] = [
+    TOOL_CALL_START,
+    TOOL_CALL_END,
+    "<|tool_response>",
+    "<tool_response|>",
+];
+
+/// Special tokens that delimit Gemma 4 tool calls and responses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gemma4ToolMarkers([u32; 4]);
+
+impl Gemma4ToolMarkers {
+    /// The lookup must return IDs only for special tokens. A missing or
+    /// duplicate ID makes the entire set unavailable.
+    pub fn resolve(lookup: impl Fn(&str) -> Option<u32>) -> Option<Self> {
+        let mut ids = [0; 4];
+        for (i, marker) in TOOL_MARKERS.into_iter().enumerate() {
+            let id = lookup(marker)?;
+            if ids[..i].contains(&id) {
+                return None;
+            }
+            ids[i] = id;
+        }
+        Some(Self(ids))
+    }
+
+    /// Call opener and closer, then response opener and closer.
+    pub fn ids(self) -> [u32; 4] {
+        self.0
+    }
+
+    /// Whether a nonempty text stop can match any part of a delimiter,
+    /// including a match that extends into an adjacent token.
+    pub fn overlaps_stop(stop: &str) -> bool {
+        !stop.is_empty()
+            && TOOL_MARKERS.iter().any(|&marker| {
+                stop.contains(marker)
+                    || marker.contains(stop)
+                    || marker.char_indices().skip(1).any(|(i, _)| {
+                        stop.ends_with(&marker[..i]) || stop.starts_with(&marker[i..])
+                    })
+            })
+    }
+}
+
+/// Dedicated control IDs for Gemma 4 E2B.
+pub const CONTROLS: &[(u32, &str)] = &[
+    (100, REASONING_START),
+    (101, REASONING_END),
+    (48, TOOL_CALL_START),
+    (49, TOOL_CALL_END),
+    (52, STRING_DELIM),
+];
+
+/// Only whole controls in [`CONTROLS`] introduce markers. Text is literal.
+pub fn with_decoded_pieces(tools: &[Tool]) -> Box<dyn UnifiedParser> {
+    build(tools, CONTROLS)
+}
+
 pub(crate) fn gemma4_unified(tools: &[Tool]) -> Box<dyn UnifiedParser> {
+    build(tools, &[])
+}
+
+fn build(tools: &[Tool], controls: &'static [(u32, &'static str)]) -> Box<dyn UnifiedParser> {
     // `preserve_special_tokens` must match the TOOL-ONLY parser for this same
     // grammar (`Gemma4ToolStreamParser` answers `true`): gemma4's markers ARE
     // tokenizer special tokens, so a host told `false` would strip them and the
     // calls would vanish on the unified path only.
-    Box::new(GuidedRouted::new(
-        ScannerUnified::new(gemma4_scanner(tools).with_reasoning(ReasoningSpec {
-            start: REASONING_START,
-            end: REASONING_END,
-            start_label: Some(REASONING_START_LABEL),
-            // Gemma 4 emits its own `<|channel>`; the template does not pre-fill
-            // one, so the stream starts in visible content (policy P5).
-            forced_start: false,
-            preserve_special_tokens: true,
-        }))
+    let mut parser = GuidedRouted::new(
+        ScannerUnified::new(
+            gemma4_scanner_for_input(tools, !controls.is_empty()).with_reasoning(ReasoningSpec {
+                start: REASONING_START,
+                end: REASONING_END,
+                start_label: Some(REASONING_START_LABEL),
+                // Gemma 4 emits its own `<|channel>`; the template does not pre-fill
+                // one, so the stream starts in visible content (policy P5).
+                forced_start: false,
+                preserve_special_tokens: true,
+            }),
+        )
         .with_guided_prefix_policy(guided_call_prefix, gemma_guided_prefix),
-    ))
+    );
+    parser.controls = controls;
+    Box::new(parser)
 }
 
 #[cfg(test)]
@@ -191,10 +260,50 @@ mod tests {
     };
     use crate::tool_calling::traits::ToolParser;
     use crate::unified::{
-        InvalidGuidedPayloadPolicy, NativeToolCompletion, UnifiedEvent, UnifiedParserExt,
-        UnifiedParserInit, UnifiedParserStartingState, UnifiedToolOutputMode, assemble,
-        guided_prefix_examined_bytes, reset_guided_prefix_examined_bytes,
+        DecodedPiece, InvalidGuidedPayloadPolicy, NativeToolCompletion, UnifiedEvent,
+        UnifiedParserExt, UnifiedParserInit, UnifiedParserOutput, UnifiedParserStartingState,
+        UnifiedToolOutputMode, assemble, guided_prefix_examined_bytes,
+        reset_guided_prefix_examined_bytes,
     };
+
+    #[test]
+    fn tool_markers_require_four_distinct_special_ids() {
+        let lookup = |marker: &str| match marker {
+            "<|tool_call>" => Some(48),
+            "<tool_call|>" => Some(49),
+            "<|tool_response>" => Some(0),
+            "<tool_response|>" => Some(51),
+            _ => None,
+        };
+        let markers = Gemma4ToolMarkers::resolve(lookup).unwrap();
+        assert_eq!(markers.ids(), [48, 49, 0, 51]);
+        for id in markers.ids() {
+            let missing = |s: &str| lookup(s).filter(|&other| other != id);
+            assert!(Gemma4ToolMarkers::resolve(missing).is_none());
+        }
+        for duplicate in [48, 49, 0] {
+            let alias = |s: &str| lookup(s).map(|n| if n == 51 { duplicate } else { n });
+            assert!(Gemma4ToolMarkers::resolve(alias).is_none());
+        }
+    }
+
+    #[test]
+    fn tool_markers_overlap_stops_across_token_boundaries() {
+        for stop in ["\n<|tool_", "call|>end", "tool_response", "end<|tool_call>"] {
+            assert!(Gemma4ToolMarkers::overlaps_stop(stop), "{stop:?}");
+        }
+        for marker in TOOL_MARKERS {
+            assert!(Gemma4ToolMarkers::overlaps_stop(marker));
+            for (i, _) in marker.char_indices().skip(1) {
+                let (prefix, suffix) = marker.split_at(i);
+                assert!(Gemma4ToolMarkers::overlaps_stop(&format!("文{prefix}")));
+                assert!(Gemma4ToolMarkers::overlaps_stop(&format!("{suffix}終")));
+            }
+        }
+        for stop in ["END", "a<|tool_b", "終了", ""] {
+            assert!(!Gemma4ToolMarkers::overlaps_stop(stop), "{stop:?}");
+        }
+    }
 
     fn weather_tools() -> Vec<Tool> {
         vec![Tool {
@@ -278,6 +387,47 @@ mod tests {
             .map(|byte| std::str::from_utf8(std::slice::from_ref(byte)).expect("ASCII input"))
             .collect::<Vec<_>>();
         configured_events(tools, starting_state, tool_output_mode, &chunks)
+    }
+
+    #[test]
+    fn decoded_guided_reasoning_keeps_a_quoted_call_prefix() {
+        let mut parser = with_decoded_pieces(&[]);
+        parser
+            .initialize_request(UnifiedParserInit {
+                starting_state: UnifiedParserStartingState::Reasoning,
+                tool_output_mode: UnifiedToolOutputMode::GuidedJson { named_tool: None },
+                ..Default::default()
+            })
+            .expect("initialize");
+        let mut out = UnifiedParserOutput::default();
+        parser
+            .parse_decoded_pieces_into(
+                &[
+                    DecodedPiece::Text("say `call:foo`"),
+                    DecodedPiece::Control(101),
+                    DecodedPiece::Text(r#"{"name":"lookup","arguments":{}}"#),
+                ],
+                &mut out,
+            )
+            .expect("pieces");
+        out.append(&mut parser.finish().expect("finish"));
+        assert_eq!(
+            out.assembled(),
+            [
+                UnifiedEvent::Reasoning {
+                    text: if crate::quote_aware_parsing() {
+                        "say `call:foo`"
+                    } else {
+                        "say `foo`"
+                    }
+                    .into()
+                },
+                UnifiedEvent::ToolCall {
+                    name: "lookup".into(),
+                    arguments: serde_json::json!({}),
+                },
+            ]
+        );
     }
 
     #[test]

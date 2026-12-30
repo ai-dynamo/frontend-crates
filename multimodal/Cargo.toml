@@ -4,7 +4,7 @@
 [package]
 name = "dynamo-multimodal"
 readme = "README.md"
-version = "0.2.50"
+version = "0.2.56"
 edition.workspace = true
 description = "Shared multimodal input processing, prompt geometry, token accounting, and content identity for LLM inference serving."
 authors.workspace = true
@@ -34,7 +34,7 @@ fetch-native-tls = ["dep:base64", "dep:ipnet", "dep:reqwest", "dep:tokio", "dep:
 parallel = ["dep:rayon"]
 # Experimental CPU audio processing. Explicit opt-in: unlike the image
 # families, the CPU FFT backend is not yet qualified as bit-exact to HF/torch.
-audio = ["dep:realfft", "dep:rubato"]
+audio = ["dep:realfft", "dep:rubato", "dep:rustfft"]
 # Container decoding is optional independently of the decoded PCM path.
 audio-decode = ["audio", "dep:symphonia"]
 # `video_decode`: MP4 / WebM / Matroska demuxing, probing, frame sampling, and
@@ -48,7 +48,7 @@ video-decode = ["dep:matroska-demuxer"]
 base64 = { workspace = true, optional = true }
 blake3.workspace = true
 gif.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["tiff", "ico", "pnm"] }
 ipnet = { workspace = true, optional = true }
 # `std` defines WEBP_USE_THREAD, which locks libwebp's one-time DSP setup when
 # threads decode at once.
@@ -58,16 +58,23 @@ png.workspace = true
 rayon = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 realfft = { version = "3.5", optional = true }
+rustfft = { version = "6.4", optional = true }
 rubato = { version = "0.16.2", optional = true }
 symphonia = { version = "0.6", default-features = false, features = [
-    "wav", "pcm", "flac", "mp3", "ogg", "vorbis",
+    "wav", "pcm", "flac", "mp3", "ogg", "vorbis", "isomp4", "aac", "alac", "mkv", "aiff",
 ], optional = true }
 serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
+# A spec or settings number must read back as the f64 that was written: the
+# default parser can land one ULP off, which can change a token count.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tempfile.workspace = true
 tokio = { workspace = true, optional = true, features = ["net", "time"] }
 turbojpeg.workspace = true
 url = { workspace = true, optional = true }
 xxhash-rust.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 rcgen = "0.14"

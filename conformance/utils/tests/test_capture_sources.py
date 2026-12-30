@@ -1139,7 +1139,9 @@ def test_capture_owner_lock_is_shared_across_bulk_job_tmpdirs(tmp_path):
     def start(scratch):
         scratch.mkdir()
         environment = {**os.environ, "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch),
-                       "PYTHONPATH": str(Path(sources.__file__).parent)}
+                           "PYTHONPATH": os.pathsep.join(filter(None, (
+                               str(Path(sources.__file__).parent), os.environ.get("PYTHONPATH"),
+                           )))}
         return subprocess.Popen([sys.executable, "-c", script, str(root)], env=environment,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 

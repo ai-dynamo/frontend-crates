@@ -216,13 +216,6 @@ fn normalize_spaced_markers(message: &str) -> Cow<'_, str> {
     Cow::Owned(normalized)
 }
 
-fn first_marker(chunk: &str) -> Option<(usize, &'static str)> {
-    JAIL_BOUNDARIES
-        .into_iter()
-        .filter_map(|marker| chunk.find(marker).map(|position| (position, marker)))
-        .min_by_key(|(position, _)| *position)
-}
-
 /// Find the first canonical or spaced K3 marker and return its byte position,
 /// wire spelling, and canonical form.
 fn first_wire_marker(chunk: &str) -> Option<(usize, &'static str, &'static str)> {
@@ -252,6 +245,17 @@ pub(crate) fn split_reasoning_handoff(message: &str) -> Option<(&str, &str)> {
     Some(message.split_at(position))
 }
 
+/// A call opener at the start of a reasoning handoff is a structural boundary
+/// unless a completed call follows it in the same accumulated handoff.
+pub(crate) fn is_unclosed_reasoning_call_handoff(message: &str) -> bool {
+    let logical_end =
+        earliest_position(message, &[MESSAGE_CLOSE, END_OF_MSG]).unwrap_or(message.len());
+    let logical = &message[..logical_end];
+    logical.starts_with(CALL_OPEN_PREFIX)
+        && !logical.contains(CALL_CLOSE)
+        && !logical.contains(TOOLS_OPEN)
+}
+
 /// Find a canonical K3 marker or its spaced spelling and return the byte
 /// position immediately after it.
 fn find_wire_marker_end(text: &str, canonical: &str) -> Option<usize> {
@@ -269,8 +273,8 @@ fn earliest_position(text: &str, markers: &[&str]) -> Option<usize> {
     markers.iter().filter_map(|marker| text.find(marker)).min()
 }
 
-/// Extract only the model's response channel, or pass plain unwrapped text
-/// through. Text after the response closes is XTML epilogue, not user content.
+/// Extract the model's response channel or pass plain unwrapped text through.
+/// Text after the response close is XTML epilogue, not user content.
 fn extract_response_text(message: &str) -> String {
     let logical_end =
         earliest_position(message, &[MESSAGE_CLOSE, END_OF_MSG]).unwrap_or(message.len());
@@ -287,30 +291,88 @@ fn extract_response_text(message: &str) -> String {
     if let Some(close) = logical.find(RESPONSE_CLOSE) {
         let text = &logical[..close];
         let end = text.match_indices(CALL_OPEN_PREFIX).find_map(|(at, _)| {
+            let tools_open = text[..at].trim_end().rfind(TOOLS_OPEN);
             if let Some((_, header_len)) = parse_call_header(&text[at..]) {
                 let body = text[at + header_len..].trim_start();
                 if body.contains(CALL_CLOSE) {
                     return None;
                 }
+                return Some(tools_open.unwrap_or(at));
             }
-            let before = text[..at].trim_end();
-            Some(before.rfind(TOOLS_OPEN).unwrap_or(at))
+            tools_open
         });
         return strip_leading_message_open(&text[..end.unwrap_or(close)]).to_string();
+    }
+
+    if JAIL_BOUNDARIES
+        .into_iter()
+        .any(|marker| marker != CALL_OPEN_PREFIX && logical.contains(marker))
+    {
+        let call_open = logical.find(CALL_OPEN_PREFIX);
+        if let Some(tools) = logical.find(TOOLS_OPEN)
+            && call_open.is_none_or(|call| tools < call)
+        {
+            return strip_leading_message_open(&logical[..tools]).to_string();
+        }
+        return call_open
+            .map(|at| strip_leading_message_open(&logical[..at]).to_string())
+            .unwrap_or_default();
     }
 
     if let Some(tools) = earliest_position(logical, &[TOOLS_OPEN, CALL_OPEN_PREFIX]) {
         return strip_leading_message_open(&logical[..tools]).to_string();
     }
 
-    if first_marker(logical).is_some()
-        || logical.contains(TOOLS_CLOSE)
-        || logical.contains(CALL_CLOSE)
-    {
-        return String::new();
-    }
-
     strip_leading_message_open(logical).to_string()
+}
+
+/// Preserve text after a framed response when it is part of an argument in a
+/// Kimi K3 call the parser rejected. The jail owns this recovery because batch
+/// parsing keeps the response close as its user-visible boundary.
+pub(crate) fn preserve_unparsed_argument_suffix(
+    message: &str,
+    normal_text: Option<String>,
+) -> Option<String> {
+    let mut normal_text = normal_text?;
+    let logical_end =
+        earliest_position(message, &[MESSAGE_CLOSE, END_OF_MSG]).unwrap_or(message.len());
+    let logical = &message[..logical_end];
+    let Some(open) = logical.find(RESPONSE_OPEN) else {
+        return Some(normal_text);
+    };
+    let body = &logical[open + RESPONSE_OPEN.len()..];
+    let Some(response_close) = body.find(RESPONSE_CLOSE) else {
+        return Some(normal_text);
+    };
+    let Some(call_start) =
+        logical[..open]
+            .rmatch_indices(CALL_OPEN_PREFIX)
+            .find_map(|(call_start, _)| {
+                let (attrs, _) = parse_call_header(&logical[call_start..])?;
+                (attr_value(&attrs, "tool").is_some() && attr_value(&attrs, "index").is_some())
+                    .then_some(call_start)
+            })
+    else {
+        return Some(normal_text);
+    };
+    let Some(argument_start) = logical[..open].rfind(ARGUMENT_OPEN_PREFIX) else {
+        return Some(normal_text);
+    };
+    if argument_start <= call_start || !logical[argument_start..open].contains(ARGUMENT_CLOSE) {
+        return Some(normal_text);
+    }
+    let suffix = &body[response_close + RESPONSE_CLOSE.len()..];
+    let Some(argument_close) = suffix.find(ARGUMENT_CLOSE) else {
+        return Some(normal_text);
+    };
+    let argument_text = &suffix[..argument_close];
+    let boundary = earliest_position(argument_text, &JAIL_BOUNDARIES)
+        .into_iter()
+        .chain(earliest_position(argument_text, &SPACED_JAIL_BOUNDARIES))
+        .min()
+        .unwrap_or(argument_close);
+    normal_text.push_str(&suffix[..boundary]);
+    Some(normal_text)
 }
 
 fn strip_leading_message_open(text: &str) -> &str {
@@ -633,6 +695,15 @@ mod tests {
         let (calls, normal) =
             try_tool_call_parse_kimi_k3(input, &KimiK3ParserConfig::default(), None).unwrap();
         (calls, normal.unwrap())
+    }
+
+    #[test]
+    fn regression_literal_call_opener_with_other_marker_keeps_prefix() {
+        let input =
+            format!("To show syntax, print `{CALL_OPEN_PREFIX}` and `{CALL_CLOSE}` as written.");
+        let (calls, text) = parse(&input);
+        assert!(calls.is_empty());
+        assert_eq!(text, "To show syntax, print `");
     }
 
     #[test]

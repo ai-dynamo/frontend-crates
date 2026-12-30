@@ -2,3 +2,30 @@
 # SPDX-License-Identifier: Apache-2.0
 # One sentence for each difference from HF in inkling-2-mini.json. README.md, "The report",
 # gives the format. A comment names the code that the sentence rests on.
+
+["dynamo-multimodal"]
+# multimodal/src/models/inkling2.rs decode_image: decode_with_transparency (no EXIF transpose,
+# Pillow's convert("RGBA") when has_transparency_data holds), then over_checkerboard.
+features = "The crate follows vLLM: it puts an image with an alpha band, and a 1-bit or 16-bit gray PNG with a tRNS key, over the 8-pixel 204/153 checkerboard, and it applies no EXIF orientation."
+# inkling2.rs decode_image applies no EXIF orientation. families/inkling2.py OVERRIDE_SPEC gives the
+# crate the checkpoint's 40 x 40 cells when TARGET is vllm.
+grid = "The crate follows vLLM, which applies no EXIF orientation and ignores a request's `size`: the 1000 x 600 image with an EXIF turn keeps 15 rows of 25 cells, and the cells of an override stay 40 x 40."
+# families/inkling2.py OVERRIDE_SPEC: the crate keeps the checkpoint's 40 x 40 cells.
+"shapes, ids, offsets" = "The crate follows vLLM, which ignores a request's `size`, so the cells of an override stay 40 x 40."
+
+[vllm]
+# vllm 0.35.0 vllm/models/inkling2/processing.py: decode_image opens the original bytes with no
+# exif_transpose; _pil_to_rgb converts an image with has_transparency_data to RGBA and
+# _composite_on_checkerboard puts it over 204/153 squares of 8 pixels. transformers 5.27.0
+# image_utils.load_image runs exif_transpose and convert("RGB"), which drops an alpha band and
+# keeps the tRNS key of mode 1 (255) and mode I;16 (2637) as one integer; the RGB image that
+# Inkling2ImageProcessor.process_image converts to RGBA then has no transparent pixel.
+features = "vLLM puts an image with an alpha band over the 8-pixel 204/153 checkerboard, where HF's `load_image` drops the band. HF keeps the tRNS key of a 1-bit or 16-bit gray PNG as one integer when `load_image` converts the image to RGB, and no pixel of the RGB image matches that key, where vLLM makes the key pixels transparent. vLLM applies no EXIF orientation, where `load_image` turns the image."
+# processing.py decode_image: no exif_transpose. get_supported_mm_processor_kwargs returns {}, and
+# PATCH_SIZE is 40.
+grid = "vLLM applies no EXIF orientation, so the 1000 x 600 image with an EXIF turn keeps 15 rows of 25 cells, and it ignores a request's `size`, so the cells of an override stay 40 x 40."
+# processing.py get_supported_mm_processor_kwargs returns {}, and Inkling2ImageProcessor cuts
+# PATCH_SIZE (40) cells.
+"shapes, ids, offsets" = "vLLM's processor reads no request kwargs, so it ignores a request's `size` and keeps cells of 40 x 40."
+# processing.py _get_prompt_updates: one PromptReplacement of IMAGE_MARKER_ID per image item.
+accepts = "vLLM replaces the first `<|content_image|>` of the prompt with the one image and keeps the second as text, where HF refuses a prompt with more image placeholders than images."

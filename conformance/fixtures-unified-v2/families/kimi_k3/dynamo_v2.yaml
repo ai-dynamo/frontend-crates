@@ -22321,3 +22321,31 @@ records:
         - kind: text
           text: answer
       - expected: []
+  structured_response_reasoning_closer_in_string:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: f9e529599f8dac6220d6bb4adb9050b5ee054eba17c61d6a4fd6c2844d198d22
+    output:
+      assembled:
+      - kind: text
+        text: '{"note":"<|close|>think<|sep|>"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: '{"note":"<|close|>think<|sep|>"}'
+      - expected: []
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 3037830b98f23aa458572f5caaafd45e83a1c3a884f3465d0f6aeac4b365d904
+    output:
+      assembled:
+      - kind: reasoning
+        text: Plan.
+      - kind: text
+        text: '{"note":"<|close|>think<|sep|>"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Plan.
+        - kind: text
+          text: '{"note":"<|close|>think<|sep|>"}'
+      - expected: []

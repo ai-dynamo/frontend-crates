@@ -4,6 +4,52 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.56](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.55...dynamo-multimodal-v0.2.56) - 2026-12-30
+
+### Features
+
+- *(multimodal)* Resolve GLM-5.4 images and video ([#902](https://github.com/ai-dynamo/frontend-crates/pull/902))
+
+## [0.2.55](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.54...dynamo-multimodal-v0.2.55) - 2026-12-28
+
+### Features
+
+- *(multimodal)* Add missing entries, engine fields and layout facts ([#843](https://github.com/ai-dynamo/frontend-crates/pull/843))
+
+## [0.2.54](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.53...dynamo-multimodal-v0.2.54) - 2026-12-28
+
+### Features
+
+- *(multimodal)* Add a support check, engine fields and EXIF switch ([#809](https://github.com/ai-dynamo/frontend-crates/pull/809))
+
+### Performance
+
+- *(multimodal)* Log-mel 16 frames per pass, direct WAV PCM decode ([#893](https://github.com/ai-dynamo/frontend-crates/pull/893))
+- *(multimodal)* Write preprocessor outputs into pooled buffers ([#892](https://github.com/ai-dynamo/frontend-crates/pull/892))
+- *(multimodal)* Add x86 and Arm resize kernels with exact output ([#891](https://github.com/ai-dynamo/frontend-crates/pull/891))
+
+## [0.2.53](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.52...dynamo-multimodal-v0.2.53) - 2026-12-23
+
+### Performance
+
+- *(multimodal)* Decode images into a reusable buffer pool ([#872](https://github.com/ai-dynamo/frontend-crates/pull/872))
+
+## [0.2.52](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.51...dynamo-multimodal-v0.2.52) - 2026-12-21
+
+### Features
+
+- *(multimodal)* Resolve each modality under engine media settings ([#798](https://github.com/ai-dynamo/frontend-crates/pull/798))
+
+### Performance
+
+- *(multimodal)* Speed up Qwen3-ASR log-mel with bit-exact output ([#864](https://github.com/ai-dynamo/frontend-crates/pull/864))
+
+## [0.2.51](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.50...dynamo-multimodal-v0.2.51) - 2026-12-15
+
+### Features
+
+- *(multimodal)* Add Gemma 4 video preprocessing ([#793](https://github.com/ai-dynamo/frontend-crates/pull/793))
+
 ## [0.2.50](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.49...dynamo-multimodal-v0.2.50) - 2026-12-11
 
 ### Features

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::events::{
-    NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedEvent, UnifiedParserEvent,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserStartingState,
-    UnifiedToolOutputMode,
+    NativeToolCompletion, ReasoningPrefillState, ResponseFraming, ToolCallPolicy, UnifiedEvent,
+    UnifiedParserEvent, UnifiedParserInit, UnifiedParserInputCapabilities,
+    UnifiedParserStartingState, UnifiedToolOutputMode,
 };
 use super::output::{UnifiedParserOutput, assemble};
 use crate::tool_calling::traits::Result;
@@ -82,6 +82,14 @@ pub trait UnifiedParser: Send {
         Ok(())
     }
 
+    /// Apply the request-scoped answer framing before parsing starts. Every
+    /// registered family accepts it. Unlike [`Self::set_tool_call_policy`], the
+    /// default accepts and ignores it, so a parser written before the framing
+    /// existed keeps parsing as it did.
+    fn set_response_framing(&mut self, _framing: ResponseFraming) -> Result<()> {
+        Ok(())
+    }
+
     /// Feed one decoded text delta, appending committed events into `output`.
     ///
     /// THE required method, matching the peer traits. It is the only method that
@@ -109,11 +117,23 @@ pub trait UnifiedParser: Send {
         anyhow::bail!("this unified parser does not support token-id ingestion")
     }
 
+    /// Feed visible pieces to a parser constructed for decoded input. Ordinary
+    /// text may contain literal marker spellings. Unknown controls fail the push.
+    fn parse_decoded_pieces_into(
+        &mut self,
+        _pieces: &[super::DecodedPiece<'_>],
+        _output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        anyhow::bail!("this unified parser does not support decoded pieces")
+    }
+
     /// Flush buffered partial state at end of stream.
     ///
     /// Open reasoning is promoted here rather than dropped or leaked as text,
-    /// and an unrecoverable partial tool call is dropped without erroring
-    /// (policy P2 — best-effort recovery).
+    /// and the default policy drops an unrecoverable partial tool call (policy P2).
+    /// Under Reject, malformed calls error. An error returns no output from this
+    /// advance, including events committed before it; `reset` recovers only bytes
+    /// that remain uncommitted, not those earlier events.
     ///
     /// The peer traits give this a default that returns nothing. It is REQUIRED here:
     /// the signature a caller sees is identical, but a family that forgets to flush

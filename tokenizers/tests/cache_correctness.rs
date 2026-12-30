@@ -20,11 +20,14 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "hf")]
+use dynamo_tokenizers::HuggingFaceTokenizer;
 use dynamo_tokenizers::{
-    CachedTokenizer, EncodeSegment, HuggingFaceTokenizer, TikTokenTokenizer,
+    CachedTokenizer, EncodeSegment, TikTokenTokenizer,
     traits::{Encoder, Tokenizer},
 };
 
+#[cfg(feature = "hf")]
 const TINYLLAMA_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/data/sample-models/TinyLlama_v1.1/tokenizer.json"
@@ -37,6 +40,7 @@ const TINYLLAMA_PATH: &str = concat!(
 /// `tokenize(prefix) ++ tokenize(suffix) == tokenize(prefix+suffix)` still holds —
 /// that's exactly what this test asserts, regardless of how trivially the non-special
 /// segments tokenize.
+#[cfg(feature = "hf")]
 const LLAMA31_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/data/sample-models/mock-llama-3.1-8b-instruct/tokenizer.json"
@@ -49,6 +53,7 @@ const LLAMA31_PATH: &str = concat!(
 /// Exercises the cache on a third special-token family whose markers use multibyte code
 /// points (`｜`=U+FF5C, `▁`=U+2581), confirming boundary detection and the merge invariant
 /// hold for non-ASCII special tokens.
+#[cfg(feature = "hf")]
 const DEEPSEEK_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/data/sample-models/mock-deepseek-r1/tokenizer.json"
@@ -71,6 +76,7 @@ struct Setup {
     render: fn(tinyllama_format: &str) -> String,
 }
 
+#[cfg(feature = "hf")]
 fn build_hf_setup(
     path: &'static str,
     specials: &'static [&'static str],
@@ -83,10 +89,12 @@ fn build_hf_setup(
     (tokenizer, specials)
 }
 
+#[cfg(feature = "hf")]
 fn build_tinyllama() -> (Arc<dyn Tokenizer>, Vec<String>) {
     build_hf_setup(TINYLLAMA_PATH, &["<s>", "</s>"])
 }
 
+#[cfg(feature = "hf")]
 fn build_llama31() -> (Arc<dyn Tokenizer>, Vec<String>) {
     build_hf_setup(
         LLAMA31_PATH,
@@ -99,6 +107,7 @@ fn build_llama31() -> (Arc<dyn Tokenizer>, Vec<String>) {
     )
 }
 
+#[cfg(feature = "hf")]
 fn build_deepseek() -> (Arc<dyn Tokenizer>, Vec<String>) {
     build_hf_setup(
         DEEPSEEK_PATH,
@@ -121,15 +130,14 @@ fn build_kimi_tiktoken() -> (Arc<dyn Tokenizer>, Vec<String>) {
     (tokenizer, specials)
 }
 
-/// Identity: CHAT_TURNS entries are already in TinyLlama format.
+#[cfg(feature = "hf")]
 fn render_llama2(s: &str) -> String {
     s.to_string()
 }
 
-/// Convert a TinyLlama-format chat string into Llama-3.1 instruction format.
-///
 /// `<s>role\ncontent</s>` → `<|start_header_id|>role<|end_header_id|>\n\ncontent<|eot_id|>`
 /// with a single `<|begin_of_text|>` prepended once at the very start.
+#[cfg(feature = "hf")]
 fn render_llama3(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 64);
     out.push_str("<|begin_of_text|>");
@@ -153,14 +161,13 @@ fn render_llama3(s: &str) -> String {
     out
 }
 
-/// Convert a TinyLlama-format chat string into DeepSeek-R1 format.
-///
 /// `<s>system\ncontent</s>`    → `content` (bare, immediately after the BOS)
 /// `<s>user\ncontent</s>`      → `<｜User｜>content`
 /// `<s>assistant\ncontent</s>` → `<｜Assistant｜>content<｜end▁of▁sentence｜>`
 /// with a single `<｜begin▁of▁sentence｜>` prepended once at the very start. Any role
 /// other than `system`/`assistant` opens with the `<｜User｜>` marker (matches the corpus,
 /// which only uses system/user/assistant).
+#[cfg(feature = "hf")]
 fn render_deepseek(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 64);
     out.push_str("<｜begin▁of▁sentence｜>");
@@ -209,16 +216,19 @@ fn render_kimi(s: &str) -> String {
 }
 
 const SETUPS: &[Setup] = &[
+    #[cfg(feature = "hf")]
     Setup {
         name: "tinyllama (Llama-2 family, <s>/</s>)",
         build: build_tinyllama,
         render: render_llama2,
     },
+    #[cfg(feature = "hf")]
     Setup {
         name: "mock-llama-3.1 (Llama-3 family, <|begin_of_text|>/<|*_header_id|>/<|eot_id|>)",
         build: build_llama31,
         render: render_llama3,
     },
+    #[cfg(feature = "hf")]
     Setup {
         name: "mock-deepseek-r1 (DeepSeek family, <｜begin▁of▁sentence｜>/<｜User｜>/<｜Assistant｜>/<｜end▁of▁sentence｜>)",
         build: build_deepseek,
@@ -524,6 +534,7 @@ fn extend_on_partial_hit_adds_exactly_one_entry() {
 /// question, an assistant turn whose body is a real DeepSeek tool-call block (five nested
 /// `<｜tool▁…｜>` special tokens around a JSON payload), a user-delivered tool result, and
 /// an assistant answer. `turns[i]` is a strict prefix of `turns[i + 1]`.
+#[cfg(feature = "hf")]
 fn growing_deepseek_tool_turns(n: usize) -> Vec<String> {
     let mut convo = String::from("<｜begin▁of▁sentence｜>You are a helpful assistant with tools.");
     let mut turns = Vec::with_capacity(n);
@@ -539,6 +550,7 @@ fn growing_deepseek_tool_turns(n: usize) -> Vec<String> {
     turns
 }
 
+#[cfg(feature = "hf")]
 #[test]
 fn extend_correct_with_deepseek_tool_calls() {
     // Tool-call markers that ARE special tokens (DeepSeek's `<｜tool▁…｜>` family) add real
@@ -611,6 +623,7 @@ fn extend_correct_with_deepseek_tool_calls() {
 /// `wrap_in_tool_call` is false the same JSON appears as ordinary assistant text. Both
 /// variants share an identical special-token (`<s>`/`</s>`) structure — only the plain
 /// text inside the assistant turns differs. Canonical `<s>role\ncontent</s>` form.
+#[cfg(feature = "hf")]
 fn growing_tool_turns(n: usize, wrap_in_tool_call: bool) -> Vec<String> {
     let mut convo = String::from("<s>system\nYou are a helpful assistant with tools.</s>");
     let mut turns = Vec::with_capacity(n);
@@ -633,6 +646,7 @@ fn growing_tool_turns(n: usize, wrap_in_tool_call: bool) -> Vec<String> {
     turns
 }
 
+#[cfg(feature = "hf")]
 #[test]
 fn extend_transparent_to_plaintext_tool_markup() {
     // Plain-text `<tool_call>…</tool_call>` markup is NOT a registered special token, so it

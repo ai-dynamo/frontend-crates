@@ -10,6 +10,7 @@ use super::debug::{self, DebugToolParser};
 use super::dsml::DeepSeekV4ToolStreamParser;
 use super::gemma4::Gemma4ToolStreamParser;
 use super::glm47::Glm47ToolStreamParser;
+#[cfg(feature = "harmony")]
 use super::harmony::HarmonyToolStreamParser;
 use super::kimi_k2::KimiK2ToolStreamParser;
 use super::kimi_k3::KimiK3ToolStreamParser;
@@ -29,9 +30,9 @@ struct FamilySpec {
 }
 
 macro_rules! family_registry {
-    ($($name:literal => ($parser:path, $standalone_batch:literal)),+ $(,)?) => {
+    ($($(#[$attr:meta])* $name:literal => ($parser:path, $standalone_batch:literal)),+ $(,)?) => {
         const FAMILY_SPECS: &[FamilySpec] = &[
-            $(FamilySpec {
+            $($(#[$attr])* FamilySpec {
                 name: $name,
                 parser_factory: $parser,
                 standalone_batch: $standalone_batch,
@@ -39,12 +40,14 @@ macro_rules! family_registry {
         ];
 
         /// Every model family registered with a v2 tool parser.
-        pub const REGISTERED_FAMILIES: &[&str] = &[$($name),+];
+        pub const REGISTERED_FAMILIES: &[&str] = &[$($(#[$attr])* $name),+];
     };
 }
 
 family_registry! {
+    #[cfg(feature = "harmony")]
     "harmony" => (HarmonyToolStreamParser::create, false),
+    #[cfg(feature = "harmony")]
     "harmony_text" => (HarmonyToolStreamParser::create, false),
     "deepseek_v4" => (DeepSeekV4ToolStreamParser::create, true),
     "qwen3_coder" => (Qwen3CoderToolStreamParser::create, true),
@@ -89,6 +92,10 @@ pub fn create_tool_parser_for_family(
     family: &str,
     tools: &[Tool],
 ) -> anyhow::Result<Box<dyn ToolParser>> {
+    #[cfg(not(feature = "harmony"))]
+    if matches!(family, "harmony" | "harmony_text") {
+        anyhow::bail!("family '{family}' requires the 'harmony' feature");
+    }
     let spec = family_spec(family)
         .ok_or_else(|| anyhow::anyhow!("no Dynamo parser v2 for family '{family}'"))?;
     let parser = (spec.parser_factory)(tools)?;

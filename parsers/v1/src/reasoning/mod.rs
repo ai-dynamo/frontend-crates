@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 mod base_parser;
+mod contract;
 mod gemma4_parser;
 mod gpt_oss_parser;
 mod granite_parser;
@@ -13,6 +14,7 @@ mod minimax_append_think_parser;
 // Re-export main types and functions for convenience
 pub(crate) use crate::tool_calling::config::MINIMAX_M3_TOOL_NAMESPACE;
 pub use base_parser::BasicReasoningParser;
+pub use contract::{NormalTextSegment, ParserResult, ReasoningOutput, ReasoningParser};
 pub use gemma4_parser::Gemma4ReasoningParser;
 pub(crate) use gpt_oss_parser::recover_stranded_header_text;
 pub use gpt_oss_parser::{GptOssReasoningParser, harmony_terminator_token_ids};
@@ -122,129 +124,6 @@ pub fn reasoning_parser_descriptors() -> Vec<ReasoningParserDescriptor> {
 /// Get all available reasoning parser names
 pub fn get_available_reasoning_parsers() -> Vec<&'static str> {
     get_reasoning_parser_map().keys().copied().collect()
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ParserResult {
-    /// The normal text outside of reasoning blocks.
-    pub normal_text: String,
-
-    /// The extracted reasoning text from within reasoning blocks.
-    pub reasoning_text: String,
-}
-
-/// Ownership established by a reasoning parser, retained until tool parsing.
-/// Native marker-based tool parsing must not reparse literal content. Request-level
-/// required/named JSON formats retain their authoritative interpretation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NormalTextSegment {
-    /// Visible content whose ownership was established upstream.
-    Literal(String),
-    /// Bytes that still require the selected tool parser's interpretation.
-    Protocol(String),
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ReasoningOutput {
-    pub reasoning_text: String,
-    pub normal_segments: Vec<NormalTextSegment>,
-}
-
-impl From<ParserResult> for ReasoningOutput {
-    fn from(result: ParserResult) -> Self {
-        Self {
-            reasoning_text: result.reasoning_text,
-            normal_segments: if result.normal_text.is_empty() {
-                Vec::new()
-            } else {
-                vec![NormalTextSegment::Protocol(result.normal_text)]
-            },
-        }
-    }
-}
-
-impl ParserResult {
-    pub fn get_some_reasoning(&self) -> Option<String> {
-        if self.reasoning_text.is_empty() {
-            None
-        } else {
-            Some(self.reasoning_text.clone())
-        }
-    }
-
-    pub fn get_some_normal_text(&self) -> Option<String> {
-        if self.normal_text.is_empty() {
-            None
-        } else {
-            Some(self.normal_text.clone())
-        }
-    }
-}
-
-pub trait ReasoningParser: Send + std::fmt::Debug {
-    /// Context-preserving standalone handoff to a downstream tool parser.
-    /// The default preserves the legacy protocol interpretation.
-    fn detect_and_parse_reasoning_with_context(
-        &mut self,
-        text: &str,
-        token_ids: &[u32],
-    ) -> ReasoningOutput {
-        self.detect_and_parse_reasoning(text, token_ids).into()
-    }
-
-    fn parse_reasoning_streaming_with_context(
-        &mut self,
-        text: &str,
-        token_ids: &[u32],
-    ) -> ReasoningOutput {
-        self.parse_reasoning_streaming_incremental(text, token_ids)
-            .into()
-    }
-
-    fn finish_reasoning_stream_with_context(&mut self) -> ReasoningOutput {
-        self.finish_reasoning_stream().into()
-    }
-
-    /// Parses a standalone, non-streaming input chunk. Implementations may reset or ignore
-    /// internal streaming state and should return the split of normal vs reasoning text for
-    /// this complete input. This legacy projection does not retain literal vs
-    /// protocol ownership; use the context method when composing with tools.
-    fn detect_and_parse_reasoning(&mut self, text: &str, token_ids: &[u32]) -> ParserResult;
-
-    /// Parses a streaming chunk and updates internal state. The return value should be the
-    /// delta: only the newly discovered normal and reasoning text attributable to this chunk
-    /// (not the cumulative totals). This legacy projection does not retain literal
-    /// vs protocol ownership; use the context method when composing with tools.
-    fn parse_reasoning_streaming_incremental(
-        &mut self,
-        text: &str,
-        token_ids: &[u32],
-    ) -> ParserResult;
-
-    /// Finalizes a stream after the last chunk, before parser state is dropped.
-    ///
-    /// Incremental parsing may buffer a partial delimiter prefix instead of
-    /// emitting it immediately because the next chunk could complete a marker
-    /// like `<think>` or `</think>`. At EOF, no next chunk is coming, so the
-    /// parser must flush the undecided bytes as normal or reasoning text based
-    /// on its current state.
-    ///
-    /// Callers must call this once the stream ends, including when the last
-    /// chunk carries a `finish_reason` such as `length` or `stop`. Inside
-    /// reasoning, a chunk ending in any prefix of the close marker, even a
-    /// single `<` for `</think>` or `[` for `[/THINK]`, is held back, and that
-    /// text is only returned here.
-    fn finish_reasoning_stream(&mut self) -> ParserResult {
-        ParserResult::default()
-    }
-
-    /// Override the parser's initial reasoning state. When called with `true`, the parser
-    /// starts in reasoning mode without waiting for the start token in the completion stream.
-    /// Use this when the chat template already injected the start token (e.g., `<think>`)
-    /// into the prompt, so it won't appear in the model's output.
-    fn set_in_reasoning(&mut self, _in_reasoning: bool) {
-        // Default no-op for parsers that don't support per-request overrides.
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1801,6 +1680,89 @@ mod tests {
         assert!(uuid::Uuid::parse_str(calls[0].id.strip_prefix("call-").unwrap()).is_ok());
         assert_eq!(calls[0].function.name, "calc");
         assert_eq!(calls[0].function.arguments, r#"{"x":42}"#);
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_quoted_call_handoff_does_not_leak_batch_content() {
+        let mut reasoning = ReasoningParserType::KimiK3.get_reasoning_parser();
+        reasoning.set_in_reasoning(true);
+        let output = reasoning.detect_and_parse_reasoning_with_context(
+            "The literal 'doesn't <|open|>call marker' stays quoted.",
+            &[],
+        );
+
+        assert_eq!(output.reasoning_text, "The literal 'doesn't ");
+        let (calls, content) =
+            crate::tool_calling::parsers::detect_and_parse_tool_call_with_context(
+                &output,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(calls.is_empty());
+        assert!(content.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_call_handoff_keeps_eof_recovered_call_without_reasoning() {
+        let input = concat!(
+            "<|open|>call tool=\"calc\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"x\" type=\"number\"<|sep|>1",
+            "<|close|>argument<|sep|>"
+        );
+        let output = ReasoningOutput {
+            reasoning_text: String::new(),
+            normal_segments: vec![NormalTextSegment::Protocol(input.to_string())],
+        };
+        let (recovered_calls, _) =
+            crate::tool_calling::parsers::detect_and_parse_tool_call_with_recovery(
+                input,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(recovered_calls.len(), 1);
+
+        let (calls, content) =
+            crate::tool_calling::parsers::detect_and_parse_tool_call_with_context(
+                &output,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(content, None);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].function.name, "calc");
+        assert_eq!(calls[0].function.arguments, r#"{"x":1}"#);
+    }
+
+    #[tokio::test]
+    async fn test_kimi_k3_abandoned_call_keeps_following_response_channel() {
+        let input = concat!(
+            "<|open|>call tool=\"calc\" index=\"1\"<|sep|>",
+            "<|open|>argument key=\"x\" type=\"number\"<|sep|>1",
+            "<|open|>response<|sep|>The answer is 42."
+        );
+        let output = ReasoningOutput {
+            reasoning_text: "checking the calculation".to_string(),
+            normal_segments: vec![NormalTextSegment::Protocol(input.to_string())],
+        };
+
+        let (calls, content) =
+            crate::tool_calling::parsers::detect_and_parse_tool_call_with_context(
+                &output,
+                Some("kimi_k3"),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert!(calls.is_empty());
+        assert_eq!(content.as_deref(), Some("The answer is 42."));
     }
 
     fn parse_streamed_kimi_k3(

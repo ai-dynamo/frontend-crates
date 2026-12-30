@@ -40,6 +40,7 @@ fn a_failed_resize_allocation_gives_limit_exceeded() {
         rescale_image_max_upscaled_long_edge: None,
         image_mean: [0.5; 3],
         image_std: [0.5; 3],
+        exif_transpose: false,
     })
     .unwrap();
     let media = DecodedMedia::Image {

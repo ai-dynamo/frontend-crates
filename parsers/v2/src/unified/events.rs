@@ -181,8 +181,11 @@ pub enum MalformedToolCallPolicy {
     /// Best effort: discard only the bad region and keep parsing (conformance default).
     #[default]
     Drop,
-    /// Fail the push/finish with a [`MalformedToolCall`] (or the family's typed body
-    /// error); committed output stays readable and `reset` returns every uncommitted byte.
+    /// Fail malformed calls with a [`MalformedToolCall`]; `reset` returns uncommitted
+    /// bytes. Previously returned output and events written to `parse_into` remain
+    /// available. A failing `push` or `finish` returns no output from that advance,
+    /// including events committed before the error. Native grammars may accept an
+    /// omitted final terminator only through `finish_at_eos`.
     Reject,
 }
 
@@ -206,6 +209,27 @@ pub enum ArgumentFraming {
     /// `type` UNIONED with its `anyOf`/`oneOf` branches), which is a framing decision
     /// and deliberately not the conjunctive rule ordinary argument typing applies.
     SchemaConstrained,
+}
+
+/// How the request frames the visible answer. Apply with
+/// [`super::UnifiedParser::set_response_framing`] before the first push.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResponseFraming {
+    /// Reasoning and tool markers in the answer are structural, including inside
+    /// quotation.
+    #[default]
+    Lenient,
+    /// The request constrains the answer to one JSON document (`response_format`, or
+    /// guided JSON outside a tool call). When the first visible text of the answer
+    /// (of each visible message, in a channel grammar) opens a JSON object, array
+    /// or string, that document owns its strings: a reasoning or tool marker inside
+    /// one is data. The parser's own reasoning boundary decides where the answer
+    /// starts, so a thought is never read as the document. The document ends where
+    /// it closes or at the first byte that is not JSON (a `{` or `[` right before
+    /// that byte goes with it), and the rest is parsed as usual. Matches serving
+    /// with grammar-constrained output, where a marker inside a string cannot be a
+    /// control token.
+    ConstrainedJson,
 }
 
 /// Request-scoped native tool-call policy. Apply with

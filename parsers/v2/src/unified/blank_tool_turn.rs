@@ -49,8 +49,8 @@
 //! (`<call>\nDone.` keeps `\nDone.`). The supplier vLLM parser does the same.
 
 use super::{
-    NativeToolCompletion, ReasoningPrefillState, ToolCallPolicy, UnifiedParser, UnifiedParserEvent,
-    UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
+    NativeToolCompletion, ReasoningPrefillState, ResponseFraming, ToolCallPolicy, UnifiedParser,
+    UnifiedParserEvent, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
 };
 use crate::tool_calling::traits::Result;
 
@@ -172,6 +172,10 @@ impl UnifiedParser for BlankToolTurn {
         self.inner.set_tool_call_policy(policy)
     }
 
+    fn set_response_framing(&mut self, framing: ResponseFraming) -> Result<()> {
+        self.inner.set_response_framing(framing)
+    }
+
     /// Token-id ingestion (GPT-OSS Harmony) gets the same rule as text deltas.
     fn parse_token_ids_into(
         &mut self,
@@ -180,6 +184,20 @@ impl UnifiedParser for BlankToolTurn {
     ) -> Result<()> {
         let mut advanced = UnifiedParserOutput::default();
         let result = self.inner.parse_token_ids_into(token_ids, &mut advanced);
+        self.filter(advanced, output);
+        if result.is_err() {
+            self.release(output);
+        }
+        result
+    }
+
+    fn parse_decoded_pieces_into(
+        &mut self,
+        pieces: &[super::DecodedPiece<'_>],
+        output: &mut UnifiedParserOutput,
+    ) -> Result<()> {
+        let mut advanced = UnifiedParserOutput::default();
+        let result = self.inner.parse_decoded_pieces_into(pieces, &mut advanced);
         self.filter(advanced, output);
         if result.is_err() {
             self.release(output);

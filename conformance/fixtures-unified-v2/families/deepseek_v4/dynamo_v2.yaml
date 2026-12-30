@@ -8430,3 +8430,74 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  structured_response_reasoning_closer_in_string:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
+    output:
+      assembled:
+      - kind: text
+        text: '{"note":"</think>"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: '{"note":"</think>"}'
+      - expected: []
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
+    output:
+      assembled:
+      - kind: reasoning
+        text: Plan.
+      - kind: text
+        text: '{"note":"</think>"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Plan.
+        - kind: text
+          text: '{"note":"</think>"}'
+      - expected: []
+  reject_native_tool_complete:
+    case_key: UNIFIED.5-reject_native_tool_complete
+    request: b97269d4d10a13ce69c26d2b5464118ed9125aa2afae30da0e637e61853c05d3
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: ''
+          complete: false
+        - kind: tool_call
+          name: null
+          arguments: '{"city":"Paris"}'
+          complete: true
+      - expected: []
+  reject_native_tool_confirmed_eos:
+    case_key: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 9d331f57452a3895cdea2ef8ae65c18086355df0b4698e2eefbdf301d9acc202
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_incomplete_body_at_eos:
+    case_key: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: fa433fa506fb7630ddb33372686b10bc4408df763ed825d2e6da88836fa0041f
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_truncated:
+    case_key: UNIFIED.5-reject_native_tool_truncated
+    request: 93eea488431470e7670042e000805cf3dcd393e1959a38c890b53149a2d6731c
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: unterminated tool call'
+  reject_native_tool_wrapper_text:
+    case_key: UNIFIED.5-reject_native_tool_wrapper_text
+    request: af514bcbe9a16d57f36e9e1fac176067993ad62d1aafb7e6bc5e86a03d24748c
+    error:
+      code: malformed_tool_call
+      detail: 'native push: malformed tool call: unexpected text in tool-call block'

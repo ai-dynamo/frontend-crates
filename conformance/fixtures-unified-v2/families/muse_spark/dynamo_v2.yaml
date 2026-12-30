@@ -9875,3 +9875,31 @@ records:
         - kind: reasoning
           text: Let me think, I should run this command "grep -v '
       - expected: []
+  structured_response_reasoning_closer_in_string:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 4003cbd83ce662059a1650d6040dc945a1fce6cc1f202b4aa4ab30a81294751b
+    output:
+      assembled:
+      - kind: text
+        text: '{"note":"<|eom|>"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: '{"note":"<|eom|>"}'
+      - expected: []
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: d90e1db6f864dda6bc5597673cdfa6a3b747be9104ae8255d35e9820f4ca54b8
+    output:
+      assembled:
+      - kind: reasoning
+        text: Plan.
+      - kind: text
+        text: '{"note":"<|eom|>"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Plan.
+        - kind: text
+          text: '{"note":"<|eom|>"}'
+      - expected: []

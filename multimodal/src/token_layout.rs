@@ -15,9 +15,9 @@ use crate::{MmError, Result};
 /// item, in layout order:
 /// * `offsets` — inclusive `(start, end)` of the item's whole expansion;
 /// * `feature_ranges` — where the engine puts the item's feature embeddings
-///   (the `Feature` parts). For a plain image placeholder this is the whole
-///   expansion; when the expansion also has `Literal` tokens (markers,
-///   timestamps), those are skipped.
+///   (the `Feature` and `Embedded` parts), with adjacent parts in one range.
+///   For a plain image placeholder this is the whole expansion; when the
+///   expansion also has `Literal` tokens (markers, timestamps), those are skipped.
 pub struct ExpandedPrompt {
     pub input_ids: Vec<i32>,
     pub offsets: Vec<(u32, u32)>,
@@ -52,17 +52,22 @@ pub fn apply_layout(
             Segment::Text(range) => out.extend_from_slice(&src[range.clone()]),
             Segment::Media { expansion, .. } => {
                 let start = out.len() as u32;
-                let mut ranges = Vec::new();
+                let mut ranges: Vec<std::ops::Range<u32>> = Vec::new();
                 for part in expansion {
+                    let part_start = out.len() as u32;
                     match part {
-                        ExpansionPart::Feature { id, n } => {
-                            let part_start = out.len() as u32;
-                            out.resize(out.len() + n, *id);
-                            if *n > 0 {
-                                ranges.push(part_start..out.len() as u32);
-                            }
+                        ExpansionPart::Feature { id, n } => out.resize(out.len() + n, *id),
+                        ExpansionPart::Embedded(ids) => out.extend_from_slice(ids),
+                        ExpansionPart::Literal(ids) => {
+                            out.extend_from_slice(ids);
+                            continue;
                         }
-                        ExpansionPart::Literal(ids) => out.extend_from_slice(ids),
+                    }
+                    let part_end = out.len() as u32;
+                    match ranges.last_mut() {
+                        _ if part_end == part_start => {}
+                        Some(last) if last.end == part_start => last.end = part_end,
+                        _ => ranges.push(part_start..part_end),
                     }
                 }
                 offsets.push((start, out.len() as u32 - 1));
@@ -143,7 +148,7 @@ fn validate_layout(
                             features = features.checked_add(*n).ok_or_else(length_error)?;
                             *n
                         }
-                        ExpansionPart::Literal(ids) => ids.len(),
+                        ExpansionPart::Literal(ids) | ExpansionPart::Embedded(ids) => ids.len(),
                     };
                     tokens = tokens.checked_add(n).ok_or_else(length_error)?;
                 }
@@ -263,6 +268,73 @@ pub(crate) fn layout_by_placeholder_reserving(
         segments.push(Segment::Text(text_start..ids.len()));
     }
     Ok(TokenLayout { segments })
+}
+
+/// The range of `ids` that each media item replaces, when the host names
+/// each item's placeholder. `placeholders[i]` is the id sequence that marks
+/// item `i` in the unexpanded prompt: the family's one placeholder id, or
+/// several ids when the host's engine also replaces template ids next to it.
+/// The ranges come in prompt order, one per item, for a layout that takes
+/// them, such as
+/// [`QwenVlProcessor::video_layout_at`](crate::models::qwen_vl::QwenVlProcessor::video_layout_at).
+///
+/// The scan goes left to right. Where the next item's sequence starts, that
+/// is its placeholder, and the scan resumes after it. Every other id is
+/// text, also when it only looks like a placeholder: a part of a sequence,
+/// or the placeholder id of a modality that the host names no item for.
+///
+/// `InvalidInput` when:
+/// * a sequence is empty;
+/// * the sequence of another item starts where the next item's does not: the
+///   prompt and the items differ in order, or the prompt holds more
+///   placeholders than items;
+/// * the prompt ends before every item has its placeholder.
+pub fn placeholder_positions(
+    ids: &[i32],
+    placeholders: &[&[i32]],
+) -> Result<Vec<std::ops::Range<usize>>> {
+    if placeholders
+        .iter()
+        .any(|placeholder| placeholder.is_empty())
+    {
+        return Err(MmError::invalid_input("a media placeholder holds no id"));
+    }
+    // Items of one modality share a sequence, so each scan step compares the
+    // few distinct ones.
+    let mut distinct: Vec<&[i32]> = Vec::new();
+    for &placeholder in placeholders {
+        if !distinct.contains(&placeholder) {
+            distinct.push(placeholder);
+        }
+    }
+    let mut positions = Vec::with_capacity(placeholders.len());
+    let mut pos = 0;
+    while pos < ids.len() {
+        let rest = &ids[pos..];
+        if let Some(next) = placeholders.get(positions.len())
+            && rest.starts_with(next)
+        {
+            positions.push(pos..pos + next.len());
+            pos += next.len();
+        } else if distinct.iter().any(|other| rest.starts_with(other)) {
+            return Err(MmError::invalid_input(format!(
+                "prompt index {pos} starts a media placeholder that is not the next media \
+                 item's ({} of {} found)",
+                positions.len(),
+                placeholders.len()
+            )));
+        } else {
+            pos += 1;
+        }
+    }
+    if positions.len() != placeholders.len() {
+        return Err(MmError::invalid_input(format!(
+            "prompt has {} media placeholder(s) but {} media item(s)",
+            positions.len(),
+            placeholders.len()
+        )));
+    }
+    Ok(positions)
 }
 
 #[cfg(test)]
@@ -486,5 +558,90 @@ mod tests {
                 "case {i} should be rejected"
             );
         }
+    }
+
+    /// One id or several: an item's range covers its whole sequence.
+    #[test]
+    fn placeholder_positions_cover_each_items_sequence() {
+        let (image, video): (&[i32], &[i32]) = (&[1], &[3, 2, 4]);
+        let ids = [7, 1, 8, 3, 2, 4, 9, 1];
+        assert_eq!(
+            placeholder_positions(&ids, &[image, video, image]).unwrap(),
+            [1..2, 3..6, 7..8]
+        );
+        // Back to back, and at both ends of the prompt.
+        assert_eq!(
+            placeholder_positions(&[3, 2, 4, 3, 2, 4, 1], &[video, video, image]).unwrap(),
+            [0..3, 3..6, 6..7]
+        );
+        assert!(placeholder_positions(&[7, 8], &[]).unwrap().is_empty());
+    }
+
+    /// With one id per item, the positions are the placeholders that
+    /// `layout_by_placeholder` replaces.
+    #[test]
+    fn one_id_positions_are_the_sources_of_layout_by_placeholder() {
+        let image: &[i32] = &[1];
+        let ids = [7, 1, 1, 8, 1];
+        let layout = layout_by_placeholder(&ids, 1, &[2, 3, 4]).unwrap();
+        let sources: Vec<_> = (layout.segments.iter())
+            .filter_map(|segment| match segment {
+                Segment::Media { src, .. } => Some(src.clone()),
+                Segment::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(
+            placeholder_positions(&ids, &[image, image, image]).unwrap(),
+            sources
+        );
+    }
+
+    /// The host names the sequences of its items only, so the scan reads
+    /// nothing else as a placeholder.
+    #[test]
+    fn ids_that_only_look_like_a_placeholder_are_text() {
+        let (image, video): (&[i32], &[i32]) = (&[1], &[3, 2, 4]);
+        // A lone 2, a 3 2 that no 4 closes, and the image id 1.
+        let ids = [2, 7, 3, 2, 8, 1, 3, 2, 4, 2, 3, 2, 4];
+        assert_eq!(
+            placeholder_positions(&ids, &[video, video]).unwrap(),
+            [6..9, 10..13]
+        );
+        // With an image item, the same 1 is that item's placeholder.
+        assert_eq!(
+            placeholder_positions(&ids, &[image, video, video]).unwrap(),
+            [5..6, 6..9, 10..13]
+        );
+    }
+
+    #[test]
+    fn placeholder_positions_refuse_another_order_or_count() {
+        let (image, video, empty): (&[i32], &[i32], &[i32]) = (&[1], &[3, 2, 4], &[]);
+        let message =
+            |ids: &[i32], placeholders: &[&[i32]]| match placeholder_positions(ids, placeholders) {
+                Err(MmError::InvalidInput { message, .. }) => message,
+                other => panic!("expected InvalidInput, got {other:?}"),
+            };
+        // The prompt has the video first, the items have the image first.
+        assert_eq!(
+            message(&[3, 2, 4, 7, 1], &[image, video]),
+            "prompt index 0 starts a media placeholder that is not the next media item's \
+             (0 of 2 found)"
+        );
+        // One placeholder more than items.
+        assert_eq!(
+            message(&[1, 7, 1], &[image]),
+            "prompt index 2 starts a media placeholder that is not the next media item's \
+             (1 of 1 found)"
+        );
+        // One less.
+        assert_eq!(
+            message(&[1, 7, 3, 2], &[image, video]),
+            "prompt has 1 media placeholder(s) but 2 media item(s)"
+        );
+        assert_eq!(
+            message(&[1, 7], &[image, empty]),
+            "a media placeholder holds no id"
+        );
     }
 }

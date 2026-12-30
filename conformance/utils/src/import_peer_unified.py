@@ -329,8 +329,19 @@ def import_capture_groups(store_root: Path, groups: dict[str, list[tuple[Path, P
             history = store.histories[key]
             previous = {}
             cursor = unified_history._HistoryCursor(history)
-            for identity in history.ordered_capture_ids() if pending["targets"] else ():
+            ordered = history.ordered_capture_ids()
+            preceding = dict(zip(ordered, [None, *ordered[:-1]]))
+            # Published checkpoints stay byte-identical: replay them unchanged until
+            # the first imported or reordered checkpoint, then re-encode from there.
+            rewriting = bool(history.resolved_snapshots)
+            for identity in ordered if pending["targets"] else ():
                 target = pending["targets"].get(identity, pending["original"].get(identity, {}))
+                rewriting = rewriting or identity in pending["targets"] or identity not in pending["capture_hashes"] \
+                    or preceding[identity] != pending["preceding"].get(identity)
+                if not rewriting:
+                    cursor.advance(identity)
+                    previous = target
+                    continue
                 original = pending["original"].get(identity, {})
                 retained = {case for case, record in target.items() if case in original
                             and unified_history._capture_semantics_equal(record, original[case], case)}
@@ -340,8 +351,6 @@ def import_capture_groups(store_root: Path, groups: dict[str, list[tuple[Path, P
                                                        members=members if original else None,
                                                        suppressed=suppressed if original else None)
                 previous = target
-            ordered = history.ordered_capture_ids()
-            preceding = dict(zip(ordered, [None, *ordered[:-1]]))
             for identity, digest in pending["capture_hashes"].items():
                 if (identity in history.captures and preceding[identity] == pending["preceding"][identity]
                         and hashlib.sha256(canonical_typed(history.captures[identity]).encode()).hexdigest() == digest):

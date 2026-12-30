@@ -15,18 +15,20 @@
 //! model, sizes with round instead of floor and has its own pixel pipeline;
 //! neither is implemented here.
 
+use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize::try_resize_rgb;
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor, ProcessedItem, Tensor,
-    TensorData, TokenLayout,
+    TensorData, TokenLayout, decode_rgb_image, try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, buffers, execution};
 
 /// Resolved processor params: ids from `params.json` `vision_encoder`, knobs
 /// from the HF `PixtralProcessor` config.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct PixtralSpec {
     /// `[IMG]`: the chat-template placeholder and every feature position.
     pub image_token_id: i32,
@@ -42,6 +44,9 @@ pub struct PixtralSpec {
     pub image_std: [f32; 3],
     #[serde(default)]
     pub resample: Resampler,
+    /// Apply the EXIF orientation before `convert("RGB")`.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// Mistral Large 4 image processor: HF `PixtralProcessor` pixels and prompt layout.
@@ -190,6 +195,16 @@ impl PixtralProcessor {
 }
 
 impl MmFamilyProcessor for PixtralProcessor {
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
+    /// The image at its own size: the engine pads no image to another's.
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        item.feature = crate::engine_fields::unbatch(item.feature);
+        crate::engine_fields::sized_image(item)
+    }
+
     /// The prompt span `rows * (cols + 1)` that the HF processor call writes;
     /// `rows * cols` of them take embeddings.
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
@@ -230,11 +245,8 @@ impl MmFamilyProcessor for PixtralProcessor {
             .checked_mul(tw)
             .filter(|plane| plane.checked_mul(3).is_some())
             .ok_or_else(|| MmError::limit_exceeded("pixtral: feature size overflows usize"))?;
-        let mut pixel_values = Vec::new();
-        pixel_values
-            .try_reserve_exact(3 * plane)
-            .map_err(|_| MmError::limit_exceeded("pixtral: feature allocation failed"))?;
-        pixel_values.resize(3 * plane, 0.0f32);
+        let mut pixel_values = buffers::try_dirty(3 * plane)
+            .map_err(|_| MmError::allocation_failed("pixtral: feature allocation failed"))?;
         let resized;
         let data = if (th, tw) != (h, w) {
             resized = try_resize_rgb(rgb, h, w, th, tw, self.spec.resample.into())?;
@@ -251,16 +263,16 @@ impl MmFamilyProcessor for PixtralProcessor {
             modality: media.modality(),
             feature_token_count: rows as usize * cols as usize,
             feature: Tensor {
-                shape: vec![1, 3, th, tw],
+                shape: try_vec([1, 3, th, tw])?,
                 data: TensorData::F32(pixel_values),
             },
-            aux: vec![(
-                "image_sizes".to_string(),
+            aux: try_vec([(
+                try_name("image_sizes")?,
                 Tensor {
-                    shape: vec![1, 2],
-                    data: TensorData::I64(vec![th as i64, tw as i64]),
+                    shape: try_vec([1, 2])?,
+                    data: TensorData::I64(try_vec([th as i64, tw as i64])?),
                 },
-            )],
+            )])?,
             geometry: Some(Geometry::Grid([1, rows, cols])),
         })
     }
@@ -293,6 +305,7 @@ mod tests {
             image_mean: [0.481_454_66, 0.457_827_5, 0.408_210_73],
             image_std: [0.268_629_54, 0.261_302_6, 0.275_777_1],
             resample: Resampler::AtenU8,
+            exif_transpose: false,
         }
     }
 

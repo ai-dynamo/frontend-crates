@@ -54,7 +54,9 @@
 //! mode refuses to make.
 
 use super::shared_input::InputView;
+use super::token_input::restore_guided_literals;
 use crate::tool_calling::traits::ToolCallDelta;
+use std::borrow::Cow;
 
 /// The two spellings a required-choice call may use for its argument object.
 ///
@@ -145,6 +147,8 @@ pub struct GuidedJsonCursor {
     /// decoded once, when its closing quote arrives; JSON escape semantics stay
     /// owned by `serde_json`.
     literal_start: Option<usize>,
+    /// Decoded input arrives shielded, so each literal is restored before it is decoded.
+    pub(super) literal_input: bool,
     /// Depth at which a call object's keys sit: 2 under an array root, 1 under a
     /// bare object root.
     key_depth: i32,
@@ -202,6 +206,7 @@ impl GuidedJsonCursor {
             in_string: false,
             escaped: false,
             literal_start: None,
+            literal_input: false,
             key_depth: 1,
             root_seen: false,
             disabled: false,
@@ -219,7 +224,10 @@ impl GuidedJsonCursor {
     /// requests, where the caller re-initialises) must not turn a named cursor into
     /// a required one.
     pub fn reset(&mut self) {
-        *self = Self::in_mode(self.mode.clone());
+        *self = Self {
+            literal_input: self.literal_input,
+            ..Self::in_mode(self.mode.clone())
+        };
     }
 
     /// Calls already on the wire, in emission order.
@@ -478,7 +486,13 @@ impl GuidedJsonCursor {
         let Some(start) = self.literal_start.take() else {
             return;
         };
-        let Ok(literal) = serde_json::from_str::<String>(&payload.slice(start..end + 1)) else {
+        let raw = payload.slice(start..end + 1);
+        let raw = if self.literal_input {
+            Cow::Owned(restore_guided_literals(&raw))
+        } else {
+            raw
+        };
+        let Ok(literal) = serde_json::from_str::<String>(&raw) else {
             return;
         };
         match self.slot {
@@ -639,6 +653,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "harmony")]
     fn segmented_checkpoint_matches_contiguous_cursor_at_every_character() {
         use super::super::shared_input::SharedInput;
         let payload = r#"[{"na\u006de":"f漢","arguments":{"text":"🙂\\\"tail"}}]"#;

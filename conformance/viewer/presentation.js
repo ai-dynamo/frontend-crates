@@ -176,9 +176,14 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
       if (!entry) throw new Error(`Unified applicable input missing: ${family}/${scenario}`);
       const input = entry.input;
       const request = input.request;
+      const init = getField(request, 'init') || {};
       const gold = input.golden.assembled;
+      const expectedError = input.policy.includes('malformed_tool_call') ? 'malformed_tool_call' : null;
+      const usesNativePolicy = getField(init, 'reject_malformed_tool_calls') === true
+        || getField(init, 'finish_at_eos') === true;
       const results = new Map();
-      const comparisons = { golden: { value: ['events', canonicalUnifiedEvents(gold)] } };
+      const comparisons = { golden: { value: expectedError
+        ? ['error', expectedError] : ['events', canonicalUnifiedEvents(gold)] } };
       for (const descriptor of chosen) {
         const { source, control } = descriptor;
         const familySource = familyCaptureSource(source, family);
@@ -199,10 +204,16 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
           // A family declared unavailable in v1 has no Latest capture file.
           failure = { unavailable: { code: 'unsupported_family', detail: 'No registered reasoning + batch tool parser for this family' },
             unavailable_code: metadata.unavailable_categories?.unsupported_family || 'unsupported_family' };
+        } else if (!capture && usesNativePolicy && source.implementation !== 'dynamo_v2') {
+          failure = { unavailable: 'This capture adapter cannot apply the native tool-call policy or confirmed EOS.',
+            unavailable_code: 'unsupported_request_mode' };
         } else if (!capture) {
           failure = source.family_versions ? { unavailable: source.release_choice === 'Latest' ? 'No current capture' : 'No capture for this major', unavailable_code: 'missing_capture' } : missingCapture;
         }
         const failed = Object.hasOwn(failure, 'error');
+        const observedError = getField(getField(getField(capture?.value, 'capture_observation'), 'error'), 'code')
+          || getField(failure.error, 'code');
+        const expectedRejection = failed && expectedError !== null && observedError === expectedError;
         const hasFailure = Object.keys(failure).length > 0;
         const chunks = capture && !hasFailure ? unifiedChunkDeltas(capture.value) : [];
         const captureInput = capture && getField(capture.value, 'capture_input');
@@ -211,9 +222,13 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
           && sameValue(withoutSyntheticFinishStep(captureInput), requestIdentity(request));
         const stream = metadata.selection_policy.unified.capture_contracts?.[source.implementation]?.assembled === 'stream';
         const events = !capture || hasFailure ? null : parseMode === 'split' ? getField(capture.value, 'assembled', []) : stream ? unifiedEvents(capture.value, {recordedFallback: source.implementation === 'dynamo_v2'}) : getField(capture.value, 'assembled', []);
-        const verdict = failed ? 'ERROR' : events === null ? null : classifyUnified(family, gold, events, metadata.unified_leak_markers);
+        const eventVerdict = events === null ? null : classifyUnified(family, gold, events, metadata.unified_leak_markers);
+        const verdict = expectedRejection ? 'MATCH' : failed ? 'ERROR'
+          : expectedError && eventVerdict && eventVerdict !== 'LEAK' ? 'DIVERGE' : eventVerdict;
         let block;
-        if (events === null) {
+        if (expectedRejection) {
+          block = { ...failure, expected_rejection: true };
+        } else if (events === null) {
           block = hasFailure ? failure : missingCapture;
         } else {
           block = { events, verdict };
@@ -233,11 +248,11 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
         const label = source.implementation === 'dynamo_v2' && parseMode
           ? control.label.replace(/recorded history|UnifiedParser/, parseMode === 'unified' ? 'UnifiedParser' : parseMode) : familyLabel;
         results.set(control.key, { chunks, events, verdict, failure, block, syntheticFinish, parseMode, label, version: cellVersion });
-        comparisons[control.key] = { value: events !== null ? ['events', canonicalUnifiedEvents(events)] : failed && (isDynamo || Object.hasOwn(failure, 'error')) ? ['failure'] : ['absent'],
-          leak: Number(verdict === 'LEAK'), err: Number(control.key === 'dynamo' ? failed : Object.hasOwn(failure, 'error')),
+        comparisons[control.key] = { value: expectedRejection ? ['error', expectedError]
+          : events !== null ? ['events', canonicalUnifiedEvents(events)] : failed ? ['failure'] : ['absent'],
+          leak: Number(verdict === 'LEAK'), err: Number(failed && !expectedRejection),
           na: Number(events === null && !Object.hasOwn(failure, 'error')) };
       }
-      const init = getField(request, 'init') || {};
       const chunks = request.chunks.map((chunk, index) => ({ delta_text: getField(chunk, 'delta_text', ''), finish_reason: null,
         ...Object.fromEntries(mappingEntries(chunk).filter(([key]) => ['token_ids', 'admitted_pieces'].includes(key))),
         expected: Object.fromEntries(chosen.map(({ control }) => [control.key, results.get(control.key).chunks[index] || []])) }));
@@ -253,7 +268,8 @@ export async function unifiedPanel(catalog, reader, { selected = null, reference
           init: { starting_state: 'None', tool_output_mode: 'Native', named_tool: null, ...Object.fromEntries(mappingEntries(init)) }, finish_reason: request.finish_reason || 'stop',
           input: { kind: chunks.length || finish ? 'chunks' : 'text', text: request.input, chunks, finish, family: markerFamily },
           candidates: tooltipOrder.map(({ control }) => control.key === 'golden'
-            ? { key: 'golden', label: control.label, impl: 'golden', version: null, parse_mode: 'unified', leak: false, pin_first: true, block: { events: gold } }
+            ? { key: 'golden', label: control.label, impl: 'golden', version: null, parse_mode: 'unified', leak: false, pin_first: true,
+                block: expectedError ? { events: gold, explanation: 'Expected MalformedToolCall.' } : { events: gold } }
             : { key: control.key, label: results.get(control.key).label, impl: control.impl, version: results.get(control.key).version, parse_mode: results.get(control.key).parseMode, leak: results.get(control.key).verdict === 'LEAK', block: results.get(control.key).block }),
           baseline: null, reasons, dynamo_notes: [], refs: [], leak_note: null, na_note: null } };
     }

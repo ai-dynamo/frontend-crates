@@ -10,6 +10,7 @@ use super::guided_channel::{
 };
 use super::guided_cursor::GuidedJsonCursor;
 use super::output::{Kind, UnifiedParserOutput};
+use super::token_input::{restore_guided_literals, shield_guided_literals};
 use crate::tool_calling::arguments::{
     ParsedValue, parsed_json_literal, parsed_json_object, parsed_json_prefix_end,
 };
@@ -1191,11 +1192,29 @@ impl GuidedState {
     }
 
     pub(super) fn restore_named_tool(&mut self, name: Option<String>) {
+        let literal_input = self.cursor.literal_input;
         self.cursor = match &name {
             Some(name) => GuidedJsonCursor::named(name.clone()),
             None => GuidedJsonCursor::new(),
         };
+        self.cursor.literal_input = literal_input;
         self.named_tool = name;
+    }
+
+    // Names decode from the model's text. Arguments and recovered bytes are
+    // shielded again, because the output restores each event once.
+    fn required_elements(&self, payload: &str) -> Option<Vec<GuidedElement>> {
+        if !self.cursor.literal_input {
+            return parse_required_guided_elements(payload);
+        }
+        let mut elements = parse_required_guided_elements(&restore_guided_literals(payload))?;
+        for element in &mut elements {
+            element.raw = shield_guided_literals(&element.raw);
+            if let Some(call) = &mut element.call {
+                call.arguments = shield_guided_literals(&call.arguments);
+            }
+        }
+        Some(elements)
     }
 
     pub(super) fn new(
@@ -3928,7 +3947,7 @@ impl GuidedState {
             return self.settle_streamed_named();
         }
 
-        let Some(elements) = parse_required_guided_elements(&payload) else {
+        let Some(elements) = self.required_elements(&payload) else {
             // This function is called only after the cursor has already streamed a
             // fragment (see the sole caller, `emit_completed_json`'s
             // `self.cursor.has_committed()` guard), so the payload is guided JSON by
@@ -4266,7 +4285,9 @@ impl GuidedState {
                     arguments: raw_payload.clone(),
                 }]
             }),
-            None => parse_required_guided_calls(payload),
+            None => self
+                .required_elements(payload)
+                .and_then(|elements| elements.into_iter().map(|element| element.call).collect()),
         };
 
         let Some(calls) = calls.filter(|calls| !calls.is_empty()) else {

@@ -127,6 +127,7 @@ fn refuses_a_spec_whose_canvas_no_buffer_holds() {
             vision_max_n_token: 4,
             vision_max_wh_ratio: None,
         },
+        exif_transpose: false,
     })
     .unwrap();
     // A 2^31-square canvas for a 1x1 image: refused before the resize allocates it.

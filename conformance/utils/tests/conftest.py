@@ -19,6 +19,12 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "conformance/utils/src"
 FAMILY_ROOT = REPO / "conformance/fixtures-unified-v2/families"
+_CROSS_FAMILY_FIXTURE_TESTS = {
+    "test_cross_family_contract_rejects_prose_only_recipient_case",
+    "test_cross_family_contract_rejects_single_family_mutations",
+    "test_dsml_eof_contract_rejects_invented_success_or_changed_body",
+    "test_original_stores_validate_all_retained_yaml",
+}
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 if str(Path(__file__).parent) not in sys.path:
@@ -179,6 +185,7 @@ def pytest_addoption(parser):
     parser.addoption("--conformance-group", help="disjoint test assignment I/N, zero-based")
     parser.addoption("--publication-url", help="verify the qualified artifact at its deployed HTTP URL")
     parser.addoption("--family", help="select parametrized conformance cases for one parser family")
+    parser.addoption("--cross-family-only", action="store_true", help="select fixture tests without one family owner")
 
 
 def pytest_configure(config):
@@ -190,6 +197,8 @@ def pytest_configure(config):
 
 
 def item_families(item, known):
+    if item.name.partition("[")[0] in _CROSS_FAMILY_FIXTURE_TESTS:
+        return set()
     values = set()
     callspec = getattr(item, "callspec", None)
     if callspec is not None:
@@ -214,10 +223,16 @@ def pytest_runtest_setup(item):
 def needs_publication(item):
     # Closure names include indirect dependencies (e.g. a browser driver).
     return (bool({"published_viewer", "historical_published_viewer", "source_catalog", "native_publisher"}.intersection(item.fixturenames))
-            or item.path.name in {"test_unified_regeneration.py", "test_capture_split_browser.py"}
-            or item.name in {"test_reference_backfills_require_request_bound_version_receipts",
-                             "test_bundled_history_json_snapshots_match_original_yaml",
-                             "test_retained_unified_captures_cover_the_current_corpus"})
+            or item.path.name in {"test_unified_regeneration.py", "test_capture_split_browser.py",
+                                  "test_viewer_publication.py", "test_viewer_snapshot_parity.py",
+                                  "test_check_dev_dependencies.py"}
+            or item.name.partition("[")[0] in {"test_reference_backfills_require_request_bound_version_receipts",
+                                                "test_bundled_history_json_snapshots_match_original_yaml",
+                                                "test_retained_unified_captures_cover_the_current_corpus",
+                                                "test_history_generation_pairs_latest_readers_without_ci_copy",
+                                                "test_serial_parallel_store_and_bundle_bytes",
+                                                "test_rust_ci_full_mode_runs_the_pre_bazel_cargo_set_and_publishes_receipts",
+                                                "test_publication_context_survives_tag_creation_and_rejects_tampering"})
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -230,12 +245,17 @@ def pytest_collection_modifyitems(config, items):
     family = config.getoption("--family")
     include_history = config.getoption("--include-history")
     eligible = [item for item in items
-                if (include_history or not {"history_source", "historical_unified_sources", "historical_published_viewer"}.intersection(item.fixturenames))
+                if (include_history
+                    or not {"history_source", "historical_unified_sources", "historical_published_viewer"}.intersection(item.fixturenames)
+                    or (scope == "publication"
+                        and item.name.partition("[")[0] == "test_history_generation_pairs_latest_readers_without_ci_copy"))
                 and (not scope or needs_publication(item) == (scope == "publication"))]
     known = {path.name for path in FAMILY_ROOT.iterdir() if path.is_dir()}
     labels = {item: item_families(item, known) for item in eligible}
     if family is not None:
         eligible = [item for item in eligible if family in labels[item]]
+    elif config.getoption("--cross-family-only"):
+        eligible = [item for item in eligible if not labels[item]]
     lane_name = os.environ.get("CONFORMANCE_CI_LANE")
     lane = ci_plan.lane_config(lane_name) if lane_name else None
     by_id = defaultdict(deque)

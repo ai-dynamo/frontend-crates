@@ -11,17 +11,21 @@
 //! Configuration is supplied explicitly so both consumers use the same model
 //! revision's rules.
 
-use crate::execution;
+use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize::{self, Filter, Resample};
-use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
+use crate::image::transforms;
+#[cfg(target_arch = "x86_64")]
+use crate::models::qwen_vl::avx2;
+use crate::models::qwen_vl::{Resampler, bf16_bits, has_avx2, normalize_lut};
 use crate::processor::{
     DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, ProcessedItem, Tensor, TensorData,
-    TokenLayout,
+    TokenLayout, decode_rgb_image, try_name, try_vec,
 };
-use crate::{MmError, Result};
+use crate::{MmError, Result, buffers};
 
 /// Resolved vision configuration, with the same field names as SGLang/HF.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct DeepseekV41GeometrySpec {
     #[serde(alias = "patch_size")]
     pub vision_patch_size: u32,
@@ -36,11 +40,14 @@ pub struct DeepseekV41GeometrySpec {
 }
 
 /// Planning parameters resolved from the checkpoint, without serving defaults.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct DeepseekV41Spec {
     pub image_token_id: i32,
     #[serde(flatten)]
     pub geometry: DeepseekV41GeometrySpec,
+    /// Apply the EXIF orientation before `convert("RGB")`.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// DSV4.1 images: metadata-only planning, and the pixel path of the checkpoint's
@@ -70,6 +77,9 @@ pub struct DeepseekV41Spec {
 pub struct DeepseekV41Processor {
     spec: DeepseekV41Spec,
     lut: [u16; 256],
+    /// `(offset, divisor)` when the CPU has AVX2 and `bf16((v - offset) / divisor)`
+    /// gives every `lut` value.
+    affine: Option<(f32, f32)>,
 }
 
 impl DeepseekV41Processor {
@@ -80,9 +90,14 @@ impl DeepseekV41Processor {
                 "deepseek_v41: image_token_id must be nonnegative",
             ));
         }
+        let lut = normalize_lut(Resampler::Pil, 0.5, 0.5).map(bf16_bits);
+        let affine = (127.5, 127.5);
+        let exact = (lut.iter().enumerate())
+            .all(|(v, &x)| bf16_bits((v as f32 - affine.0) / affine.1) == x);
         Ok(Self {
             spec,
-            lut: normalize_lut(Resampler::Pil, 0.5, 0.5).map(bf16_bits),
+            lut,
+            affine: (has_avx2() && exact).then_some(affine),
         })
     }
 
@@ -99,6 +114,33 @@ impl DeepseekV41Processor {
 }
 
 impl MmFamilyProcessor for DeepseekV41Processor {
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
+    /// Patches, the ViT and LLM grids, and the role of each span position
+    /// (start, image, row end, end).
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, int_scalar, ints, rows, scalar, take_aux};
+        let ratio = i64::from(self.spec.geometry.vision_downsample_ratio);
+        let vit_h = int_scalar(&take_aux(&mut item, "n_vit_h")?)?;
+        let vit_w = int_scalar(&take_aux(&mut item, "n_vit_w")?)?;
+        let llm = |vit: i64| {
+            u32::try_from((vit + ratio - 1) / ratio)
+                .map_err(|_| MmError::internal("deepseek_v41 grid is out of range"))
+        };
+        let (llm_h, llm_w) = (llm(vit_h)?, llm(vit_w)?);
+        let types = token_types(llm_h, llm_w).map(i64::from).collect();
+        Ok(vec![
+            batched("llm_grid", true, ints(vec![llm_h.into(), llm_w.into()])),
+            batched("patches_per_image", false, scalar(rows(&item.feature))),
+            flat("patches", false, item.feature),
+            flat("types", true, ints(types)),
+            batched("types_per_image", false, scalar(item.feature_token_count)),
+            batched("vit_grid", true, ints(vec![vit_h, vit_w])),
+        ])
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {
@@ -148,41 +190,45 @@ impl MmFamilyProcessor for DeepseekV41Processor {
             .iter()
             .try_fold(patches, |len, &n| len.checked_mul(n))
             .ok_or_else(|| MmError::limit_exceeded("deepseek_v41: feature size overflows usize"))?;
-        let mut feature = Vec::new();
-        feature
-            .try_reserve_exact(len)
-            .map_err(|_| MmError::limit_exceeded("deepseek_v41: feature allocation failed"))?;
-        feature.resize(len, 0);
-        let resized;
-        let pixels = if (at.height, at.width) != (height, width) {
-            resized = resize::try_resize_rgb(
-                rgb,
-                height,
-                width,
-                at.height,
-                at.width,
-                Resample::Pil(Filter::Bicubic),
-            )?;
-            &resized
-        } else {
-            rgb.as_slice()
-        };
-        self.patchify(pixels, &at, plan.vit_width, &mut feature);
-        let scalar = |value: u32| Tensor {
-            shape: vec![],
-            data: TensorData::I64(vec![i64::from(value)]),
+        let mut feature = buffers::try_dirty(len)
+            .map_err(|_| MmError::allocation_failed("deepseek_v41: feature allocation failed"))?;
+        let resized = ((at.height, at.width) != (height, width))
+            .then(|| {
+                resize::try_resize_rgb(
+                    rgb,
+                    height,
+                    width,
+                    at.height,
+                    at.width,
+                    Resample::Pil(Filter::Bicubic),
+                )
+            })
+            .transpose()?;
+        self.patchify(
+            resized.as_deref().unwrap_or(rgb),
+            &at,
+            plan.vit_width,
+            &mut feature,
+        );
+        if let Some(resized) = resized {
+            buffers::give_back(resized);
+        }
+        let scalar = |name, value: u32| -> Result<_> {
+            let data = TensorData::I64(try_vec([i64::from(value)])?);
+            let shape = Vec::new();
+            Ok((try_name(name)?, Tensor { shape, data }))
         };
         Ok(ProcessedItem {
             modality: Modality::Image,
             feature_token_count: plan.num_image_tokens as usize,
             feature: Tensor {
-                shape: vec![patches, 3, p, p],
+                shape: try_vec([patches, 3, p, p])?,
                 data: TensorData::Bf16(feature),
             },
-            aux: vec![
-                ("n_vit_h".into(), scalar(plan.vit_height)),
-                ("n_vit_w".into(), scalar(plan.vit_width)),
-            ],
+            aux: try_vec([
+                scalar("n_vit_h", plan.vit_height)?,
+                scalar("n_vit_w", plan.vit_width)?,
+            ])?,
             geometry: None,
         })
     }
@@ -195,26 +241,32 @@ impl MmFamilyProcessor for DeepseekV41Processor {
 
 impl DeepseekV41Processor {
     fn patchify(&self, resized: &[u8], at: &Placement, grid_w: u32, out: &mut [u16]) {
-        let p = self.spec.geometry.vision_patch_size as usize;
-        let (grid_w, patch_len) = (grid_w as usize, 3 * p * p);
-        let (rows, cols) = (at.top..at.top + at.height, at.left..at.left + at.width);
-        execution::for_chunks_mut(out, patch_len, |index, patch| {
-            let (py, px) = (index / grid_w * p, index % grid_w * p);
-            for (c, plane) in patch.chunks_exact_mut(p * p).enumerate() {
-                for (y, row) in plane.chunks_exact_mut(p).enumerate() {
-                    let iy = py + y;
-                    for (x, value) in row.iter_mut().enumerate() {
-                        let ix = px + x;
-                        let pixel = if rows.contains(&iy) && cols.contains(&ix) {
-                            resized[((iy - at.top) * at.width + ix - at.left) * 3 + c]
-                        } else {
-                            127
-                        };
-                        *value = self.lut[usize::from(pixel)];
-                    }
-                }
-            }
-        });
+        let lut = &self.lut;
+        let ps = self.spec.geometry.vision_patch_size as usize;
+        let affine = self.affine.filter(|_| ps >= 8);
+        transforms::lut_patches_with(
+            resized,
+            (at.height, at.width),
+            (at.top, at.left),
+            ps,
+            grid_w as usize,
+            [lut, lut, lut],
+            127,
+            out,
+            |patch, src, width| {
+                let Some(affine) = affine else {
+                    return false;
+                };
+                #[cfg(target_arch = "x86_64")]
+                // SAFETY: `affine` is set only on a CPU with AVX2.
+                unsafe {
+                    avx2::bf16_patch(src.as_flattened(), width * 3, ps, patch, affine)
+                };
+                #[cfg(not(target_arch = "x86_64"))]
+                let _ = (patch, src, width, affine);
+                true
+            },
+        );
     }
 }
 
@@ -278,12 +330,18 @@ impl DeepseekV41ImagePlan {
     /// These are not vocabulary ids: every expanded id is `image_token_id`.
     /// Iteration does not allocate; consumers choose whether to materialize it.
     pub fn token_types(&self) -> impl Iterator<Item = u8> + '_ {
-        std::iter::once(0)
-            .chain((0..self.llm_height).flat_map(|_| {
-                std::iter::repeat_n(1, self.llm_width as usize).chain(std::iter::once(2))
-            }))
-            .chain(std::iter::once(3))
+        token_types(self.llm_height, self.llm_width)
     }
+}
+
+fn token_types(height: u32, width: u32) -> impl Iterator<Item = u8> {
+    std::iter::once(0)
+        .chain(
+            (0..height).flat_map(move |_| {
+                std::iter::repeat_n(1, width as usize).chain(std::iter::once(2))
+            }),
+        )
+        .chain(std::iter::once(3))
 }
 
 impl DeepseekV41GeometrySpec {
@@ -398,4 +456,40 @@ pub fn plan_image_grid(
         llm_width: dimension(lw)?,
         num_image_tokens: dimension(count)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The AVX2 writer gives the table's bits on the patches inside the image,
+    /// and the table writes the patches that hold canvas pixels.
+    #[test]
+    fn patchify_formula_matches_table() {
+        let spec: DeepseekV41Spec = serde_json::from_value(serde_json::json!({
+            "image_token_id": 100, "vision_patch_size": 14, "vision_downsample_ratio": 3,
+            "vision_min_pixels": 0, "vision_max_n_token": 1024
+        }))
+        .unwrap();
+        let formula = DeepseekV41Processor::new(spec.clone()).unwrap();
+        assert_eq!(formula.affine.is_some(), has_avx2());
+        let table = DeepseekV41Processor {
+            affine: None,
+            ..DeepseekV41Processor::new(spec).unwrap()
+        };
+        let at = Placement {
+            height: 40,
+            width: 50,
+            top: 9,
+            left: 3,
+        };
+        let rgb: Vec<u8> = (0..at.height * at.width * 3)
+            .map(|i| (i * 7) as u8)
+            .collect();
+        let len = 4 * 4 * 3 * 14 * 14;
+        let (mut fast, mut slow) = (vec![0; len], vec![0; len]);
+        formula.patchify(&rgb, &at, 4, &mut fast);
+        table.patchify(&rgb, &at, 4, &mut slow);
+        assert_eq!(fast, slow);
+    }
 }

@@ -11339,3 +11339,70 @@ records:
       chunks:
       - expected: []
       - expected: []
+  structured_response_reasoning_closer_in_string:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab
+    output:
+      assembled:
+      - kind: text
+        text: '{"note":"</mm:think>"}'
+      chunks:
+      - expected:
+        - kind: text
+          text: '{"note":"</mm:think>"}'
+      - expected: []
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    case_key: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59
+    output:
+      assembled:
+      - kind: reasoning
+        text: Plan.
+      - kind: text
+        text: '{"note":"</mm:think>"}'
+      chunks:
+      - expected:
+        - kind: reasoning
+          text: Plan.
+        - kind: text
+          text: '{"note":"</mm:think>"}'
+      - expected: []
+  reject_native_tool_complete:
+    case_key: UNIFIED.5-reject_native_tool_complete
+    request: d62218be3f195b78fd34a83264c196da2674a7f93092c0f06d67275c4749fa8b
+    output:
+      assembled:
+      - kind: tool_call
+        name: get_weather
+        arguments: '{"city":"Paris"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: get_weather
+          arguments: '{"city":"Paris"}'
+          complete: true
+      - expected: []
+  reject_native_tool_confirmed_eos:
+    case_key: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 4709076b5b2fbcaa67f5eef1a24fd2182204e14d050f1d299b06431fd835fdde
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_incomplete_body_at_eos:
+    case_key: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: 8f272f370b08166bc8636a0784610c759d093ac5504dcc1dd7c209db669e3e91
+    error:
+      code: malformed_tool_call
+      detail: 'native finish_at_eos: malformed tool call: unterminated tool call'
+  reject_native_tool_truncated:
+    case_key: UNIFIED.5-reject_native_tool_truncated
+    request: 52ccd404b79b01f488d21d3f33dc689b2593c87034212893665cc69d05d3d41e
+    error:
+      code: malformed_tool_call
+      detail: 'native finish: malformed tool call: unterminated tool call'
+  reject_native_tool_wrapper_text:
+    case_key: UNIFIED.5-reject_native_tool_wrapper_text
+    request: 10452fee54ae80de8248230884e2b54c4fb832745979e4e00aae0277c7c04017
+    error:
+      code: malformed_tool_call
+      detail: 'native push: malformed tool call: unexpected text in tool-call block'

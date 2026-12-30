@@ -2062,6 +2062,28 @@ requests:
 
       <|channel|>final<|message|>Done<|return|>'
     tools: tools_9db8284c68087826
+  083e5264d203b51148910ec7b65f984a1ca63f2b2c833ce31d267478ce020f45:
+    input: <|channel|>final<|message|>{"note":"<|end|>"}<|return|>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - <|channel|>final<|message|>[]<|return|>
+        - <|channel|>final<|message|>{"note":<|return|>
+        - <|channel|>final<|message|>{"note":1}<|return|>
+        - <|channel|>final<|message|>{}<|return|>
+        - <|channel|>final<|message|>{"note":"x","analysis":"leaked"}<|return|>
+    tools: tools_9db8284c68087826
   088ace30c8072d8eecaf333eb31373f14b563ecdbd5c30b1754eb4c8e00e25fa:
     input: <|start|>assistant to=functions.get_weather<|channel|>commentary <|message|>{"city":"Paris"}
     tools: tools_9db8284c68087826
@@ -3732,6 +3754,28 @@ requests:
     tools: tools_9db8284c68087826
   8bac86fa07c14cbbea32bd50a4a895e18140abfa1cd15df14c3c4e2cf7df9b8c:
     input: '<|start|>assistant<|channel|>commentary to=functions.f <|constrain|>json<|message|>{"x": "1"}<|call|><|channel|>final<|message|> then <|return|><|start|>assistant<|channel|>commentary to=functions.g <|constrain|>json<|message|>{"y": "2"}<|call|>'
+    tools: tools_9db8284c68087826
+  8c01cedaeaca9c33c59d33549abf51f9248ab760d2974d71009e401767576b34:
+    input: <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":"<|end|>"}<|return|>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>[]<|return|>
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":<|return|>
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":1}<|return|>
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{}<|return|>
+        - <|channel|>analysis<|message|>Plan.<|end|><|start|>assistant<|channel|>final<|message|>{"note":"x","analysis":"leaked"}<|return|>
     tools: tools_9db8284c68087826
   8d252764585bc2bbc38ac469ff028bcb1e9afdabfc3b1c3608564171b6589465:
     input: '<|start|>assistant<|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value": -7}<|call|>'
@@ -10488,7 +10532,7 @@ cases:
     - I3
     - I5
     - I7
-    description: 'A framed assistant analysis call to the built-in python recipient carries raw print(1) and ends with tool handoff, following openai-harmony''s documented Python-tool convention. The offered string schema preserves the raw Python body as a JSON string argument value.'
+    description: A framed assistant analysis call to the built-in python recipient carries raw print(1) and ends with tool handoff, following openai-harmony's documented Python-tool convention. The offered string schema preserves the raw Python body as a JSON string argument value.
     display_id: UNIFIED.gpt_oss-native_builtin_python_raw
     request: 926b3bd2ef37d84f3f69cb8215ce3dbc60b3564ea0f788269d930541afd3adf8
     golden:
@@ -10895,3 +10939,25 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  structured_response_reasoning_closer_in_string:
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 083e5264d203b51148910ec7b65f984a1ca63f2b2c833ce31d267478ce020f45
+    golden:
+    - kind: text
+      text: '{"note":"<|end|>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 8c01cedaeaca9c33c59d33549abf51f9248ab760d2974d71009e401767576b34
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"<|end|>"}'

@@ -1,0 +1,38 @@
+--- a/crate_universe/extensions.bzl
++++ b/crate_universe/extensions.bzl
+@@ -646,12 +646,12 @@
+         splice_outputs = splice_workspace_manifest(
+             repository_ctx = module_ctx,
+             cargo_bazel_fn = cargo_bazel_fn,
+-            cargo_lockfile = cargo_lockfile,
++            cargo_lockfile = module_ctx.path(cfg.cargo_lockfile_seed) if cfg.cargo_lockfile_seed else cargo_lockfile,
+             splicing_manifest = splicing_manifest,
+             config_path = config_file,
+             output_dir = tag_path.get_child("splicing-output"),
+             debug_workspace_dir = tag_path.get_child("splicing-workspace"),
+-            skip_cargo_lockfile_overwrite = cfg.skip_cargo_lockfile_overwrite,
++            skip_cargo_lockfile_overwrite = cfg.skip_cargo_lockfile_overwrite and not cfg.cargo_lockfile_seed,
+             nonhermetic_root_bazel_workspace_dir = nonhermetic_root_bazel_workspace_dir,
+             repository_name = cfg.name,
+         )
+@@ -1151,6 +1151,10 @@
+             # the implementation function of the module extension when the file has changed.
+             if cfg.cargo_lockfile:
+                 module_ctx.watch(cfg.cargo_lockfile)
++            if cfg.cargo_lockfile_seed:
++                if cfg.cargo_lockfile:
++                    fail("cargo_lockfile_seed and cargo_lockfile are mutually exclusive")
++                module_ctx.watch(cfg.cargo_lockfile_seed)
+             if cfg.cargo_config:
+                 module_ctx.watch(cfg.cargo_config)
+             if hasattr(cfg, "manifests"):
+@@ -1228,6 +1232,9 @@
+ _FROM_COMMON_ATTRS = {
+     "cargo_config": CRATES_VENDOR_ATTRS["cargo_config"],
+     "cargo_lockfile": CRATES_VENDOR_ATTRS["cargo_lockfile"],
++    "cargo_lockfile_seed": attr.label(
++        doc = "An existing Cargo lockfile to seed the spliced workspace without modifying the original file.",
++    ),
+     "generate_binaries": CRATES_VENDOR_ATTRS["generate_binaries"],
+     "generate_build_scripts": CRATES_VENDOR_ATTRS["generate_build_scripts"],
+     "host_tools": attr.label(

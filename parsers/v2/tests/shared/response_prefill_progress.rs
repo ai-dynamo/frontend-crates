@@ -250,6 +250,7 @@ fn parts(named: bool) -> (&'static str, &'static str) {
 #[test]
 fn response_prefill_native_body_cannot_become_the_guided_payload() {
     for (family, header, trailer, literal_prefix, visible_prefix) in [
+        #[cfg(feature = "harmony")]
         (
             "gpt_oss",
             "<|start|>assistant<|channel|>commentary to=functions.ignored <|constrain|>json<|message|>",
@@ -257,6 +258,7 @@ fn response_prefill_native_body_cannot_become_the_guided_payload() {
             "I mean <|start|>assistant<|channel|>analysis<|message|>self literal<|end|>",
             "I mean <|start|>assistant<|channel|>analysis<|message|>self literal<|end|>",
         ),
+        #[cfg(feature = "harmony")]
         (
             "gpt_oss",
             "<|start|>assistant to=functions.ignored<|channel|>commentary<|message|>",
@@ -363,6 +365,7 @@ fn response_prefill_native_body_cannot_become_the_guided_payload() {
                             expected,
                             "{family} {policy:?} named={named} array={array} character chunks"
                         );
+                        #[cfg(feature = "harmony")]
                         if family == "gpt_oss" {
                             let ids =
                                 dynamo_parsers_v2::tool_calling::harmony::encode_harmony(&input)

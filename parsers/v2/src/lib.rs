@@ -11,6 +11,7 @@ pub use tool_calling::debug::{DEBUG_ENV, debug_enabled};
 pub use tool_calling::dsml::DeepSeekV4ToolStreamParser;
 pub use tool_calling::gemma4::Gemma4ToolStreamParser;
 pub use tool_calling::glm47::Glm47ToolStreamParser;
+#[cfg(feature = "harmony")]
 pub use tool_calling::harmony::{
     HarmonyToolStreamParser, ToolStreamResult, assemble_tool_calls, decode_harmony, encode_harmony,
 };
@@ -34,9 +35,11 @@ pub use tool_calling::{
 pub use tool_calling::{CalledFunctionStream, ToolCallResponseChunk, ToolCallType};
 // One state machine per stream owning reasoning + content + tool calls, emitting
 // ONE ordered event stream (see `unified`).
-pub use unified::{ArgumentFraming, MalformedToolCall, MalformedToolCallPolicy, ToolCallPolicy};
 pub use unified::{
-    CommittedCall, GuidedJsonCursor, InvalidGuidedPayload, InvalidGuidedPayloadKind,
+    ArgumentFraming, MalformedToolCall, MalformedToolCallPolicy, ResponseFraming, ToolCallPolicy,
+};
+pub use unified::{
+    CommittedCall, DecodedPiece, GuidedJsonCursor, InvalidGuidedPayload, InvalidGuidedPayloadKind,
     InvalidGuidedPayloadPolicy, REGISTERED_UNIFIED_FAMILIES, TOKEN_NATIVE_UNIFIED_FAMILIES,
     UnifiedEvent, UnifiedParser, UnifiedParserContinuation, UnifiedParserEvent, UnifiedParserExt,
     UnifiedParserFactory, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,

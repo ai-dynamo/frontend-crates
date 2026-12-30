@@ -36,3 +36,11 @@ pub use triggered_tags::TriggeredTagsConfig;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+fn xgrammar_verifier() -> std::path::PathBuf {
+    // Bazel runfiles include the verifier but may omit the v1 package directory.
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .with_file_name("v2")
+        .join("tests/check_structural_tag_xgrammar.py")
+}

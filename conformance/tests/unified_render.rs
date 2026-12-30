@@ -902,19 +902,52 @@ fn render_unified_conformance_html() {
             let (got, captured_rows, error) =
                 match capture_native_case(&file.family, &schedule, &case.init, &case_tools) {
                     Ok((got, rows, _raw)) => (got, rows, None),
-                    Err(capture::CaptureFailure::Error(error)) => {
-                        (Vec::new(), Vec::new(), Some(error))
+                    Err(failure) => {
+                        (
+                            Vec::new(),
+                            Vec::new(),
+                            Some(failure.error_observation().unwrap_or_else(|| {
+                                panic!("native capture unavailable: {failure:?}")
+                            })),
+                        )
                     }
-                    Err(failure) => panic!("native capture unavailable: {failure:?}"),
                 };
-            let dclass = if error.is_some() {
+            let expects_rejection = case
+                .policy
+                .iter()
+                .any(|policy| policy == capture::MALFORMED_TOOL_CALL);
+            let rejected = error
+                .as_ref()
+                .and_then(|error| error.get("code"))
+                .is_some_and(|code| code == capture::MALFORMED_TOOL_CALL);
+            let dclass = if expects_rejection && rejected {
+                "MATCH"
+            } else if expects_rejection || error.is_some() {
                 "ERROR"
             } else {
                 classify(&file.family, &case.golden, &got)
             };
+            if expects_rejection || case.init.reject_malformed_tool_calls || case.init.finish_at_eos
+            {
+                assert_eq!(
+                    dclass,
+                    "MATCH",
+                    "{id}: expected {:?}, got events {got:?} and error {error:?}",
+                    if expects_rejection {
+                        capture::MALFORMED_TOOL_CALL
+                    } else {
+                        "GOLDEN events"
+                    }
+                );
+            }
             let actual = error
                 .as_ref()
-                .map(|e| format!("ERROR: {e}"))
+                .map(|e| {
+                    let detail = e
+                        .as_str()
+                        .or_else(|| e.get("detail").and_then(Value::as_str));
+                    format!("ERROR: {}", detail.unwrap_or("unknown parser error"))
+                })
                 .unwrap_or_else(|| got.iter().map(Ev::render).collect::<Vec<_>>().join("  |  "));
             if dclass != "MATCH" {
                 golden_differences.push(format!(
@@ -994,7 +1027,11 @@ fn render_unified_conformance_html() {
                 "Dynamo today (native unified, LIVE)",
                 &case.input,
                 &case.golden,
-                &events_html(&got),
+                &if error.is_some() {
+                    esc(&actual)
+                } else {
+                    events_html(&got)
+                },
                 if dclass == "MATCH" {
                     "match"
                 } else {
@@ -1121,7 +1158,9 @@ struct CaptureDoc {
 #[derive(Deserialize)]
 struct CaptureCase {
     #[serde(default)]
-    error: Option<String>,
+    error: Option<Value>,
+    #[serde(default)]
+    capture_observation: Option<Value>,
     #[serde(default)]
     assembled: Vec<Ev>,
     #[serde(default)]
@@ -1309,8 +1348,19 @@ fn compare_committed_dynamo_capture_for_family(
                         }
                         value
                     }
-                    Err(capture::CaptureFailure::Error(error))
-                        if committed.error.as_ref() == Some(&error) =>
+                    Err(failure)
+                        if committed.error.is_some()
+                            && failure.error_observation().as_ref().is_some_and(|actual| {
+                                let expected = if actual.is_object() {
+                                    committed
+                                        .capture_observation
+                                        .as_ref()
+                                        .and_then(|value| value.get("error"))
+                                } else {
+                                    committed.error.as_ref()
+                                };
+                                Some(actual) == expected
+                            }) =>
                     {
                         continue;
                     }

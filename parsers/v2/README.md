@@ -4,6 +4,13 @@ Rust parsers for ordered reasoning, text, and tool-call output. Includes Unified
 
 This guide covers parser goals, grammar families, and contributor workflows for both [v1](../v1/) and v2.
 
+The default `harmony` feature enables GPT-OSS/Harmony parsing. To omit
+`openai-harmony` and its runtime and image dependencies, set
+`default-features = false` on every dependency edge to `dynamo-parsers-v2`
+and leave `harmony` disabled. The Unified registry then omits `gpt_oss` and
+`harmony`, and the tool-only registry omits `harmony` and `harmony_text`.
+Requesting these built-ins returns an error naming the required feature.
+
 **Crate versions and corpus names differ.** `dynamo-parsers` / `dynamo_v1` is the batch/jail implementation. `dynamo-parsers-v2` / `dynamo_v2` includes incremental tool-only and Unified parsers. In conformance, **streaming v1** means non-Unified (`TOOLCALLING.streamv1.*`, now retired); **v2** means Unified (`fixtures-unified-v2`). Both parser implementation generations now use Unified conformance YAML; the old corpus is removed. See [migration terminology](../../docs/PARSERS-V2-MIGRATION-PLAN.md#terminology) for the naming history.
 
 **Pin and test the version you integrate.** Dynamo uses this published crate for compatible configurations, but its `0.x` API can change between minor releases. The [Dynamo routing guide](https://github.com/ai-dynamo/dynamo/blob/main/docs/fern/pages/use-cases/tool-calling-and-reasoning/troubleshooting-tool-calls.md#parser-generation-routing) owns serving selection. Hosts that consume registration descriptors can discover new families after a dependency upgrade and rebuild; registrations do not by themselves establish model or backend qualification.
@@ -73,6 +80,8 @@ Shared prose scanners treat reasoning and tool-call markers as structural by def
 The setting is read on first use of the shared prose quote tracker and cached for the process. It applies to every parser using that tracker, including Unified and tool-only entry points; it cannot be selected per request or family. Native control-token rules, such as Beam and Harmony framing, remain in effect. Guided modes that use the shared prose tracker follow this setting.
 
 Under the default policy, a quoted reasoning closer such as `"</think>"` can end reasoning, and a quoted complete tool call can emit a tool-call event. The quote characters themselves remain ordinary text. Quotes and markers inside an actual tool argument remain argument data under that family's grammar. The default matches the first-delimiter quote policy used by stock SGLang's Qwen3 and DeepSeek-R1 reasoning parsers; it does not establish full parser parity or guarantee training/serving token round trips.
+
+A request that constrains the answer to one JSON document (`response_format`, or guided JSON outside a tool call) changes this for that answer. Call `UnifiedParser::set_response_framing(ResponseFraming::ConstrainedJson)` before the first push. When the first visible answer text opens a JSON object, array or string, reasoning and tool markers inside that document's strings stay text. Reasoning before the document is parsed as described above, and so is everything after the document closes or from its first byte that is not JSON; a `{` or `[` right before that byte is parsed with it, so a marker such as `[TOOL_CALLS]` is read whole. A top-level number, `true`, `false` or `null` has no string and is parsed as before. The default, `ResponseFraming::Lenient`, leaves this section's behavior unchanged. The setting is kept across `reset()`. GPT-OSS keeps markers inside a JSON object, array or string message body with or without the setting. Beam does so for an object or an array, and for a top-level string only with the setting.
 
 This setting belongs to v2 scanners. The v1 `BasicReasoningParser` already ends an open reasoning span at its closer despite surrounding prose quotes; this flag does not change v1 behavior.
 

@@ -4270,6 +4270,28 @@ requests:
     - 15
     - 19
     finish_step: true
+  908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959:
+    input: '{"note":"</think>"}'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - '[]'
+        - '{"note":'
+        - '{"note":1}'
+        - '{}'
+        - '{"note":"x","analysis":"leaked"}'
+    tools: tools_9db8284c68087826
   92392160ba79eda5d0af431fb0e298efd09a29d658d31af6a5f36c24632f5129:
     init:
       starting_state: Reasoning
@@ -5484,6 +5506,28 @@ requests:
     - 18
     - 36
     finish_step: true
+  d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432:
+    input: Plan.</think>{"note":"</think>"}
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - Plan.</think>[]
+        - 'Plan.</think>{"note":'
+        - Plan.</think>{"note":1}
+        - Plan.</think>{}
+        - Plan.</think>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
   d09b8dd2fb228b7cbb62f779af12f3e14d6a5c4a9e5af164b07e5741c1609498:
     input: <｜DSML｜tool_calls><｜DSML｜invoke name="capture_payload"><｜DSML｜parameter name="const_text" string="true">null</｜DSML｜parameter><｜DSML｜parameter name="enum_text" string="true">null</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
     tools: tools_9f0d61d69494be95
@@ -6192,6 +6236,50 @@ requests:
     - 15
     - 19
     finish_step: true
+  93eea488431470e7670042e000805cf3dcd393e1959a38c890b53149a2d6731c:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="city" string="true">Paris</｜DSML｜parameter>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  9d331f57452a3895cdea2ef8ae65c18086355df0b4698e2eefbdf301d9acc202:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="city" string="true">Paris</｜DSML｜parameter>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  af514bcbe9a16d57f36e9e1fac176067993ad62d1aafb7e6bc5e86a03d24748c:
+    input: <｜DSML｜tool_calls>garbage</｜DSML｜tool_calls>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  b97269d4d10a13ce69c26d2b5464118ed9125aa2afae30da0e637e61853c05d3:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="city" string="true">Paris</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    tools: tools_cbf47ccf5fd2ef00
+  fa433fa506fb7630ddb33372686b10bc4408df763ed825d2e6da88836fa0041f:
+    input: <｜DSML｜tool_calls><｜DSML｜invoke name="get_weather"><｜DSML｜parameter name="city" string="true">Par
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
 cases:
   tool_only:
     historical_ids:
@@ -11011,3 +11099,62 @@ cases:
     golden:
     - kind: reasoning
       text: Let me think, I should run this command "grep -v '
+  structured_response_reasoning_closer_in_string:
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: 908e81095edb3d1f93178a4aea2672e275100ceb9364c6af799d694b3cb65959
+    golden:
+    - kind: text
+      text: '{"note":"</think>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: d07e2385cea2b2217b974b6456420e460a9cdcea683b16f659a60df5dc458432
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"</think>"}'
+  reject_native_tool_complete:
+    description: A complete native call parses under Reject.
+    display_id: UNIFIED.5-reject_native_tool_complete
+    request: b97269d4d10a13ce69c26d2b5464118ed9125aa2afae30da0e637e61853c05d3
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_confirmed_eos:
+    description: Confirmed model EOS follows the native grammar's call recovery rule.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 9d331f57452a3895cdea2ef8ae65c18086355df0b4698e2eefbdf301d9acc202
+    golden: []
+  reject_native_tool_incomplete_body_at_eos:
+    description: Confirmed model EOS rejects an argument cut off inside its value.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: fa433fa506fb7630ddb33372686b10bc4408df763ed825d2e6da88836fa0041f
+    golden: []
+  reject_native_tool_truncated:
+    description: Ordinary finish returns MalformedToolCall for a truncated native call.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_truncated
+    request: 93eea488431470e7670042e000805cf3dcd393e1959a38c890b53149a2d6731c
+    golden: []
+  reject_native_tool_wrapper_text:
+    description: A closed wrapper containing stray text returns MalformedToolCall.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_wrapper_text
+    request: af514bcbe9a16d57f36e9e1fac176067993ad62d1aafb7e6bc5e86a03d24748c
+    golden: []

@@ -43,10 +43,21 @@ const END_OF_MSG_TOKEN: &str = "<|end_of_msg|>";
 const MEDIA_PAD: &str = "<|media_pad|>";
 const VALID_THINKING_EFFORTS: &[&str] = &["low", "high", "max"];
 
-#[derive(Debug, Clone, Copy)]
-enum KimiVersion {
+/// Native Kimi checkpoint encoding selected from the model identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KimiVersion {
     K3,
     K31,
+}
+
+impl KimiVersion {
+    /// Construct a formatter without repeating model detection.
+    pub fn formatter(self, exclude_tools_when_tool_choice_none: bool) -> KimiK3Formatter {
+        KimiK3Formatter {
+            version: self,
+            exclude_tools_when_tool_choice_none,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -57,18 +68,12 @@ pub struct KimiK3Formatter {
 
 impl KimiK3Formatter {
     pub fn new(exclude_tools_when_tool_choice_none: bool) -> Self {
-        Self {
-            exclude_tools_when_tool_choice_none,
-            version: KimiVersion::K3,
-        }
+        KimiVersion::K3.formatter(exclude_tools_when_tool_choice_none)
     }
 
-    /// K3.1 shares the K3 encoding and thinking-effort values.
+    /// K3.1 permits BPE merges across adjacent text parts without reasoning.
     pub fn new_k31(exclude_tools_when_tool_choice_none: bool) -> Self {
-        Self {
-            version: KimiVersion::K31,
-            ..Self::new(exclude_tools_when_tool_choice_none)
-        }
+        KimiVersion::K31.formatter(exclude_tools_when_tool_choice_none)
     }
 
     fn build_prompt(&self, req: &dyn OAIChatLikeRequest) -> Result<RenderedPrompt> {
@@ -76,11 +81,20 @@ impl KimiK3Formatter {
         let Value::Array(messages) = messages else {
             anyhow::bail!("Kimi K3 messages must be an array");
         };
-        let messages = normalize_tool_result_messages(messages)?;
+        let mut messages = normalize_tool_result_messages(messages)?;
+        if self.version == KimiVersion::K31 {
+            for message in &mut messages {
+                join_text_parts(message)?;
+            }
+        }
 
         let tool_choice = req.tool_choice().map(json_value).transpose()?;
         let (tool_choice_kind, named_tool) = resolve_tool_choice(tool_choice.as_ref())?;
-        let mut tools = req.tools().map(json_value).transpose()?;
+        let mut tools = req
+            .tools()
+            .map(crate::template::tools_before_schema_backfill)
+            .map(json_value)
+            .transpose()?;
         // A named tool_choice may target a message-level declaration that
         // never appears in the top-level list.
         if let Some(named_tool) = named_tool
@@ -393,6 +407,7 @@ fn resolve_thinking_effort<'a>(
     request_effort: Option<&'a str>,
 ) -> Result<Option<&'a str>> {
     let default_effort = crate::emit_default_thinking_effort(args)?.then_some("max");
+    let request_effort = request_effort.filter(|effort| !matches!(*effort, "medium" | "xhigh"));
     let effort = match args.and_then(|args| args.get("thinking_effort")) {
         Some(native) => native.as_str().or(request_effort),
         None => request_effort.or_else(|| args?.get("reasoning_effort")?.as_str()),
@@ -508,6 +523,41 @@ fn value_as_body_text(value: &Value) -> Result<String> {
             .join("\n")),
         other => compact_json(other),
     }
+}
+
+/// K3.1's encoding_k3.py joins all-text content unless the turn carries
+/// reasoning. Keep mixed media and reasoning turns segmented as in K3.
+fn join_text_parts(message: &mut Value) -> Result<()> {
+    let Some(parts) = message.get("content").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    if parts.len() < 2
+        || ["reasoning_content", "reasoning"]
+            .iter()
+            .any(|key| message[*key].as_str().is_some_and(|text| !text.is_empty()))
+    {
+        return Ok(());
+    }
+    let mut joined = String::new();
+    let mut parts = parts.iter();
+    while let Some(part) = parts.next() {
+        if part["type"] != "text" {
+            return Ok(());
+        }
+        let Some(text) = part["text"].as_str() else {
+            // Mixed content uses the per-part renderer even if media comes last.
+            if parts.any(|part| part["type"] != "text") {
+                return Ok(());
+            }
+            return Err(PromptRenderError::invalid_request(
+                "Kimi K3.1 text part requires a string",
+            )
+            .into());
+        };
+        joined.push_str(text);
+    }
+    message["content"] = joined.into();
+    Ok(())
 }
 
 fn render_content_segments(
@@ -2142,6 +2192,171 @@ mod tests {
         );
     }
 
+    fn declared_tools(rendered: &str) -> &str {
+        rendered
+            .split_once("```json\n")
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn typed_request_preserves_tool_schemas_before_backfill() {
+        let request = typed(json!({
+            "model": "kimi-k3",
+            "messages": [{"role": "user", "content": "Look it up"}],
+            "tools": [
+                {"type": "function", "function": {"name": "missing"}},
+                {"type": "function", "function": {"name": "null_desc", "description": null}},
+                {"type": "function", "function": {"name": "empty_desc", "description": "", "parameters": {}}},
+                {"type": "function", "function": {"name": "partial", "parameters": {"type": "object"}}},
+                {"type": "function", "function": {
+                    "name": "described", "description": "Search",
+                    "parameters": {"properties": {"x": {"type": "string", "description": "nested"}}}
+                }},
+                {"type": "custom", "custom": {"name": "run"}}
+            ]
+        }));
+
+        for formatter in [fmt(), KimiK3Formatter::new_k31(true)] {
+            let rendered = formatter.render(&request).unwrap();
+            let tools: Value = serde_json::from_str(declared_tools(&rendered)).unwrap();
+            assert_eq!(tools[0]["function"], json!({"name": "missing"}));
+            // The typed protocol treats null as absent.
+            assert_eq!(tools[1]["function"], json!({"name": "null_desc"}));
+            assert_eq!(
+                tools[2]["function"],
+                json!({"name": "empty_desc", "description": "", "parameters": {}})
+            );
+            assert_eq!(
+                tools[3]["function"],
+                json!({"name": "partial", "parameters": {"type": "object"}})
+            );
+            assert_eq!(
+                tools[4]["function"],
+                json!({
+                    "name": "described", "description": "Search",
+                    "parameters": {"properties": {"x": {"type": "string", "description": "nested"}}}
+                })
+            );
+            assert_eq!(
+                tools[5],
+                json!({"type": "function", "function": {
+                    "name": "run", "parameters": dynamo_protocols::types::custom_tool_parameters()
+                }})
+            );
+        }
+    }
+
+    #[test]
+    fn declares_selected_catalog_even_when_only_one_tool_is_callable() {
+        // Like Dynamo's Chat adapter with allowed_tools, expose the declared
+        // catalog through tools() and only callable tools through raw_tools().
+        struct Adapter(MiniValue);
+
+        impl OAIChatLikeRequest for Adapter {
+            fn model(&self) -> String {
+                "kimi-k3".into()
+            }
+            fn messages(&self) -> MiniValue {
+                MiniValue::from_serialize(json!([{"role": "user", "content": "hello"}]))
+            }
+            fn tools(&self) -> Option<MiniValue> {
+                Some(self.0.clone())
+            }
+            fn raw_tools(&self) -> Option<MiniValue> {
+                Some(MiniValue::from_serialize(
+                    json!([{"type": "function", "function": {"name": "lookup"}}]),
+                ))
+            }
+            fn should_add_generation_prompt(&self) -> bool {
+                true
+            }
+        }
+
+        let catalog = json!([
+            {"type": "function", "function": {"name": "lookup"}},
+            {"type": "function", "function": {"name": "delete", "description": "", "parameters": {}}}
+        ]);
+        let adapter = Adapter(crate::may_be_fix_tool_schema(catalog.clone()).unwrap());
+        // Reading the template view first must not change the shared catalog.
+        let template = json_value(adapter.tools().unwrap()).unwrap();
+        assert_eq!(template[0]["function"]["description"], "");
+        assert_eq!(
+            template[1]["function"]["parameters"],
+            json!({"type":"object","properties":{}})
+        );
+        for formatter in [fmt(), KimiK3Formatter::new_k31(true)] {
+            let rendered = formatter.render(&adapter).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(declared_tools(&rendered)).unwrap(),
+                catalog
+            );
+        }
+        for empty in [Value::Null, json!({}), json!([])] {
+            let adapter = Adapter(crate::may_be_fix_tool_schema(empty).unwrap());
+            assert!(!fmt().render(&adapter).unwrap().contains("tool-declare"));
+        }
+    }
+
+    #[test]
+    fn matches_moonshot_three_tool_declaration() {
+        // Kimi Vendor Verifier, k3_tool_choice_allowed_tools.
+        let tools = ["foo", "bar", "baz"].map(|name| json!({
+            "type": "function", "function": {"name": name, "parameters": {"type": "object", "properties": {}}}
+        }));
+        let request = typed(json!({
+            "model": "kimi-k3",
+            "messages": [{"role": "user", "content": "hello"}],
+            "tool_choice": "required",
+            "tools": tools
+        }));
+        let expected = concat!(
+            r#"[{"function":{"name":"foo","parameters":{"properties":{},"type":"object"}},"type":"function"},"#,
+            r#"{"function":{"name":"bar","parameters":{"properties":{},"type":"object"}},"type":"function"},"#,
+            r#"{"function":{"name":"baz","parameters":{"properties":{},"type":"object"}},"type":"function"}]"#,
+        );
+        for formatter in [fmt(), KimiK3Formatter::new_k31(true)] {
+            assert_eq!(
+                declared_tools(&formatter.render(&request).unwrap()),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn typed_request_preserves_dynamic_tool_descriptions() {
+        let request = typed(json!({
+            "model": "kimi-k3",
+            "messages": [
+                {
+                    "role": "system",
+                    "tools": [
+                        {"type": "function", "function": {"name": "missing"}},
+                        {"type": "function", "function": {"name": "null_desc", "description": null}},
+                        {"type": "function", "function": {"name": "empty_desc", "description": ""}},
+                        {"type": "function", "function": {"name": "described", "description": "actual description"}}
+                    ]
+                },
+                {"role": "user", "content": "Look it up"}
+            ]
+        }));
+
+        let rendered = fmt().render(&request).unwrap();
+
+        assert!(
+            rendered.contains(concat!(
+                "[{\"function\":{\"name\":\"missing\"},\"type\":\"function\"},",
+                "{\"function\":{\"description\":null,\"name\":\"null_desc\"},\"type\":\"function\"},",
+                "{\"function\":{\"description\":\"\",\"name\":\"empty_desc\"},\"type\":\"function\"},",
+                "{\"function\":{\"description\":\"actual description\",\"name\":\"described\"},\"type\":\"function\"}]"
+            )),
+            "{rendered}"
+        );
+    }
+
     #[test]
     fn rejects_partial_assistant_with_tool_calls() {
         let tool_call = json!({
@@ -2302,6 +2517,55 @@ mod tests {
             Some(PromptRenderError::InvalidRequest(message))
                 if message.contains("get_weather") && message.contains("not present in tools")
         ));
+    }
+
+    #[test]
+    fn k31_joins_text_only_without_reasoning() {
+        for (field, reasoning) in [
+            ("reasoning", ""),
+            ("reasoning", "why"),
+            ("reasoning_content", "why"),
+        ] {
+            let req = Request::new(json!([{"role":"user", (field):reasoning, "content":[
+                {"type":"text", "text":"hel"}, {"type":"text", "text":"lo"}
+            ]}]));
+            for formatter in [fmt(), KimiK3Formatter::new_k31(true)] {
+                let rendered = formatter.render_prompt(&req).unwrap();
+                let segments = rendered.segments().unwrap();
+                let joined = formatter.version == KimiVersion::K31 && reasoning.is_empty();
+                assert_eq!(
+                    segments
+                        .iter()
+                        .any(|s| !s.allow_special && s.text == "hello"),
+                    joined
+                );
+                assert_eq!(
+                    segments.iter().any(|s| !s.allow_special && s.text == "hel"),
+                    !joined
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn k31_keeps_mixed_content_segmented() {
+        let req = Request::new(json!([{"role":"user", "content":[
+            {"type":"text", "text":"hel"}, {"type":"text", "text":"lo"}, {"type":"image_url", "image_url":{"url":"https://example.com/a"}}
+        ]}]));
+        assert_eq!(
+            image_segments(&fmt(), &req),
+            image_segments(&KimiK3Formatter::new_k31(true), &req)
+        );
+    }
+
+    #[test]
+    fn k31_validates_text_only_when_joining() {
+        let mut message = json!({"content": [{"type": "text"}, {"type": "image"}]});
+        let original = message.clone();
+        join_text_parts(&mut message).unwrap();
+        assert_eq!(message, original);
+        message["content"][1] = json!({"type": "text", "text": "ok"});
+        assert!(join_text_parts(&mut message).is_err());
     }
 
     #[test]

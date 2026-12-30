@@ -5,10 +5,14 @@
 //! alone, so a spec from a model directory and the same spec as JSON give
 //! the same facts.
 
-use super::ProcessorSpec;
+use super::{Marker, ProcessorSpec};
+use crate::models::gemma4::Gemma4FramePick;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
-use crate::video::sample::{FrameRule, GlmWalk, SparseClip};
+use crate::processor::Modality;
+use crate::video::sample::{
+    FrameRule, GlmWalk, LinspaceFrames, Midpoints, SparseClip, StrideFrames,
+};
 use crate::{MmError, Result};
 
 /// What a host reads around the processor.
@@ -18,6 +22,11 @@ pub struct ModelFacts {
     pub positions: PositionKind,
     pub token_ids: MediaTokenIds,
     pub resize: ResizeOwner,
+    /// How the prompt marks each image: [`ProcessorSpec::marker`] for an
+    /// image, which the spec's image entry ([`ProcessorSpec::entry`]) reads
+    /// too. It is `Marker::Id(token_ids.image)` for every family but Llama 4
+    /// and Phi-3 Vision.
+    pub image_marker: Marker,
 }
 
 /// The position scheme that the family's processor returns.
@@ -158,6 +167,7 @@ impl ProcessorSpec {
                 Rope1D,
                 ImageProcessor,
                 MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
                     image_start: Some(spec.boi_token_id),
                     image_end: Some(spec.eoi_token_id),
                     ..ids(spec.image_token_id)
@@ -168,6 +178,7 @@ impl ProcessorSpec {
                 MRope,
                 ImageProcessor,
                 MediaTokenIds {
+                    video: spec.video.as_ref().map(|video| video.video_token_id),
                     image_start: spec.image_start_token_id,
                     image_end: spec.image_end_token_id,
                     ..ids(spec.image_token_id)
@@ -187,11 +198,40 @@ impl ProcessorSpec {
                 return Err(MmError::unsupported("qwen3_asr has no image facts"));
             }
         };
+        // No default: each family that takes images names its marker.
+        let image_marker = (self.marker(Modality::Image))
+            .ok_or_else(|| MmError::unsupported("this spec marks no image"))?;
         Ok(ModelFacts {
             positions,
             token_ids,
             resize,
+            image_marker,
         })
+    }
+
+    /// The family's decode applies the EXIF orientation, so a router sizes an
+    /// image by its oriented size.
+    pub fn exif_oriented(&self) -> bool {
+        match self {
+            ProcessorSpec::QwenVl(spec) => spec.exif_transpose,
+            ProcessorSpec::DeepseekV41(spec) => spec.exif_transpose,
+            ProcessorSpec::Inkling(spec) => spec.exif_transpose,
+            ProcessorSpec::KimiK3(spec) => spec.exif_transpose,
+            ProcessorSpec::KimiK25(spec) => spec.exif_transpose,
+            ProcessorSpec::MuseSpark(spec) => spec.exif_transpose,
+            ProcessorSpec::MuseSparkOmni(spec) => spec.image.exif_transpose,
+            ProcessorSpec::NemotronVl(spec) => spec.exif_transpose || spec.vllm_profile(),
+            ProcessorSpec::Pixtral(spec) => spec.exif_transpose,
+            ProcessorSpec::Glm5NextImage(_)
+            | ProcessorSpec::Gemma4(_)
+            | ProcessorSpec::HyV4Vl(_)
+            | ProcessorSpec::Llava(_)
+            | ProcessorSpec::LlavaNext(_)
+            | ProcessorSpec::Llama4(_)
+            | ProcessorSpec::Phi3V(_)
+            | ProcessorSpec::Step3Vl(_) => true,
+            _ => false,
+        }
     }
 
     /// The frame rule of the checkpoint's video processor. `Ok(None)` when the
@@ -225,6 +265,29 @@ impl ProcessorSpec {
                 spec.video.as_ref().ok_or_else(no_video)?;
                 None
             }
+            ProcessorSpec::Gemma4(spec) => {
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                Some(match video.frame_pick {
+                    Gemma4FramePick::Stride => FrameRule::Stride(StrideFrames {
+                        num_frames: video.num_frames,
+                    }),
+                    Gemma4FramePick::Linspace => FrameRule::Linspace(LinspaceFrames {
+                        num_frames: Some(video.num_frames),
+                        fps: None,
+                    }),
+                })
+            }
+            ProcessorSpec::HyV4Vl(spec) => {
+                let video = spec.video.as_ref().ok_or_else(no_video)?;
+                Some(FrameRule::Midpoints(Midpoints {
+                    // `VideoMediaIO`'s default `num_frames`.
+                    loader_frames: 32,
+                    loader_fps: None,
+                    fps: video.fps,
+                    min_frames: video.min_frames,
+                    max_frames: video.max_frames,
+                }))
+            }
             ProcessorSpec::KimiK3(_)
             | ProcessorSpec::KimiK25(_)
             | ProcessorSpec::Pixtral(_)
@@ -235,10 +298,8 @@ impl ProcessorSpec {
             | ProcessorSpec::Llava(_)
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Step3Vl(_)
-            | ProcessorSpec::Gemma4(_)
             | ProcessorSpec::LlavaNext(_)
-            | ProcessorSpec::Llama4(_)
-            | ProcessorSpec::HyV4Vl(_) => return Err(no_video()),
+            | ProcessorSpec::Llama4(_) => return Err(no_video()),
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(_) => return Err(no_video()),
         })

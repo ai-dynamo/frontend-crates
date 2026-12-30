@@ -19,15 +19,25 @@ fn lists_builtin_descriptors() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
+    #[cfg(feature = "harmony")]
     if std::env::var_os(UPDATE_SNAPSHOT).as_deref() == Some(std::ffi::OsStr::new("1")) {
         std::fs::write(SNAPSHOT, &output.stdout).expect("write parser descriptor snapshot");
         return;
     }
 
     let expected = std::fs::read(SNAPSHOT).expect("read parser descriptor snapshot");
-    if output.stdout != expected {
-        let expected: Value = serde_json::from_slice(&expected).expect("snapshot JSON");
-        let actual: Value = serde_json::from_slice(&output.stdout).expect("CLI JSON");
+    let expected: Value = serde_json::from_slice(&expected).expect("snapshot JSON");
+    #[cfg(not(feature = "harmony"))]
+    let expected = {
+        let mut expected = expected;
+        expected["parsers"]
+            .as_array_mut()
+            .expect("snapshot parsers")
+            .retain(|parser| parser["family"] != "gpt_oss");
+        expected
+    };
+    let actual: Value = serde_json::from_slice(&output.stdout).expect("CLI JSON");
+    if actual != expected {
         let expected_parsers = expected["parsers"].as_array().expect("snapshot parsers");
         let actual_parsers = actual["parsers"].as_array().expect("CLI parsers");
         let difference = expected_parsers
@@ -45,11 +55,9 @@ fn lists_builtin_descriptors() {
                     (None, Some(_)) => Some(format!("family {family} added")),
                     (None, None) => unreachable!("family comes from one of the two lists"),
                 }
-            });
-        let difference = difference.unwrap_or_else(|| {
-            first_changed_field(&expected, &actual)
-                .unwrap_or_else(|| "JSON formatting changed".to_owned())
-        });
+            })
+            .or_else(|| first_changed_field(&expected, &actual))
+            .unwrap_or_else(|| "registry changed".to_owned());
         panic!(
             "--list-parsers snapshot changed: {difference}. If intentional, regenerate with \
              {UPDATE_SNAPSHOT}=1 cargo test --locked -p dynamo-parsers-v2 --test list_parsers_cli lists_builtin_descriptors"

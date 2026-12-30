@@ -5803,6 +5803,28 @@ requests:
     - 12
     - 56
     finish_step: true
+  99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59:
+    input: Plan.</mm:think>{"note":"</mm:think>"}
+    init:
+      starting_state: Reasoning
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - Plan.</mm:think>[]
+        - 'Plan.</mm:think>{"note":'
+        - Plan.</mm:think>{"note":1}
+        - Plan.</mm:think>{}
+        - Plan.</mm:think>{"note":"x","analysis":"leaked"}
+    tools: tools_9db8284c68087826
   9937952651cf9f41d008be3204195cb635b8d5c76ac84edaaf7ac93e16c5d41a:
     init:
       starting_state: Reasoning
@@ -6297,6 +6319,28 @@ requests:
     - 1
     - 12
     finish_step: true
+  ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab:
+    input: '{"note":"</mm:think>"}'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      structural_tag:
+        schema:
+          type: object
+          properties:
+            note:
+              type: string
+          required:
+          - note
+          additionalProperties: false
+        rejected:
+        - '[]'
+        - '{"note":'
+        - '{"note":1}'
+        - '{}'
+        - '{"note":"x","analysis":"leaked"}'
+    tools: tools_9db8284c68087826
   afc0233c34e044aafac1333d4fc5de4904f1a520e27260c637570153af591558:
     input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="log">]<]minimax[>[<note><mm:think>reconsider</mm:think>]<]minimax[>[</note>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
     tools: tools_cbf47ccf5fd2ef00
@@ -9103,6 +9147,50 @@ requests:
     - 1
     - 12
     finish_step: true
+  10452fee54ae80de8248230884e2b54c4fb832745979e4e00aae0277c7c04017:
+    input: ']<]minimax[>[<tool_call>garbage]<]minimax[>[</tool_call>'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  4709076b5b2fbcaa67f5eef1a24fd2182204e14d050f1d299b06431fd835fdde:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  52ccd404b79b01f488d21d3f33dc689b2593c87034212893665cc69d05d3d41e:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    finish_reason: length
+    tools: tools_cbf47ccf5fd2ef00
+  8f272f370b08166bc8636a0784610c759d093ac5504dcc1dd7c209db669e3e91:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Par'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+      finish_at_eos: true
+    tools: tools_cbf47ccf5fd2ef00
+  d62218be3f195b78fd34a83264c196da2674a7f93092c0f06d67275c4749fa8b:
+    input: ']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]<]minimax[>[<city>Paris]<]minimax[>[</city>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>'
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    tools: tools_cbf47ccf5fd2ef00
 cases:
   tool_only:
     description: Single tool call, no reasoning. Must stay green everywhere (the existing tool suite's world).
@@ -13530,4 +13618,63 @@ cases:
     - I7
     display_id: UNIFIED.minimax_m3-closer_unknown_top_level_closer_alone
     request: 3e2ede8916176ca3956d02834142ca117733519af882574fba2dced9ac748044
+    golden: []
+  structured_response_reasoning_closer_in_string:
+    description: No-tools response_format schema whose JSON answer holds the family's own reasoning closer inside a string, with no thought before it. The closer is the string's value and stays in the response; reasoning is empty. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string
+    request: ae55dd4651a10168170d8848ab3d968ea72c462b9c9882bbb3069320831dfeab
+    golden:
+    - kind: text
+      text: '{"note":"</mm:think>"}'
+  structured_response_reasoning_closer_in_string_after_reasoning:
+    description: No-tools response_format schema whose JSON answer, after free reasoning, holds the family's own reasoning closer inside a string. The thought ends at its first closer; the second one is the string's value and stays in the response. A response schema constrains the answer to one JSON document, so a marker inside one of its strings is data. The real structural tag must accept the authored stream and every split and reject a wrong type, a missing or extra key and a non-object. Dynamo DYN-5961.
+    policy:
+    - P5
+    - I5
+    display_id: UNIFIED.36-structured_response_reasoning_closer_in_string_after_reasoning
+    request: 99301602c3c1944859c545656867e28a8af6155301ef7713717eb34cb1163f59
+    golden:
+    - kind: reasoning
+      text: Plan.
+    - kind: text
+      text: '{"note":"</mm:think>"}'
+  reject_native_tool_complete:
+    description: A complete native call parses under Reject.
+    display_id: UNIFIED.5-reject_native_tool_complete
+    request: d62218be3f195b78fd34a83264c196da2674a7f93092c0f06d67275c4749fa8b
+    golden:
+    - kind: tool_call
+      name: get_weather
+      arguments:
+        city: Paris
+  reject_native_tool_confirmed_eos:
+    description: Confirmed model EOS follows the native grammar's call recovery rule.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_confirmed_eos
+    request: 4709076b5b2fbcaa67f5eef1a24fd2182204e14d050f1d299b06431fd835fdde
+    golden: []
+  reject_native_tool_incomplete_body_at_eos:
+    description: Confirmed model EOS rejects an argument cut off inside its value.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_incomplete_body_at_eos
+    request: 8f272f370b08166bc8636a0784610c759d093ac5504dcc1dd7c209db669e3e91
+    golden: []
+  reject_native_tool_truncated:
+    description: Ordinary finish returns MalformedToolCall for a truncated native call.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_truncated
+    request: 52ccd404b79b01f488d21d3f33dc689b2593c87034212893665cc69d05d3d41e
+    golden: []
+  reject_native_tool_wrapper_text:
+    description: A closed wrapper containing stray text returns MalformedToolCall.
+    policy:
+    - malformed_tool_call
+    display_id: UNIFIED.5-reject_native_tool_wrapper_text
+    request: 10452fee54ae80de8248230884e2b54c4fb832745979e4e00aae0277c7c04017
     golden: []

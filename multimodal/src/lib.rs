@@ -9,7 +9,9 @@
 //! token accounting), selected through [`registry::ProcessorSpec`] — resolved
 //! from the HF config files ([`registry::spec_from_model_dir`]) or handed
 //! over pre-resolved, with the facts a host reads around the processor
-//! ([`registry::ProcessorSpec::model_facts`]). The crate also carries what
+//! ([`registry::ProcessorSpec::model_facts`]), the support check of each
+//! modality ([`registry::ProcessorSpec::entry`]) and the model's names for each
+//! item's inputs ([`engine_fields`]). The crate also carries what
 //! routers and engines must agree on: token accounting and content-hash identity
 //! ([`content_hash_bytes`], [`content_hash_canonical_image`]). The
 //! feature-gated `fetch` module offers `MediaFetcher`, a protected http(s)/data:
@@ -31,15 +33,22 @@
 //! [`MmError`] preserves a small failure taxonomy so each consumer can choose
 //! its own fallback or rejection policy without matching display strings.
 //!
-//! The crate reads no environment variables and owns no threads until a
-//! consumer arms the rayon pool; see [`execution`].
+//! The crate reads one environment variable, `DYN_MM_BUFFER_POOL_MB` (see
+//! [`buffers::set_idle_limit`]), and owns no threads until a consumer arms the
+//! rayon pool; see [`execution`]. It reads no other environment variable,
+//! unless a consumer of the `fetch` module asks for the proxy variables
+//! (`FetchPolicy::env_proxy`).
 
 #[cfg(feature = "audio")]
 pub mod audio;
+pub mod buffers;
+pub mod engine_fields;
 pub mod execution;
 #[cfg(any(feature = "fetch", feature = "fetch-native-tls"))]
 pub mod fetch;
 pub mod frames;
+#[cfg(feature = "audio-decode")]
+mod host_codec;
 pub mod image;
 pub mod models;
 pub mod processor;
@@ -118,6 +127,31 @@ impl MmError {
             message: message.into(),
             source: Some(Box::new(source)),
         }
+    }
+
+    /// `LimitExceeded` for a failed allocation; the message stays empty when
+    /// the heap cannot hold it, so building the error never aborts.
+    pub(crate) fn allocation_failed(message: &'static str) -> Self {
+        Self::limit_exceeded(error_text(format_args!("{message}")))
+    }
+}
+
+/// The text of an error, or an empty string when the heap cannot hold it.
+/// `format!` and `to_string` abort there, for example when an invalid image
+/// follows images whose outputs fill the heap.
+pub(crate) fn error_text(message: std::fmt::Arguments<'_>) -> String {
+    struct Fallible(String);
+    impl std::fmt::Write for Fallible {
+        fn write_str(&mut self, part: &str) -> std::fmt::Result {
+            (self.0.try_reserve(part.len())).map_err(|_| std::fmt::Error)?;
+            self.0.push_str(part);
+            Ok(())
+        }
+    }
+    let mut text = Fallible(String::new());
+    match std::fmt::Write::write_fmt(&mut text, message) {
+        Ok(()) => text.0,
+        Err(_) => String::new(),
     }
 }
 

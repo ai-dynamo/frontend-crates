@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use serde_json::value::RawValue;
 
 use super::{
-    UnifiedParser, UnifiedParserInit, UnifiedParserInputCapabilities, UnifiedParserOutput,
-    UnifiedParserStartingState, UnifiedToolOutputMode,
+    ResponseFraming, UnifiedParser, UnifiedParserInit, UnifiedParserInputCapabilities,
+    UnifiedParserOutput, UnifiedParserStartingState, UnifiedToolOutputMode,
 };
 use crate::tool_calling::traits::{Result, ToolCallDelta};
 
@@ -212,6 +212,16 @@ impl UnifiedParser for ErgoParser {
             UnifiedParserStartingState::Response => Mode::Text,
         };
         self.initial_mode = self.mode;
+        Ok(())
+    }
+
+    fn set_response_framing(&mut self, _framing: ResponseFraming) -> Result<()> {
+        // Printable CONTROL spellings are always text here, so a JSON answer
+        // already keeps them. Only the timing rule applies.
+        anyhow::ensure!(
+            !self.started && !self.ended,
+            "cannot set the response framing after parsing has started"
+        );
         Ok(())
     }
 
@@ -480,6 +490,42 @@ mod tests {
                 parse(&ids, size, true).assembled(),
                 vec![UnifiedEvent::Text { text: text.into() }]
             );
+        }
+    }
+
+    #[test]
+    fn json_answer_keeps_literal_markers_under_either_response_framing() {
+        let answer = r#"{"note":"<ctrl9>","more":["<ctrl8>"]}"#;
+        let mut ids = vec![Piece::Control(8)];
+        ids.extend(text_pieces("Plan."));
+        ids.push(Piece::Control(9));
+        ids.extend(text_pieces(answer));
+        ids.push(Piece::Control(248));
+        for framing in [ResponseFraming::Lenient, ResponseFraming::ConstrainedJson] {
+            for size in 1..=ids.len() {
+                let mut parser = parser(true);
+                parser.set_response_framing(framing).unwrap();
+                let mut out = UnifiedParserOutput::default();
+                for chunk in ids.chunks(size) {
+                    feed(&mut parser, chunk, &mut out);
+                }
+                // Request-scoped: rejected once input was admitted, accepted after reset.
+                assert!(parser.set_response_framing(framing).is_err());
+                out.append(&mut parser.finish().unwrap());
+                assert_eq!(
+                    out.assembled(),
+                    vec![
+                        UnifiedEvent::Reasoning {
+                            text: "Plan.".into()
+                        },
+                        UnifiedEvent::Text {
+                            text: answer.into()
+                        },
+                    ]
+                );
+                parser.reset();
+                parser.set_response_framing(framing).unwrap();
+            }
         }
     }
 

@@ -20,15 +20,20 @@ use crate::tool_calling::scan::{
     marker_prefix_suffix_len, reorder_arguments,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
-use crate::tool_calling::v1core::{Glm47ParserConfig, ToolDefinition, parse_glm47_invoke};
+use crate::tool_calling::v1core::response::ToolCallResponse;
+use crate::tool_calling::v1core::{
+    Glm47ParserConfig, ToolDefinition, parse_glm47_invoke, parse_glm47_invoke_with,
+};
+use crate::unified::{restore_guided_literals, shield_guided_literals};
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 pub(crate) const BLOCK_START: &str = "<tool_call>";
 pub(crate) const BLOCK_END: &str = "</tool_call>";
-const ARG_KEY_START: &str = "<arg_key>";
-const ARG_KEY_END: &str = "</arg_key>";
-const ARG_VALUE_START: &str = "<arg_value>";
-const ARG_VALUE_END: &str = "</arg_value>";
+pub(crate) const ARG_KEY_START: &str = "<arg_key>";
+pub(crate) const ARG_KEY_END: &str = "</arg_key>";
+pub(crate) const ARG_VALUE_START: &str = "<arg_value>";
+pub(crate) const ARG_VALUE_END: &str = "</arg_value>";
 
 const ORPHAN_ANCHORS: [&str; 4] = [BLOCK_END, ARG_KEY_START, ARG_KEY_END, ARG_VALUE_START];
 
@@ -66,6 +71,7 @@ fn spec() -> WrappedBlockSpec {
 pub(crate) struct Glm47Emitter {
     config: Glm47ParserConfig,
     tools: Vec<ToolDefinition>,
+    token_input: bool,
     partial: Option<PartialArguments>,
     pending_header: Option<PendingInvokeHeader>,
     #[cfg(test)]
@@ -105,6 +111,31 @@ struct PartialArgument {
     // Until </arg_value> arrives, this may be the EOF-recovery outer fence.
     ambiguous_outer_close: Option<usize>,
     streamable: bool,
+}
+
+// Decoded input types the model's own text. The JSON is shielded again
+// because the unified parser restores each event once.
+fn typed_invoke(
+    invoke: &str,
+    config: &Glm47ParserConfig,
+    tools: &[ToolDefinition],
+    token_input: bool,
+) -> anyhow::Result<ToolCallResponse> {
+    if !token_input {
+        return parse_glm47_invoke(invoke, config, Some(tools));
+    }
+    let mut call =
+        parse_glm47_invoke_with(invoke, config, Some(tools), |text| literal_text(text, true))?;
+    call.function.arguments = shield_guided_literals(&call.function.arguments);
+    Ok(call)
+}
+
+fn literal_text(text: &str, token_input: bool) -> Cow<'_, str> {
+    if token_input {
+        Cow::Owned(restore_guided_literals(text))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 fn is_unambiguous_string(schema: &serde_json::Value) -> bool {
@@ -174,7 +205,10 @@ impl InvokeEmitter for Glm47Emitter {
                 seen_keys: HashSet::new(),
                 header: None,
                 active: None,
-                blocked: !self.tools.iter().any(|tool| tool.name == name),
+                blocked: !self
+                    .tools
+                    .iter()
+                    .any(|tool| tool.name == *literal_text(name, self.token_input)),
             });
             self.pending_header = None;
         }
@@ -210,12 +244,18 @@ impl InvokeEmitter for Glm47Emitter {
                         .or(active.ambiguous_outer_close)
                         .unwrap_or(active.search_cursor);
                     let raw = &invoke[active.value_cursor..safe_end];
+                    // Typing shields a control's '<' too, so the streamed prefix must match.
+                    let raw = if self.token_input {
+                        Cow::Owned(shield_guided_literals(&restore_guided_literals(raw)))
+                    } else {
+                        Cow::Borrowed(raw)
+                    };
                     if !raw.is_empty() {
                         #[cfg(test)]
                         {
                             self.serialized_bytes += raw.len();
                         }
-                        let encoded = serde_json::to_string(raw)?;
+                        let encoded = serde_json::to_string(&*raw)?;
                         arguments.push_str(&encoded[1..encoded.len() - 1]);
                     }
                     active.value_cursor = safe_end;
@@ -229,7 +269,7 @@ impl InvokeEmitter for Glm47Emitter {
                         partial.name,
                         &invoke[active.arg_start..close + ARG_VALUE_END.len()]
                     );
-                    let call = parse_glm47_invoke(&single, &self.config, Some(&self.tools))?;
+                    let call = typed_invoke(&single, &self.config, &self.tools, self.token_input)?;
                     let json = call.function.arguments;
                     arguments.push(if partial.emitted_json.is_empty() && arguments.is_empty() {
                         '{'
@@ -319,10 +359,10 @@ impl InvokeEmitter for Glm47Emitter {
             let streamable = self
                 .tools
                 .iter()
-                .find(|tool| tool.name == partial.name)
+                .find(|tool| tool.name == *literal_text(&partial.name, self.token_input))
                 .and_then(|tool| tool.parameters.as_ref())
                 .and_then(|schema| schema.get("properties"))
-                .and_then(|properties| properties.get(key))
+                .and_then(|properties| properties.get(&*literal_text(key, self.token_input)))
                 .is_some_and(is_unambiguous_string);
             if !partial.seen_keys.insert(key.to_string()) {
                 partial.blocked = true;
@@ -352,7 +392,7 @@ impl InvokeEmitter for Glm47Emitter {
         partial.emitted_json.push_str(&arguments);
         Ok(Some(ToolCallDelta {
             tool_index,
-            name: first.then(|| partial.name.clone()),
+            name: first.then(|| literal_text(&partial.name, self.token_input).into_owned()),
             arguments,
             complete: false,
         }))
@@ -394,7 +434,7 @@ impl InvokeEmitter for Glm47Emitter {
             );
             return Ok(streamed.map(|_| incomplete()));
         }
-        let call = match parse_glm47_invoke(invoke, &self.config, Some(&self.tools)) {
+        let call = match typed_invoke(invoke, &self.config, &self.tools, self.token_input) {
             Ok(call) => call,
             Err(error) => {
                 tracing::warn!(
@@ -426,7 +466,9 @@ impl InvokeEmitter for Glm47Emitter {
         };
         Ok(Some(ToolCallDelta {
             tool_index,
-            name: streamed.is_none().then_some(call.function.name),
+            name: streamed
+                .is_none()
+                .then(|| literal_text(&call.function.name, self.token_input).into_owned()),
             arguments,
             complete: true,
         }))
@@ -571,6 +613,10 @@ impl InvokeBoundary for Glm47Boundary {
         trailing_holdback_len(text)
     }
 
+    fn extends_bare_name(&self, chunk: &str) -> bool {
+        chunk.chars().all(is_tool_identifier_char)
+    }
+
     fn accepts_bare_invoke(&self, invoke: &str) -> bool {
         if invoke.contains(ARG_KEY_START) {
             return true;
@@ -660,11 +706,19 @@ fn glm47_boundary() -> Box<dyn InvokeBoundary> {
 /// The one GLM scanner construction site shared by native UnifiedParser and
 /// the legacy ToolParser compatibility surface.
 pub(crate) fn glm47_scanner(tools: &[Tool]) -> WrappedBlockScanner<Glm47Emitter> {
-    WrappedBlockScanner::new(
+    glm47_scanner_for_input(tools, false)
+}
+
+pub(crate) fn glm47_scanner_for_input(
+    tools: &[Tool],
+    token_input: bool,
+) -> WrappedBlockScanner<Glm47Emitter> {
+    let scanner = WrappedBlockScanner::new(
         spec(),
         Glm47Emitter {
             config: Glm47ParserConfig::default(),
             tools: tools.iter().map(ToolDefinition::from).collect(),
+            token_input,
             partial: None,
             pending_header: None,
             #[cfg(test)]
@@ -672,7 +726,12 @@ pub(crate) fn glm47_scanner(tools: &[Tool]) -> WrappedBlockScanner<Glm47Emitter>
             #[cfg(test)]
             serialized_bytes: 0,
         },
-    )
+    );
+    if token_input {
+        scanner.with_special_token_markers()
+    } else {
+        scanner
+    }
 }
 
 /// Compatibility projection for callers that still use the tool-only trait.
@@ -714,6 +773,9 @@ fn is_tool_identifier_char(ch: char) -> bool {
 }
 
 fn find_bare_invoke_start(text: &str) -> Option<usize> {
+    if !text.contains('<') {
+        return None;
+    }
     let marker_idx = ORPHAN_ANCHORS
         .iter()
         .filter_map(|marker| text.find(marker))
@@ -736,35 +798,16 @@ fn find_bare_invoke_start(text: &str) -> Option<usize> {
 }
 
 fn trailing_holdback_len(text: &str) -> usize {
-    let mut marker_keep = 0;
-    let mut orphan_partial = false;
-    for marker in [
-        BLOCK_START,
-        BLOCK_END,
-        ARG_KEY_START,
-        ARG_KEY_END,
-        ARG_VALUE_START,
-    ] {
-        let is_orphan = marker != BLOCK_START;
-        for length in 1..marker.len() {
-            if text.ends_with(&marker[..length]) {
-                if length > marker_keep {
-                    marker_keep = length;
-                    orphan_partial = is_orphan;
-                } else if length == marker_keep && is_orphan {
-                    orphan_partial = true;
-                }
-            }
-        }
-    }
-    if !orphan_partial && marker_keep != 0 {
+    let orphan = marker_prefix_suffix_len(text, ORPHAN_ANCHORS);
+    let marker_keep = orphan.max(marker_prefix_suffix_len(text, [BLOCK_START]));
+    if marker_keep > orphan {
         return marker_keep;
     }
     let identifier_end = text.len() - marker_keep;
     let name_start = text[..identifier_end]
         .char_indices()
         .rev()
-        .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        .take_while(|(_, ch)| is_tool_identifier_char(*ch))
         .last()
         .map(|(idx, _)| idx)
         .unwrap_or(identifier_end);
@@ -1517,6 +1560,7 @@ mod tests {
             let mut emitter = Glm47Emitter {
                 config: Glm47ParserConfig::default(),
                 tools: tools.iter().map(ToolDefinition::from).collect(),
+                token_input: false,
                 partial: None,
                 pending_header: None,
                 searched_bytes: 0,
@@ -1556,6 +1600,7 @@ mod tests {
             let mut emitter = Glm47Emitter {
                 config: Glm47ParserConfig::default(),
                 tools: tools.iter().map(ToolDefinition::from).collect(),
+                token_input: false,
                 partial: None,
                 pending_header: None,
                 searched_bytes: 0,
@@ -1597,6 +1642,7 @@ mod tests {
             let mut emitter = Glm47Emitter {
                 config: Glm47ParserConfig::default(),
                 tools: tools.iter().map(ToolDefinition::from).collect(),
+                token_input: false,
                 partial: None,
                 pending_header: None,
                 searched_bytes: 0,
@@ -1630,6 +1676,7 @@ mod tests {
         let mut emitter = Glm47Emitter {
             config: Glm47ParserConfig::default(),
             tools: tools.iter().map(ToolDefinition::from).collect(),
+            token_input: false,
             partial: None,
             pending_header: None,
             searched_bytes: 0,

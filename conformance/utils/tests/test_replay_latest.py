@@ -148,17 +148,32 @@ def test_latest_reader_rejects_tampered_expected_identity(tmp_path, mutation):
         replay_latest.latest_records(tmp_path, "jamba", "dynamo_v1")
 
 
-def test_latest_v1_replay_preserves_all_retained_text_families(tmp_path, monkeypatch):
+def test_latest_v1_replay_registry_matches_the_authored_corpus():
     root = Path(__file__).resolve().parents[3]
+    authored = {path.parent.name for path in (root / capture_sources.STORE / "families").glob("*/inputs_and_golden.yaml")}
+    registered = yaml.safe_load(replay_latest.parser_families_path().read_bytes())["unified"]
+    assert authored == set(registered)
+    assert replay_latest.V1_UNAVAILABLE_FAMILIES == {"beam", "mistral_4", "muse_glimmer", "muse_spark", "solar_open2"}
     catalog = capture_sources.current(root)
     rows = [row for row in catalog["captures"]
             if row["surface"] == "unified" and row["implementation"] in {"dynamo_v1", "dynamo_v1_jail"}]
-    expected = {row["family"] for row in rows}
-    assert len(expected) == 27 and len(rows) == 54
-    assert "ergo" not in expected
-    # Declared no-parser families have no Latest rows but still replay every case.
-    assert replay_latest.V1_UNAVAILABLE_FAMILIES == {"beam", "mistral_4", "muse_glimmer", "muse_spark", "solar_open2"}
-    assert not expected & replay_latest.V1_UNAVAILABLE_FAMILIES
+    recorded = {row["family"] for row in rows}
+    assert len(recorded) == 27 and len(rows) == 54
+    assert "ergo" not in recorded
+    assert not recorded & replay_latest.V1_UNAVAILABLE_FAMILIES
+
+
+REPLAY_FAMILIES = sorted(
+    path.name for path in (Path(__file__).resolve().parents[3] / capture_sources.STORE / "families").iterdir()
+    if path.is_dir()
+    and yaml.safe_load(replay_latest.parser_families_path().read_bytes())["unified"][path.name].get("input_mode") != "admitted_pieces"
+    and path.name not in replay_latest.V1_UNAVAILABLE_FAMILIES
+)
+
+
+@pytest.mark.parametrize("family", REPLAY_FAMILIES)
+def test_latest_v1_replay_preserves_recorded_family(tmp_path, monkeypatch, family):
+    root = Path(__file__).resolve().parents[3]
 
     class ProducerLaunchReached(Exception):
         pass
@@ -167,12 +182,12 @@ def test_latest_v1_replay_preserves_all_retained_text_families(tmp_path, monkeyp
         # Keep real authoring, registry, capture identity and both-mode validation;
         # only stop the subsequent published-producer build in this CPU test.
         assert version == replay_latest.PINNED_LATEST_V1
-        assert {job.stem for job in jobs} == expected | replay_latest.V1_UNAVAILABLE_FAMILIES
+        assert {job.stem for job in jobs} == {family}
         raise ProducerLaunchReached
 
     monkeypatch.setattr(replay_latest.batch, "capture_jobs", launch)
     with pytest.raises(ProducerLaunchReached):
-        replay_latest.replay(root, tmp_path / "legacy-selection", pin_test_release=True)
+        replay_latest.replay(root, tmp_path / "legacy-selection", pin_test_release=True, family=family)
 
 
 @pytest.mark.parametrize("mode", ["dynamo_v1", "dynamo_v1_jail"])
@@ -195,7 +210,7 @@ def _assert_legacy_selection_is_mandatory(tmp_path, monkeypatch, mode, mutation)
         catalog["captures"] = [row for row in catalog["captures"] if row not in selected]
     else:
         catalog["captures"].extend(deepcopy(selected))
-    monkeypatch.setattr(capture_sources, "current", lambda _root: catalog)
+    monkeypatch.setattr(capture_sources, "current", lambda _root, _family=None: catalog)
 
     def launch(*_args, **_kwargs):
         pytest.fail("Missing or ambiguous text-family evidence must fail before producer launch")
@@ -212,7 +227,7 @@ def test_latest_v1_replay_rejects_a_latest_for_a_declared_no_parser_family(tmp_p
     template = next(row for row in catalog["captures"]
                     if row["surface"] == "unified" and row["family"] == "hermes" and row["implementation"] == mode)
     catalog["captures"].append({**deepcopy(template), "family": "beam"})
-    monkeypatch.setattr(capture_sources, "current", lambda _root: catalog)
+    monkeypatch.setattr(capture_sources, "current", lambda _root, _family=None: catalog)
 
     def launch(*_args, **_kwargs):
         pytest.fail("A declared no-parser family with a Latest must fail before producer launch")

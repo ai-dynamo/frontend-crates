@@ -3,11 +3,13 @@
 
 use serde_json::{Value, json};
 
-use crate::{Tool, UnifiedEvent, UnifiedParserExt, assemble, create_unified_parser_for_family};
+use crate::Tool;
+#[cfg(feature = "harmony")]
+use crate::{UnifiedEvent, UnifiedParserExt, assemble, create_unified_parser_for_family};
 
-use super::builders::{
-    DEEPSEEK_DSML, DEEPSEEK_DSML_V41, GLM47, HARMONY, KIMI_K2, KIMI_K3, QWEN3_CODER,
-};
+#[cfg(feature = "harmony")]
+use super::builders::HARMONY;
+use super::builders::{DEEPSEEK_DSML, DEEPSEEK_DSML_V41, GLM47, KIMI_K2, KIMI_K3, QWEN3_CODER};
 use super::test_support::{build, build_context, tools};
 use super::{
     ReasoningBoundary, StructuralTagContext, StructuralTagOptions, StructuralTagSchemaMode,
@@ -231,6 +233,7 @@ fn build_with_structured_output(
 
 // Response-format requests have no tools in dynamo#16787; parser-output
 // fixtures cannot exercise the grammar that constrains generation beforehand.
+#[cfg(feature = "harmony")]
 #[test]
 fn harmony_response_format_constrains_final_without_constraining_analysis() {
     let schemas = [
@@ -310,6 +313,7 @@ fn harmony_response_format_constrains_final_without_constraining_analysis() {
     }
 }
 
+#[cfg(feature = "harmony")]
 #[test]
 fn harmony_structured_output_preserves_tool_policy_and_external_boundary() {
     let tools = tools();
@@ -386,6 +390,7 @@ fn schema_only_requests_keep_other_family_response_formats() {
     }
 }
 
+#[cfg(feature = "harmony")]
 #[test]
 fn harmony_response_schema_envelope_round_trips_without_marker_leakage() {
     let schema = json!({"type": "object"});
@@ -429,6 +434,7 @@ fn harmony_response_schema_envelope_round_trips_without_marker_leakage() {
     }
 }
 
+#[cfg(feature = "harmony")]
 #[test]
 fn harmony_forced_calls_allow_optional_reasoning_before_stop_free_json() {
     let tools = tools();
@@ -885,7 +891,13 @@ fn escaped_local_ref_targets_are_canonicalized_in_every_builder() {
     // Builders that embed a JSON schema must carry the renamed definition and
     // its reference; Kimi K3 resolves the reference into a typed XTML argument.
     let canonical_ref = json!("#/$defs/registry_Model_v1_name");
-    for builder in [&GLM47, &DEEPSEEK_DSML, &HARMONY, &KIMI_K2] {
+    for builder in [
+        &GLM47,
+        &DEEPSEEK_DSML,
+        #[cfg(feature = "harmony")]
+        &HARMONY,
+        &KIMI_K2,
+    ] {
         let tag = build(
             builder,
             StructuralTagToolChoice::Required,

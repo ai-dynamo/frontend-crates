@@ -43,9 +43,9 @@ use crate::tool_calling::muse_glimmer::{
 use crate::tool_calling::traits::{Result, Tool};
 use crate::unified::{
     GuidedChannel, GuidedGrammar, GuidedPrefix, GuidedPrefixContext, GuidedPrefixFactory,
-    GuidedPrefixScanner, GuidedReasoning, GuidedRouted, NativeUnified, UnifiedParser,
-    UnifiedParserEvent, UnifiedParserInit, UnifiedParserOutput, UnifiedParserStartingState,
-    count_guided_prefix_bytes,
+    GuidedPrefixScanner, GuidedReasoning, GuidedRouted, NativeUnified, ResponseFraming,
+    UnifiedParser, UnifiedParserEvent, UnifiedParserInit, UnifiedParserOutput,
+    UnifiedParserStartingState, count_guided_prefix_bytes,
 };
 
 // Share the exact ATEM opener with Spark's guided grammar to avoid format drift.
@@ -135,6 +135,10 @@ impl GuidedPrefixScanner for MuseGuidedPrefix {
 impl NativeUnified for MuseChannelScanner {
     fn preserve_message_phases(&mut self, enabled: bool) {
         self.set_message_phases(enabled);
+    }
+
+    fn set_response_framing(&mut self, framing: ResponseFraming) {
+        MuseChannelScanner::set_response_framing(self, framing);
     }
 
     fn preserve_special_tokens(&self) -> bool {

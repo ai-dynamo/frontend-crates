@@ -9,6 +9,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from bazel_test_support import STUB_PYTHON
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
@@ -56,7 +57,7 @@ def test_interleaved_release_builds_execute_their_own_binary(tmp_path, monkeypat
             binary = target / "debug" / manifest["package"]["name"]
             binary.parent.mkdir(parents=True, exist_ok=True)
             binary.write_text(
-                f"#!{sys.executable}\n"
+                f"#!{STUB_PYTHON}\n"
                 "import json\nimport sys\n"
                 f"print(json.dumps({{'version': {version!r}, 'job': json.load(sys.stdin)}}))\n"
             )

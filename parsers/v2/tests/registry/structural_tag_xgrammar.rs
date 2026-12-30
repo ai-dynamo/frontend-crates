@@ -1314,6 +1314,7 @@ fn beam_dictionary_tool_parameter_with_inherited_definitions() {
 
 #[test]
 #[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+#[cfg(feature = "harmony")]
 fn harmony_trigger_exclusions_xgrammar() {
     // The engine owns Harmony's <|call|> stop token, so it is intentionally
     // absent from the grammar terminals. These checks qualify the grammar;
@@ -1423,6 +1424,7 @@ fn harmony_trigger_exclusions_xgrammar() {
 
 #[test]
 #[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+#[cfg(feature = "harmony")]
 fn harmony_structured_output_bounds_whitespace_xgrammar() {
     let flat = json!({"type":"object", "additionalProperties":false,
         "required":["giftWrap", "shipping"], "properties":{
@@ -1530,6 +1532,7 @@ fn harmony_structured_output_bounds_whitespace_xgrammar() {
 
 #[test]
 #[ignore = "requires lean Python verifier, see tests/check_structural_tag_xgrammar.py"]
+#[cfg(feature = "harmony")]
 fn harmony_auto_with_response_schema_bounds_tool_argument_whitespace_xgrammar() {
     let tools = [Tool {
         name: "record".into(),

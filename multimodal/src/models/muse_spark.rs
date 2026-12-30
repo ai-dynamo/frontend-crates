@@ -27,13 +27,16 @@
 //! fallback. Parity reference: SGLang's `MuseSpark1xOmniMultimodalProcessor` on
 //! the CPU (`muse_spark_omni.py` blob `bef644bb`).
 
+use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize::{Filter, Resample, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, normalize_lut};
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    decode_rgb_image, try_vec,
 };
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, buffers, execution};
 
 /// SGLang's `PreprocessConfig.frame_factor`: a video keeps a multiple of this
 /// many frames, and at least this many.
@@ -45,7 +48,7 @@ const MAX_VIDEO_TOKENS: u32 = 4096;
 /// Resolved processor params: the ids from `tokenizer.json`, the cell size
 /// from `config.json` `vision_config`, and the bounds and normalization of
 /// SGLang's `PreprocessConfig`.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct MuseSparkSpec {
     /// `<|patch|>`: the chat-template placeholder and every feature position.
     pub image_token_id: i32,
@@ -59,14 +62,18 @@ pub struct MuseSparkSpec {
     pub max_image_tokens: u32,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+    /// Apply the EXIF orientation before `convert("RGB")`.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// A [`MuseSparkSpec`] with the checkpoint's video and audio settings, for
 /// [`MuseSparkProcessor::omni`]. In JSON, `video` and `audio` sit beside the
 /// image fields.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(try_from = "serde_json::Value")]
 pub struct MuseSparkOmniSpec {
+    #[serde(flatten)]
     pub image: MuseSparkSpec,
     /// `None`: the checkpoint takes no video.
     pub video: Option<MuseSparkVideoSpec>,
@@ -94,7 +101,7 @@ impl TryFrom<serde_json::Value> for MuseSparkOmniSpec {
 
 /// SGLang's Muse audio settings: the ids its audio replacement writes, and the
 /// samples per token, the product of `config.json` `audio_config.patch_sizes`.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct MuseSparkAudioSpec {
     /// `<|audio|>`: the chat-template placeholder and every feature position.
     pub audio_token_id: i32,
@@ -112,7 +119,7 @@ impl MuseSparkAudioSpec {
 
 /// SGLang's Muse video settings: the ids `_video_replacement` writes, and the
 /// `processor_config.json` `video_processor` values `PreprocessConfig` reads.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct MuseSparkVideoSpec {
     /// `<|video|>`: the chat-template placeholder and every feature position.
     pub video_token_id: i32,
@@ -485,7 +492,6 @@ impl MuseSparkProcessor {
             (ceil_h, floor_w),
             (ceil_h, ceil_w),
         ])
-        .into_iter()
         .filter(|&(rows, cols)| {
             rows > 0 && cols > 0 && (min..=max).contains(&((rows * cols) as f64))
         })
@@ -793,7 +799,7 @@ impl MuseSparkProcessor {
             modality: Modality::Image,
             feature_token_count: rows as usize * cols as usize,
             feature: Tensor {
-                shape: vec![3, th, tw],
+                shape: try_vec([3, th, tw])?,
                 data: TensorData::F32(pixel_values),
             },
             aux: Vec::new(),
@@ -831,20 +837,19 @@ impl MuseSparkProcessor {
                 "muse_spark: a video takes whole clips of {factor} frames, not {count}"
             )));
         }
-        let frames: Vec<&[u8]> = rgb.chunks_exact(frame_len).collect();
+        let frames = try_vec(rgb.chunks_exact(frame_len))?;
         let (rows, cols) = self.fit(side(w)?, side(h)?, video.max_tokens())?;
         let (pixel_values, th, tw) = self.frames_feature(&frames, h, w, rows, cols)?;
         let fps = source_fps(fps);
-        let timestamps: Vec<f64> = (frame_indices.iter().step_by(video.patch_temporal as usize))
-            .map(|&frame| frame as f64 / fps)
-            .collect();
+        let clip_starts = frame_indices.iter().step_by(video.patch_temporal as usize);
+        let timestamps = try_vec(clip_starts.map(|&frame| frame as f64 / fps))?;
         let clips = u32::try_from(timestamps.len())
             .map_err(|_| MmError::limit_exceeded("muse_spark: too many video clips"))?;
         Ok(ProcessedItem {
             modality: Modality::Video,
             feature_token_count: timestamps.len() * rows as usize * cols as usize,
             feature: Tensor {
-                shape: vec![count, 3, th, tw],
+                shape: try_vec([count, 3, th, tw])?,
                 data: TensorData::F32(pixel_values),
             },
             aux: Vec::new(),
@@ -888,7 +893,7 @@ impl MuseSparkProcessor {
             modality: Modality::Audio,
             feature_token_count: tokens,
             feature: Tensor {
-                shape: vec![waveform.len()],
+                shape: try_vec([waveform.len()])?,
                 data: TensorData::F32(waveform),
             },
             aux: Vec::new(),
@@ -912,11 +917,8 @@ impl MuseSparkProcessor {
             .checked_mul(tw)
             .filter(|plane| plane.checked_mul(3 * frames.len()).is_some())
             .ok_or_else(|| MmError::limit_exceeded("muse_spark: feature size overflows usize"))?;
-        let mut pixel_values = Vec::new();
-        pixel_values
-            .try_reserve_exact(3 * plane * frames.len())
-            .map_err(|_| MmError::limit_exceeded("muse_spark: feature allocation failed"))?;
-        pixel_values.resize(3 * plane * frames.len(), 0.0f32);
+        let mut pixel_values = buffers::try_dirty(3 * plane * frames.len())
+            .map_err(|_| MmError::allocation_failed("muse_spark: feature allocation failed"))?;
         let resize = |rgb: &[u8]| {
             ((th, tw) != (h, w))
                 .then(|| try_resize_rgb(rgb, h, w, th, tw, Resample::Pil(Filter::Lanczos)))
@@ -939,7 +941,7 @@ impl MuseSparkProcessor {
             let batch = execution::threads().min(frames.len());
             let batches = pixel_values.chunks_mut(batch * 3 * plane);
             for (out, frames) in batches.zip(frames.chunks(batch)) {
-                let resized = execution::try_map(frames, |rgb| resize(rgb))?;
+                let resized = execution::try_map_items(frames, |rgb| resize(rgb))?;
                 execution::for_chunks_mut(out, 3 * plane, |frame, out| {
                     let rgb = resized[frame].as_deref().unwrap_or(frames[frame]);
                     for (c, channel) in out.chunks_exact_mut(plane).enumerate() {
@@ -959,7 +961,7 @@ fn side(n: usize) -> Result<u32> {
 /// The iteration order of `set(items)` in CPython 3.8 and later, for small
 /// nonnegative int pairs: SGLang picks the first of equally distorted grids in
 /// this order, and `(n, n)` ties `(n + 1, n + 1)` whenever both fit.
-fn cpython_set_order(items: [(u64, u64); 4]) -> Vec<(u64, u64)> {
+fn cpython_set_order(items: [(u64, u64); 4]) -> impl Iterator<Item = (u64, u64)> {
     const PRIME_1: u64 = 11_400_714_785_074_694_791;
     const PRIME_2: u64 = 14_029_467_366_897_019_727;
     const PRIME_5: u64 = 2_870_177_450_012_600_261;
@@ -994,10 +996,53 @@ fn cpython_set_order(items: [(u64, u64); 4]) -> Vec<(u64, u64)> {
         }
         table[slot] = Some(item);
     }
-    table.into_iter().flatten().collect()
+    table.into_iter().flatten()
 }
 
 impl MmFamilyProcessor for MuseSparkProcessor {
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, ints, scalar};
+        let mut values = item.feature;
+        let numel = values.shape.iter().product::<usize>();
+        let shape = std::mem::replace(&mut values.shape, vec![numel]);
+        let tokens = item.feature_token_count;
+        match item.modality {
+            Modality::Audio => Ok(vec![
+                batched("audio_sample_counts", true, scalar(numel)),
+                batched("audio_token_counts", true, scalar(tokens)),
+                flat("input_features", false, values),
+            ]),
+            Modality::Image => {
+                let [_, height, width] = shape[..] else {
+                    return Err(MmError::internal("muse_spark image is not CHW"));
+                };
+                let target = vec![height as i64, width as i64];
+                Ok(vec![
+                    batched("image_patch_counts", true, scalar(tokens)),
+                    batched("image_pixel_counts", true, scalar(numel)),
+                    batched("image_target_hw", true, ints(target)),
+                    flat("images", false, values),
+                ])
+            }
+            Modality::Video => {
+                let [frames, _, height, width] = shape[..] else {
+                    return Err(MmError::internal("muse_spark video is not TCHW"));
+                };
+                let target = vec![height as i64, width as i64];
+                Ok(vec![
+                    batched("video_frame_counts", true, scalar(frames)),
+                    batched("video_patch_counts", true, scalar(tokens)),
+                    batched("video_target_hw", true, ints(target)),
+                    flat("videos", false, values),
+                ])
+            }
+        }
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(true, self.video.is_some(), self.audio.is_some())
     }
@@ -1103,6 +1148,7 @@ mod tests {
             max_image_tokens: 4096,
             image_mean: [0.5; 3],
             image_std: [0.5; 3],
+            exif_transpose: false,
         }
     }
 
@@ -1176,14 +1222,14 @@ mod tests {
     fn set_order_matches_cpython() {
         let product = |h: u64, w: u64| [(h, w), (h, w + 1), (h + 1, w), (h + 1, w + 1)];
         assert_eq!(
-            cpython_set_order(product(1, 1)),
+            cpython_set_order(product(1, 1)).collect::<Vec<_>>(),
             [(1, 1), (1, 2), (2, 1), (2, 2)]
         );
         assert_eq!(
-            cpython_set_order(product(2, 2)),
+            cpython_set_order(product(2, 2)).collect::<Vec<_>>(),
             [(2, 3), (3, 2), (3, 3), (2, 2)]
         );
-        assert_eq!(cpython_set_order([(5, 7); 4]), [(5, 7)]);
+        assert!(cpython_set_order([(5, 7); 4]).eq([(5, 7)]));
     }
 
     const START: i32 = 200_080;
