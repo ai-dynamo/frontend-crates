@@ -12,6 +12,7 @@
 // multiple calls concatenated without separators.
 
 use serde_json::Value;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::tool_calling::arguments::{
@@ -31,16 +32,17 @@ fn parse_gemma_call_parts(
     tools: Option<&[ToolDefinition]>,
 ) -> anyhow::Result<ToolCallResponse> {
     let name = name.to_string();
-    if let Some(tools) = tools
-        && !tools.iter().any(|t| t.name == name)
-    {
+    let tool = tools.and_then(|defs| defs.iter().find(|t| t.name == name));
+    if tools.is_some() && tool.is_none() {
         tracing::warn!(
             "Tool '{}' is not defined in the tools list (Gemma 4 parser).",
             name
         );
     }
 
-    let args_value = match parse_args_object(args_raw) {
+    let schema = tool.and_then(|t| t.parameters.as_ref());
+    let mut order = Vec::new();
+    let args_value = match parse_args_object(args_raw, schema, &mut order) {
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(
@@ -51,7 +53,8 @@ fn parse_gemma_call_parts(
             ParsedValue::Object(ParsedObject::new())
         }
     };
-    let arguments = serde_json::to_string(&args_value)?;
+    let arguments =
+        crate::tool_calling::scan::reorder_arguments(&serde_json::to_string(&args_value)?, &order);
 
     Ok(ToolCallResponse {
         id: format!("call-{}", Uuid::new_v4()),
@@ -218,10 +221,13 @@ impl<'a> Cursor<'a> {
     }
 }
 
-pub(crate) fn parse_args_object(input: &str) -> anyhow::Result<ParsedValue> {
+fn parse_args_object(
+    input: &str,
+    schema: Option<&Value>,
+    order: &mut Vec<String>,
+) -> anyhow::Result<ParsedValue> {
     let mut cur = Cursor::new(input);
-    cur.skip_whitespace();
-    let val = parse_object_body(&mut cur)?;
+    let val = parse_object_body(&mut cur, schema, Some(order))?;
     cur.skip_whitespace();
     if !cur.eof() {
         anyhow::bail!(
@@ -233,15 +239,28 @@ pub(crate) fn parse_args_object(input: &str) -> anyhow::Result<ParsedValue> {
     Ok(val)
 }
 
-fn parse_object_body(cur: &mut Cursor) -> anyhow::Result<ParsedValue> {
+fn parse_object_body(
+    cur: &mut Cursor,
+    schema: Option<&Value>,
+    mut order: Option<&mut Vec<String>>,
+) -> anyhow::Result<ParsedValue> {
     let mut map = ParsedObject::new();
-    cur.skip_whitespace();
-    if cur.eof() || cur.peek_byte() == Some(b'}') {
+    let props = schema.and_then(|s| s.get("properties"));
+    let extra = schema.and_then(|s| s.get("additionalProperties"));
+    // In open maps, defer ambiguous padding until we know whether the
+    // unpadded key also occurs. Never merge two distinct map entries.
+    let mut spellings = HashMap::new();
+    let mut entries = Vec::new();
+    let rest = cur.rest().trim_start();
+    if rest.is_empty() || rest.starts_with('}') {
+        cur.skip_whitespace();
         return Ok(ParsedValue::Object(map));
     }
     loop {
-        cur.skip_whitespace();
-        let key = parse_key(cur)?;
+        let (raw, key, end) = argument_key(cur.rest(), schema)
+            .ok_or_else(|| anyhow::anyhow!("expected bare key at offset {}", cur.pos))?;
+        cur.pos += end;
+        let declared = props.and_then(|p| p.get(key));
         cur.skip_whitespace();
         if !cur.consume_byte(b':') {
             anyhow::bail!("expected ':' after key '{}' at offset {}", key, cur.pos);
@@ -250,42 +269,84 @@ fn parse_object_body(cur: &mut Cursor) -> anyhow::Result<ParsedValue> {
         // `key:` with no value emits `{"key": ""}` (matches upstream).
         let value = match cur.peek_byte() {
             None | Some(b',') | Some(b'}') => ParsedValue::from(Value::String(String::new())),
-            _ => parse_value(cur)?,
+            _ => parse_value(cur, declared.or(extra))?,
         };
-        map.insert(key, value);
+        let open = declared.is_none() && extra.is_some_and(|v| v.is_object() || v == true);
+        if open {
+            let first = spellings.entry(key).or_insert(Some(raw));
+            if *first != Some(raw) {
+                *first = None;
+            }
+        }
+        entries.push((raw, key, value));
         cur.skip_whitespace();
         if !cur.consume_byte(b',') {
             break;
         }
     }
+    for (raw, key, value) in entries {
+        let key = if spellings.get(key) == Some(&None) {
+            raw
+        } else {
+            key
+        };
+        if let Some(keys) = order.as_mut() {
+            keys.push(key.to_owned());
+        }
+        map.insert(key.to_owned(), value);
+    }
     Ok(ParsedValue::Object(map))
 }
 
-// Bare keys end at a same-line colon and cannot contain Gemma framing tokens.
-// Callers trim surrounding Unicode whitespace and preserve all interior text.
+// A declared key may be empty or span lines, but cannot contain framing tokens.
+// Prefer literal declared spellings over optional formatting whitespace.
+pub(crate) fn argument_key<'a>(
+    input: &'a str,
+    schema: Option<&Value>,
+) -> Option<(&'a str, &'a str, usize)> {
+    let props = schema.and_then(|s| s.get("properties"));
+    let offset = input.find(':')?;
+    let literal = &input[..offset];
+    if contains_framing_token(literal) {
+        return None;
+    }
+    if props.is_some_and(|p| p.get(literal).is_some()) {
+        return Some((literal, literal, offset));
+    }
+    // Otherwise treat leading newlines as indentation and keep recovery
+    // for malformed bare keys on the same line.
+    let raw = literal.rsplit(['\n', '\r']).next()?;
+    let body = literal.trim_start();
+    if body.contains(['\n', '\r']) {
+        return None;
+    }
+    let key = if !raw.is_empty() && props.is_some_and(|p| p.get(raw).is_some()) {
+        raw
+    } else if !body.is_empty() && props.is_some_and(|p| p.get(body).is_some()) {
+        body
+    } else {
+        raw.trim()
+    };
+    (!key.is_empty()).then_some((raw, key, offset))
+}
+
 pub(crate) fn argument_key_end(input: &str) -> Option<usize> {
     let end = input.find([':', '\n', '\r'])?;
     let key = &input[..end];
-    (input.as_bytes()[end] == b':'
-        && !key.trim().is_empty()
-        && ![
-            TOOL_CALL_START,
-            TOOL_CALL_END,
-            STRING_DELIM,
-            "<|channel>",
-            "<channel|>",
-        ]
-        .iter()
-        .any(|marker| key.contains(marker)))
-    .then_some(end)
+    (input.as_bytes()[end] == b':' && !key.trim().is_empty() && !contains_framing_token(key))
+        .then_some(end)
 }
 
-fn parse_key(cur: &mut Cursor) -> anyhow::Result<String> {
-    let end = argument_key_end(cur.rest())
-        .ok_or_else(|| anyhow::anyhow!("expected bare key at offset {}", cur.pos))?;
-    let key = cur.rest()[..end].trim().to_owned();
-    cur.pos += end;
-    Ok(key)
+fn contains_framing_token(key: &str) -> bool {
+    [
+        TOOL_CALL_START,
+        TOOL_CALL_END,
+        STRING_DELIM,
+        "<|channel>",
+        "<channel|>",
+    ]
+    .iter()
+    .any(|marker| key.contains(marker))
 }
 
 /// Consume `keyword` ASCII-case-insensitively, only when the next byte is not
@@ -309,7 +370,7 @@ fn try_consume_keyword(cur: &mut Cursor, keyword: &str) -> bool {
     true
 }
 
-fn parse_value(cur: &mut Cursor) -> anyhow::Result<ParsedValue> {
+fn parse_value(cur: &mut Cursor, schema: Option<&Value>) -> anyhow::Result<ParsedValue> {
     cur.skip_whitespace();
 
     // Delimited string `<|"|>...<|"|>`. If the closing delimiter is missing
@@ -334,7 +395,7 @@ fn parse_value(cur: &mut Cursor) -> anyhow::Result<ParsedValue> {
 
     // Object
     if cur.consume_byte(b'{') {
-        let v = parse_object_body(cur)?;
+        let v = parse_object_body(cur, schema, None)?;
         cur.skip_whitespace();
         if !cur.consume_byte(b'}') {
             anyhow::bail!("expected '}}' to close object at offset {}", cur.pos);
@@ -344,7 +405,7 @@ fn parse_value(cur: &mut Cursor) -> anyhow::Result<ParsedValue> {
 
     // Array
     if cur.consume_byte(b'[') {
-        return parse_array(cur);
+        return parse_array(cur, schema);
     }
 
     // Booleans + null aliases (case-insensitive).
@@ -365,7 +426,7 @@ fn parse_value(cur: &mut Cursor) -> anyhow::Result<ParsedValue> {
     parse_number(cur)
 }
 
-fn parse_array(cur: &mut Cursor) -> anyhow::Result<ParsedValue> {
+fn parse_array(cur: &mut Cursor, schema: Option<&Value>) -> anyhow::Result<ParsedValue> {
     let mut items = Vec::new();
     cur.skip_whitespace();
     if cur.consume_byte(b']') {
@@ -373,7 +434,7 @@ fn parse_array(cur: &mut Cursor) -> anyhow::Result<ParsedValue> {
     }
     loop {
         cur.skip_whitespace();
-        items.push(parse_value(cur)?);
+        items.push(parse_value(cur, schema.and_then(|s| s.get("items")))?);
         cur.skip_whitespace();
         if cur.consume_byte(b']') {
             return Ok(ParsedValue::Array(items));
@@ -432,6 +493,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn padded_keys_preserve_distinct_values_in_either_order() {
+        let schema = serde_json::json!({"additionalProperties": {"type":"integer"}});
+        for input in ["Zone:1,Zone :2", "Zone :2,Zone:1", "Zone :2,Zone:1,Zone :2"] {
+            let parsed = parse_args_object(input, Some(&schema), &mut vec![]).unwrap();
+            assert_eq!(
+                serde_json::to_value(parsed).unwrap(),
+                serde_json::json!({"Zone":1, "Zone ":2})
+            );
+        }
+        let parsed = parse_args_object(" Zone :1,  City : 2", Some(&schema), &mut vec![]).unwrap();
+        assert_eq!(
+            serde_json::to_value(parsed).unwrap(),
+            serde_json::json!({"Zone":1, "City":2})
+        );
+    }
+
+    #[test]
+    fn declared_keys_keep_whitespace_inside_arrays() {
+        let schema = serde_json::json!({"properties":{"groups":{"items":{"properties":{
+            " label":{}, "  ":{}, "label ":{}, "count":{}
+        }}}}});
+        let parsed = parse_args_object(
+            "groups:[{ label:1,  :2,label :3, count :4}]",
+            Some(&schema),
+            &mut vec![],
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(parsed).unwrap(),
+            serde_json::json!({"groups":[{" label":1,"  ":2,"label ":3,"count":4}]})
+        );
+    }
+
+    #[test]
     fn argument_keys_cannot_consume_framing_tokens() {
         for marker in [
             TOOL_CALL_START,
@@ -440,7 +535,7 @@ mod tests {
             "<|channel>",
             "<channel|>",
         ] {
-            assert!(parse_args_object(&format!("bad{marker}key:true")).is_err());
+            assert!(parse_args_object(&format!("bad{marker}key:true"), None, &mut vec![]).is_err());
         }
     }
 

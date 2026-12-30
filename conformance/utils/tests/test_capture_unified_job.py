@@ -30,7 +30,7 @@ def test_batch_cli_emits_bound_requests_and_golden(monkeypatch, capsys):
 def test_existing_family_job_is_stable_and_preserves_request_shape() -> None:
     job = capture_unified_job.build_job(ROOT, "gemma4")
     assert job["family"] == "gemma4"
-    assert len(job["cases"]) == 328
+    assert len(job["cases"]) == 329
     assert {
         f"UNIFIED.{scenario}.gemma4"
         for scenario in (
@@ -40,6 +40,7 @@ def test_existing_family_job_is_stable_and_preserves_request_shape() -> None:
             "guided_json_noncall_before_native_array_before_payload",
             "guided_response_native_wrapper_whitespace_before_prose",
             "gemma4_guided_response_extra_body_opener",
+            "gemma4_distinct_padded_keys_native_reject",
             "adjacent_calls_partial_header",
             "three_calls_partial_header",
             "xml_string_type_single_quoted_object",

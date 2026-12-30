@@ -7063,3 +7063,18 @@ records:
     error:
       code: malformed_tool_call
       detail: 'native finish: malformed tool call: unterminated tool call'
+  gemma4_distinct_padded_keys_native_reject:
+    case_key: UNIFIED.gemma-distinct_padded_keys_native_reject
+    request: 4ca85b60c8332628435c18f66d9bc065795474a22073cf308e3fb2fd149dd7bb
+    output:
+      assembled:
+      - kind: tool_call
+        name: save_labels
+        arguments: '{"labels":{"Zone":"central","Zone ":"harbor"}}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: save_labels
+          arguments: '{"labels":{"Zone":"central","Zone ":"harbor"}}'
+          complete: true
+      - expected: []

@@ -1859,6 +1859,15 @@ tools:
           - const: auto
           - type: integer
     strict: true
+  tools_a50401d525f23ddb:
+  - name: save_labels
+    parameters:
+      type: object
+      properties:
+        labels:
+          type: object
+          additionalProperties:
+            type: string
 requests:
   007c353777be65875f99bcfd6f5036830a81dc7ffb01a30db004d7336370bb86:
     init:
@@ -5818,6 +5827,14 @@ requests:
       named_tool: null
       reject_malformed_tool_calls: true
     tools: tools_cbf47ccf5fd2ef00
+  4ca85b60c8332628435c18f66d9bc065795474a22073cf308e3fb2fd149dd7bb:
+    input: <|tool_call>call:save_labels{labels:{Zone:<|"|>central<|"|>,Zone :<|"|>harbor<|"|>}}<tool_call|>
+    init:
+      starting_state: None
+      tool_output_mode: Native
+      named_tool: null
+      reject_malformed_tool_calls: true
+    tools: tools_a50401d525f23ddb
 cases:
   tool_only:
     historical_ids:
@@ -10686,3 +10703,16 @@ cases:
     display_id: UNIFIED.5-reject_native_tool_truncated
     request: 1c7771539096179785939f7d0dee021d78fe5d5726b57a554ce45561541e6f67
     golden: []
+  gemma4_distinct_padded_keys_native_reject:
+    description: Native Reject accepts a complete Gemma map with two distinct keys that differ by trailing whitespace.
+    policy:
+    - I7
+    display_id: UNIFIED.gemma-distinct_padded_keys_native_reject
+    request: 4ca85b60c8332628435c18f66d9bc065795474a22073cf308e3fb2fd149dd7bb
+    golden:
+    - kind: tool_call
+      name: save_labels
+      arguments:
+        labels:
+          Zone: central
+          'Zone ': harbor

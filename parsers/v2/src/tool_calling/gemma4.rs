@@ -27,23 +27,20 @@
 //! recovered (v1 parity, case `5.b`), while one truncated mid-value is DROPPED
 //! rather than emitted with empty arguments.
 //!
-//! Arguments are re-serialized in source key order because the v1 parser builds
-//! them from a `serde_json::Map` (a `BTreeMap` without the `preserve_order`
-//! feature), which sorts keys alphabetically; the fixtures store arguments as an
-//! exact JSON string in the model-emitted order (the order vLLM's Rust parser also
-//! preserves), so order has to be pinned to source order.
+//! The argument parser records top-level keys in source order as it resolves
+//! them. Re-scanning the block could trim a key differently from the parser.
 
 use std::cell::RefCell;
 
 use super::kimi_progress::KimiProgress;
 use crate::tool_calling::scan::{
     BareRecoveryLatch, InvokeBoundary, InvokeBoundaryFactory, InvokeEmitter, InvokeLatch,
-    WrappedBlockScanner, WrappedBlockSpec, reorder_arguments,
+    WrappedBlockScanner, WrappedBlockSpec,
 };
 use crate::tool_calling::v1core::ToolDefinition;
 use crate::tool_calling::v1core::gemma4::{
-    argument_key_end, has_recoverable_tool_call_boundaries_gemma4, is_call_prefix_boundary,
-    parse_one_tool_call_gemma4,
+    argument_key, argument_key_end, has_recoverable_tool_call_boundaries_gemma4,
+    is_call_prefix_boundary, parse_one_tool_call_gemma4,
 };
 
 pub(crate) use crate::tool_calling::v1core::gemma4::is_call_name_char;
@@ -865,7 +862,7 @@ mod boundary_tests {
 }
 
 /// Per-invoke typing for Gemma 4: hand the complete `call:NAME{…}<tool_call|>`
-/// block to the v1 batch parser, then restore source key order.
+/// block to the Gemma argument parser, which also restores source key order.
 pub(crate) struct Gemma4InvokeEmitter {
     tools: Vec<ToolDefinition>,
     token_input: bool,
@@ -918,14 +915,28 @@ impl InvokeEmitter for Gemma4InvokeEmitter {
             else {
                 return Ok(None);
             };
-            let body = body.trim_start();
-            let Some(end) = argument_key_end(body) else {
+            let schema = self
+                .tools
+                .iter()
+                .find(|t| t.name == name)
+                .and_then(|t| t.parameters.as_ref());
+            let Some((raw, key, end)) = argument_key(body, schema) else {
                 return Ok(None);
             };
+            // A later sibling can disambiguate padding in a free-form map.
+            if raw != key
+                && schema.is_some_and(|s| {
+                    s.get("properties").and_then(|p| p.get(key)).is_none()
+                        && s.get("additionalProperties")
+                            .is_some_and(|v| v.is_object() || v == true)
+                })
+            {
+                return Ok(None);
+            }
             let Some(value) = body[end + 1..].trim_start().strip_prefix(STRING_DELIM) else {
                 return Ok(None);
             };
-            fragment = format!("{{{}:\"", serde_json::to_string(body[..end].trim())?);
+            fragment = format!("{{{}:\"", serde_json::to_string(key)?);
             self.string = Some(Box::new(StringProgress {
                 cursor: invoke.len() - value.len(),
                 wire: KimiProgress::new(tool_index, name.to_owned()),
@@ -964,7 +975,7 @@ impl InvokeEmitter for Gemma4InvokeEmitter {
             );
             return Ok(None);
         };
-        let arguments = reorder_arguments(&call.function.arguments, &source_key_order(invoke));
+        let arguments = call.function.arguments;
         if let Some(mut state) = string {
             return Ok(state.wire.finish_json(&arguments));
         }
@@ -1020,95 +1031,6 @@ fn partial_bare_opener_suffix_len(
         }
     }
     0
-}
-
-/// Top-level argument key names in the order they appear in a Gemma 4 call body
-/// `call:NAME{ key:value, key2:value2, ... }`. Walks the body once, tracking
-/// brace/bracket depth and `<|"|>` string state so only depth-1 keys (the ones
-/// immediately after the opening `{`) are collected; nested-object/array keys are
-/// skipped. Keys follow the native argument-key grammar and precede a `:` at
-/// the top level.
-fn source_key_order(block: &str) -> Vec<String> {
-    // Locate the call body: after `call:NAME` to the matching outer `{`.
-    let Some(prefix_at) = block.find(CALL_PREFIX) else {
-        return Vec::new();
-    };
-    let after_prefix = &block[prefix_at + CALL_PREFIX.len()..];
-    let Some(open_rel) = after_prefix.find('{') else {
-        return Vec::new();
-    };
-    let body = &after_prefix[open_rel + 1..];
-
-    let mut names = Vec::new();
-    let bytes = body.as_bytes();
-    let mut i = 0usize;
-    let mut depth = 0usize; // nesting depth INSIDE the outer object (0 = top level)
-    let mut in_string = false;
-    let mut expect_key = true; // at the start, and right after a top-level `,`
-
-    while i < bytes.len() {
-        if depth == 0 && expect_key && !in_string {
-            let ch = body[i..].chars().next().expect("nonempty UTF-8 suffix");
-            if ch.is_whitespace() {
-                i += ch.len_utf8();
-                continue;
-            }
-            expect_key = false;
-            if let Some(end) = argument_key_end(&body[i..]) {
-                names.push(body[i..i + end].trim().to_owned());
-                i += end + 1;
-                continue;
-            }
-        }
-        // `<|"|>` toggles string state; skip its bytes wholesale so structural
-        // chars inside a string value are ignored. `<|"|>` is ASCII and `i` is
-        // always on a char boundary here (the in-string/fallback arms advance by
-        // full char width), so the slice is safe even with multibyte values.
-        if body[i..].starts_with(STRING_DELIM) {
-            in_string = !in_string;
-            i += STRING_DELIM.len();
-            continue;
-        }
-        if in_string {
-            // Advance by a full UTF-8 char so a multibyte value char (e.g. `ō`)
-            // doesn't land `i` inside a code point.
-            i += utf8_char_len(bytes[i]);
-            continue;
-        }
-
-        let b = bytes[i];
-        match b {
-            b'{' | b'[' => {
-                depth += 1;
-                expect_key = false;
-                i += 1;
-            }
-            b'}' | b']' => {
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            b',' if depth == 0 => {
-                expect_key = true;
-                i += 1;
-            }
-            _ => {
-                // Advance by a full UTF-8 char so a non-ASCII byte never lands
-                // `i` mid-code-point (keeps the `<|"|>` slice check boundary-safe).
-                i += utf8_char_len(b);
-            }
-        }
-    }
-    names
-}
-
-/// Byte width of a UTF-8 code point from its leading byte.
-fn utf8_char_len(lead: u8) -> usize {
-    match lead {
-        0x00..=0x7F => 1,
-        0xC0..=0xDF => 2,
-        0xE0..=0xEF => 3,
-        _ => 4,
-    }
 }
 
 #[cfg(test)]
@@ -1461,9 +1383,23 @@ mod tests {
     }
 
     #[test]
+    fn padded_keys_keep_source_order_across_splits() {
+        let mut tools = weather_tools();
+        tools[0].parameters = serde_json::json!({"properties":{"zone ":{}, "zone":{}, "a":{}}});
+        let input = r#"<|tool_call>call:get_weather{zone :<|"|>west<|"|>,zone:<|"|>east<|"|>, a :1}<tool_call|>"#;
+        for i in 0..=input.len() {
+            let out = parse_chunks(&tools, &[&input[..i], &input[i..]]).coalesce_calls();
+            assert_eq!(out.calls.len(), 1);
+            assert_eq!(
+                out.calls[0].arguments,
+                r#"{"zone ":"west","zone":"east","a":1}"#
+            );
+        }
+    }
+
+    #[test]
     fn preserves_source_key_order() {
-        // destination, passengers, first_class is NOT alphabetical; the v1 parser
-        // sorts keys (BTreeMap), so the parser must restore source order.
+        // Preserve the order in the call even when the JSON map sorts keys.
         let tools = vec![Tool {
             name: "book_flight".to_string(),
             description: None,
