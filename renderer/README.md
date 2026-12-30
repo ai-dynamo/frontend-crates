@@ -13,6 +13,7 @@ It renders HuggingFace `chat_template` jinja2 (via `minijinja` + `minijinja-cont
 - **Native Inkling formatter**: exact text, image, audio, reasoning, and tool-use framing for `inkling_mm_model` (under `inkling`). Media blocks contain only the marker token; the backend multimodal processor expands per-patch or per-frame placeholders later.
 - **Native Kimi K3 formatter**: XTML rendering with explicit trusted-control and ordinary-text segment boundaries (under `kimi_k3`).
 - **Native Qwen4 formatter**: a port of the checkpoint's Python chat encoder for `qwen4_moe`, with the same trusted-control and ordinary-text segment boundaries (under `qwen4`).
+- **Native INTELLECT-4 formatter**: a port of vLLM's INTELLECT-4 renderer, with the same segment boundaries (under `intellect4`). The checkpoints share another family's `model_type`, so no selector picks it: construct `Intellect4Formatter` explicitly, as vLLM's `--tokenizer-mode intellect4` does. The reasoning depth comes from `chat_template_kwargs.depth` (`low`, `high`, `max`, a positive number, or `"none"`), else from `reasoning_effort` (`low`, `high`, `max`), else `max`. The prompt has no generation prompt and reports `Reasoning` when it ends in an environment block.
 - **Bring-your-own request type**: implement `OAIChatLikeRequest` for any request type, or use the ready-made impl for `dynamo-protocols`' OpenAI chat request.
 - **Self-contained**: no async runtime or networking; segment-aware prompts interoperate with `dynamo-tokenizers`.
 

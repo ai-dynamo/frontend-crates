@@ -42,6 +42,7 @@ pub mod beam;
 pub mod deepseek;
 pub mod ergo;
 pub mod inkling;
+pub mod intellect4;
 pub mod kimi_k3;
 pub mod mistral;
 pub mod model;
