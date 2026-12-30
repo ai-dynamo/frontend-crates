@@ -210,6 +210,7 @@ These two invocation-boundary scenarios differ from `missing_inner_closers_then_
 - DeepSeek V4.1 uses the ordered Unified contract for native DSML calls, reasoning interleaving, guided JSON, prefilled states, and dotted tool names. The corpus emits only the taxonomy cases that apply to this family.
 - Generated cases include `30-guided_json_gt_in_argument_bare_opener`, the single-family `deepseek-json_invocation_body` case, applicable Guided Decoding cases in groups 31 through 35 (exclusions listed below), the marker-discriminating Response row `50-prefilled_response_reasoning_markers_literal`, and the 40-series cases `40-prefilled_reasoning_with_guided_json`, `40-native_quoted_control_in_reasoning`, and `40-native_single_quote_contraction_reasoning`, plus `41-prefilled_reasoning_redundant_opener` through `41-prefilled_reasoning_truncated`.
 - The omitted cases require another family's framing or schema, or repeat a transition already covered for DeepSeek V4.1. Family applicability comes from `scenario_families()` and the serialized request. Family-specific grammars and schemas require explicit exclusions; Response-prefilled native object, array, and string ownership now cover each applicable native family. Prefilled rows that duplicate another state transition remain excluded for DeepSeek V4.1.
+- The three `deepseek_v41-quoted_*` cases preserve literal DSML markup in `string="true"` values, including a complete calls block, mixed-dialect markup, and a lone parameter close.
 
 - The two `minimax_m3-guided_native_after_prefilled_reasoning_*` rows cover M3 recovery and are scoped to its conversion.
 - `30-guided_json_gt_in_argument_bare_opener` retains the historical bare header with no tool name. `34-guided_json_narrated_invoke_in_reasoning` uses an unfinished DSML invoke header inside reasoning rather than a completed calls-block opener.
@@ -440,6 +441,14 @@ All ten scenarios apply to DeepSeek V4/V4.1, Gemma4, GLM47, Kimi K2/K3, MiniMax 
 - **`50-prefilled_response_reasoning_markers_literal`** (`prefilled_response_reasoning_markers_literal`) `<think>literal</think>` must reach the user as TEXT, markers and all, because this stream has no reasoning channel. It is the direct visible-marker regression. Beam's reasoning markers are special tokens, so its authored golden differs: the input carries the full framed opener (`<|start|>assistant<|channel|>analysis<|message|>literal<|end|>`), and under Response the stream has no reasoning channel, so that framing is consumed as control (never leaked) while its body `literal` is visible TEXT that joins the prose after it (`literal then a call`); the following call still dispatches.
 
 The marker-free prefilled-Response variants were removed because they emitted the same observable result as their default-state peers. Group 50 retains reasoning-marker stimuli that distinguish Response from default initialization; the ordinary native, guided, multi-call, and malformed payload contracts remain covered by groups 8, 30, and 31.
+
+### DeepSeek V4.1-specific
+
+DSML has no escape, so a string value that quotes DSML markup can contain its own `</｜DSML｜ parameter>` terminator, byte-identical to the real one. Only the markup after each candidate close tells them apart: a close is structural when the parameters, invoke, and calls block after it stay well-formed and no DSML closer is stranded after the block.
+
+- **`deepseek_v41-quoted_calls_block_in_string`** (`deepseek_v41_quoted_calls_block_in_string`) quotes a complete calls block inside a string value. Taking its close as structure truncates the value, drops the later `i` parameter, and leaks the rest as text.
+- **`deepseek_v41-quoted_mixed_dialect_block_in_string`** (`deepseek_v41_quoted_mixed_dialect_block_in_string`) is the shape a model emitted when asked to document the call syntax. Its distinguishing stimulus over the quoted-calls-block case: the quoted example mixes V4 openers with an attribute-less V4.1 parameter header, and a second quoted example holds a bare `</｜DSML｜ calls>` outside any block.
+- **`deepseek_v41-quoted_parameter_close_in_string`** (`deepseek_v41_quoted_parameter_close_in_string`) quotes a lone close. Taking it as structure leaves text where a parameter header or invoke close must follow, which fails the call; it is the parse-error side of the same ambiguity.
 
 ### Qwen3-specific
 

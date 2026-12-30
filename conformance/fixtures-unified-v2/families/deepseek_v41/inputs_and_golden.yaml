@@ -531,6 +531,17 @@ tools:
         Café:
           const: '42'
     strict: true
+  tools_49a9fc88ffdfa507:
+  - name: write
+    parameters:
+      type: object
+      properties:
+        path:
+          type: string
+        content:
+          type: string
+        i:
+          type: string
   tools_d3a7035c9b3abb76:
   - name: schema_probe
     parameters:
@@ -3015,6 +3026,26 @@ requests:
     - 16
     - 15
     finish_step: true
+  47d25914ded1d721b3005f05083e46bfada85f0a82ce04701b3d4b3578cabb24:
+    input: '<｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true"># Format
+
+
+      ```
+
+      <｜DSML｜ calls>
+
+      <｜DSML｜ invoke name="read">
+
+      <｜DSML｜ parameter name="path" string="true">app/main.py</｜DSML｜ parameter>
+
+      </｜DSML｜ invoke>
+
+      </｜DSML｜ calls>
+
+      ```
+
+      </｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>'
+    tools: tools_49a9fc88ffdfa507
   4805202f2136c92f133c63c44319bdbb0985a06bff88d4e8be46ffa66b7161e5:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="schema_probe"><｜DSML｜ parameter name="value" string="true">café</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     tools: tools_d3a7035c9b3abb76
@@ -4770,6 +4801,9 @@ requests:
     - 47
     - 15
     finish_step: true
+  a732d3d8277d014acf5298841b1e9f38e40734b590c88fe25ac9f846ee9f3aac:
+    input: <｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true">the close tag is </｜DSML｜ parameter> here</｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
+    tools: tools_49a9fc88ffdfa507
   a78d0f213a93862ae703ef208a6ca575d4b0bb01d8a561124138aeadcaa318f2:
     input: <｜DSML｜ calls><｜DSML｜ invoke name="schema_probe"><｜DSML｜ parameter name="value" string="true">café</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>
     tools: tools_3632e66e77144cef
@@ -5561,6 +5595,38 @@ requests:
     - 16
     - 15
     finish_step: true
+  d8e0dec634bfb6baf6835153acc6be66ea917b4dbeb20403b1402b4ff790e531:
+    input: '<｜DSML｜ calls><｜DSML｜ invoke name="write"><｜DSML｜ parameter name="path" string="true">docs/format.md</｜DSML｜ parameter><｜DSML｜ parameter name="content" string="true"># DeepSeek Tool Call Format
+
+
+      ```
+
+      <｜DSML｜tool_calls>
+
+      <｜DSML｜invoke name="read">
+
+      <｜DSML｜ parameter name="path">app/main.py</｜DSML｜ parameter>
+
+      </｜DSML｜ invoke>
+
+      </｜DSML｜ calls>
+
+      ```
+
+
+      A broken call with only the closing tags:
+
+
+      ```
+
+      </invoke>
+
+      </｜DSML｜ calls>
+
+      ```
+
+      </｜DSML｜ parameter><｜DSML｜ parameter name="i" string="true">doc</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>'
+    tools: tools_49a9fc88ffdfa507
   da632a1ae3342d8ceb8f07bed5f7198499052ae06dc11e23328809293ef07fad:
     init:
       starting_state: Reasoning
@@ -11163,3 +11229,88 @@ cases:
     display_id: UNIFIED.5-reject_native_tool_wrapper_text
     request: ff2c3983cbd3cd276e6dffe54c5d5dbb1a0a49616cf5f9201233bc5730726308
     golden: []
+  deepseek_v41_quoted_calls_block_in_string:
+    description: 'DeepSeek V4.1 only: a string value quotes a complete, well-formed calls block, so it contains its own `</｜DSML｜ parameter>` terminator. Taking the quoted close as structure strands the rest of the call after the block (value truncated, `i` dropped, markup leaked as text). The quoted block is data: one call with every parameter intact.'
+    policy:
+    - I7
+    display_id: UNIFIED.deepseek_v41-quoted_calls_block_in_string
+    request: 47d25914ded1d721b3005f05083e46bfada85f0a82ce04701b3d4b3578cabb24
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: '# Format
+
+
+          ```
+
+          <｜DSML｜ calls>
+
+          <｜DSML｜ invoke name="read">
+
+          <｜DSML｜ parameter name="path" string="true">app/main.py</｜DSML｜ parameter>
+
+          </｜DSML｜ invoke>
+
+          </｜DSML｜ calls>
+
+          ```
+
+          '
+        i: doc
+  deepseek_v41_quoted_mixed_dialect_block_in_string:
+    description: 'DeepSeek V4.1 only: the shape a model emitted when asked to document the call syntax. Unlike the quoted-calls-block case, the quoted example mixes V4 openers with an attribute-less V4.1 parameter header, and a second quoted example holds a bare `</｜DSML｜ calls>` outside any block. The quoted markup is data: one call with every parameter intact.'
+    policy:
+    - I7
+    display_id: UNIFIED.deepseek_v41-quoted_mixed_dialect_block_in_string
+    request: d8e0dec634bfb6baf6835153acc6be66ea917b4dbeb20403b1402b4ff790e531
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: '# DeepSeek Tool Call Format
+
+
+          ```
+
+          <｜DSML｜tool_calls>
+
+          <｜DSML｜invoke name="read">
+
+          <｜DSML｜ parameter name="path">app/main.py</｜DSML｜ parameter>
+
+          </｜DSML｜ invoke>
+
+          </｜DSML｜ calls>
+
+          ```
+
+
+          A broken call with only the closing tags:
+
+
+          ```
+
+          </invoke>
+
+          </｜DSML｜ calls>
+
+          ```
+
+          '
+        i: doc
+  deepseek_v41_quoted_parameter_close_in_string:
+    description: 'DeepSeek V4.1 only: a string value quotes a lone `</｜DSML｜ parameter>`. Taking it as structure leaves text where the next parameter header or the invoke close must follow, which fails the whole call. Only the later close leaves well-formed markup, so the quoted close is data.'
+    policy:
+    - I7
+    display_id: UNIFIED.deepseek_v41-quoted_parameter_close_in_string
+    request: a732d3d8277d014acf5298841b1e9f38e40734b590c88fe25ac9f846ee9f3aac
+    golden:
+    - kind: tool_call
+      name: write
+      arguments:
+        path: docs/format.md
+        content: the close tag is </｜DSML｜ parameter> here
+        i: doc
