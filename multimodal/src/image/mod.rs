@@ -9,6 +9,8 @@ use crate::{MmError, Result};
 
 pub mod decode;
 #[cfg(test)]
+mod decode_channels_table;
+#[cfg(test)]
 mod decode_table;
 pub mod resize;
 pub mod transforms;
