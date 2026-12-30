@@ -97,7 +97,9 @@ impl EffortTemplate {
                     !(matches!(self, Self::Beam) && effort.as_str() == Some("none"))
                 })
             })
-            .or_else(|| args?.get("reasoning_effort").map(Value::from_serialize));
+            // The context holds the arguments as the template receives them,
+            // with control-token spellings in their values shielded.
+            .or_else(|| ctx.get_attr("reasoning_effort").ok());
         if let Some(effort) = explicit.filter(|v| !v.is_none() && !v.is_undefined()) {
             let overrides = Value::from_iter([
                 ("emit_default_thinking_effort", Value::from(true)),

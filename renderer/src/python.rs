@@ -515,7 +515,7 @@ pub(crate) fn python_str_repr(s: &str, out: &mut String) {
 /// CPython's `Py_UNICODE_ISPRINTABLE`: false for the `Other` and `Separator` general
 /// categories (control, format, surrogate, private-use, unassigned, and space, line
 /// and paragraph separators), except U+0020.
-fn is_python_printable(c: char) -> bool {
+pub(crate) fn is_python_printable(c: char) -> bool {
     c == ' '
         || !matches!(
             c.general_category_group(),

@@ -1076,10 +1076,13 @@ impl HfTokenizerConfigJsonFormatter {
                 &tool_use_probe_tools,
                 &probe_tokens,
             );
-        let control_markers = super::oai::ControlMarkers::from_config(&config);
-        let explicit_reasoning_control_markers = (default_preserves_think_literals_with_reasoning
-            || tool_use_preserves_think_literals_with_reasoning)
+        let control_markers = super::oai::ControlMarkers::from_config(&config, "default");
+        let tool_use_control_markers = super::oai::ControlMarkers::from_config(&config, "tool_use");
+        let explicit_reasoning_control_markers = default_preserves_think_literals_with_reasoning
             .then(|| control_markers.with_literal_think_markers());
+        let tool_use_explicit_reasoning_control_markers =
+            tool_use_preserves_think_literals_with_reasoning
+                .then(|| tool_use_control_markers.with_literal_think_markers());
 
         Ok(HfTokenizerConfigJsonFormatter {
             default_effort_template,
@@ -1087,7 +1090,9 @@ impl HfTokenizerConfigJsonFormatter {
             env,
             config,
             control_markers,
+            tool_use_control_markers,
             explicit_reasoning_control_markers,
+            tool_use_explicit_reasoning_control_markers,
             mixins: Arc::new(mixins),
             supports_add_generation_prompt: supports_add_generation_prompt.unwrap_or(false),
             content_format: ChatTemplateContentFormat::Auto,
