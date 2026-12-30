@@ -369,7 +369,7 @@ fn invocation_is_well_formed(invoke: &str) -> bool {
 /// needs one or two.
 const MAX_CLOSE_CANDIDATES: usize = 16;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CallsMarkerKind {
     Open,
     Close,
@@ -379,6 +379,41 @@ enum CallsMarkerKind {
 struct CallsMarker {
     at: usize,
     kind: CallsMarkerKind,
+}
+
+/// Merge the four ordered marker streams in O(m), including their deterministic
+/// stream order if two markers ever start at the same byte.
+fn calls_markers(text: &str) -> Vec<CallsMarker> {
+    let mut streams = [
+        text.match_indices(BLOCK_START),
+        text.match_indices(PARAMETER_END),
+        text.match_indices(INVOKE_END),
+        text.match_indices(BLOCK_END),
+    ]
+    .map(Iterator::peekable);
+    let kinds = [
+        CallsMarkerKind::Open,
+        CallsMarkerKind::Close,
+        CallsMarkerKind::Close,
+        CallsMarkerKind::BlockEnd,
+    ];
+    let mut markers = Vec::new();
+    loop {
+        let next = streams
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(stream, matches)| matches.peek().map(|(at, _)| (*at, stream)))
+            .min();
+        let Some((at, stream)) = next else {
+            break;
+        };
+        streams[stream].next();
+        markers.push(CallsMarker {
+            at,
+            kind: kinds[stream],
+        });
+    }
+    markers
 }
 
 /// Linear-time lookahead for quoted-close resolution.
@@ -406,27 +441,7 @@ impl<'a> CoherentInvocations<'a> {
             };
         }
 
-        let mut markers: Vec<CallsMarker> = text
-            .match_indices(BLOCK_START)
-            .map(|(at, _)| CallsMarker {
-                at,
-                kind: CallsMarkerKind::Open,
-            })
-            .chain(
-                [PARAMETER_END, INVOKE_END]
-                    .into_iter()
-                    .flat_map(|marker| text.match_indices(marker))
-                    .map(|(at, _)| CallsMarker {
-                        at,
-                        kind: CallsMarkerKind::Close,
-                    }),
-            )
-            .chain(text.match_indices(BLOCK_END).map(|(at, _)| CallsMarker {
-                at,
-                kind: CallsMarkerKind::BlockEnd,
-            }))
-            .collect();
-        markers.sort_unstable_by_key(|marker| marker.at);
+        let markers = calls_markers(text);
 
         let mut next_marker = vec![markers.len(); text.len() + 1];
         let mut next = 0;
@@ -1678,6 +1693,29 @@ mod tests {
             UnifiedParserStartingState::None,
             vec![text("Writing it."), call("write", write_arguments(value))],
         );
+    }
+
+    #[test]
+    fn calls_marker_merge_preserves_marker_order() {
+        let text = format!("{INVOKE_END}{BLOCK_START}{PARAMETER_END}{BLOCK_END}");
+        let invoke = 0;
+        let open = invoke + INVOKE_END.len();
+        let parameter = open + BLOCK_START.len();
+        let block = parameter + PARAMETER_END.len();
+        let markers: Vec<(usize, CallsMarkerKind)> = calls_markers(&text)
+            .into_iter()
+            .map(|marker| (marker.at, marker.kind))
+            .collect();
+        assert_eq!(
+            markers,
+            vec![
+                (invoke, CallsMarkerKind::Close),
+                (open, CallsMarkerKind::Open),
+                (parameter, CallsMarkerKind::Close),
+                (block, CallsMarkerKind::BlockEnd),
+            ]
+        );
+        assert!(calls_markers("ordinary text").is_empty());
     }
 
     #[test]
