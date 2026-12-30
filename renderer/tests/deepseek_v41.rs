@@ -72,7 +72,7 @@ impl dynamo_renderer::OAIChatLikeRequest for RawRequest {
     }
 }
 
-fn render(fields: Value) -> anyhow::Result<String> {
+fn request(fields: Value) -> anyhow::Result<Request> {
     let mut request =
         json!({"model":"deepseek-v4.1", "messages":[{"role":"user","content":"Hello"}]});
     request
@@ -85,12 +85,15 @@ fn render(fields: Value) -> anyhow::Result<String> {
         .map(|value| serde_json::from_value(value.clone()))
         .transpose()?;
     let add_generation_prompt = request["add_generation_prompt"].as_bool().unwrap_or(true);
-    let request = Request {
+    Ok(Request {
         add_generation_prompt,
         request: serde_json::from_value(request)?,
         args,
-    };
-    DeepSeekV41Formatter.render(&request)
+    })
+}
+
+fn render(fields: Value) -> anyhow::Result<String> {
+    DeepSeekV41Formatter.render(&request(fields)?)
 }
 
 #[test]
@@ -447,7 +450,7 @@ fn image_normalization_rejects_missing_sources_and_literal_markers() {
         json!({"role":"assistant","content":"", "reasoning_content":"<｜deepseek_image｜>"}),
         json!({"role":"user","content":[{"type":"video_url","video_url":{"url":"https://example.com/v.mp4"}}]}),
     ] {
-        assert!(encode_messages(&[message], ThinkingMode::Chat, true, 75).is_err());
+        assert!(encode_messages(&[message], ThinkingMode::Thinking, true, 75).is_err());
     }
 }
 
@@ -725,5 +728,178 @@ fn generation_prompt_flag_preserves_history_and_assistant_eos() {
                 "messages={messages}, thinking={thinking}"
             );
         }
+    }
+}
+
+mod literal_images {
+    use super::*;
+    use dynamo_renderer::{PromptFormatter, PromptRenderError, RenderedPrompt};
+    use dynamo_tokenizers::{
+        DecodeResult, HuggingFaceTokenizer,
+        traits::{Decoder, Encoder},
+    };
+
+    const IMAGE: &str = "<｜deepseek_image｜>";
+
+    fn prompt(messages: Value) -> RenderedPrompt {
+        DeepSeekV41Formatter
+            .render_prompt(&request(json!({"messages": messages})).unwrap())
+            .unwrap()
+    }
+
+    /// Whether each spelling of the image token is a control segment.
+    fn image_tokens(prompt: &RenderedPrompt) -> Vec<bool> {
+        prompt
+            .segments()
+            .unwrap()
+            .iter()
+            .flat_map(|segment| segment.text.matches(IMAGE).map(|_| segment.allow_special))
+            .collect()
+    }
+
+    fn image(id: &str) -> Value {
+        json!({"type": "image_url", "image_url": {"url": format!("https://example.com/{id}.png")}, "uuid": id})
+    }
+
+    #[test]
+    fn only_image_blocks_write_the_image_token() {
+        let typed = prompt(json!([{"role": "user", "content": [image("a"), image("b")]}]));
+        assert_eq!(image_tokens(&typed), [true, true]);
+        assert_eq!(
+            DeepSeekV41Formatter.whole_text(&typed).unwrap(),
+            typed.as_str()
+        );
+
+        let mixed = prompt(json!([{"role": "user", "content": [
+            {"type": "text", "text": format!("前{IMAGE}{IMAGE}")},
+            image("a"),
+            {"type": "text", "text": format!("{IMAGE}後")},
+            image("b")
+        ]}]));
+        assert_eq!(image_tokens(&mixed), [false, false, true, false, true]);
+        assert!(mixed.as_str().contains(&format!(
+            "前{IMAGE}{IMAGE}\n\n{IMAGE}\n\n{IMAGE}後\n\n{IMAGE}"
+        )));
+        // As one text, the tokenizer would read every spelling as an image.
+        let error = DeepSeekV41Formatter.whole_text(&mixed).unwrap_err();
+        assert!(error.to_string().contains("literal image placeholders"));
+    }
+
+    #[test]
+    fn spellings_outside_message_text_stay_ordinary() {
+        // Reasoning under either name, a decoded nested argument and a tool result.
+        for key in ["reasoning", "reasoning_content"] {
+            let rendered = prompt(json!([
+                {"role": "user", "content": "Start"},
+                {"role": "assistant", "content": "Answer", (key): IMAGE, "tool_calls": [{
+                    "id": "f", "type": "function",
+                    "function": {"name": "lookup", "arguments": r#"{"input":"<｜deepseek_image｜>"}"#}
+                }]},
+                {"role": "tool", "tool_call_id": "f", "content": IMAGE}
+            ]));
+            assert_eq!(image_tokens(&rendered), [false, false, false], "{key}");
+        }
+    }
+
+    #[test]
+    fn tool_result_images_keep_media_order_beside_literals() {
+        let req = request(json!({"messages": [
+            {"role": "user", "content": "Start"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}},
+                {"id": "b", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "b", "content": [
+                {"type": "text", "text": format!("B{IMAGE}")}, image("b")
+            ]},
+            {"role": "tool", "tool_call_id": "a", "content": [
+                image("a1"), {"type": "text", "text": format!("A{IMAGE}")}, image("a2")
+            ]}
+        ]}))
+        .unwrap();
+        assert_eq!(
+            DeepSeekV41Formatter.media_message_order(&req).unwrap(),
+            [0, 1, 3, 2]
+        );
+        let rendered = DeepSeekV41Formatter.render_prompt(&req).unwrap();
+        // Images a1, a2 and b in media order, each literal where its text put it.
+        assert_eq!(image_tokens(&rendered), [true, false, true, false, true]);
+        let text = rendered.as_str();
+        assert!(text.find(&format!("A{IMAGE}")) < text.find(&format!("B{IMAGE}")));
+    }
+
+    #[test]
+    fn one_text_rejects_literals() {
+        let req = request(json!({"messages": [{"role": "user", "content": IMAGE}]})).unwrap();
+        let segmented = DeepSeekV41Formatter.render_prompt(&req).unwrap();
+        assert_eq!(image_tokens(&segmented), [false]);
+
+        let PromptFormatter::OAI(whole_text) = dynamo_renderer::native_formatter_for_with(
+            &Some("deepseek_v41".into()),
+            "renamed",
+            false,
+        )
+        .unwrap();
+        for error in [
+            DeepSeekV41Formatter.render(&req).unwrap_err(),
+            whole_text.render_prompt(&req).unwrap_err(),
+            whole_text.whole_text(&segmented).unwrap_err(),
+        ] {
+            assert!(matches!(
+                error.downcast_ref::<PromptRenderError>(),
+                Some(PromptRenderError::InvalidRequest(message))
+                    if message.contains("literal image placeholders")
+            ));
+        }
+    }
+
+    /// Each character of `text` is its own token; the image token is ID 1 and
+    /// `<｜User｜>` is ID 2.
+    fn tokenizer(text: &str) -> HuggingFaceTokenizer {
+        let mut vocab = serde_json::Map::new();
+        for word in ["<unk>", IMAGE, "<｜User｜>"]
+            .into_iter()
+            .map(String::from)
+            .chain(text.chars().map(String::from))
+        {
+            let id = vocab.len();
+            vocab.entry(word).or_insert(json!(id));
+        }
+        let added = |id: u32, content: &str, special: bool| {
+            json!({"id": id, "content": content, "special": special,
+                "single_word": false, "lstrip": false, "rstrip": false, "normalized": false})
+        };
+        HuggingFaceTokenizer::from_json(json!({
+            "version": "1.0", "truncation": null, "padding": null, "normalizer": null,
+            "pre_tokenizer": null, "post_processor": null, "decoder": {"type": "Fuse"},
+            "added_tokens": [added(1, IMAGE, false), added(2, "<｜User｜>", true)],
+            "model": {"type": "BPE", "vocab": vocab, "merges": [], "unk_token": "<unk>"}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn literal_encodes_as_text_and_the_image_block_as_one_image_id() {
+        let rendered = prompt(json!([{"role": "user", "content": [
+            {"type": "text", "text": format!("前{IMAGE}後")}, image("a")
+        ]}]));
+        let tokenizer = tokenizer(rendered.as_str());
+        let count = |ids: &[u32], id: u32| ids.iter().filter(|&&each| each == id).count();
+
+        let ids = tokenizer
+            .encode_segments(&rendered.encode_segments().unwrap())
+            .unwrap()
+            .into_token_ids();
+        assert_eq!((count(&ids, 1), count(&ids, 2)), (1, 1));
+        assert!(matches!(
+            tokenizer.decode(&ids, false).unwrap(),
+            DecodeResult::Complete(text) if text == rendered.as_str()
+        ));
+        // One text would encode the literal as a second image.
+        let flat = tokenizer
+            .encode(rendered.as_str())
+            .unwrap()
+            .into_token_ids();
+        assert_eq!(count(&flat, 1), 2);
     }
 }

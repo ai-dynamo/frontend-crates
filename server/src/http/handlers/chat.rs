@@ -46,11 +46,13 @@ pub async fn handler(
         req.model.clone()
     };
 
-    let rendered = match state.render_chat_prompt(&req) {
-        Ok(r) => r,
+    let input = match state
+        .render_chat_prompt(&req)
+        .and_then(|rendered| state.prompt_input_from_rendered(&rendered))
+    {
+        Ok(input) => input,
         Err(err) => return engine_error_to_openai_response(&err),
     };
-    let input = state.prompt_input_from_rendered(&rendered);
 
     let mut stop_token_ids = state.info.eos_token_ids.clone();
     let mut stop_strings = Vec::new();

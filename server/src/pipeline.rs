@@ -234,9 +234,19 @@ impl FrontendState {
         {
             return Some(enc.token_ids().to_vec());
         }
-        tk.encode(rendered.as_str())
+        tk.encode(self.whole_text(rendered).ok()?)
             .ok()
             .map(|enc| enc.token_ids().to_vec())
+    }
+
+    /// The rendered prompt as one text, when the formatter allows tokenizing it whole.
+    fn whole_text<'a>(&self, rendered: &'a RenderedPrompt) -> Result<&'a str, EngineError> {
+        match &self.formatter {
+            Some(PromptFormatter::OAI(formatter)) => formatter
+                .whole_text(rendered)
+                .map_err(|e| EngineError::invalid_argument(e.to_string())),
+            None => Ok(rendered.as_str()),
+        }
     }
 
     pub fn decode(&self, ids: &[u32], skip_special: bool) -> Option<String> {
@@ -260,14 +270,16 @@ impl FrontendState {
         Ok(RenderedPrompt::text(extract_chat_text(&req.messages)))
     }
 
-    /// Convert a rendered prompt into [`PromptInput::Tokens`] when a tokenizer is loaded,
-    /// or [`PromptInput::Text`] otherwise.
-    pub fn prompt_input_from_rendered(&self, rendered: &RenderedPrompt) -> PromptInput {
+    /// Convert a rendered prompt into [`PromptInput::Tokens`] when a tokenizer can encode it,
+    /// or into [`PromptInput::Text`] when the formatter allows sending it as one text.
+    pub fn prompt_input_from_rendered(
+        &self,
+        rendered: &RenderedPrompt,
+    ) -> Result<PromptInput, EngineError> {
         if let Some(ids) = self.encode_rendered(rendered) {
-            PromptInput::Tokens(ids)
-        } else {
-            PromptInput::Text(rendered.as_str().to_string())
+            return Ok(PromptInput::Tokens(ids));
         }
+        Ok(PromptInput::Text(self.whole_text(rendered)?.to_string()))
     }
 
     /// Convert a plain string prompt into [`PromptInput::Tokens`] when a tokenizer is loaded,
