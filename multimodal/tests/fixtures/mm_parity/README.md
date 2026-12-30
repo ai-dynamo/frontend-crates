@@ -36,6 +36,8 @@ for each difference (see "The report").
 | `decode_channels.json` | `channels(Image.open(f))` of `decode_channels.py`: the image that Pillow loads, in one of the four pixel formats of `image::decode::decode_channels` | Pillow (the table has no framework column) | Recorded with Pillow 12.3.0 (its wheel's libjpeg-turbo 3.1.4.1, libwebp 1.6.0 and libtiff 4.7.1) and NumPy 2.3.5, on the files of `images/`, the image files of `../decode/` and the files of `decode_channels/`. See "The decode_channels table". |
 | `step-3.7-flash.json` | The remote-code `Step3VLProcessor` of `stepfun-ai/Step-3.7-Flash`, through `ADAPTERS["hf"]` | `vllm` | The table `vllm` of `families/step3_vl.py`, whose crate spec sets `sizing = vllm`. The `vllm` column runs vLLM `4e3463c87` with Pillow 12.3.0 in place of 13.0.0, because the crate mirrors Pillow 12.2 and 12.3 (`image::PILLOW_VERSIONS`): its environment puts Pillow 12.3.0 ahead of the packages of the environment above. vLLM on `stepfun-ai/step3@e2d67fc9` and on `stepfun-ai/Step-5-Preview@364b3b03` gives the same pixel values, crop counts and newline flags on all 20 cases, and the crate gives the same with each checkpoint's ids. Step-5 ships no processor, so its `hf` column ran the one of `stepfun-ai/step3` with its own tokenizer. |
 
+| `../file_types/hf.json` | Qwen3-VL and Qwen3-ASR `AutoProcessor` in upstream vLLM v0.35.0 | `hf` | `../file_types/generate.py` records decoded dimensions, patch grids and expanded Qwen3-VL token IDs (not pixel digests), plus Qwen3-ASR token counts, from both media corpora. `tests/media_file_types.rs` checks these values; upstream container runs require FFmpeg. |
+
 ## The image corpus
 
 `images/` is the one image corpus of the crate's parity tests. Each file
@@ -110,7 +112,7 @@ columns, which `decode_channels.py` records from Pillow 12.3.0:
 
 | column | Pillow's output | the crate's call |
 | --- | --- | --- |
-| `decode_channels` | `channels(Image.open(f))` | `DecodeOptions::default()` with `other_formats` set |
+| `decode_channels` | `channels(Image.open(f))` | `DecodeOptions::default()` |
 | `decode_channels_exif` | `channels(ImageOps.exif_transpose(Image.open(f)))` | the same with `exif: Some(ExifOptions::default())` |
 
 `channels` is the rule of `decode_channels`, and the script is its one
@@ -147,8 +149,8 @@ The rows are the files of `images/`, the `.jpg`, `.png` and `.gif` files of
 `../decode/`, and the files of `decode_channels/`, which `FILES` of the
 script builds: one file per form that the other two lack (interlaced PNG and
 GIF, the low PNG depths, keys at the edges of Pillow's rule, the gray ramp in
-a GIF and a BMP, EXIF in each container and position, XMP, and the formats
-behind `DecodeOptions::other_formats`).
+a GIF and a BMP, EXIF in each container and position, XMP, and TIFF, ICO, PNM
+and QOI files).
 
 A cell is one of:
 
@@ -158,10 +160,6 @@ A cell is one of:
   crate must refuse with this kind.
 - `{"rejected": "<MmError kind>", "known_gap"}`: Pillow decodes and the crate
   refuses with this kind, for the reason in `known_gap`.
-- `{"rejected": "Unsupported", "known_gap", "format", "sha256", "width", "height"}`:
-  a format behind the crate feature `image-extra-formats`. Without the `image`
-  crate's decoder for it, the crate must refuse the file as `Unsupported`.
-  With the decoder, the crate must give Pillow's output.
 - `{"diverges", "format", "sha256", "width", "height"}`: the crate decodes
   something else than Pillow (other pixels, other channels or another size),
   with no error, for the reason in `diverges`. The test fails when the crate
@@ -171,11 +169,11 @@ A cell is one of:
 
 `decode_channels_crate.json` holds the crate's own output for each `diverges`
 and `accepted` cell, and the test fails when it changes.
-`MM_DECODE_CHANNELS_RECORD_CRATE=1 cargo test -p dynamo-multimodal --features image-extra-formats --lib image::decode_channels_table`
+`MM_DECODE_CHANNELS_RECORD_CRATE=1 cargo test -p dynamo-multimodal --lib image::decode_channels_table`
 records it.
 
 `decode_channels.py` never runs the crate. The crate's error kinds and the
-reasons are in its `REJECTED`, `ACCEPTED`, `KNOWN_GAPS`, `DECODER_GAPS` and
+reasons are in its `REJECTED`, `ACCEPTED`, `KNOWN_GAPS` and
 `DIVERGES` tables. The test `image::decode_channels_table` in
 `src/image/decode_channels_table.rs` replays the table, and fails when a file
 of the three directories has no row.
@@ -354,7 +352,7 @@ python multimodal/tests/fixtures/mm_parity/corpus.py --check
 cargo test -p dynamo-multimodal --lib image::decode_table
 # Needs Pillow 12.3.0 and NumPy only.
 python multimodal/tests/fixtures/mm_parity/decode_channels.py --check
-cargo test -p dynamo-multimodal --features image-extra-formats --lib image::decode_channels_table
+cargo test -p dynamo-multimodal --lib image::decode_channels_table
 # Each table: <family> is its module in families/, or <module>:<table> for a
 # second table of a module (nemotron_vl:nano_omni); <checkpoint> the config,
 # processor and tokenizer files of the table's `model` at its `revision`.

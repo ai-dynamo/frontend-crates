@@ -6,8 +6,8 @@
 
 use super::transparency::{png_chunks, png_last_chunk};
 use super::{
-    dimensions, format, invalid, jpeg_app1_segments, jpeg_exif_segments, oriented_dimensions,
-    png_exif,
+    format, invalid, jpeg_app1_segments, jpeg_exif_segments, oriented_dimensions, png_exif,
+    stored_dimensions,
 };
 use crate::{MmError, Result};
 use image::metadata::Orientation;
@@ -132,7 +132,7 @@ pub fn dimensions_exif_transposed_with(
     data: &[u8],
     options: &ExifOptions,
 ) -> Result<OrientedDimensions> {
-    let (height, width) = dimensions(data)?;
+    let (height, width) = stored_dimensions(data)?;
     let exif = read(data, format(data)?, options)?;
     let (height, width) = oriented_dimensions(height, width, exif.orientation);
     Ok(OrientedDimensions {
@@ -526,7 +526,7 @@ fn webp_exif(data: &[u8]) -> WebpChunk<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{exif, png_with_profile, with_exif};
-    use super::super::{PNG_EXIF_TEXT_LIMIT, dimensions_exif_transposed};
+    use super::super::{PNG_EXIF_TEXT_LIMIT, dimensions, dimensions_exif_transposed};
     use super::*;
     use image::ImageEncoder;
     use std::path::Path;
@@ -1207,9 +1207,6 @@ mod tests {
                     ImageFormat::Tiff => &mut tiff,
                     _ => continue,
                 };
-                if !format.reading_enabled() {
-                    continue;
-                }
                 let expected = ImageReader::with_format(Cursor::new(&data), format)
                     .into_decoder()
                     .and_then(|mut decoder| decoder.orientation())
@@ -1221,10 +1218,9 @@ mod tests {
         }
         println!("compared: {jpeg} JPEG, {png} PNG, {webp} WebP, {tiff} TIFF");
         // The tests build the image crate with its JPEG decoder (a
-        // dev-dependency), and with its TIFF decoder under
-        // `image-extra-formats`.
+        // dev-dependency).
         assert!(jpeg >= 29 && png >= 88 && webp >= 17, "{jpeg} {png} {webp}");
-        assert_eq!(tiff >= 14, ImageFormat::Tiff.reading_enabled());
+        assert!(tiff >= 14, "{tiff}");
     }
 
     #[test]

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A JPEG pixel buffer that the host cannot allocate gives an error, not an
-//! abort: `Internal` from `decode_channels`, whose byte caps passed, and
-//! `LimitExceeded` from `decode_rgb`. Lives in its own test binary because it
+//! abort: `LimitExceeded` from `decode_channels` and from `decode_rgb`, with
+//! one message. Lives in its own test binary because it
 //! replaces the global allocator.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -40,15 +40,7 @@ unsafe impl GlobalAlloc for Capped {
 #[global_allocator]
 static ALLOCATOR: Capped = Capped;
 
-/// The answer of `decode_channels`.
-fn is_host_fault<T>(result: Result<T, MmError>) -> bool {
-    matches!(
-        result,
-        Err(MmError::Internal { message, .. }) if message == "jpeg: cannot allocate the pixel buffer"
-    )
-}
-
-/// The answer of `decode_rgb`.
+/// The answer of `decode_channels` and of `decode_rgb`.
 fn is_over_limit<T>(result: Result<T, MmError>) -> bool {
     matches!(
         result,
@@ -66,7 +58,7 @@ fn a_failed_jpeg_allocation_is_an_error() {
     let channels = decode_channels(JPEG, &options);
     let rgb = decode_rgb(JPEG, &limits);
     LIMIT.store(usize::MAX, Ordering::Relaxed);
-    assert!(is_host_fault(channels));
+    assert!(is_over_limit(channels));
     assert!(is_over_limit(rgb));
 
     // The gray buffer fits under a cap that the RGB buffer of the same file
