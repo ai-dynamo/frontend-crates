@@ -175,11 +175,24 @@ fn api_reasoning_effort_matches_the_official_template() {
         assert!(output.ends_with("<｜Assistant｜><think>"));
     }
     assert!(render(json!({})).unwrap().contains("Reasoning Effort: 75 "));
-    assert!(render(json!({"reasoning_effort":"xhigh"})).is_err());
+    assert!(render(json!({"reasoning_effort":"extreme"})).is_err());
     assert_eq!(
         render(json!({"reasoning_effort":"none"})).unwrap(),
         "<｜begin▁of▁sentence｜><｜User｜>Hello<｜Assistant｜></think>"
     );
+}
+
+#[test]
+fn minimal_and_xhigh_efforts_match_the_1214_template() {
+    for (effort, budget) in [("minimal", 50), ("xhigh", 75)] {
+        for fields in [
+            json!({"reasoning_effort": effort}),
+            json!({"chat_template_args": {"reasoning_effort": effort}}),
+        ] {
+            let output = render(fields).unwrap();
+            assert!(output.contains(&format!("Reasoning Effort: {budget} ")));
+        }
+    }
 }
 
 #[test]
@@ -198,7 +211,7 @@ fn template_options_set_numeric_effort_and_disable_thinking() {
             json!(101),
             json!(1.5),
             json!(true),
-            json!("xhigh"),
+            json!("extreme"),
         ] {
             assert!(render(json!({(field):{"reasoning_effort":invalid}})).is_err());
         }
