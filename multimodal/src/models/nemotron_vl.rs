@@ -6,7 +6,7 @@
 // nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16@fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe, with
 // its processing_nemotron_h_omni.py. Video math adapted from SGLang's nano_nemotron_vl.py,
 // internvl_utils.py and evs_core.py (Apache-2.0), pinned source
-// sgl-project/sglang@25c1c439424d0d781d409c462e944cf6197b250c. The strict request budget and
+// sgl-project/sglang@d51c5aa9c14c24e586fedf1b18866b510729f631. The strict request budget and
 // the inline video prompt adapted from vLLM's transformers_utils/processors/nano_nemotron_vl.py
 // (Apache-2.0) at vllm-project/vllm@v0.34.0.
 
@@ -71,8 +71,9 @@ pub enum NemotronVlTileRule {
     ClosestPatch,
     /// The native patch grid, each side rounded half to even, scaled into the
     /// patch limit. It enables the pixel path, which resizes 8-bit pixels with
-    /// PIL's bicubic. With `target_num_patches = 0`, each video frame is one
-    /// square `image_size` tile. Parity reference: SGLang 25c1c439.
+    /// PIL's bicubic. A video frame gets the [`Self::ClosestPatch`] video grid, or
+    /// one square `image_size` tile with `target_num_patches = 0`. Parity
+    /// reference: SGLang 25c1c439, and d51c5aa9 for the video grid.
     NativeRound,
 }
 
@@ -745,26 +746,8 @@ impl NemotronVlProcessor {
                 "nemotron_vl: a video needs frames with positive dimensions",
             ));
         }
-        let target = f64::from(video.target_num_patches);
-        let aspect = f64::from(width) / f64::from(height);
         let frame = match self.spec.tile_rule {
-            NemotronVlTileRule::ClosestPatch => {
-                let (w, h) = hf_video_patches(video, aspect);
-                self.plan(w, h)?
-            }
-            NemotronVlTileRule::NativeRound if video.target_num_patches > 0 => {
-                // `get_video_target_size_and_feature_size`.
-                let snap = |patches: f64| ((patches / 2.0).round_ties_even() as u64 * 2).max(2);
-                let (w, h) = if video.maintain_aspect_ratio {
-                    let h = (target / aspect.max(1e-6)).sqrt();
-                    (snap(h * aspect), snap(h))
-                } else {
-                    let side = snap(target.sqrt().trunc());
-                    (side, side)
-                };
-                self.plan(w, h)?
-            }
-            NemotronVlTileRule::NativeRound => {
+            NemotronVlTileRule::NativeRound if video.target_num_patches == 0 => {
                 // One `image_size` tile; the prompt holds `rows * cols` of its tokens.
                 let side = u64::from(video.image_size / self.spec.patch_size);
                 let rows = (side * side / 4).isqrt();
@@ -775,6 +758,10 @@ impl NemotronVlProcessor {
                         MmError::limit_exceeded("nemotron_vl: video token count exceeds u32 range")
                     })?,
                 }
+            }
+            _ => {
+                let (w, h) = hf_video_patches(video, f64::from(width) / f64::from(height));
+                self.plan(w, h)?
             }
         };
         let groups = num_frames.div_ceil(video.temporal_patch_size as usize);
@@ -797,6 +784,13 @@ impl NemotronVlProcessor {
                     group_tokens[0] = kept as u32;
                 }
                 NemotronVlPrunedTokens::Spread => {
+                    // SGLang fails to embed a pruned video that has an empty frame group.
+                    if kept < groups as u64 {
+                        return Err(MmError::invalid_input(
+                            "nemotron_vl: pruning_rate keeps fewer tokens than the video has \
+                             frame groups; raise target_num_patches or lower pruning_rate",
+                        ));
+                    }
                     let base = kept / groups as u64;
                     group_tokens.fill(base as u32);
                     group_tokens[groups - 1] = (base + kept % groups as u64) as u32;
@@ -1019,20 +1013,24 @@ impl NemotronVlProcessor {
     }
 
     fn check_video_sizes(&self, sizes: &[(u32, u32)]) -> Result<()> {
-        let video = self.video()?;
+        self.video()?;
         if self.video_rules.first_video_only && sizes.len() > 1 {
             return Err(MmError::unsupported(
                 "nemotron_vl: the selected profile expands only the first video of a prompt",
             ));
         }
-        if self.spec.tile_rule == NemotronVlTileRule::NativeRound
-            && video.target_num_patches > 0
-            && sizes.iter().any(|size| *size != sizes[0])
-        {
-            return Err(MmError::unsupported(
-                "nemotron_vl: tile_rule = native_round sizes every video by the first one; \
-                 videos of different frame sizes are not supported",
-            ));
+        if self.spec.tile_rule == NemotronVlTileRule::NativeRound {
+            let mut frame = None;
+            for &(width, height) in sizes {
+                let plan = self.plan_video(width, height, 1)?;
+                let size = (plan.resized_width, plan.resized_height);
+                if *frame.get_or_insert(size) != size {
+                    return Err(MmError::invalid_input(
+                        "nemotron_vl: tile_rule = native_round needs every video of a request \
+                         to resize to the same frame size",
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -1511,7 +1509,8 @@ fn group_separator(index: usize, group: usize, timestamps: &[Option<f64>]) -> St
     format!("{newline}{label}: ")
 }
 
-/// `_compute_target_patches_video`: `(w, h)` in patches.
+/// `_compute_target_patches_video`, and SGLang's
+/// `get_video_target_size_and_feature_size` with a target: `(w, h)` in patches.
 fn hf_video_patches(video: &NemotronVlVideoSpec, aspect: f64) -> (u64, u64) {
     let target = u64::from(video.target_num_patches);
     if !video.maintain_aspect_ratio {

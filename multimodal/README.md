@@ -568,7 +568,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `models::nemotron_vl::NemotronVlProcessor` with the SGLang profile (§8) | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` → `[1, 3, H, W]` bfloat16 features, expanded ids, item offsets (`feature_ranges`) | **bitwise** for a prompt given as token ids, including the request budget |
 | `models::nemotron_vl::NemotronVlProcessor` with the HF profile (§8) | the checkpoint's `image_processing_nemotron_h_omni.py` `_preprocess` sizes and `num_tokens` | exact tile sizes and token counts; no pixel path |
 | `models::nemotron_vl::NemotronVlProcessor` with the vLLM profile (§8) | vLLM 0.34.0 for Nemotron 3 Nano Omni with `mm_device_do_normalize = False`: `MediaConnector` decode, then `DynamicResolutionImageTiler` (`compute_params`, `_bicubic_resize_and_normalize`, `stack`) → `pixel_values_flat` `[(H/16)*(W/16), 768]` bfloat16, `imgs_sizes`, expanded ids | **bitwise** on every case of `nemotron-3-nano-omni.json` that both accept, including the request budget (vLLM on torch's AVX2 CPU dispatch); tile sizes and token counts also from sizes alone |
-| `NemotronVlProcessor` video with the SGLang profile | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` with `video_data`, on the frames it sampled → `[frames, 3, H, W]` bfloat16, expanded ids, item offsets | **bitwise**, including the processor's EVS split of the `<image>` counts, which the engine changes after pruning (§8; SGLang 25c1c439 goldens in `tests/fixtures/nemotron_vl_video`) |
+| `NemotronVlProcessor` video with the SGLang profile | SGLang `NanoNemotronVLImageProcessor.process_mm_data_async` with `video_data`, on the frames it sampled → `[frames, 3, H, W]` bfloat16, expanded ids, item offsets | **bitwise**, including the processor's EVS split of the `<image>` counts, which the engine changes after pruning (§8; SGLang goldens in `tests/fixtures/nemotron_vl_video`: d51c5aa9 with `target_num_patches` 1024, 25c1c439 with 0) |
 | `NemotronVlProcessor` video with the HF profile | the checkpoint's `processing_nemotron_h_omni.py` with `videos=` and `video_metadata` | exact frame size, token counts and expanded ids; no pixel path |
 | `NemotronVlProcessor` video with the vLLM profile | vLLM 0.35.0 `MultiModalProcessor.apply` for Nano Omni videos with `mm_device_do_normalize=False`, which vLLM's Rust frontend sets, and EVS at `--video-pruning-rate` → bfloat16 `pixel_values_flat_video`, the expanded ids, each placeholder's `is_embed`, and the item's kwargs | **bitwise**: the float32 antialias bicubic resize, the normalize to bfloat16, the frame size, token counts, expanded ids, embedding positions (the whole replacement with EVS) and engine fields (`tests/fixtures/nemotron_vl_video/vllm_nano_omni_video.json`). vLLM 0.34.0 goldens for chat prompts with the checkpoint's tokenizer (`vllm_nano_omni_prompts.json`), and the layouts of Dynamo's copy of the rule (`vllm_nano_omni.json`) |
 | `models::qwen_vl::mrope_image_only` | `get_rope_index` (in transformers' Qwen model code; image-only branch, identical across Qwen generations) | exact, optional model-input preparation beyond strict `AutoProcessor` parity |
@@ -1198,8 +1198,8 @@ HF processor expands only the first `<video>`. With
 `prompt = inline_replacement`, the crate plans each video alone. On a cold cache,
 vLLM 0.34.0 fails a request whose videos get different frame sizes, because it
 concatenates their frames. vLLM 0.35.0 serves that request. With `tile_rule = native_round` and
-`target_num_patches` above 0, the videos must share one frame size, because
-that rule sizes every video by the first one. Each group of `temporal_patch_size` frames expands to a
+`target_num_patches` above 0, the videos must resize to one frame size, because
+SGLang puts the frames of a request in one tensor. Each group of `temporal_patch_size` frames expands to a
 label such as `Frame 1 sampled at 0.00 seconds and frame 2 sampled at 0.63
 seconds: `, then `<img>`, the `<image>` run and `</img>`; groups are joined
 by a newline, and an odd last group has one frame. A timestamp is
@@ -1211,14 +1211,20 @@ placeholder, as the chat template writes them.
 
 The two references differ for videos too:
 
-| | SGLang 25c1c439 | HF remote code |
+| | SGLang d51c5aa9 | HF remote code |
 | --- | --- | --- |
-| frame size | `video_target_num_patches` from `config.json`'s `vision_config`, which this checkpoint lacks, so one square `image_size` (224) tile per frame | `video_target_num_patches` 1024 with the aspect ratio kept: 672x384 for 16:9 |
-| `<image>` per group | 49, then EVS keeps `max(49, int(49 * groups * (1 - 0.7)))` in all, the remainder in the last group: 24 and 25 for 4 frames | 252 for 16:9, no pruning in the prompt |
+| frame size | the HF size, for the target and the aspect policy that SGLang resolves (below) | `video_target_num_patches` 1024 with the aspect ratio kept: 672x384 for 16:9 |
+| `<image>` per group | 252 for 16:9, then EVS keeps `max(252, int(252 * groups * (1 - 0.7)))` in all, the remainder in the last group: 126 and 126 for 4 frames | 252 for 16:9, no pruning in the prompt |
 | pixels | PIL bicubic, bfloat16, mirrored bitwise | torch antialias bicubic in float32, not mirrored |
 
-For the SGLang profile, set `video.target_num_patches` to the value SGLang
-resolves (0 for these checkpoints). `process_items` returns
+For the SGLang profile, set `video.target_num_patches` and
+`video.maintain_aspect_ratio` to the values that SGLang resolves. When
+`video_target_num_patches` in `config.json`'s `vision_config` is above 0,
+SGLang takes both from `vision_config`, where an absent
+`video_maintain_aspect_ratio` is true. Otherwise it takes both from the image
+processor that transformers loads, as `spec_from_model_dir` does: 1024 and true
+for these checkpoints. Before d51c5aa9, set the target to 0, which gives one
+square `image_size` (224) tile per frame. `process_items` returns
 `[frames, 3, H, W]` bfloat16 per video, with `Geometry::FrameGroups`.
 With EVS (`pruning_rate` above 0), the `<image>` count of each group is
 SGLang's provisional split of the kept total, and the expanded ids equal
@@ -1226,7 +1232,8 @@ its processor's. Its engine then prunes the features and moves the
 `<image>` runs between groups (`redistribute_pruned_frames_placeholders`).
 For that step it needs the expanded ids and, for each video, the number of
 groups and the frame height and width in feature tokens
-(`H / patch_size / 2`, `W / patch_size / 2`).
+(`H / patch_size / 2`, `W / patch_size / 2`). A video that keeps fewer tokens
+than it has groups is `InvalidInput`, because SGLang fails to embed it.
 `NemotronVlProcessor::video_layout` gives the same layout from the frame
 size, indices and fps alone, for every profile, and `plan_video` gives the
 frame size and the count of each group. `num_media_tokens` and
@@ -1237,10 +1244,10 @@ need the tokenizer. With `tile_rule = closest_patch`, `process_items` stays
 `tests/nemotron_vl_video_golden.rs` replays
 `tests/fixtures/nemotron_vl_video`, which `generate.py` there records from
 SGLang's processor on the CPU and from the HF remote code, for noise clips
-of 4 aspect ratios, an odd frame count, one frame, no fps, SGLang with
+of 5 aspect ratios, an odd frame count, one frame, no fps, SGLang with
 `video_target_num_patches` 1024, SGLang without EVS, and two videos in one
-SGLang request (two frame sizes; one size with `video_target_num_patches`
-1024).
+SGLang request (two frame sizes; with `video_target_num_patches` 1024, one
+size, and two sizes that resize to one).
 
 Nemotron 3 Nano Omni. `spec_from_model_dir` resolves
 `model_type = "NemotronH_Nano_Omni_Reasoning_V3"` to `ProcessorSpec::NemotronVl`
@@ -1398,7 +1405,7 @@ placeholder). The target `vllm_cpu_normalize` is `MultiModalProcessor.apply`
 on the CPU with `mm_device_do_normalize=False`: the expanded ids, the offset,
 length and `is_embed` of each placeholder, and each item's kwargs, with the
 blake3 of the bfloat16 frames. The cases cover an upscale, a downscale, a frame
-already at its size, grids where vLLM and SGLang differ, thin frames, one frame,
+already at its size, grids that round down, thin frames, one frame,
 odd frame counts, two videos of one size and of two sizes, fps 23.976, 29.97
 and 0.5, frame indices from 3, a second `<video>` without a video, and EVS on
 and off. The file also records vLLM's uint8 frames with its default device
