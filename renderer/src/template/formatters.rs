@@ -472,6 +472,56 @@ fn detect_passthrough_template(env: &Environment) -> bool {
     out_mixed.contains('[') && out_mixed.contains("type")
 }
 
+const HARMONY_RESULT: &str = r#"{{- "<|start|>functions." + (message.name if last_tool_call.parallel else last_tool_call.name) }}"#;
+
+/// Match the stock GPT-OSS selector, call and result at executable tag
+/// boundaries. Only adapt a complete match, leaving custom loops alone.
+#[derive(Default)]
+struct HarmonyToolHistory {
+    first_only: bool,
+    after_call: Option<usize>,
+}
+
+impl HarmonyToolHistory {
+    fn adapt_tag(&mut self, source: &str, out: &mut String) -> Option<usize> {
+        const SELECT: &str = r#"{%- set tool_call = message.tool_calls[0] %}
+            {%- if tool_call.function %}
+                {%- set tool_call = tool_call.function %}
+            {%- endif %}"#;
+        const CALL: &str = r#"{{- "<|start|>assistant to=" }}
+            {{- "functions." + tool_call.name + "<|channel|>commentary " }}
+            {{- (tool_call.content_type if tool_call.content_type is defined else "json") + "<|message|>" }}
+            {{- tool_call.arguments|tojson }}
+            {{- "<|call|>" }}
+            {%- set last_tool_call.name = tool_call.name %}"#;
+        const RESULT: &str = r#"{{- "<|start|>functions." + last_tool_call.name }}"#;
+        if source.starts_with(SELECT) {
+            self.first_only = true;
+        } else if self.first_only && source.starts_with(CALL) {
+            self.after_call = Some(out.len() + CALL.len());
+        } else if source.starts_with(RESULT)
+            && let Some(after_call) = self.after_call.take()
+        {
+            // Keep the original first call and per-turn analysis. Repeat only
+            // the call block, never the template's lookahead over future turns.
+            let rest = format!(
+                r#"
+            {{%- set last_tool_call.parallel = message.tool_calls|length > 1 %}}
+            {{%- if last_tool_call.parallel %}}
+                {{%- for call in message.tool_calls[1:] %}}
+                    {{%- set tool_call = call.function or call %}}
+                    {CALL}
+                {{%- endfor %}}
+            {{%- endif %}}"#
+            );
+            out.insert_str(after_call, &rest);
+            out.push_str(HARMONY_RESULT);
+            return Some(RESULT.len());
+        }
+        None
+    }
+}
+
 /// Normalize HF extensions and Python dict method calls for minijinja.
 ///
 /// JSON schemas commonly use an `items` key for array item definitions. In
@@ -486,6 +536,7 @@ fn normalize_jinja_syntax(template: &str) -> (String, Option<EffortTemplate>) {
     let mut adapted_effort = None;
     let mut out = String::with_capacity(template.len());
     let mut i = 0;
+    let mut harmony = HarmonyToolHistory::default();
 
     while i < template.len() {
         if let Some(effort) = profile
@@ -494,6 +545,12 @@ fn normalize_jinja_syntax(template: &str) -> (String, Option<EffortTemplate>) {
         {
             adapted_effort = Some(effort);
             out.push_str(&tag);
+            i += len;
+            continue;
+        }
+        if template[i..].starts_with('{')
+            && let Some(len) = harmony.adapt_tag(&template[i..], &mut out)
+        {
             i += len;
             continue;
         }
@@ -1061,6 +1118,12 @@ impl HfTokenizerConfigJsonFormatter {
         };
         let default_template_sorts_tool_results = sorts_tool_results("default");
         let tool_use_template_sorts_tool_results = sorts_tool_results("tool_use");
+        let harmony_history = |name| {
+            env.get_template(name)
+                .is_ok_and(|template| template.source().contains(HARMONY_RESULT))
+        };
+        let default_harmony_history = harmony_history("default");
+        let tool_use_harmony_history = harmony_history("tool_use");
 
         let default_preserves_think_literals_with_reasoning = default_template_handles_reasoning
             && preserves_think_literals_with_reasoning(
@@ -1097,6 +1160,8 @@ impl HfTokenizerConfigJsonFormatter {
             exclude_tools_when_tool_choice_none,
             default_template_handles_native_tools,
             tool_use_template_handles_native_tools,
+            default_harmony_history,
+            tool_use_harmony_history,
             default_template_sorts_tool_results,
             tool_use_template_sorts_tool_results,
             default_template_handles_reasoning,

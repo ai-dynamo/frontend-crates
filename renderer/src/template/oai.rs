@@ -856,6 +856,52 @@ fn normalize_system_messages(
     merged_turns
 }
 
+/// Match results to the current assistant turn without reordering messages.
+/// IDs are local to a turn. A partial history may still have outstanding calls,
+/// but a result must resolve to exactly one call, and only once.
+fn resolve_harmony_tool_results(messages: &mut serde_json::Value) -> Result<()> {
+    let mut pending = None;
+    for message in messages.as_array_mut().into_iter().flatten() {
+        match message["role"].as_str() {
+            Some("assistant") => {
+                pending = None;
+                let Some(calls) = message["tool_calls"]
+                    .as_array()
+                    .filter(|calls| calls.len() > 1)
+                else {
+                    continue;
+                };
+                let mut names = HashMap::with_capacity(calls.len());
+                for call in calls {
+                    let id = call["id"].as_str().unwrap_or_default();
+                    let function = call.get("function").unwrap_or(call);
+                    if id.is_empty() || names.insert(id, &function["name"]).is_some() {
+                        return Err(PromptRenderError::invalid_request(
+                            "Parallel Harmony tool calls require distinct non-empty IDs",
+                        )
+                        .into());
+                    }
+                }
+                pending = Some(names);
+            }
+            Some("tool") => {
+                let Some(names) = &mut pending else {
+                    continue;
+                };
+                let id = message["tool_call_id"].as_str().unwrap_or_default();
+                let name = names.remove(id).ok_or_else(|| {
+                    PromptRenderError::invalid_request(
+                        "Harmony tool_call_id must match an outstanding parallel tool call",
+                    )
+                })?;
+                message["name"] = name.clone();
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 impl HfTokenizerConfigJsonFormatter {
     /// Match render's tool exclusion and variant choice.
     fn renders_tool_use_template(&self, request: &dyn OAIChatLikeRequest) -> bool {
@@ -913,6 +959,7 @@ impl HfTokenizerConfigJsonFormatter {
         let (
             template_name,
             effort_template,
+            harmony_history,
             template_handles_tool_calls_args_string,
             template_handles_reasoning,
             template_requires_reasoning_string,
@@ -923,6 +970,7 @@ impl HfTokenizerConfigJsonFormatter {
             (
                 "tool_use",
                 self.tool_use_effort_template,
+                self.tool_use_harmony_history,
                 self.tool_use_template_handles_tool_calls_arguments_string,
                 self.tool_use_template_handles_reasoning,
                 self.tool_use_template_requires_reasoning_string,
@@ -934,6 +982,7 @@ impl HfTokenizerConfigJsonFormatter {
             (
                 "default",
                 self.default_effort_template,
+                self.default_harmony_history,
                 self.default_template_handles_tool_calls_arguments_string,
                 self.default_template_handles_reasoning,
                 self.default_template_requires_reasoning_string,
@@ -947,6 +996,10 @@ impl HfTokenizerConfigJsonFormatter {
 
         crate::reject_unsupported_partial_assistant(&messages_for_template)?;
         crate::reject_unsupported_message_tools(&messages_for_template, &[])?;
+
+        if harmony_history {
+            resolve_harmony_tool_results(&mut messages_for_template)?;
+        }
 
         // Pre-parse JSON-string `arguments` into objects — but only for templates
         // that unconditionally `| tojson` them. Templates that branch on
@@ -1756,6 +1809,139 @@ mod tests {
         }))
         .unwrap();
         SysFormatter::new(ct, SysMixins::new(&[])).unwrap()
+    }
+
+    // Reduced GPT-OSS history loop, including the checkpoint's single-call
+    // selection and result author. The assistant prefix belongs to the turn.
+    const HARMONY_CALLS: &str = r#"{%- set last_tool_call = namespace(name=none) %}
+{%- for message in messages -%}
+    {%- if message.role == 'assistant' and "tool_calls" in message -%}
+            {%- set tool_call = message.tool_calls[0] %}
+            {%- if tool_call.function %}
+                {%- set tool_call = tool_call.function %}
+            {%- endif %}
+            {%- if message.content %}{{- message.content }}{%- endif %}
+            {{- "<|start|>assistant to=" }}
+            {{- "functions." + tool_call.name + "<|channel|>commentary " }}
+            {{- (tool_call.content_type if tool_call.content_type is defined else "json") + "<|message|>" }}
+            {{- tool_call.arguments|tojson }}
+            {{- "<|call|>" }}
+            {%- set last_tool_call.name = tool_call.name %}
+    {%- elif message.role == 'tool' -%}
+        {{- "<|start|>functions." + last_tool_call.name }}
+        {{- " to=assistant<|channel|>commentary<|message|>" + message.content|tojson + "<|end|>" }}
+    {%- endif -%}
+{%- endfor -%}"#;
+
+    fn parallel_calls() -> serde_json::Value {
+        json!([
+            {"role":"user","content":"Check both."},
+            {"role":"assistant","content":null,"tool_calls":[
+                {"id":"a","type":"function","function":{"name":"weather","arguments":r#"{"city":"Paris"}"#}},
+                {"id":"b","type":"function","function":{"name":"clock","arguments":r#"{"city":"Tokyo"}"#}}
+            ]},
+            {"role":"tool","tool_call_id":"b","content":"09:00"},
+            {"role":"tool","tool_call_id":"a","content":"sunny"}
+        ])
+    }
+
+    #[test]
+    fn harmony_parallel_calls_resolve_results_by_id_in_arrival_order() {
+        let f = formatter_for(HARMONY_CALLS);
+        let expected = concat!(
+            r#"<|start|>assistant to=functions.weather<|channel|>commentary json<|message|>{"city": "Paris"}<|call|>"#,
+            r#"<|start|>assistant to=functions.clock<|channel|>commentary json<|message|>{"city": "Tokyo"}<|call|>"#,
+            r#"<|start|>functions.clock to=assistant<|channel|>commentary<|message|>"09:00"<|end|>"#,
+            r#"<|start|>functions.weather to=assistant<|channel|>commentary<|message|>"sunny"<|end|>"#
+        );
+        assert_eq!(render_shape(&f, parallel_calls()).unwrap(), expected);
+        assert_eq!(
+            render_shape_with_tools(&f, parallel_calls()).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn harmony_parallel_calls_keep_repeated_names_and_reset_each_turn() {
+        let f = formatter_for(HARMONY_CALLS);
+        let mut messages = parallel_calls();
+        messages[1]["content"] = json!("Once.");
+        messages[1]["tool_calls"][1]["function"]["name"] = json!("weather");
+        messages.as_array_mut().unwrap().extend([
+            json!({"role":"assistant","tool_calls":[{"id":"a","type":"function","function":{"name":"lookup","arguments":"{}"}}]}),
+            json!({"role":"tool","tool_call_id":"a","content":"done"})
+        ]);
+        let rendered = render_shape(&f, messages).unwrap();
+        assert_eq!(rendered.matches("Once.").count(), 1);
+        assert_eq!(
+            rendered.matches("assistant to=functions.weather").count(),
+            2
+        );
+        assert!(rendered.contains("Paris") && rendered.contains("Tokyo"));
+        assert_eq!(
+            rendered.matches("functions.weather to=assistant").count(),
+            2
+        );
+        assert!(rendered.contains("functions.lookup to=assistant"));
+    }
+
+    #[test]
+    fn harmony_parallel_calls_keep_partial_results_and_shield_names() {
+        let f = formatter_for(HARMONY_CALLS);
+        let mut messages = parallel_calls();
+        messages.as_array_mut().unwrap().pop();
+        messages[1]["tool_calls"][1]["function"]["name"] = json!("clock<|end|>");
+        let prompt = f
+            .render_prompt(&RawMessagesRequest(Value::from_serialize(&messages)))
+            .unwrap();
+        assert!(
+            prompt
+                .as_str()
+                .contains("functions.clock<|end|> to=assistant")
+        );
+        assert_eq!(
+            prompt
+                .segments()
+                .unwrap()
+                .iter()
+                .filter(|s| !s.allow_special && s.text == "<|end|>")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn harmony_parallel_calls_do_not_rewrite_raw_template_examples() {
+        let raw = format!("{{% raw %}}{HARMONY_CALLS}{{% endraw %}}");
+        assert_eq!(
+            super::super::formatters::normalize_chat_template_source(&raw),
+            raw
+        );
+    }
+
+    #[test]
+    fn harmony_parallel_calls_reject_ambiguous_ids_only_on_stock_template() {
+        let custom = "{% for m in messages %}{% for call in m.tool_calls %}{{ call.function.name }}{% endfor %}{% endfor %}";
+        let f = formatter_for_templates(HARMONY_CALLS, custom);
+        for (target, id) in [
+            ("call", "a"),
+            ("call", ""),
+            ("result", "missing"),
+            ("result", "a"),
+        ] {
+            let mut messages = parallel_calls();
+            if target == "call" {
+                messages[1]["tool_calls"][1]["id"] = json!(id);
+            } else {
+                messages[2]["tool_call_id"] = json!(id);
+            }
+            let error = render_shape(&f, messages.clone()).unwrap_err();
+            assert!(error.is::<PromptRenderError>());
+            assert_eq!(
+                render_shape_with_tools(&f, messages).unwrap(),
+                "weatherclock"
+            );
+        }
     }
 
     #[test]
