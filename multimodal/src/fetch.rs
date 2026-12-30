@@ -1237,9 +1237,9 @@ mod fetcher_tests {
         r
     }
 
-    /// The message of a call that must fail as `InvalidInput`.
     const NOT_A_206: &str = "media url did not answer the range request with 206 Partial Content";
 
+    /// The message of a call that must fail as `InvalidInput`.
     fn invalid_input<T: std::fmt::Debug>(r: &crate::Result<T>) -> &str {
         match r {
             Err(MmError::InvalidInput { message, .. }) => message,
@@ -2378,12 +2378,17 @@ mod fetcher_tests {
         let r = strict.check_url("http://localhost/a");
         assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused));
         assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
-        let r = strict.check_url("not a url");
-        assert_eq!(cause(&r), None);
-        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+        for invalid in ["not a url", "da\tta:image/png;base64,AAAA"] {
+            let r = strict.check_url(invalid);
+            assert_eq!(cause(&r), None, "{invalid:?}");
+            assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+        }
         // The policy's fields decide, as they do for a fetch.
         let on_prem = FetchPolicy::with_internal_access(true);
         assert!(on_prem.check_url("http://localhost/a").is_ok());
+        // Internal access does not allow credentials.
+        let r = on_prem.check_url("http://user:pw@localhost/a");
+        assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused));
         // The host is the one the `url` crate finds, and the URL as that
         // crate writes it holds no other.
         let two_hosts = r"http://example.com\@169.254.169.254/x";
