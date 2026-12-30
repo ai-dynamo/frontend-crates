@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [13.1.3](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v13.1.2...dynamo-parsers-v13.1.3) - 2026-12-29
+
+### Performance
+
+- *(kimi-k3)* Avoid an open-ended count for a string minLength ([#770](https://github.com/ai-dynamo/frontend-crates/pull/770))
+
 ## [13.1.2](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-parsers-v13.1.1...dynamo-parsers-v13.1.2) - 2026-12-21
 
 ### Bug fixes
