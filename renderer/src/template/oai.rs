@@ -483,6 +483,36 @@ fn normalize_function_call_arguments_in_messages(messages: &mut serde_json::Valu
     }
 }
 
+/// Normalize null/omitted `content` on assistant tool-call turns to `""` for
+/// templates detected at load time to render `""` but reject null. Non-tool
+/// assistant messages and templates that handle null themselves are untouched.
+fn normalize_null_tool_call_content_in_messages(messages: &mut serde_json::Value) {
+    let Some(msgs) = messages.as_array_mut() else {
+        return;
+    };
+    for msg in msgs {
+        let Some(msg) = msg.as_object_mut() else {
+            continue;
+        };
+        if msg.get("role").and_then(serde_json::Value::as_str) != Some("assistant") {
+            continue;
+        }
+        if msg
+            .get("tool_calls")
+            .and_then(serde_json::Value::as_array)
+            .is_none_or(|calls| calls.is_empty())
+        {
+            continue;
+        }
+        if msg.get("content").is_none_or(serde_json::Value::is_null) {
+            msg.insert(
+                "content".to_string(),
+                serde_json::Value::String(String::new()),
+            );
+        }
+    }
+}
+
 /// Inject `reasoning_content` back into the `content` field as `<think>` blocks.
 ///
 /// Chat templates only reference `{{ message.content }}` — they don't know about
@@ -916,6 +946,7 @@ impl HfTokenizerConfigJsonFormatter {
             template_handles_tool_calls_args_string,
             template_handles_reasoning,
             template_requires_reasoning_string,
+            template_requires_tool_call_content_string,
             template_preserves_think_literals_with_reasoning,
             system_normalization,
             native_text_array_roles,
@@ -926,6 +957,7 @@ impl HfTokenizerConfigJsonFormatter {
                 self.tool_use_template_handles_tool_calls_arguments_string,
                 self.tool_use_template_handles_reasoning,
                 self.tool_use_template_requires_reasoning_string,
+                self.tool_use_template_requires_tool_call_content_string,
                 self.tool_use_preserves_think_literals_with_reasoning,
                 self.tool_use_system_normalization,
                 &self.tool_use_native_text_array_roles,
@@ -937,6 +969,7 @@ impl HfTokenizerConfigJsonFormatter {
                 self.default_template_handles_tool_calls_arguments_string,
                 self.default_template_handles_reasoning,
                 self.default_template_requires_reasoning_string,
+                self.default_template_requires_tool_call_content_string,
                 self.default_preserves_think_literals_with_reasoning,
                 self.default_system_normalization,
                 &self.default_native_text_array_roles,
@@ -947,6 +980,10 @@ impl HfTokenizerConfigJsonFormatter {
 
         crate::reject_unsupported_partial_assistant(&messages_for_template)?;
         crate::reject_unsupported_message_tools(&messages_for_template, &[])?;
+
+        if template_requires_tool_call_content_string {
+            normalize_null_tool_call_content_in_messages(&mut messages_for_template);
+        }
 
         // Pre-parse JSON-string `arguments` into objects — but only for templates
         // that unconditionally `| tojson` them. Templates that branch on
@@ -6491,5 +6528,98 @@ NORMAL_MODE
             render(ChatTemplateContentFormat::String(placeholders)),
             "sys|<image>\n<video>\n<audio>\nhi|"
         );
+    }
+
+    const QWQ_TOOL_CALL_SNIPPET: &str = r##"{%- for m in messages -%}
+    {%- if m.role == "user" -%}
+        {{- m.content -}}
+    {%- elif m.role == "assistant" and m.tool_calls -%}
+        {%- set c = m.content -%}
+        {%- if not loop.last -%}
+            {%- set c = m.content.split('</think>')[-1].lstrip('\n') -%}
+        {%- endif -%}
+        {{- m.role -}}
+        {%- if m.content -%}
+            {{- '\n' + c -}}
+        {%- endif -%}
+        {%- for tc in m.tool_calls -%}
+            {%- set f = tc.function -%}
+            {{- '<tool_call>' ~ f.name ~ ' ' ~ (f.arguments | tojson) ~ '</tool_call>' -}}
+        {%- endfor -%}
+    {%- elif m.role == "tool" -%}
+        {{- m.content -}}
+    {%- endif -%}
+{%- endfor -%}"##;
+
+    fn qwq_tool_messages(content: serde_json::Value) -> serde_json::Value {
+        json!([
+            {"role": "user", "content": "u"},
+            {"role": "assistant", "content": content, "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "f", "arguments": "{\"x\":1}"}
+            }]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "r"}
+        ])
+    }
+
+    #[test]
+    fn null_tool_call_content_matches_empty_string_when_template_rejects_null() {
+        let f = formatter_for(QWQ_TOOL_CALL_SNIPPET);
+        assert!(f.default_template_requires_tool_call_content_string);
+        assert!(f.tool_use_template_requires_tool_call_content_string);
+
+        let expected = render_shape(&f, qwq_tool_messages(json!(""))).unwrap();
+        assert_eq!(
+            render_shape(&f, qwq_tool_messages(serde_json::Value::Null)).unwrap(),
+            expected
+        );
+        assert_eq!(
+            render_raw_shape(&f, qwq_tool_messages(serde_json::Value::Null)).unwrap(),
+            expected
+        );
+        assert!(expected.contains("<tool_call>f {\"x\": 1}</tool_call>"));
+
+        assert_eq!(
+            render_shape_with_tools(&f, qwq_tool_messages(serde_json::Value::Null)).unwrap(),
+            render_shape_with_tools(&f, qwq_tool_messages(json!(""))).unwrap()
+        );
+
+        assert!(
+            render_shape(&f, qwq_tool_messages(json!("think</think>\nanswer")))
+                .unwrap()
+                .contains("\nanswer")
+        );
+    }
+
+    #[test]
+    fn null_tool_call_content_untouched_for_null_tolerant_templates_or_non_tool_turns() {
+        let f = formatter_for(
+            r#"{% for m in messages %}{% if m.role == "assistant" %}{% if m.content is string %}S:{{ m.content }}{% else %}NULL{% endif %}{% endif %}{% endfor %}"#,
+        );
+        assert!(!f.default_template_requires_tool_call_content_string);
+        assert!(!f.tool_use_template_requires_tool_call_content_string);
+        assert_eq!(
+            render_raw_shape(&f, qwq_tool_messages(serde_json::Value::Null)).unwrap(),
+            "NULL"
+        );
+
+        let mut non_tool = json!([
+            {"role": "assistant", "content": null},
+            {"role": "assistant", "content": null, "tool_calls": []}
+        ]);
+        normalize_null_tool_call_content_in_messages(&mut non_tool);
+        assert!(non_tool[0]["content"].is_null());
+        assert!(non_tool[1]["content"].is_null());
+    }
+
+    #[test]
+    fn null_tool_call_content_opt_in_keeps_unrelated_template_errors() {
+        let f = formatter_for("{{ raise_exception('broken template') }}");
+        assert!(!f.default_template_requires_tool_call_content_string);
+        assert!(!f.tool_use_template_requires_tool_call_content_string);
+        for content in [json!(""), serde_json::Value::Null] {
+            let err = render_shape(&f, qwq_tool_messages(content)).unwrap_err();
+            assert!(err.to_string().contains("broken template"), "{err}");
+        }
     }
 }
