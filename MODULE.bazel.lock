@@ -503,7 +503,7 @@
           "REPO_MAPPING:rules_rust+,bazel_tools bazel_tools",
           "REPO_MAPPING:rules_rust+,rules_cc rules_cc+",
           "REPO_MAPPING:rules_rust+,rules_rust rules_rust+",
-          "FILE:@@//Cargo.lock 4429218d5e9c9bd0ea7b119cd08e8e2fe0d3948ef155d956745baf067ecedc25",
+          "FILE:@@//Cargo.lock fc8d5b5558998c53de07598fd5e3b6ce7c45d7c3934024288bdd42052c733476",
           "FILE:@@//Cargo.toml e29e8606a3c4f1163b00bb42a328ea446d97f77dad81788e85549984ada5b54c",
           "FILE:@@//protocols/Cargo.toml d02066738ae8cd8d9363f477da7a4d6961e3a18b2cc7836771b123e45076e101",
           "FILE:@@//decisions/Cargo.toml 1cc2c296d5c47a18442107173467cfb61d4a690dec436573f84a641e45191f3c",
@@ -514,7 +514,7 @@
           "FILE:@@//parsers/v2/Cargo.toml 2dedeb3960b8c06d2dec211f5b6e85ab4255edaf26b6ef0353f92d4fd1467acf",
           "FILE:@@//conformance/Cargo.toml 4d6efccbe0dda8dd7d4b149a62241a3f17710acc4f661997f10a6351231ce291",
           "FILE:@@//conformance/publisher/Cargo.toml ca3670ee9bc46dde0ce8bee6e2e07b524cd9109ea18c313c29fe38a74bd82af7",
-          "FILE:@@//multimodal/Cargo.toml cb9472d50fa73814c49c35e3e3664e07fdbb413abf3b5ebdad9fc78b3e4fe51f",
+          "FILE:@@//multimodal/Cargo.toml 31f0b2c6037a83534b3f2d162eec4e96cec0809c6cdd2aa6bfd7b0d2c67e838b",
           "FILE:@@//parsers/v2-py/Cargo.toml 393edf0fe098793074c5616d9c2d32e90c45b2b9fa834a3e5221417ac5b49ab1",
           "FILE:@@//server/Cargo.toml 73c07adfe12c9c3a02f37781891935f1f71cc8078ec67fad9a7294f0c9edce7c",
           "FILE:@@//examples/dynamo-demo-server/Cargo.toml 4fc80f54fb2e7fc490d7937a1322b9e1f2dce898cba77ae2c2366d57c4bc0fde"
