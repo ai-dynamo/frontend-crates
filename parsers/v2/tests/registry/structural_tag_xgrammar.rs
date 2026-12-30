@@ -502,6 +502,94 @@ fn cases() -> Vec<Case> {
                 ),
             )],
         );
+        // A model can supply a skipped optional argument after the required ones.
+        // Keep the original order legal and retain all validation on both paths.
+        let mut optional_tools = tools.clone();
+        optional_tools[0].parameters["required"] = json!(["count"]);
+        let trailing = StructuralTagContext {
+            tools: &optional_tools,
+            ..base
+        };
+        for (label, input) in [
+            ("optional-before-required", one.clone()),
+            ("optional-after-required", reversed.clone()),
+        ] {
+            add(
+                label,
+                trailing,
+                options,
+                input,
+                Some(events(family, "Paris", &["weather"])),
+            );
+        }
+        add(
+            "optional-missing-required",
+            trailing,
+            options,
+            missing_count.clone(),
+            None,
+        );
+        add(
+            "optional-duplicate",
+            trailing,
+            options,
+            repeated_city.clone(),
+            None,
+        );
+        add(
+            "optional-wrong-enum",
+            trailing,
+            options,
+            reversed.replace("Paris", "London"),
+            None,
+        );
+        optional_tools[0]
+            .parameters
+            .as_object_mut()
+            .unwrap()
+            .remove("required");
+        add(
+            "all-optional-reversed",
+            StructuralTagContext {
+                tools: &optional_tools,
+                ..base
+            },
+            options,
+            reversed.clone(),
+            Some(events(family, "Paris", &["weather"])),
+        );
+        // The optional array comes between two required fields in the schema.
+        optional_tools[0].parameters = json!({
+            "type":"object",
+            "properties":{"city":{"type":"string"},"offsets":{"type":"array","items":{"type":"integer"}},"count":{"type":"integer"}},
+            "required":["city","count"],"additionalProperties":false
+        });
+        let array = count_only
+            .trim_start_matches('\n')
+            .replace("count", "offsets")
+            .replace(">2<", ">[-12,-3]<")
+            .replace("\n2\n", "\n[-12,-3]\n");
+        let trailing_array = block(
+            family,
+            &[call(
+                family,
+                "weather",
+                &format!("{args}{separator}{array}"),
+            )],
+        );
+        add(
+            "optional-array-last",
+            StructuralTagContext {
+                tools: &optional_tools,
+                ..base
+            },
+            options,
+            trailing_array,
+            Some(vec![UnifiedEvent::ToolCall {
+                name: "weather".into(),
+                arguments: json!({"city":"Paris","count":2,"offsets":[-12,-3]}),
+            }]),
+        );
         add("ordered-reversed", base, options, reversed.clone(), None);
         add(
             "any-order-reversed",

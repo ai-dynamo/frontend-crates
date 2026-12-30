@@ -234,44 +234,108 @@ pub(super) fn import_tag(
     }
 }
 
-/// Reserve V4.1 closing-control prefixes in tool-argument strings. A final-response
-/// JSON schema has `Json` style and must not inherit this restriction. A tool schema
-/// that declares `minLength`/`maxLength` stays unguarded: XGrammar drops those bounds
-/// while `excludes` is active (mlc-ai/xgrammar#912).
-pub(super) fn reserve_v41_closing_prefix(format: &mut Format) {
+/// Keep the original declaration order and add at most one more order.
+/// XGrammar's any_order also admits duplicates in place of required keys.
+fn optional_last(schema: &JsonSchemaFormat) -> Option<JsonSchemaFormat> {
+    let object = &schema.json_schema;
+    let props = object.get("properties")?.as_object()?;
+    if props.len() < 2
+        || object.get("type")? != "object"
+        || object
+            .get("additionalProperties")
+            .is_some_and(|v| v != false)
+        || object.get("patternProperties").is_some()
+    {
+        return None;
+    }
+
+    let required: std::collections::HashSet<_> = object
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut keys: Vec<_> = props.keys().collect();
+    if required.is_empty() {
+        // When all keys are optional, the reverse covers either order of
+        // any two selected fields, even with omitted fields between them.
+        keys.reverse();
+    } else {
+        let (mut first, rest): (Vec<_>, Vec<_>) = keys
+            .into_iter()
+            .partition(|k| required.contains(k.as_str()));
+        first.extend(rest);
+        keys = first;
+    }
+    if keys.iter().copied().eq(props.keys()) {
+        return None;
+    }
+
+    let mut alternate = schema.clone();
+    let target = alternate
+        .json_schema
+        .get_mut("properties")?
+        .as_object_mut()?;
+    let mut values = std::mem::take(target);
+    for key in keys {
+        let (name, rule) = values.swap_remove_entry(key)?;
+        target.insert(name, rule);
+    }
+    Some(alternate)
+}
+
+/// Apply XML tool policies once, including schemas nested under the Qwen
+/// empty-call branch. Leave structured JSON response schemas alone.
+pub(super) fn prepare_xml_arguments(format: &mut Format, exclude_special_tokens: bool) {
+    let visit = |node: &mut Format| prepare_xml_arguments(node, exclude_special_tokens);
     match format {
-        Format::JsonSchema(schema) => {
-            if matches!(schema.style, JsonSchemaStyle::DeepseekV41Xml)
-                && !declares_length_bounds(&schema.json_schema)
+        Format::JsonSchema(schema) => match schema.style {
+            // XGrammar drops string length bounds when excludes is active (#912).
+            JsonSchemaStyle::DeepseekV41Xml
+                if exclude_special_tokens && !declares_length_bounds(&schema.json_schema) =>
             {
                 schema.excludes.push("</｜".to_string());
             }
-        }
-        Format::Tag(tag) => reserve_v41_closing_prefix(&mut tag.content),
+            JsonSchemaStyle::DeepseekXml | JsonSchemaStyle::QwenXml | JsonSchemaStyle::GlmXml
+                if !schema.any_order =>
+            {
+                if let Some(alternate) = optional_last(schema) {
+                    *format = Format::Or(OrFormat {
+                        elements: vec![
+                            Format::JsonSchema(schema.clone()),
+                            Format::JsonSchema(alternate),
+                        ],
+                    });
+                }
+            }
+            _ => {}
+        },
+        Format::Tag(tag) => visit(&mut tag.content),
         Format::TriggeredTags(tags) => {
             for tag in &mut tags.tags {
-                reserve_v41_closing_prefix(&mut tag.content);
+                visit(&mut tag.content);
             }
         }
         Format::TagsWithSeparator(tags) => {
             for tag in &mut tags.tags {
-                reserve_v41_closing_prefix(&mut tag.content);
+                visit(&mut tag.content);
             }
         }
         Format::Sequence(sequence) => {
             for element in &mut sequence.elements {
-                reserve_v41_closing_prefix(element);
+                visit(element);
             }
         }
         Format::Or(alternatives) => {
             for element in &mut alternatives.elements {
-                reserve_v41_closing_prefix(element);
+                visit(element);
             }
         }
         Format::Optional(nested) | Format::Star(nested) => {
-            reserve_v41_closing_prefix(&mut nested.content);
+            visit(&mut nested.content);
         }
-        Format::Repeat(repeat) => reserve_v41_closing_prefix(&mut repeat.content),
+        Format::Repeat(repeat) => visit(&mut repeat.content),
         Format::ConstString(_)
         | Format::Regex(_)
         | Format::AnyText(_)

@@ -148,9 +148,7 @@ impl StructuralTagBuilder {
                 }
             }
         };
-        if exclude_special_tokens {
-            super::wire::reserve_v41_closing_prefix(&mut format);
-        }
+        super::wire::prepare_xml_arguments(&mut format, exclude_special_tokens);
         let format = if options.reasoning_boundary == ReasoningBoundary::StructuralTag {
             wrap_reasoning_if_needed(
                 context.starts_in_reasoning,
