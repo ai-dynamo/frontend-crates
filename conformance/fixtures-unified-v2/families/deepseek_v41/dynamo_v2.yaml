@@ -6438,12 +6438,12 @@ records:
         name: get_weather
         arguments: '{"location":"unfinished</｜DSML｜ calls><｜DSML｜ calls><｜DSML｜ invoke name=\"get_weather\"><｜DSML｜ parameter name=\"location\" string=\"true\">Paris"}'
       chunks:
+      - expected: []
       - expected:
         - kind: tool_call
           name: get_weather
           arguments: '{"location":"unfinished</｜DSML｜ calls><｜DSML｜ calls><｜DSML｜ invoke name=\"get_weather\"><｜DSML｜ parameter name=\"location\" string=\"true\">Paris"}'
           complete: true
-      - expected: []
   enum_contradicting_declared_type:
     case_key: UNIFIED.7-tool-argument-declared-types-enum_contradicting_declared_type
     request: 1aeec006a7115773b7ae26a1635c837201d4d1a8ed2d18291235910f61781995
@@ -7404,3 +7404,48 @@ records:
     error:
       code: malformed_tool_call
       detail: 'native push: malformed tool call: unexpected text in tool-call block'
+  deepseek_v41_quoted_calls_block_in_string:
+    case_key: UNIFIED.deepseek_v41-quoted_calls_block_in_string
+    request: 47d25914ded1d721b3005f05083e46bfada85f0a82ce04701b3d4b3578cabb24
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"read\">\n<｜DSML｜ parameter name=\"path\" string=\"true\">app/main.py</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n```\n","i":"doc"}'
+      chunks:
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: write
+          arguments: '{"path":"docs/format.md","content":"# Format\n\n```\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"read\">\n<｜DSML｜ parameter name=\"path\" string=\"true\">app/main.py</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n```\n","i":"doc"}'
+          complete: true
+  deepseek_v41_quoted_mixed_dialect_block_in_string:
+    case_key: UNIFIED.deepseek_v41-quoted_mixed_dialect_block_in_string
+    request: d8e0dec634bfb6baf6835153acc6be66ea917b4dbeb20403b1402b4ff790e531
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"# DeepSeek Tool Call Format\n\n```\n<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"read\">\n<｜DSML｜ parameter name=\"path\">app/main.py</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n```\n\nA broken call with only the closing tags:\n\n```\n</invoke>\n</｜DSML｜ calls>\n```\n","i":"doc"}'
+      chunks:
+      - expected: []
+      - expected:
+        - kind: tool_call
+          name: write
+          arguments: '{"path":"docs/format.md","content":"# DeepSeek Tool Call Format\n\n```\n<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"read\">\n<｜DSML｜ parameter name=\"path\">app/main.py</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>\n```\n\nA broken call with only the closing tags:\n\n```\n</invoke>\n</｜DSML｜ calls>\n```\n","i":"doc"}'
+          complete: true
+  deepseek_v41_quoted_parameter_close_in_string:
+    case_key: UNIFIED.deepseek_v41-quoted_parameter_close_in_string
+    request: a732d3d8277d014acf5298841b1e9f38e40734b590c88fe25ac9f846ee9f3aac
+    output:
+      assembled:
+      - kind: tool_call
+        name: write
+        arguments: '{"path":"docs/format.md","content":"the close tag is </｜DSML｜ parameter> here","i":"doc"}'
+      chunks:
+      - expected:
+        - kind: tool_call
+          name: write
+          arguments: '{"path":"docs/format.md","content":"the close tag is </｜DSML｜ parameter> here","i":"doc"}'
+          complete: true
+      - expected: []
