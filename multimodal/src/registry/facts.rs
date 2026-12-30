@@ -22,10 +22,10 @@ pub struct ModelFacts {
     pub positions: PositionKind,
     pub token_ids: MediaTokenIds,
     pub resize: ResizeOwner,
-    /// How the prompt marks each image: the `marker` of the spec's image
-    /// entry ([`ProcessorSpec::entry`]), and `Marker::Id(token_ids.image)`
-    /// for a spec that has no image entry. It is `Marker::Id(token_ids.image)`
-    /// for every family but Llama 4 and Phi-3 Vision.
+    /// How the prompt marks each image: [`ProcessorSpec::marker`] for an
+    /// image, which the spec's image entry ([`ProcessorSpec::entry`]) reads
+    /// too. It is `Marker::Id(token_ids.image)` for every family but Llama 4
+    /// and Phi-3 Vision.
     pub image_marker: Marker,
 }
 
@@ -198,10 +198,9 @@ impl ProcessorSpec {
                 return Err(MmError::unsupported("qwen3_asr has no image facts"));
             }
         };
-        // The image entry names the marker. A spec without one still marks an
-        // image with the id at its feature positions.
-        let image_marker =
-            (self.entry(Modality::Image)).map_or(Marker::Id(token_ids.image), |entry| entry.marker);
+        // No default: each family that takes images names its marker.
+        let image_marker = (self.marker(Modality::Image))
+            .ok_or_else(|| MmError::unsupported("this spec marks no image"))?;
         Ok(ModelFacts {
             positions,
             token_ids,

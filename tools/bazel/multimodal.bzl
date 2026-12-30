@@ -49,7 +49,6 @@ def multimodal_tests():
         "glm5_next_pixels": _fixtures("mm_parity/glm-5.3-flash.json") + parity_images,
         "glm5_next_video_golden": _fixtures("glm5_next_video/**"),
         "hy_v4_vl_video_golden": _fixtures("hy_v4_vl_video/**"),
-        "image_marker": _fixtures("mm_parity/*.json"),
         "inkling2_planning": _fixtures("inkling2/checkpoint.json", "mm_parity/inkling-2-mini.json"),
         "inkling_planning": _fixtures("inkling/checkpoint.json", "mm_parity/inkling-small.json"),
         "kimi_k3_golden": _fixtures("kimi_k3/*.json", "mm_parity/kimi-k3.json") + parity_images,

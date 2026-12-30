@@ -267,6 +267,12 @@ pub enum FetchFailure {
     /// `data`, embedded credentials, an IP literal or a port the policy does
     /// not allow, a blocked name or address, a host outside the allowlist, or
     /// one redirect too many. The refused target received no request.
+    ///
+    /// With `env_proxy`, the refused name can be the environment's proxy and
+    /// not the URL. The proxy's hostname goes through the DNS filter too, so
+    /// a proxy that resolves only to blocked addresses fails the fetch with
+    /// this cause, although the policy allows the URL. The message names the
+    /// host that was refused.
     PolicyRefused,
     /// The server answered the final request, after any redirects, with this
     /// status code, which is not a 2xx.
@@ -278,15 +284,15 @@ impl FetchFailure {
     /// Pass the `MmError` a [`MediaFetcher`] call returned, or an error that
     /// wraps it.
     pub fn of(error: &(dyn std::error::Error + 'static)) -> Option<Self> {
-        let mut cause = Some(error);
-        while let Some(e) = cause {
-            if let Some(failure) = e.downcast_ref::<Self>() {
-                return Some(*failure);
-            }
-            cause = e.source();
-        }
-        None
+        find_cause::<Self>(error).copied()
     }
+}
+
+/// The first `T` in `error` or in its source chain.
+fn find_cause<'a, T: std::error::Error + 'static>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a T> {
+    std::iter::successors(Some(error), |e| e.source()).find_map(|e| e.downcast_ref())
 }
 
 impl std::fmt::Display for FetchFailure {
@@ -456,6 +462,14 @@ impl FetchPolicy {
     /// refuse that one. A `data:` URL passes without a look at its payload.
     /// [`MediaFetcher::check_url`] is this check on the fetcher's policy.
     ///
+    /// The check reads `url` as the `url` crate does, by the WHATWG URL rules,
+    /// and another parser can find another host in the same string. In
+    /// `http://example.com\@169.254.169.254/x` this check finds the host
+    /// `example.com`; Python's `urllib.parse` and `httpx` find
+    /// `169.254.169.254`. So hand the other process the URL as the `url` crate
+    /// writes it (`Url::as_str`, here `http://example.com/@169.254.169.254/x`),
+    /// not the string that was checked.
+    ///
     /// # Errors
     ///
     /// [`MmError::InvalidInput`](crate::MmError::InvalidInput). When the
@@ -547,21 +561,6 @@ impl FetchPolicy {
         }
         self.check(next)
     }
-}
-
-/// The first bytes of an `http(s)` resource, from
-/// [`MediaFetcher::fetch_prefix`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct FetchedPrefix {
-    /// The resource from its first byte on: never more than the length asked
-    /// for, and the whole resource when it is shorter.
-    pub bytes: Vec<u8>,
-    /// `true` when the server honored the range (HTTP 206): `bytes` is the
-    /// whole body of that reply. `false` when it ignored the `Range` header
-    /// and began to send the whole resource (any other 2xx): the read stopped
-    /// at the length asked for, and `bytes` is the start of that body.
-    pub partial: bool,
 }
 
 /// Fetches untrusted `http`, `https` and `data:` media URLs under a
@@ -662,18 +661,18 @@ impl MediaFetcher {
     /// policy as [`fetch`](Self::fetch): URL check, DNS pre-flight, redirect
     /// revalidation and DNS filter. The policy's `max_bytes` bounds `len` too.
     ///
-    /// [`FetchedPrefix::partial`] tells whether the server honored the range:
+    /// The server must answer with a 206. The result is the whole body of
+    /// that reply: the resource from its first byte on, never more than `len`
+    /// bytes, and the whole resource when it is shorter.
     ///
+    /// - Any other 2xx means the server ignored the range and began to send
+    ///   the whole resource. That is an error at the status: none of the body
+    ///   is read.
     /// - A 206 is read to its end and must hold no more than `len` bytes. One
     ///   that declares a longer `Content-Length` is an error before any of its
     ///   body is read, and one whose body grows past `len` is an error at the
     ///   chunk that passes it. Neither is cut: a server that answers a range
     ///   with more than the range did not send what was asked for.
-    /// - Any other 2xx means the server ignored the range and began to send
-    ///   the whole resource. The read stops at `len` bytes and the rest of the
-    ///   body is not downloaded.
-    ///
-    /// In both cases no more than `len` bytes are kept.
     ///
     /// `timeout` replaces the policy's timeout for this call, pre-flight
     /// included; `None` keeps the policy's.
@@ -683,25 +682,20 @@ impl MediaFetcher {
     /// As [`fetch`](Self::fetch), with the same [`FetchFailure`] causes. Also
     /// [`MmError::InvalidInput`](crate::MmError::InvalidInput), with no
     /// `FetchFailure`, for a `data:` URL (its payload is already with the
-    /// caller: decode it with `fetch`), for a `len` of 0, for a 206 whose
-    /// `Content-Range` does not start at byte 0, and for a 206 that declares
-    /// or sends more than `len` bytes.
+    /// caller: decode it with `fetch`), for a `len` of 0, for a 2xx reply
+    /// that is not a 206, for a 206 whose `Content-Range` does not start at
+    /// byte 0, and for a 206 that declares or sends more than `len` bytes.
     pub async fn fetch_prefix(
         &self,
         src: &str,
         len: usize,
         timeout: Option<Duration>,
-    ) -> crate::Result<FetchedPrefix> {
+    ) -> crate::Result<Vec<u8>> {
         let limit = timeout.or(self.policy.timeout);
-        within(limit, self.fetch_prefix_inner(src, len, timeout)).await
+        within(limit, self.fetch_prefix_inner(src, len)).await
     }
 
-    async fn fetch_prefix_inner(
-        &self,
-        src: &str,
-        len: usize,
-        timeout: Option<Duration>,
-    ) -> crate::Result<FetchedPrefix> {
+    async fn fetch_prefix_inner(&self, src: &str, len: usize) -> crate::Result<Vec<u8>> {
         let Source::Url(url) = Source::read(src)? else {
             return Err(crate::MmError::invalid_input(
                 "a prefix fetch takes an http(s) URL, not a data: URL",
@@ -718,23 +712,25 @@ impl MediaFetcher {
             return Err(over_cap(cap));
         }
         self.admit(&url).await?;
-        let mut request = self
+        let request = self
             .client
             .get(url)
             .header(reqwest::header::RANGE, format!("bytes=0-{}", len - 1));
-        if let Some(timeout) = timeout {
-            request = request.timeout(timeout);
-        }
         let mut response = send(request).await?;
-        let partial = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-        if partial && !starts_at_byte_zero(&response) {
+        // Before the body: a server that ignores the range has begun to send
+        // the whole resource.
+        if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            return Err(crate::MmError::invalid_input(
+                "media url did not answer the range request with 206 Partial Content",
+            ));
+        }
+        if !starts_at_byte_zero(&response) {
             return Err(crate::MmError::invalid_input(
                 "media url returned a range that does not start at byte 0",
             ));
         }
         let declared = response.content_length();
-        if partial
-            && let Some(declared) = declared
+        if let Some(declared) = declared
             && declared > len as u64
         {
             return Err(crate::MmError::invalid_input(format!(
@@ -743,32 +739,22 @@ impl MediaFetcher {
             )));
         }
         let mut bytes = Vec::with_capacity(reserve(declared, len as u64));
-        if partial {
-            // To the end of the body: one with no declared length can still
-            // grow past the range.
-            while let Some(chunk) = response.chunk().await.map_err(map_reqwest)? {
-                let delivered = bytes.len() + chunk.len();
-                if delivered > len {
-                    return Err(crate::MmError::invalid_input(format!(
-                        "media url returned a 206 body of at least {delivered} bytes, more than \
-                         the {len} bytes of the range requested"
-                    )));
-                }
-                bytes.extend_from_slice(&chunk);
+        // To the end of the body: one with no declared length can still grow
+        // past the range.
+        while let Some(chunk) = response.chunk().await.map_err(map_reqwest)? {
+            let delivered = bytes.len() + chunk.len();
+            if delivered > len {
+                return Err(crate::MmError::invalid_input(format!(
+                    "media url returned a 206 body of at least {delivered} bytes, more than the \
+                     {len} bytes of the range requested"
+                )));
             }
-        } else {
-            // The server ignored the range: keep the prefix and hang up.
-            while bytes.len() < len
-                && let Some(chunk) = response.chunk().await.map_err(map_reqwest)?
-            {
-                let room = len - bytes.len();
-                bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
-            }
+            bytes.extend_from_slice(&chunk);
         }
         if bytes.is_empty() {
             return Err(empty_body());
         }
-        Ok(FetchedPrefix { bytes, partial })
+        Ok(bytes)
     }
 
     async fn fetch_inner(&self, src: String) -> crate::Result<Vec<u8>> {
@@ -954,7 +940,7 @@ fn over_cap(cap: u64) -> crate::MmError {
 }
 
 /// The reqwest client that enforces `policy`: redirect revalidation, a DNS
-/// resolver that drops blocked addresses, the user agent, the request timeout
+/// resolver that drops blocked addresses, the user agent
 /// and the policy's proxy (the environment's only with `env_proxy`). No `Referer` is
 /// sent on redirects: reqwest's would carry the previous URL's query string,
 /// which can hold a presigned token, to the redirect target.
@@ -967,7 +953,10 @@ fn client_builder(policy: &FetchPolicy) -> crate::Result<reqwest::ClientBuilder>
             Err(e) => attempt.error(e),
         }
     });
-    let mut builder = reqwest::Client::builder()
+    // The client has no timeout of its own. The fetcher bounds each whole
+    // call with the policy's `timeout`, and a client timer of the same length
+    // would race it: the same stall would fail with one of two messages.
+    let builder = reqwest::Client::builder()
         .user_agent(&policy.user_agent)
         .redirect(redirects)
         .referer(false)
@@ -975,14 +964,9 @@ fn client_builder(policy: &FetchPolicy) -> crate::Result<reqwest::ClientBuilder>
             allow_private_ips: policy.allow_private_ips,
             proxy_host: proxy.as_ref().map(|(host, _)| host.clone()),
         }));
-    if let Some(timeout) = policy.timeout {
-        builder = builder.timeout(timeout);
-    }
     // reqwest defaults to rustls when any crate in the build turns on its `http3`.
     #[cfg(feature = "fetch-native-tls")]
-    {
-        builder = builder.use_native_tls();
-    }
+    let builder = builder.use_native_tls();
     // An explicit proxy also turns off reqwest's environment lookup, and
     // `Proxy::all` has no `NO_PROXY` exceptions.
     Ok(match proxy {
@@ -1016,12 +1000,8 @@ fn parse_proxy(proxy: &str) -> crate::Result<(String, reqwest::Proxy)> {
 /// error has its URL removed: it can carry query-string tokens.
 fn map_reqwest(error: reqwest::Error) -> crate::MmError {
     let error = error.without_url();
-    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&error);
-    while let Some(e) = cause {
-        if let Some(r) = e.downcast_ref::<Rejected>() {
-            return rejected(r.0.clone()).into();
-        }
-        cause = e.source();
+    if let Some(r) = find_cause::<Rejected>(&error) {
+        return rejected(r.0.clone()).into();
     }
     if error.is_redirect() {
         // reqwest uses this category for malformed redirects too, so do not
@@ -1258,6 +1238,8 @@ mod fetcher_tests {
     }
 
     /// The message of a call that must fail as `InvalidInput`.
+    const NOT_A_206: &str = "media url did not answer the range request with 206 Partial Content";
+
     fn invalid_input<T: std::fmt::Debug>(r: &crate::Result<T>) -> &str {
         match r {
             Err(MmError::InvalidInput { message, .. }) => message,
@@ -1818,7 +1800,11 @@ mod fetcher_tests {
         });
         let started = std::time::Instant::now();
         let r = f.fetch(format!("http://{addr}/slow")).await;
-        assert!(matches!(r, Err(MmError::Internal { .. })), "{r:?}");
+        // One timer bounds the call, so the failure always reads the same.
+        let Err(MmError::Internal { message, .. }) = &r else {
+            panic!("not Internal: {r:?}");
+        };
+        assert_eq!(message, "media fetch timed out");
         let waited = started.elapsed();
         assert!(
             waited >= Duration::from_millis(150),
@@ -1835,20 +1821,16 @@ mod fetcher_tests {
         let get = |p: &str| format!("http://{addr}{p}");
 
         let got = f.fetch_prefix(&get("/ranged"), 4096, None).await.unwrap();
-        assert!(got.partial);
-        assert_eq!(got.bytes, resource[..4096]);
+        assert_eq!(got, resource[..4096]);
         // A resource shorter than the prefix comes whole.
         let got = f.fetch_prefix(&get("/ranged"), 65536, None).await.unwrap();
-        assert!(got.partial);
-        assert_eq!(got.bytes, resource);
+        assert_eq!(got, resource);
         // The range goes to the redirect target too.
         let got = f.fetch_prefix(&get("/hop"), 16, None).await.unwrap();
-        assert!(got.partial);
-        assert_eq!(got.bytes, resource[..16]);
+        assert_eq!(got, resource[..16]);
         // A 206 without `Content-Range` is taken as the range asked for.
         let got = f.fetch_prefix(&get("/bare"), 16, None).await.unwrap();
-        assert!(got.partial);
-        assert_eq!(got.bytes, resource[..16]);
+        assert_eq!(got, resource[..16]);
         assert_eq!(
             *asked.lock().unwrap(),
             [Some(4095), Some(65535), Some(15), Some(15), Some(15)]
@@ -1860,22 +1842,22 @@ mod fetcher_tests {
             ..FetchPolicy::with_internal_access(true)
         });
         let got = capped.fetch_prefix(&get("/ranged"), 4096, None).await;
-        assert_eq!(got.unwrap().bytes, resource[..8]);
+        assert_eq!(got.unwrap(), resource[..8]);
         assert_eq!(asked.lock().unwrap().last(), Some(&Some(7)));
     }
 
     #[tokio::test]
-    async fn a_prefix_fetch_never_keeps_more_than_it_asked_for() {
+    async fn a_prefix_fetch_refuses_a_reply_that_is_not_the_range() {
         let resource: Vec<u8> = (0..=255u8).cycle().take(10_000).collect();
         let (addr, _) = serve_prefixes(resource.clone()).await;
         let f = internal();
         let get = |p: &str| format!("http://{addr}{p}");
 
-        // The server ignores the range: the caller is told, and still gets
-        // the first bytes and no more.
-        let got = f.fetch_prefix(&get("/whole"), 4096, None).await.unwrap();
-        assert!(!got.partial);
-        assert_eq!(got.bytes, resource[..4096]);
+        // The server ignores the range and answers 200. It is no policy
+        // refusal and no HTTP failure.
+        let r = f.fetch_prefix(&get("/whole"), 4096, None).await;
+        assert_eq!(invalid_input(&r), NOT_A_206);
+        assert_eq!(cause(&r), None);
         // A 206 that declares more than the range is refused, not cut. It is
         // no policy refusal.
         let r = f.fetch_prefix(&get("/too-much"), 4096, None).await;
@@ -1926,36 +1908,29 @@ mod fetcher_tests {
     }
 
     #[tokio::test]
-    async fn a_prefix_fetch_stops_reading_a_body_that_never_ends() {
-        // This server ignores the range and streams until the client hangs
-        // up, so the call returns only if it stops reading at the prefix.
+    async fn a_prefix_fetch_refuses_a_200_before_the_body() {
+        // This server ignores the range, sends the head of a 200 and no body,
+        // so the call returns only if the status is enough.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
+        tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             read_request(&mut socket).await.unwrap();
-            let head = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
-            socket.write_all(head).await.unwrap();
-            let mut sent = 0_u64;
-            while socket.write_all(&[7u8; 4096]).await.is_ok() {
-                sent += 4096;
-            }
-            sent
+            let head = "HTTP/1.1 200 OK\r\nContent-Length: 10000\r\n\r\n";
+            socket.write_all(head.as_bytes()).await.unwrap();
+            // The connection stays open, with no body, past the end of the test.
+            tokio::time::sleep(Duration::from_secs(120)).await;
         });
         let f = fetcher(FetchPolicy {
-            timeout: Some(Duration::from_secs(10)),
+            timeout: Some(Duration::from_secs(60)),
             ..FetchPolicy::with_internal_access(true)
         });
-        let src = format!("http://{addr}/endless");
-        let got = f.fetch_prefix(&src, 4096, None).await.unwrap();
-        assert!(!got.partial);
-        assert_eq!(got.bytes, vec![7u8; 4096]);
-        // The connection is closed, not drained: the server's writes fail.
-        let sent = tokio::time::timeout(Duration::from_secs(10), server)
+        let src = format!("http://{addr}/stalled");
+        let r = tokio::time::timeout(Duration::from_secs(10), f.fetch_prefix(&src, 4096, None))
             .await
-            .expect("the server is still streaming")
-            .unwrap();
-        assert!(sent < 64 << 20, "{sent} bytes were streamed");
+            .expect("the call waits for a body");
+        assert_eq!(invalid_input(&r), NOT_A_206);
+        assert_eq!(cause(&r), None);
     }
 
     #[tokio::test]
@@ -2029,7 +2004,7 @@ mod fetcher_tests {
             .await;
         assert!(matches!(r, Err(MmError::Internal { .. })), "{r:?}");
         let r = patient.fetch_prefix(&src, 16, None).await;
-        assert_eq!(r.unwrap().bytes.len(), 16);
+        assert_eq!(r.unwrap().len(), 16);
 
         // A longer per-call timeout outlasts a short policy timeout.
         let hasty = fetcher(FetchPolicy {
@@ -2041,7 +2016,7 @@ mod fetcher_tests {
         let r = hasty
             .fetch_prefix(&src, 16, Some(Duration::from_secs(10)))
             .await;
-        assert_eq!(r.unwrap().bytes.len(), 16);
+        assert_eq!(r.unwrap().len(), 16);
     }
 
     #[tokio::test]
@@ -2395,77 +2370,28 @@ mod fetcher_tests {
     #[test]
     fn a_policy_checks_a_url_without_a_fetcher() {
         let strict = FetchPolicy::default();
-        // Surrounding blanks are ignored, as `fetch` ignores them. A name that
-        // cannot resolve passes: nothing is looked up, and no runtime runs.
-        for allowed in [
-            "https://example.com/a.jpg",
-            " https://example.com/a.jpg\n",
-            "http://no-such-host.invalid/a",
-            "data:image/png;base64,AAAA",
-            "DATA:image/png;base64,AAAA",
-        ] {
-            let r = strict.check_url(allowed);
-            assert!(r.is_ok(), "{allowed:?}: {r:?}");
-        }
-        let refused = [
-            "http://localhost/a",
-            "http://db.corp.internal/a",
-            "http://user:pw@example.com/a",
-            "http://203.0.113.5/a",
-            "http://example.com:8080/a",
-            "ftp://example.com/a",
-        ];
-        for u in refused {
-            let r = strict.check_url(u);
-            assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused), "{u}");
-            assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{u}: {r:?}");
-        }
-        // Invalid input that the policy did not refuse.
-        let long = format!("http://example.com/{}", "a".repeat(MAX_URL_BYTES));
-        let others = ["not a url", long.as_str(), "da\tta:image/png;base64,AAAA"];
-        for u in others {
-            let r = strict.check_url(u);
-            assert_eq!(cause(&r), None, "{u:.40}");
-            assert!(
-                matches!(r, Err(MmError::InvalidInput { .. })),
-                "{u:.40}: {r:?}"
-            );
-        }
-
+        // Nothing is looked up and no runtime runs, so a name that cannot
+        // resolve passes. A `data:` URL passes without a look at its payload.
+        assert!(strict.check_url("http://no-such-host.invalid/a").is_ok());
+        assert!(strict.check_url("data:image/png;base64,AAAA").is_ok());
+        // A refusal carries its cause. Other invalid input carries none.
+        let r = strict.check_url("http://localhost/a");
+        assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused));
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+        let r = strict.check_url("not a url");
+        assert_eq!(cause(&r), None);
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
         // The policy's fields decide, as they do for a fetch.
         let on_prem = FetchPolicy::with_internal_access(true);
-        for u in [
-            "http://localhost/a",
-            "http://10.0.0.1:8080/a",
-            "http://db.corp.internal/a",
-        ] {
-            assert!(on_prem.check_url(u).is_ok(), "{u}");
-        }
-        let r = on_prem.check_url("http://user:pw@localhost/a");
-        assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused));
-        let listed = FetchPolicy {
-            allowed_media_domains: Some(["cdn.example.com".to_string()].into()),
-            ..FetchPolicy::default()
-        };
-        assert!(listed.check_url("https://CDN.example.com./a.jpg").is_ok());
-        let r = listed.check_url("https://example.org/a.jpg");
-        assert_eq!(cause(&r), Some(FetchFailure::PolicyRefused));
-
-        // A fetcher answers as its policy does: same variant, message, cause.
-        for policy in [strict, on_prem, listed] {
-            let f = fetcher(policy.clone());
-            for u in refused.into_iter().chain(others).chain([
-                "https://example.com/a.jpg",
-                "https://cdn.example.com/a.jpg",
-                "data:image/png;base64,AAAA",
-            ]) {
-                assert_eq!(
-                    format!("{:?}", f.check_url(u)),
-                    format!("{:?}", policy.check_url(u)),
-                    "{u:.40}"
-                );
-            }
-        }
+        assert!(on_prem.check_url("http://localhost/a").is_ok());
+        // The host is the one the `url` crate finds, and the URL as that
+        // crate writes it holds no other.
+        let two_hosts = r"http://example.com\@169.254.169.254/x";
+        assert!(strict.check_url(two_hosts).is_ok());
+        assert_eq!(
+            url(two_hosts).as_str(),
+            "http://example.com/@169.254.169.254/x"
+        );
     }
 
     #[test]

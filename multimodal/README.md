@@ -221,7 +221,7 @@ the built processor tells whether it makes tensors or only counts tokens.
 | boot, per model | `registry::spec_from_model_dir` | config dir (hub download is the router's concern) → `ProcessorSpec`; `Err` = model unsupported |
 | boot, per model | `registry::build_processor` | `ProcessorSpec` → `Box<dyn MmFamilyProcessor>` |
 | per media part | `fetch::MediaFetcher::fetch` *(feature `fetch` or `fetch-native-tls`)*, or the consumer's own protected fetcher | untrusted media source → raw bytes, under the SSRF policy and a byte cap |
-| per remote media part, header only | `fetch::MediaFetcher::fetch_prefix` *(same features)* | `http(s)` URL + byte count → `FetchedPrefix`: at most that many leading bytes, from a `Range` request under the same policy, and whether the server honored the range. A 206 that declares or sends more than the range is an error; a 2xx that ignores the range is cut at the byte count. Enough for `image::decode::dimensions` |
+| per remote media part, header only | `fetch::MediaFetcher::fetch_prefix` *(same features)* | `http(s)` URL + byte count → at most that many leading bytes, from a `Range` request under the same policy; the server must answer with a 206. Enough for `image::decode::dimensions` |
 | per failed fetch | `fetch::FetchFailure::of` *(same features)* | the `MmError` of a `MediaFetcher` call → `PolicyRefused`, `HttpStatus(code)`, or `None` for any other failure; read from the error's source chain, so no message is parsed |
 | per media URL that is checked here and fetched elsewhere | `fetch::FetchPolicy::check_url` *(same features)* | URL → `Ok`, or the policy's refusal as `MediaFetcher::check_url` reports it; no DNS lookup, and no fetcher or HTTP client is built |
 | per trusted media part | `fetch::fetch_bytes` *(feature `fetch` or `fetch-native-tls`, stub)* | trusted media source → raw bytes once implemented; currently returns `MmError::Unsupported` |
@@ -257,16 +257,22 @@ the HF goldens).
 
 `model_facts().image_marker` says how the unexpanded prompt marks each image,
 so a host builds an image's sequence from it and keeps no table of families.
-It is the `marker` of the spec's image entry (`ProcessorSpec::entry`, §2.6),
-given with the facts so that a router asks for no entry, and the id at the
-feature positions for a spec that has no image entry.
+It is `ProcessorSpec::marker(Modality::Image)`. That function has one arm per
+family and no default, and the spec's image entry (`ProcessorSpec::entry`,
+§2.6) reads its marker there too. So the facts give a router the entry's
+marker without an entry, and a spec that has no image entry still names one.
 `Marker::Id(id)`: the prompt holds `id` once per image. It is the id at the
 feature positions (`token_ids.image`) for every family but Llama 4, whose
-prompt holds `<|image|>` where the features sit at `<|patch|>` (§13).
+prompt holds `<|image|>` where the features sit at `<|patch|>` (§13). For
+Inkling the id is the placeholder of SGLang's renderer (-101 when
+`config.json` names no `image_token_id`), so this holds for a prompt that
+this renderer wrote, and not for one that the checkpoint's chat template
+wrote (§11).
 `Marker::Ordinal(id)`: the prompt holds `-k` for image `k`, and the model
 reads `id` at the feature positions (Phi-3 Vision, §14).
-`tests/image_marker.rs` checks the marker against the prompt of each parity
-table.
+`tests/registry_entry.rs` checks the marker against the prompt of each parity
+table, and `tests/model_dir_resolution.rs` checks the specs that have no
+image entry.
 
 ### 2.2 An inference engine (e.g. SGLang) — the full pixel path
 
