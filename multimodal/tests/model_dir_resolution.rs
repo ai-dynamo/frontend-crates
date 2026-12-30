@@ -13,11 +13,11 @@ use dynamo_multimodal::models::glm5_next::{
 };
 use dynamo_multimodal::models::qwen_vl::Resampler;
 use dynamo_multimodal::models::step3_vl::Step3VlSizing;
-use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, PositionOutput};
+use dynamo_multimodal::processor::{DecodedMedia, MediaMetadata, Modality, PositionOutput};
 use dynamo_multimodal::registry::PositionKind::{self, MRope, Rope1D};
 use dynamo_multimodal::registry::ResizeOwner::{self, Family, ImageProcessor};
 use dynamo_multimodal::registry::{
-    MediaSettings, MediaTokenIds, ProcessorSpec, build_processor, glm5_next_pixel_spec,
+    Marker, MediaSettings, MediaTokenIds, ProcessorSpec, build_processor, glm5_next_pixel_spec,
     spec_from_hf_configs, spec_from_model_dir,
 };
 use dynamo_multimodal::token_layout::apply_layout;
@@ -840,6 +840,17 @@ fn checked_facts(name: &str, spec: &ProcessorSpec) -> Facts {
         (facts.positions, tensors, facts.resize == ImageProcessor),
         "{name}"
     );
+    // The image marker is the one of the image entry. A spec with no image
+    // entry still names it: the id at the feature positions, for each of the
+    // families here.
+    match spec.entry(Modality::Image) {
+        Ok(entry) => assert_eq!(facts.image_marker, entry.marker, "{name}"),
+        Err(_) => assert_eq!(
+            facts.image_marker,
+            Marker::Id(facts.token_ids.image),
+            "{name}"
+        ),
+    }
     (facts.positions, facts.resize, tensors, ids(facts.token_ids))
 }
 

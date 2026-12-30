@@ -46,6 +46,72 @@ pub enum Marker {
 }
 
 impl ProcessorSpec {
+    /// How an unexpanded prompt marks each item of `modality`, or `None` when
+    /// the family has no marker for it. One arm per family and no default, so
+    /// a new variant does not compile until it names its markers.
+    /// [`entry`](Self::entry) and [`super::ModelFacts::image_marker`] both
+    /// read the marker here.
+    ///
+    /// Every family that takes images has an image marker, whether or not
+    /// the spec has an image entry. A video or audio marker is the one of the
+    /// entries that exist: a family whose video has no entry (Nemotron VL,
+    /// GLM-5-Next without its image processor) gives `None` for it.
+    pub fn marker(&self, modality: Modality) -> Option<Marker> {
+        use Modality::{Audio, Image, Video};
+        let image = |id: i32| (modality == Image).then_some(Marker::Id(id));
+        match self {
+            ProcessorSpec::QwenVl(spec) => match modality {
+                Image => Some(Marker::Id(spec.image_token_id)),
+                Video => (spec.video.as_ref()).map(|v| Marker::Id(v.video_token_id)),
+                Audio => None,
+            },
+            ProcessorSpec::Glm5Next(planner) => image(planner.image_token_id),
+            ProcessorSpec::Glm5NextImage(spec) => match modality {
+                Image => Some(Marker::Id(spec.planner.image_token_id)),
+                Video => (spec.planner.video.as_ref())
+                    .and(spec.planner.video_token_id)
+                    .map(Marker::Id),
+                Audio => None,
+            },
+            ProcessorSpec::KimiK3(spec) => image(spec.image_token_id),
+            ProcessorSpec::KimiK25(spec) => image(spec.image_token_id),
+            ProcessorSpec::DeepseekV41(spec) => image(spec.image_token_id),
+            ProcessorSpec::MuseSpark(spec) => image(spec.image_token_id),
+            ProcessorSpec::MuseSparkOmni(spec) => match modality {
+                Image => Some(Marker::Id(spec.image.image_token_id)),
+                Video => (spec.video.as_ref()).map(|v| Marker::Id(v.video_token_id)),
+                Audio => (spec.audio.as_ref()).map(|a| Marker::Id(a.audio_token_id)),
+            },
+            ProcessorSpec::Llava(spec) => image(spec.image_token_id),
+            // `-k` for image `k`. The model reads this id at the features.
+            ProcessorSpec::Phi3V(spec) => {
+                (modality == Image).then_some(Marker::Ordinal(spec.image_token_id))
+            }
+            ProcessorSpec::Step3Vl(spec) => image(spec.image_token_id),
+            ProcessorSpec::Gemma4(spec) => match modality {
+                Image => Some(Marker::Id(spec.image_token_id)),
+                Video => (spec.video.as_ref()).map(|v| Marker::Id(v.video_token_id)),
+                Audio => None,
+            },
+            ProcessorSpec::LlavaNext(spec) => image(spec.image_token_id),
+            // `<|image|>` in the prompt. The features sit at `<|patch|>`.
+            ProcessorSpec::Llama4(spec) => image(spec.image_id),
+            ProcessorSpec::Pixtral(spec) => image(spec.image_token_id),
+            ProcessorSpec::HyV4Vl(spec) => match modality {
+                Image => Some(Marker::Id(spec.image_token_id)),
+                Video => (spec.video.as_ref()).map(|v| Marker::Id(v.video_token_id)),
+                Audio => None,
+            },
+            ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
+            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id),
+            ProcessorSpec::NemotronVl(spec) => image(spec.image_token_id),
+            #[cfg(feature = "audio")]
+            ProcessorSpec::Qwen3Asr(spec) => {
+                (modality == Audio).then_some(Marker::Id(spec.audio_token_id))
+            }
+        }
+    }
+
     /// The registry entry of `modality`, when the crate runs the whole pipeline
     /// for it: decode, resize, patch, the token count and the named fields of
     /// [`crate::processor::MmFamilyProcessor::engine_fields`]. One arm per
@@ -60,81 +126,77 @@ impl ProcessorSpec {
     /// marker ids than vLLM's worker fixes.
     pub fn entry(&self, modality: Modality) -> Result<ModalityEntry> {
         use Modality::{Audio, Image, Video};
-        let id = |id| ModalityEntry {
-            marker: Marker::Id(id),
+        // The marker is the family's. The arms say when the crate serves the
+        // modality and what else the entry holds.
+        let plain = self.marker(modality).map(|marker| ModalityEntry {
+            marker,
             reads_alpha: false,
             sample_rate: None,
             count_depends_on_request: false,
             around: [None; 2],
-        };
-        let video = |video: i32, image: i32| (video != image).then(|| id(video));
-        let image = |marker| (modality == Image).then(|| id(marker));
+        });
+        let distinct = |video: i32, image: i32| plain.filter(|_| video != image);
         let entry = match self {
             ProcessorSpec::QwenVl(spec) if !spec.media_ids_are_distinct() => None,
             ProcessorSpec::QwenVl(spec) => match modality {
-                Image => Some(id(spec.image_token_id)),
-                Video => {
-                    (spec.video.as_ref()).and_then(|v| video(v.video_token_id, spec.image_token_id))
-                }
+                Image => plain,
+                Video => (spec.video.as_ref())
+                    .and_then(|v| distinct(v.video_token_id, spec.image_token_id)),
                 Audio => None,
             },
             ProcessorSpec::Glm5NextImage(spec) => match modality {
-                Image => (spec.planner.video_token_id != Some(spec.planner.image_token_id))
-                    .then(|| id(spec.planner.image_token_id)),
+                Image => plain
+                    .filter(|_| spec.planner.video_token_id != Some(spec.planner.image_token_id)),
                 Video => (spec.planner.video.as_ref())
                     .zip(spec.planner.video_token_id)
                     .and_then(|(v, id)| {
-                        video(id, spec.planner.image_token_id).map(|entry| ModalityEntry {
+                        distinct(id, spec.planner.image_token_id).map(|entry| ModalityEntry {
                             count_depends_on_request: v.budget == Glm5NextVideoBudget::Split,
                             ..entry
                         })
                     }),
                 Audio => None,
             },
-            ProcessorSpec::KimiK3(spec) => image(spec.image_token_id).map(|entry| ModalityEntry {
+            ProcessorSpec::KimiK3(_) => plain.map(|entry| ModalityEntry {
                 reads_alpha: true,
                 ..entry
             }),
-            ProcessorSpec::KimiK25(spec) => image(spec.image_token_id),
-            ProcessorSpec::DeepseekV41(spec) => image(spec.image_token_id),
-            ProcessorSpec::MuseSpark(spec) => image(spec.image_token_id),
+            ProcessorSpec::KimiK25(_) => plain,
+            ProcessorSpec::DeepseekV41(_) => plain,
+            ProcessorSpec::MuseSpark(_) => plain,
             ProcessorSpec::MuseSparkOmni(spec) => match modality {
-                Image => Some(id(spec.image.image_token_id)),
-                Audio => spec.audio.as_ref().map(|audio| ModalityEntry {
+                Image => plain,
+                Audio => plain.map(|entry| ModalityEntry {
                     sample_rate: Some(MuseSparkAudioSpec::SAMPLE_RATE),
-                    ..id(audio.audio_token_id)
+                    ..entry
                 }),
                 Video => (spec.video.as_ref())
-                    .and_then(|v| video(v.video_token_id, spec.image.image_token_id)),
+                    .and_then(|v| distinct(v.video_token_id, spec.image.image_token_id)),
             },
-            ProcessorSpec::Llava(spec) => image(spec.image_token_id),
-            ProcessorSpec::Phi3V(spec) => image(spec.image_token_id).map(|entry| ModalityEntry {
-                marker: Marker::Ordinal(spec.image_token_id),
-                ..entry
-            }),
-            ProcessorSpec::Step3Vl(spec) => image(spec.image_token_id),
+            ProcessorSpec::Llava(_) => plain,
+            ProcessorSpec::Phi3V(_) => plain,
+            ProcessorSpec::Step3Vl(_) => plain,
             ProcessorSpec::Gemma4(spec) => match modality {
-                Image => Some(id(spec.image_token_id)),
-                Video => {
-                    (spec.video.as_ref()).and_then(|v| video(v.video_token_id, spec.image_token_id))
-                }
+                Image => plain,
+                Video => (spec.video.as_ref())
+                    .and_then(|v| distinct(v.video_token_id, spec.image_token_id)),
                 Audio => None,
             },
-            ProcessorSpec::LlavaNext(spec) => image(spec.image_token_id),
-            ProcessorSpec::Llama4(spec) => image(spec.image_id),
-            ProcessorSpec::Pixtral(spec) => image(spec.image_token_id),
+            ProcessorSpec::LlavaNext(_) => plain,
+            ProcessorSpec::Llama4(_) => plain,
+            ProcessorSpec::Pixtral(_) => plain,
             ProcessorSpec::HyV4Vl(spec) => {
                 let placeholder = |id: &i32| {
                     *id == spec.image_token_id
                         || (spec.video.as_ref()).is_some_and(|v| v.video_token_id == *id)
                 };
                 let entry = match modality {
-                    Image => Some(ModalityEntry {
+                    Image => plain.map(|entry| ModalityEntry {
                         around: [spec.image_start_token_id, spec.image_end_token_id],
-                        ..id(spec.image_token_id)
+                        ..entry
                     }),
                     Video => (spec.video.as_ref()).and_then(|v| {
-                        video(v.video_token_id, spec.image_token_id).map(|entry| ModalityEntry {
+                        distinct(v.video_token_id, spec.image_token_id).map(|entry| ModalityEntry {
                             around: [v.video_start_token_id, v.video_end_token_id],
                             ..entry
                         })
@@ -144,10 +206,10 @@ impl ProcessorSpec {
                 // A start or end id that is also a placeholder counts as a second item.
                 entry.filter(|entry| !entry.around.iter().flatten().any(placeholder))
             }
-            ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
+            ProcessorSpec::Inkling(_) => plain,
             // vLLM's worker fixes 40x40 cells, the marker 200005 and the placeholder
             // 200054. A negative placeholder is the host's own (SGLang's -101).
-            ProcessorSpec::Inkling2(spec) => image(spec.image_token_id)
+            ProcessorSpec::Inkling2(spec) => plain
                 .filter(|_| {
                     (spec.patch_height, spec.patch_width) == (40, 40)
                         && (spec.image_token_id == 200054 || spec.image_token_id < 0)
@@ -157,7 +219,7 @@ impl ProcessorSpec {
                     around: [spec.marker(), None],
                     ..entry
                 }),
-            ProcessorSpec::NemotronVl(spec) => image(spec.image_token_id)
+            ProcessorSpec::NemotronVl(spec) => plain
                 .filter(|_| {
                     spec.vllm_profile() || spec.tile_rule == NemotronVlTileRule::NativeRound
                 })
@@ -167,9 +229,9 @@ impl ProcessorSpec {
                 }),
             ProcessorSpec::Glm5Next(_) => None,
             #[cfg(feature = "audio")]
-            ProcessorSpec::Qwen3Asr(spec) => (modality == Audio).then(|| ModalityEntry {
+            ProcessorSpec::Qwen3Asr(_) => plain.map(|entry| ModalityEntry {
                 sample_rate: Some(crate::models::qwen3_asr::SAMPLE_RATE),
-                ..id(spec.audio_token_id)
+                ..entry
             }),
         };
         entry.ok_or_else(|| MmError::unsupported(format!("this spec has no {modality:?} entry")))
