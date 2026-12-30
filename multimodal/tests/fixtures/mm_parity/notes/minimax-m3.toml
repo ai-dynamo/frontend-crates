@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# One sentence for each difference from HF in minimax-m3.json. README.md, "The report",
+# gives the format. A comment names the code that the sentence rests on.
+
+[vllm]
+# vllm/transformers_utils/processors/minimax_m3.py: compute_aligned_size and _align_to_factor.
+"ids, offsets" = "vLLM sizes an image with its own rule, not smart_resize: it enlarges the image to at least 168 pixels on the short side, aligns each side up to a multiple of 28 and caps the long side at 2016, so its count equals HF's only where both rules give the same size."
+# minimax_m3.py: MiniMaxM3VLImageProcessorKwargs accepts max_pixels and _preprocess does not
+# read it; multimodal/processing/processor.py: apply_token_matches stops once each item has a match.
+accepts = "vLLM ignores a max_pixels override, so it keeps a side that HF floors to 0, and it expands one placeholder per image, so it keeps an extra placeholder as a plain token where HF fails."
+
+[sglang]
+# python/sglang/srt/multimodal/processors/minimax_m3_vl.py: _compute_aligned_size, and
+# resize_images_for_request, which takes smart_resize only for a server image max_pixels
+# and an image item without max_long_side_pixel.
+"ids, offsets" = "SGLang sizes an image with its own rule unless the server sets an image max_pixels and the item sets no max_long_side_pixel: it rounds each side to a multiple of 28 as smart_resize does, but it has no area cap, shrinks the long side to at most 2016 and enlarges a short side under 112, so its count equals HF's only where both rules give the same size."

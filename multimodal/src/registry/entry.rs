@@ -105,6 +105,7 @@ impl ProcessorSpec {
             ProcessorSpec::Inkling(spec) => image(spec.image_token_id),
             ProcessorSpec::Inkling2(spec) => image(spec.image_token_id),
             ProcessorSpec::NemotronVl(spec) => image(spec.image_token_id),
+            ProcessorSpec::MiniMaxM3(spec) => image(spec.image_token_id),
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(spec) => {
                 (modality == Audio).then_some(Marker::Id(spec.audio_token_id))
@@ -227,7 +228,7 @@ impl ProcessorSpec {
                     count_depends_on_request: spec.request_budget != NemotronVlBudget::PerImage,
                     ..entry
                 }),
-            ProcessorSpec::Glm5Next(_) => None,
+            ProcessorSpec::Glm5Next(_) | ProcessorSpec::MiniMaxM3(_) => None,
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(_) => plain.map(|entry| ModalityEntry {
                 sample_rate: Some(crate::models::qwen3_asr::SAMPLE_RATE),
