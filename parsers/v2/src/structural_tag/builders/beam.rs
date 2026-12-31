@@ -34,6 +34,7 @@
 //! leaves the assistant message ([`PromptChannel`]): at its bare `<|start|>assistant`
 //! header, or inside an open analysis or final channel (assistant prefill).
 
+use dynamo_structural_tag::open_arrays_without_items;
 use serde_json::{Map, Value, json};
 
 use super::{StructuralTagBuilder, TurnGrammar};
@@ -319,7 +320,7 @@ fn reply_format(schema: Option<&Value>) -> Value {
 }
 
 fn json_schema_format(schema: &Value) -> Value {
-    json!({"type": "json_schema", "json_schema": schema})
+    json!({"type": "json_schema", "json_schema": open_arrays_without_items(schema.clone())})
 }
 
 /// Whether the turn grammar holds `tool`'s arguments to its schema (every value framed

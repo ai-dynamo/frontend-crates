@@ -12,10 +12,9 @@ use dynamo_parsers_v2::{
     structural_tag_builder_for_family,
 };
 use serde_json::{Value, json};
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
+
+mod xgrammar_runner;
+use xgrammar_runner::run_xgrammar;
 
 struct Case {
     id: String,
@@ -652,38 +651,6 @@ fn structural_tag_xgrammar() {
         "{} grammar cases passed; all positive cases passed Unified chunkings",
         cases.len()
     );
-}
-
-fn run_xgrammar(requests: Vec<Value>) -> Vec<Value> {
-    let expected_count = requests.len();
-    let python = std::env::var_os("CONFORMANCE_GRAMMAR_PYTHON").unwrap_or_else(|| "python3".into());
-    let mut child = Command::new(python)
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/check_structural_tag_xgrammar.py"
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("start XGrammar worker");
-    let mut stdin = child.stdin.take().unwrap();
-    // Writing in a thread avoids a pipe deadlock if the worker emits a large result.
-    let writer = std::thread::spawn(move || {
-        stdin
-            .write_all(&serde_json::to_vec(&requests).unwrap())
-            .unwrap();
-    });
-    let output = child.wait_with_output().unwrap();
-    writer.join().unwrap();
-    assert!(
-        output.status.success(),
-        "XGrammar worker failed: {}",
-        output.status
-    );
-    let results: Vec<Value> = serde_json::from_slice(&output.stdout).expect("worker JSON");
-    assert_eq!(results.len(), expected_count, "worker skipped cases");
-    results
 }
 
 #[test]

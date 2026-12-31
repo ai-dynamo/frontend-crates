@@ -100,6 +100,61 @@ fn build_unwrap(
 }
 
 #[test]
+fn opens_enforced_array_items_without_changing_relaxed_tools() {
+    let mut tools = sample_tools();
+    let schema = json!({"type": "object", "properties": {"labels": {"type": "array"}}});
+    tools[0].parameters = Some(schema.clone());
+    tools[1].parameters = Some(schema.clone());
+    tools[1].strict = Some(false);
+
+    let tag = build_unwrap(
+        &builder(),
+        &ToolChoice::Required,
+        &tools,
+        None,
+        StructuralTagSchemaMode::Auto,
+    );
+    let mut expected = schema.clone();
+    expected["properties"]["labels"]["items"] = json!({});
+    assert_eq!(tag["format"]["tags"][0]["content"]["json_schema"], expected);
+    assert_eq!(tag["format"]["tags"][1]["content"]["json_schema"], true);
+    assert_eq!(tools[0].parameters.as_ref(), Some(&schema));
+}
+
+#[test]
+fn glm47_named_call_opens_array_items() {
+    let mut schema = json!({
+        "type": "object",
+        "properties": {"labels": {"type": "array", "maxItems": 2}},
+        "required": ["labels"],
+        "additionalProperties": false,
+    });
+    let tools = [ToolDefinition {
+        name: "record".into(),
+        parameters: Some(schema.clone()),
+        strict: Some(true),
+    }];
+    let tag = build_unwrap(
+        &StructuralTagBuilder::Glm47,
+        &ToolChoice::Named("record".into()),
+        &tools,
+        Some(false),
+        StructuralTagSchemaMode::Auto,
+    );
+
+    schema["properties"]["labels"]["items"] = json!({});
+    assert_eq!(
+        tag["format"],
+        json!({
+            "type": "tag",
+            "begin": "<tool_call>record",
+            "content": {"type": "json_schema", "json_schema": schema, "style": "glm_xml"},
+            "end": "</tool_call>",
+        })
+    );
+}
+
+#[test]
 fn required_builds_all_tools_with_at_least_one() {
     let tools = sample_tools();
     let parsed = build_unwrap(

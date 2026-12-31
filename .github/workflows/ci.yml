@@ -93,7 +93,7 @@ jobs:
           CONFORMANCE_GRAMMAR_PYTHON: /tmp/structural-tag-compat/bin/python
           CONFORMANCE_GRAMMAR_VERSION: "0.2.7"
         run: |
-          cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar -- --ignored --nocapture
+          cargo test --locked -p dynamo-parsers-v2 --test structural_tag_xgrammar --test structural_tag_open_arrays -- --ignored --nocapture
           cargo test --locked -p dynamo-parsers --lib -- --ignored _xgrammar --nocapture
 
   # Required by conformance-table; Bazel validates XGrammar 0.2.8, and

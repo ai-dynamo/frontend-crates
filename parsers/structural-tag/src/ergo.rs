@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-use crate::Tool;
 use crate::schema::{canonicalize_local_refs, local_validator};
+use crate::{Tool, open_arrays_without_items};
 
 const MAX_FINITE_ARGUMENT_VALUES: usize = 256;
 
@@ -62,7 +62,7 @@ fn object_argument_schema(schema: &Value) -> Result<Value> {
         object_root_is_supported(&schema, &schema, 0, &mut 4096),
         "Ergo requires object tool arguments; this root schema cannot be safely enforced"
     );
-    Ok(schema)
+    Ok(open_arrays_without_items(schema))
 }
 
 /// Follow only root-position backend branches. XGrammar 0.2.8 treats `oneOf`

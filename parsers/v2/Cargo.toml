@@ -39,6 +39,10 @@ name = "structural_tag_xgrammar"
 path = "tests/registry/structural_tag_xgrammar.rs"
 
 [[test]]
+name = "structural_tag_open_arrays"
+path = "tests/registry/structural_tag_open_arrays.rs"
+
+[[test]]
 name = "harmony_continuation_allocations"
 required-features = ["harmony"]
 path = "tests/gpt_oss/harmony_continuation_allocations.rs"
