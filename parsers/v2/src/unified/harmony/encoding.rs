@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::fs::{self, File, OpenOptions};
+use std::hash::{BuildHasher, RandomState};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, mpsc};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use openai_harmony::{HarmonyEncoding, HarmonyEncodingName, load_harmony_encoding};
@@ -13,23 +15,98 @@ use sha2::{Digest, Sha256};
 const VOCAB_CACHE_KEY: &str = "fb374d419588a4632f3f557e76b4b70aebbca790";
 const VOCAB_SHA256: &str = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d";
 
-static HARMONY_GPT_OSS_ENCODING: OnceLock<Result<HarmonyEncoding>> = OnceLock::new();
+static HARMONY_GPT_OSS_ENCODING: RetryingEncoding<HarmonyEncoding> = RetryingEncoding::new();
 
 // Only v2 loaders participate; v1 and direct upstream callers do not take this lock.
-pub(super) fn harmony_gpt_oss_encoding() -> &'static Result<HarmonyEncoding> {
-    HARMONY_GPT_OSS_ENCODING.get_or_init(|| {
-        // Harmony's blocking HTTP client creates and drops a Tokio runtime, so load it outside async runtimes.
-        std::thread::spawn(|| {
-            let cache_dir = resolve_cache_dir();
-            let explicit_vocab = explicit_vocab_path();
-            with_vocab_lock_at(&cache_dir, explicit_vocab.as_deref(), || {
-                load_harmony_encoding(HarmonyEncodingName::HarmonyGptOss)
-                    .context("loading GPT-OSS Harmony encoding")
-            })
-        })
-        .join()
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("Harmony encoding loader thread panicked")))
+pub(super) fn harmony_gpt_oss_encoding() -> Result<&'static HarmonyEncoding, &'static anyhow::Error>
+{
+    HARMONY_GPT_OSS_ENCODING.get_or_load(load_gpt_oss_encoding)
+}
+
+fn load_gpt_oss_encoding() -> Result<HarmonyEncoding> {
+    let cache_dir = resolve_cache_dir();
+    let explicit_vocab = explicit_vocab_path();
+    with_vocab_lock_at(&cache_dir, explicit_vocab.as_deref(), || {
+        load_harmony_encoding(HarmonyEncodingName::HarmonyGptOss)
+            .context("loading GPT-OSS Harmony encoding")
     })
+}
+
+struct RetryingEncoding<T: 'static> {
+    ready: OnceLock<T>,
+    initial: OnceLock<Result<&'static T>>,
+}
+
+impl<T: Send + Sync + 'static> RetryingEncoding<T> {
+    const fn new() -> Self {
+        Self {
+            ready: OnceLock::new(),
+            initial: OnceLock::new(),
+        }
+    }
+
+    #[inline]
+    fn get_or_load(
+        &'static self,
+        load: impl Fn() -> Result<T> + Send + 'static,
+    ) -> Result<&'static T, &'static anyhow::Error> {
+        if let Some(encoding) = self.ready.get() {
+            return Ok(encoding);
+        }
+        let initial = self.initial.get_or_init(|| self.start_loader(load));
+        // The background loader can publish a success while this caller observes the
+        // initial result. Until it does, return the original error without waiting.
+        self.ready
+            .get()
+            .map_or_else(|| initial.as_ref().copied(), Ok)
+    }
+
+    #[cold]
+    fn start_loader(
+        &'static self,
+        load: impl Fn() -> Result<T> + Send + 'static,
+    ) -> Result<&'static T> {
+        let (send, receive) = mpsc::channel();
+        // Harmony's blocking HTTP client owns a Tokio runtime. Keep it outside
+        // the caller's runtime, including on retries.
+        std::thread::Builder::new()
+            .name("harmony-vocab-loader".into())
+            .spawn(move || match load() {
+                Ok(encoding) => {
+                    let _ = send.send(Ok(self.ready.get_or_init(|| encoding)));
+                }
+                Err(error) => {
+                    let _ = send.send(Err(error));
+                    self.retry(load);
+                }
+            })
+            .context("starting Harmony encoding loader thread")?;
+        receive
+            .recv()
+            .context("Harmony encoding loader thread exited without a result")?
+    }
+
+    fn retry(&'static self, load: impl Fn() -> Result<T>) {
+        let random = RandomState::new();
+        let mut delay = Duration::from_secs(1);
+        for attempt in 0u64.. {
+            // Spread replicas' retries across the upper half of each backoff window.
+            let half = delay / 2;
+            let jitter = Duration::from_nanos(random.hash_one(attempt) % half.as_nanos() as u64);
+            std::thread::sleep(half + jitter);
+            match load() {
+                Ok(encoding) => {
+                    self.ready.get_or_init(|| encoding);
+                    tracing::info!("GPT-OSS Harmony encoding loaded after retry");
+                    return;
+                }
+                Err(error) => {
+                    tracing::debug!(attempt = attempt + 1, error = %format_args!("{error:#}"), "GPT-OSS Harmony encoding retry failed");
+                }
+            }
+            delay = (delay * 2).min(Duration::from_secs(30));
+        }
+    }
 }
 
 fn explicit_vocab_path() -> Option<PathBuf> {
@@ -186,12 +263,13 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, ExitStatus, Stdio};
+    use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
 
     use anyhow::Result;
 
-    use super::{VOCAB_CACHE_KEY, with_vocab_lock_at, with_vocab_lock_at_using};
+    use super::{RetryingEncoding, VOCAB_CACHE_KEY, with_vocab_lock_at, with_vocab_lock_at_using};
 
     const TEST_VOCAB_SHA256: &str =
         "5d459a81205fa7ba34f57d3af8e41660c76527de1759589b487b96491f3d3793";
@@ -339,38 +417,48 @@ mod tests {
     }
 
     #[test]
-    fn subprocess_encoding_state_helper() {
-        if std::env::var_os("DYNAMO_HARMONY_ENCODING_STATE_TEST").is_none() {
-            return;
-        }
-        assert!(super::HARMONY_GPT_OSS_ENCODING.get().is_none());
-        let result = super::harmony_gpt_oss_encoding();
-        assert!(result.is_err());
-        assert!(std::ptr::eq(
-            super::HARMONY_GPT_OSS_ENCODING.get().unwrap(),
-            result,
-        ));
-        assert!(std::ptr::eq(super::harmony_gpt_oss_encoding(), result));
-    }
+    fn failed_load_retries_in_background_and_publishes_recovery() -> Result<()> {
+        static CACHE: RetryingEncoding<u32> = RetryingEncoding::new();
 
-    #[test]
-    fn cached_error_is_visible_without_reinitializing() -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let output =
-            test_subprocess("unified::harmony::encoding::tests::subprocess_encoding_state_helper")?
-                .env("DYNAMO_HARMONY_ENCODING_STATE_TEST", "true")
-                .env("TIKTOKEN_ENCODINGS_BASE", directory.path().join("missing"))
-                .env(
-                    "TIKTOKEN_RS_CACHE_DIR",
-                    directory.path().join("unused-cache"),
-                )
-                .output()?;
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        assert!(!directory.path().join("unused-cache").exists());
+        let (retry_started, started) = mpsc::channel();
+        let (allow_success, can_succeed) = mpsc::channel();
+        let first = std::cell::Cell::new(true);
+        let initial_error = CACHE
+            .get_or_load(move || {
+                if first.replace(false) {
+                    anyhow::bail!("vocabulary unavailable");
+                }
+                retry_started.send(())?;
+                can_succeed.recv_timeout(Duration::from_secs(5))?;
+                Ok(42)
+            })
+            .unwrap_err();
+        started.recv_timeout(Duration::from_secs(5))?;
+
+        // The retry is blocked in the loader. Concurrent callers must get the
+        // same error without waiting for it or starting additional loads.
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let error = CACHE.get_or_load(|| panic!("duplicate load")).unwrap_err();
+                    assert!(std::ptr::eq(error, initial_error));
+                });
+            }
+        });
+        allow_success.send(())?;
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Ok(encoding) = CACHE.get_or_load(|| panic!("duplicate load")) {
+                assert_eq!(*encoding, 42);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "retry never published the encoding"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
         Ok(())
     }
 
@@ -384,9 +472,8 @@ mod tests {
         fs::write(directory.join(format!("{worker}.ready")), b"ready")?;
         wait_for_file(&directory.join("release"));
 
-        let encoding = super::harmony_gpt_oss_encoding()
-            .as_ref()
-            .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+        let encoding =
+            super::harmony_gpt_oss_encoding().map_err(|error| anyhow::anyhow!("{error:#}"))?;
         let text = "hello from Harmony";
         let tokens = super::super::encode_harmony(text)?;
         assert_eq!(super::super::decode_harmony(&tokens)?, text);
