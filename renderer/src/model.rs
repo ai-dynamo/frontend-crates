@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 
 use crate::{
     ChatTemplate, ChatTemplateValue, ContextMixins, PromptFormatter, kimi_k3_formatter_for,
-    mistral::MistralFormatter, native_formatter_for,
+    mistral::MistralFormatter, native_formatter_for, qwen4_formatter_for,
 };
 
 /// A standalone HF template. A custom template can be supplied as either form.
@@ -108,12 +108,13 @@ fn read_model_file(path: &Path) -> Result<String> {
 
 /// Which path was selected, independent of which parser or tool policy the
 /// caller uses. In particular Kimi K3's format can be identified without reading
-/// the display name a second time.
+/// the display name a second time, and Qwen4's without reading the model type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FormatterKind {
     MistralTekken,
     KimiK3,
+    Qwen4,
     Native,
     HuggingFace,
 }
@@ -130,8 +131,10 @@ pub struct FormatterSelection<'a> {
 }
 
 impl FormatterSelection<'_> {
-    /// Try eligible Tekken, Kimi K3, and the native registry before reading
-    /// the fallback HF template. An explicit model type wins over the name.
+    /// Try eligible Tekken, Kimi K3, Qwen4, and the native registry before
+    /// reading the fallback HF template. An explicit model type wins over the name.
+    /// The native paths never call `load_hf`: a host that accepts a custom
+    /// template checks the returned kind and rejects the template itself.
     pub fn select(
         self,
         load_hf: impl FnOnce() -> Result<(ChatTemplate, ContextMixins)>,
@@ -150,6 +153,9 @@ impl FormatterSelection<'_> {
         let exclude_tools = self.exclude_tools_when_tool_choice_none;
         if let Some(formatter) = kimi_k3_formatter_for(&model_type, &display_name, exclude_tools) {
             return Ok((formatter, FormatterKind::KimiK3));
+        }
+        if let Some(formatter) = qwen4_formatter_for(&model_type, exclude_tools) {
+            return Ok((formatter, FormatterKind::Qwen4));
         }
         if let Some(formatter) = native_formatter_for(&model_type, &display_name) {
             return Ok((formatter, FormatterKind::Native));
@@ -282,6 +288,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(select.select(skip_hf).unwrap().1, FormatterKind::Native);
+        let select = FormatterSelection {
+            model_type: Some("Qwen4_MoE"),
+            display_name: "Kimi-K3",
+            ..Default::default()
+        };
+        assert_eq!(select.select(skip_hf).unwrap().1, FormatterKind::Qwen4);
         let select = FormatterSelection {
             model_type: Some("qwen3"),
             display_name: "Kimi-K3",

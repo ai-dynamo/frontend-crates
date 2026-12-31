@@ -72,7 +72,7 @@ pub fn fold_reasoning_args(
         _ => reasoning_effort
             .as_ref()
             .and_then(|effort| effort.as_str())
-            .map(|effort| effort != "none"),
+            .map(|effort| !reasoning_effort_disables_thinking(effort)),
     });
     if let Some(on) = decided {
         set_thinking(args, on);
@@ -80,6 +80,12 @@ pub fn fold_reasoning_args(
     if let Some(effort) = reasoning_effort {
         args.insert("reasoning_effort".to_string(), effort);
     }
+}
+
+/// Whether a `reasoning_effort` grade turns thinking off. `off` is the Qwen4
+/// spelling of `none`; a nested one reaches the model's readers as written.
+pub fn reasoning_effort_disables_thinking(effort: &str) -> bool {
+    matches!(effort, "none" | "off")
 }
 
 const THINKING_KEYS: [&str; 3] = ["thinking", "enable_thinking", "thinking_mode"];
@@ -232,6 +238,12 @@ mod tests {
                 None,
                 json!({"reasoning_effort":"none"}),
                 json!({"reasoning_effort":"none","thinking":false,"enable_thinking":false,"thinking_mode":"disabled"}),
+            ),
+            (
+                None,
+                None,
+                json!({"reasoning_effort":"off"}),
+                json!({"reasoning_effort":"off","thinking":false,"enable_thinking":false,"thinking_mode":"disabled"}),
             ),
             (
                 None,

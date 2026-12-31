@@ -13,7 +13,7 @@ mod tool_arguments;
 pub use continuation::Continuation;
 pub use thinking::{
     ThinkingInput, ThinkingRules, apply_default_thinking, fold_reasoning_args,
-    has_thinking_control, is_thinking_control_key,
+    has_thinking_control, is_thinking_control_key, reasoning_effort_disables_thinking,
 };
 pub use tool_arguments::normalize_tool_call_arguments;
 

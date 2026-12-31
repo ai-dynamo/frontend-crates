@@ -790,7 +790,8 @@
             "read": {
               "on_unless": {
                 "off": [
-                  "none"
+                  "none",
+                  "off"
                 ]
               }
             }
