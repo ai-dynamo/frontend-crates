@@ -4515,6 +4515,32 @@ mod tests {
         }
 
         #[test]
+        fn a_corrupt_partition_drops_frames_and_does_not_fail_the_decode() {
+            // Byte 13 of sample 34 of gop_vp9.mp4 set to 0xff. libvpx reports
+            // the corrupt partition with the code of a failed allocation
+            // ("Failed to allocate bool decoder 1"), which is the video's
+            // data and not the host's memory. vLLM v0.35.0's loader (OpenCV
+            // 5.1.0) returned 39 frames of this file, all but frame 34:
+            // FFmpeg decodes on from the next packet, on the damage. A frame
+            // is kept here only when every packet back to its key frame
+            // decoded, so frames 34 to 39 are dropped.
+            let bytes = fixture("gop_vp9.mp4");
+            let source = bytes.as_slice();
+            let all: Vec<u64> = (0..40).collect();
+            let whole = strict(&demux(&source).unwrap(), &all).unwrap();
+            let mut track = demux(&source).unwrap();
+            owned(&mut track, 34)[13] = 0xff;
+            let r = strict(&track, &all);
+            assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+            let got = lenient(&track, &all).unwrap();
+            let kept: Vec<u64> = (0..34).collect();
+            assert_kept(&got, &whole, &kept, "sample 34 corrupt");
+            assert_eq!(got.dropped, 6);
+            let failure = format!("{:?}", got.first_failure);
+            assert!(failure.contains("bool decoder"), "{failure}");
+        }
+
+        #[test]
         fn a_frame_larger_than_the_container_declares_fails_either_decode() {
             // Two 16x16 frames, then two of 32x32 behind a second key frame,
             // in a container that declares 16x16. No engine's loader returns

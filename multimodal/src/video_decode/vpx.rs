@@ -268,13 +268,7 @@ impl Decoder {
             (self.api.decode)(&mut *self.ctx, data.as_ptr(), len, std::ptr::null_mut(), 0)
         };
         if code != VPX_CODEC_OK {
-            let message = format!("libvpx: {}", self.error_text());
-            // UNSUP_BITSTREAM is also what a broken frame header gets.
-            return Err(match code {
-                VPX_CODEC_INCAPABLE | VPX_CODEC_UNSUP_FEATURE => MmError::unsupported(message),
-                VPX_CODEC_MEM_ERROR => MmError::internal(message),
-                _ => MmError::invalid_input(message),
-            });
+            return Err(decode_error(code, &self.error_text()));
         }
         // VP8 and VP9 do not reorder: a packet's frame comes out of the call
         // that decoded it, so it has that packet's timestamp.
@@ -324,6 +318,25 @@ impl Decoder {
             (Some(e), None) => e,
             (None, _) => "unknown error".into(),
         }
+    }
+}
+
+/// The error for a packet that libvpx did not decode, from its error `code`
+/// and message `text`.
+///
+/// `UNSUP_BITSTREAM` is also what a broken frame header gets. libvpx also
+/// gives a corrupt partition the code of a failed allocation: its boolean
+/// decoder reads a marker bit at the start of each partition, and a set bit
+/// is reported as `VPX_CODEC_MEM_ERROR` with the detail "Failed to allocate
+/// bool decoder". That is the video's data, not the host's memory, so it is
+/// `InvalidInput`, which a lenient decode drops frames for.
+fn decode_error(code: CodecErr, text: &str) -> MmError {
+    let corrupt = text.contains("Failed to allocate bool decoder");
+    let message = format!("libvpx: {text}");
+    match code {
+        VPX_CODEC_INCAPABLE | VPX_CODEC_UNSUP_FEATURE => MmError::unsupported(message),
+        VPX_CODEC_MEM_ERROR if !corrupt => MmError::internal(message),
+        _ => MmError::invalid_input(message),
     }
 }
 
@@ -737,6 +750,23 @@ mod tests {
     fn the_installed_library_creates_both_decoders() {
         // As every CPU decode test, this needs libvpx on the host.
         assert_eq!(unavailable(), None);
+    }
+
+    #[test]
+    fn a_corrupt_partition_is_bad_input_and_a_failed_allocation_is_not() {
+        // libvpx 1.14.0's message for a VP9 partition whose marker bit is
+        // set: the code is that of a failed allocation.
+        let corrupt = "Memory allocation error (Failed to allocate bool decoder 1)";
+        let error = decode_error(VPX_CODEC_MEM_ERROR, corrupt);
+        assert!(matches!(error, MmError::InvalidInput { .. }), "{error:?}");
+        // The same code with any other detail, or none, is the host's.
+        let error = decode_error(VPX_CODEC_MEM_ERROR, "Memory allocation error");
+        assert!(matches!(error, MmError::Internal { .. }), "{error:?}");
+        let error = decode_error(VPX_CODEC_UNSUP_FEATURE, "Unsupported feature");
+        assert!(matches!(error, MmError::Unsupported { .. }), "{error:?}");
+        // `VPX_CODEC_CORRUPT_FRAME`.
+        let error = decode_error(7, "Corrupt frame detected");
+        assert!(matches!(error, MmError::InvalidInput { .. }), "{error:?}");
     }
 
     #[test]
