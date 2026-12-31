@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-multimodal"
-version = "0.2.57"
+version = "0.2.58"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -1478,7 +1478,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-renderer"
-version = "12.0.4"
+version = "12.0.5"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -1547,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "dynamo-tokenizers"
-version = "5.1.1"
+version = "5.1.2"
 dependencies = [
  "aho-corasick",
  "anyhow",

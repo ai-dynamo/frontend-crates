@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.58](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.57...dynamo-multimodal-v0.2.58) - 2026-12-31
+
+### Features
+
+- *(multimodal)* Mark image entries that a host must not flatten ([#918](https://github.com/ai-dynamo/frontend-crates/pull/918))
+
 ## [0.2.57](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.56...dynamo-multimodal-v0.2.57) - 2026-12-30
 
 ### Bug fixes
