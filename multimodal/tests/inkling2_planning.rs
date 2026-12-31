@@ -145,7 +145,11 @@ fn the_tokenizer_names_the_image_token_and_gives_its_id() {
         json!({"extra_special_tokens": {"endoftext": "<|endoftext|>"}, "model_specific_special_tokens": {"image_token": "<|content_image|>"}}),
     ] {
         files["tokenizer_config.json"] = tokenizer_config;
-        assert_eq!(resolve(&files).unwrap(), table_spec());
+        let expected = Inkling2Spec {
+            content_image_id: Some(200005),
+            ..table_spec()
+        };
+        assert_eq!(resolve(&files).unwrap(), expected);
     }
     // `from_pretrained` reads special_tokens_map.json only without `added_tokens_decoder`.
     files["tokenizer_config.json"] = json!({});
@@ -874,6 +878,26 @@ fn the_image_token_id_is_the_id_the_tokenizer_loads() {
     files["tokenizer_config.json"] =
         json!({"added_tokens_decoder": {"200054": {"content": "<|unused_200054|>"}}});
     assert_eq!(resolve(&files).unwrap(), table_spec());
+}
+
+/// vLLM's renderer writes the `get_vocab` id of `<|content_image|>`: an added
+/// token's id, else a vocabulary entry's. The table's tokenizer file has neither.
+#[test]
+fn content_image_is_the_id_that_vllm_writes() {
+    let mut files = checkpoint();
+    assert_eq!(resolve(&files).unwrap(), table_spec());
+    files["tokenizer.json"]["model"]["vocab"]["<|content_image|>"] = json!(200005);
+    let vocabulary = resolve(&files).unwrap();
+    // An added token wins over the vocabulary entry, as in `get_vocab()`.
+    add_token(&mut files, 200006, "<|content_image|>");
+    let with = |id| Inkling2Spec {
+        content_image_id: Some(id),
+        ..table_spec()
+    };
+    assert_eq!(
+        [vocabulary, resolve(&files).unwrap()],
+        [with(200005), with(200006)]
+    );
 }
 
 /// The token id lives in the tokenizer files, which one processor file lacks.

@@ -166,6 +166,51 @@ impl GuidedPrefixScanner for GemmaGuidedPrefix {
     }
 }
 
+const TOOL_MARKERS: [&str; 4] = [
+    TOOL_CALL_START,
+    TOOL_CALL_END,
+    "<|tool_response>",
+    "<tool_response|>",
+];
+
+/// Special tokens that delimit Gemma 4 tool calls and responses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gemma4ToolMarkers([u32; 4]);
+
+impl Gemma4ToolMarkers {
+    /// The lookup must return IDs only for special tokens. A missing or
+    /// duplicate ID makes the entire set unavailable.
+    pub fn resolve(lookup: impl Fn(&str) -> Option<u32>) -> Option<Self> {
+        let mut ids = [0; 4];
+        for (i, marker) in TOOL_MARKERS.into_iter().enumerate() {
+            let id = lookup(marker)?;
+            if ids[..i].contains(&id) {
+                return None;
+            }
+            ids[i] = id;
+        }
+        Some(Self(ids))
+    }
+
+    /// Call opener and closer, then response opener and closer.
+    pub fn ids(self) -> [u32; 4] {
+        self.0
+    }
+
+    /// Whether a nonempty text stop can match any part of a delimiter,
+    /// including a match that extends into an adjacent token.
+    pub fn overlaps_stop(stop: &str) -> bool {
+        !stop.is_empty()
+            && TOOL_MARKERS.iter().any(|&marker| {
+                stop.contains(marker)
+                    || marker.contains(stop)
+                    || marker.char_indices().skip(1).any(|(i, _)| {
+                        stop.ends_with(&marker[..i]) || stop.starts_with(&marker[i..])
+                    })
+            })
+    }
+}
+
 /// Dedicated control IDs for Gemma 4 E2B.
 pub const CONTROLS: &[(u32, &str)] = &[
     (100, REASONING_START),
@@ -220,6 +265,45 @@ mod tests {
         UnifiedToolOutputMode, assemble, guided_prefix_examined_bytes,
         reset_guided_prefix_examined_bytes,
     };
+
+    #[test]
+    fn tool_markers_require_four_distinct_special_ids() {
+        let lookup = |marker: &str| match marker {
+            "<|tool_call>" => Some(48),
+            "<tool_call|>" => Some(49),
+            "<|tool_response>" => Some(0),
+            "<tool_response|>" => Some(51),
+            _ => None,
+        };
+        let markers = Gemma4ToolMarkers::resolve(lookup).unwrap();
+        assert_eq!(markers.ids(), [48, 49, 0, 51]);
+        for id in markers.ids() {
+            let missing = |s: &str| lookup(s).filter(|&other| other != id);
+            assert!(Gemma4ToolMarkers::resolve(missing).is_none());
+        }
+        for duplicate in [48, 49, 0] {
+            let alias = |s: &str| lookup(s).map(|n| if n == 51 { duplicate } else { n });
+            assert!(Gemma4ToolMarkers::resolve(alias).is_none());
+        }
+    }
+
+    #[test]
+    fn tool_markers_overlap_stops_across_token_boundaries() {
+        for stop in ["\n<|tool_", "call|>end", "tool_response", "end<|tool_call>"] {
+            assert!(Gemma4ToolMarkers::overlaps_stop(stop), "{stop:?}");
+        }
+        for marker in TOOL_MARKERS {
+            assert!(Gemma4ToolMarkers::overlaps_stop(marker));
+            for (i, _) in marker.char_indices().skip(1) {
+                let (prefix, suffix) = marker.split_at(i);
+                assert!(Gemma4ToolMarkers::overlaps_stop(&format!("文{prefix}")));
+                assert!(Gemma4ToolMarkers::overlaps_stop(&format!("{suffix}終")));
+            }
+        }
+        for stop in ["END", "a<|tool_b", "終了", ""] {
+            assert!(!Gemma4ToolMarkers::overlaps_stop(stop), "{stop:?}");
+        }
+    }
 
     fn weather_tools() -> Vec<Tool> {
         vec![Tool {

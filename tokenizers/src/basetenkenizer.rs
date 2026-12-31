@@ -111,6 +111,7 @@ impl Encoder for BasetenTokenizer {
         Ok(Encoding::Sp(ids))
     }
 
+    #[cfg(feature = "parallel")]
     fn encode_batch(&self, inputs: &[&str]) -> Result<Vec<Encoding>> {
         self.tokenizer
             .encode_batch(inputs, self.options.add_special_tokens)

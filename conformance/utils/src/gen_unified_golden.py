@@ -6573,6 +6573,85 @@ def _ergo_cases():
     return cases
 
 
+_REJECT_NATIVE_WIRE = {
+    "beam": ('<|start|>assistant to=get_weather<|channel|>analysis <|constrain|>xml<|message|>'
+             '<rfl:parameter name="city">\nParis\n</rfl:parameter>', "<|call|>"),
+    "deepseek_v4": ('<｜DSML｜tool_calls><｜DSML｜invoke name="get_weather">'
+                    '<｜DSML｜parameter name="city" string="true">Paris</｜DSML｜parameter>',
+                    "</｜DSML｜invoke></｜DSML｜tool_calls>"),
+    "deepseek_v41": ('<｜DSML｜ calls><｜DSML｜ invoke name="get_weather">'
+                     '<｜DSML｜ parameter name="city" string="true">Paris</｜DSML｜ parameter>',
+                     "</｜DSML｜ invoke></｜DSML｜ calls>"),
+    "gemma4": ('<|tool_call>call:get_weather{city:<|"|>Paris<|"|>}', "<tool_call|>"),
+    "glm47": ("<tool_call>get_weather<arg_key>city</arg_key><arg_value>Paris</arg_value>", "</tool_call>"),
+    "hermes": ('<tool_call>{"name":"get_weather","arguments":{"city":"Paris"}}', "</tool_call>"),
+    "kimi_k2": ('<|tool_calls_section_begin|><|tool_call_begin|>functions.get_weather:0'
+                '<|tool_call_argument_begin|>{"city":"Paris"}',
+                "<|tool_call_end|><|tool_calls_section_end|>"),
+    "minimax_m3": (']<]minimax[>[<tool_call>]<]minimax[>[<invoke name="get_weather">]'
+                   '<]minimax[>[<city>Paris]<]minimax[>[</city>',
+                   "]<]minimax[>[</invoke>]<]minimax[>[</tool_call>"),
+    "mistral_4": ('[TOOL_CALLS]get_weather[ARGS]{"city":"Paris"', "}"),
+    "qwen3": ("<tool_call><function=get_weather><parameter=city>Paris</parameter>",
+              "</function></tool_call>"),
+    "solar_open2": ("<|tool_call:start|>get_weather\n<|tool_arg:start|>city"
+                    "<|tool_arg:value|>Paris<|tool_arg:end|>", "<|tool_call:end|>"),
+}
+_REJECT_EOS_RECOVERY = {"beam", "gemma4", "glm47", "hermes", "kimi_k2"}
+_REJECT_WRAPPERS = {
+    "deepseek_v4": ("<｜DSML｜tool_calls>", "</｜DSML｜tool_calls>"),
+    "deepseek_v41": ("<｜DSML｜ calls>", "</｜DSML｜ calls>"),
+    "kimi_k2": ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
+    "minimax_m3": ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),
+    "qwen3": ("<tool_call>", "</tool_call>"),
+}
+_REJECT_JSON_BODIES = {"hermes", "kimi_k2", "mistral_4"}
+
+
+def _native_rejection_cases(family):
+    grammar = "qwen3" if family in {"qwen3_coder", "nemotron_v3"} else family
+    if grammar not in _REJECT_NATIVE_WIRE:
+        return {}
+    body, close = _REJECT_NATIVE_WIRE[grammar]
+    cases = {}
+
+    def add(suffix, description, chunks, *, accepted=False, eos=False):
+        init = {"starting_state": "None", "tool_output_mode": "Native", "named_tool": None,
+                "reject_malformed_tool_calls": True}
+        if eos:
+            init["finish_at_eos"] = True
+        chunks = [default_response_prefix(family) + chunks[0], *chunks[1:]]
+        cases[f"UNIFIED.reject_native_tool_{suffix}.{family}"] = {
+            "description": description,
+            "policy": [] if accepted else ["malformed_tool_call"],
+            "input": "".join(chunks), "input_chunks": chunks, "init": init,
+            "finish_reason": "stop" if accepted or eos else "length",
+            "golden": [_call("get_weather", {"city": "Paris"})] if accepted else [],
+            "expect": {"vllm": D("UNSUPPORTED", "Native Reject is a Dynamo v2 parser setting."), "dynamo": M},
+        }
+
+    add("complete", "A complete native call parses under Reject.", [body + close], accepted=True)
+    add("truncated", "Ordinary finish returns MalformedToolCall for a truncated native call.", [body])
+    add("confirmed_eos", "Confirmed model EOS follows the native grammar's call recovery rule.",
+        [body], accepted=grammar in _REJECT_EOS_RECOVERY, eos=True)
+    add("incomplete_body_at_eos", "Confirmed model EOS rejects an argument cut off inside its value.",
+        [body.partition("Paris")[0] + "Par"], eos=True)
+    if grammar in _REJECT_WRAPPERS:
+        opening, closing = _REJECT_WRAPPERS[grammar]
+        add("wrapper_text", "A closed wrapper containing stray text returns MalformedToolCall.",
+            [opening + "garbage" + closing])
+    if grammar in _REJECT_JSON_BODIES:
+        add("invalid_json", "A syntactically invalid JSON argument body returns MalformedToolCall.",
+            [(body + close).replace('"Paris"', "")])
+        if grammar == "mistral_4":
+            chunks = [body + close, " junk"]
+        else:
+            chunks = [body, " junk" + close]
+        add("trailing_json_text", "A later chunk adds junk after a complete JSON argument body.",
+            chunks)
+    return cases
+
+
 def build_cases(fam):
     grammar = _MANIFEST[fam].get("grammar")
     if grammar is None:
@@ -6604,7 +6683,8 @@ def build_cases(fam):
             target = f"UNIFIED.{scenario}.{fam}"
             # Generation constraints require a registered builder, independently
             # of whether the parser accepts the same native call grammar.
-            if scenario in STRUCTURED_RESPONSE_SCENARIOS or target in cases:
+            if (scenario in STRUCTURED_RESPONSE_SCENARIOS or scenario.startswith("reject_native_tool_")
+                    or target in cases):
                 continue
             inherited = _native_parent_value(fam, case)
             parent_name, child_name = {
@@ -6618,6 +6698,7 @@ def build_cases(fam):
             }[fam]
             inherited["description"] = inherited["description"].replace(parent_name, child_name).replace("published EOF", "EOF")
             cases[target] = inherited
+    cases.update(_native_rejection_cases(fam))
     if fam == "kimi_k2":
         case = cases[f"UNIFIED.tool_call_ids_unique.{fam}"]
         # K2 IDs are part of its model protocol. A valid parallel-call message
@@ -6706,6 +6787,7 @@ def _build_cases(fam):
                 continue
             original = f"UNIFIED.{scenario}.{fam}"
             cases[f"UNIFIED.{scenario}_pr424.{fam}"] = dict(cases[original])
+    cases.update(_native_rejection_cases(fam))
     _preserve_historical_requests(cases, fam)
     if fam == "gpt_oss":
         _preserve_gpt_oss_historical_oracle(cases)
@@ -6992,6 +7074,9 @@ def _registered_scenarios(family):
 
 
 def scenario_families(scenario):
+    if scenario.startswith("reject_native_tool_"):
+        return frozenset(family for family in FAMILIES
+                         if f"UNIFIED.{scenario}.{family}" in _native_rejection_cases(family))
     families = _template_scenario_families(scenario) | frozenset(
         family for family in FAMILIES if family not in _TEMPLATE_FAMILIES
         and scenario in _registered_scenarios(family)

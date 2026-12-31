@@ -613,6 +613,10 @@ impl InvokeBoundary for Glm47Boundary {
         trailing_holdback_len(text)
     }
 
+    fn extends_bare_name(&self, chunk: &str) -> bool {
+        chunk.chars().all(is_tool_identifier_char)
+    }
+
     fn accepts_bare_invoke(&self, invoke: &str) -> bool {
         if invoke.contains(ARG_KEY_START) {
             return true;
@@ -769,6 +773,9 @@ fn is_tool_identifier_char(ch: char) -> bool {
 }
 
 fn find_bare_invoke_start(text: &str) -> Option<usize> {
+    if !text.contains('<') {
+        return None;
+    }
     let marker_idx = ORPHAN_ANCHORS
         .iter()
         .filter_map(|marker| text.find(marker))
@@ -791,35 +798,16 @@ fn find_bare_invoke_start(text: &str) -> Option<usize> {
 }
 
 fn trailing_holdback_len(text: &str) -> usize {
-    let mut marker_keep = 0;
-    let mut orphan_partial = false;
-    for marker in [
-        BLOCK_START,
-        BLOCK_END,
-        ARG_KEY_START,
-        ARG_KEY_END,
-        ARG_VALUE_START,
-    ] {
-        let is_orphan = marker != BLOCK_START;
-        for length in 1..marker.len() {
-            if text.ends_with(&marker[..length]) {
-                if length > marker_keep {
-                    marker_keep = length;
-                    orphan_partial = is_orphan;
-                } else if length == marker_keep && is_orphan {
-                    orphan_partial = true;
-                }
-            }
-        }
-    }
-    if !orphan_partial && marker_keep != 0 {
+    let orphan = marker_prefix_suffix_len(text, ORPHAN_ANCHORS);
+    let marker_keep = orphan.max(marker_prefix_suffix_len(text, [BLOCK_START]));
+    if marker_keep > orphan {
         return marker_keep;
     }
     let identifier_end = text.len() - marker_keep;
     let name_start = text[..identifier_end]
         .char_indices()
         .rev()
-        .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        .take_while(|(_, ch)| is_tool_identifier_char(*ch))
         .last()
         .map(|(idx, _)| idx)
         .unwrap_or(identifier_end);

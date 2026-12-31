@@ -326,7 +326,9 @@ def native_latest_observations(feed):
             raise ValueError(f"duplicate native latest case: {row['id']}")
         request = _request_stimulus(row, keep_finish_chunk=_historical_finish_chunk(family, scenario))
         if row.get("dynamo_error"):
-            outcome = {"error": {"code": "native_parser_error", "detail": row["dynamo_error"]}}
+            error = row["dynamo_error"]
+            outcome = {"error": error if isinstance(error, dict)
+                       else {"code": "native_parser_error", "detail": error}}
         elif row.get("dynamo_unavailable"):
             outcome = {"unavailable": row["dynamo_unavailable"]}
         else:

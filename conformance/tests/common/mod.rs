@@ -1225,6 +1225,10 @@ pub struct Init {
     pub tool_output_mode: String,
     #[serde(default)]
     pub named_tool: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reject_malformed_tool_calls: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub finish_at_eos: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structural_tag: Option<StructuralTagRequest>,
     #[serde(
@@ -1253,6 +1257,12 @@ impl Init {
         });
         if self.preserve_message_phases {
             value["preserve_message_phases"] = serde_json::json!(true);
+        }
+        if self.reject_malformed_tool_calls {
+            value["reject_malformed_tool_calls"] = serde_json::json!(true);
+        }
+        if self.finish_at_eos {
+            value["finish_at_eos"] = serde_json::json!(true);
         }
         if let Some(request) = &self.structural_tag {
             value["structural_tag"] =
@@ -1423,6 +1433,14 @@ impl Init {
             tool_output_mode: self.output_mode(),
             invalid_guided_payload: InvalidGuidedPayloadPolicy::RecoverAsText,
             ..UnifiedParserInit::default()
-        })
+        })?;
+        #[cfg(not(conformance_no_native_tool_policy))]
+        if self.reject_malformed_tool_calls {
+            parser.set_tool_call_policy(dynamo_parsers_v2::ToolCallPolicy {
+                malformed: dynamo_parsers_v2::MalformedToolCallPolicy::Reject,
+                ..Default::default()
+            })?;
+        }
+        Ok(())
     }
 }

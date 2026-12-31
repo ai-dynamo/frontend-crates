@@ -70,6 +70,18 @@ thread_local! {
     static ON_CALLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Pixels under which an image's resize runs on its caller: below it the
+/// pool's hand-off costs more than the split saves.
+pub(crate) const ON_CALLER_PIXELS: usize = 2_500_000;
+
+/// [`on_caller`] for an image of `pixels` under [`ON_CALLER_PIXELS`], else `f`.
+pub(crate) fn on_caller_below<R>(pixels: usize, f: impl FnOnce() -> R) -> R {
+    match pixels < ON_CALLER_PIXELS {
+        true => on_caller(f),
+        false => f(),
+    }
+}
+
 /// Run `f` on the calling thread with every fan-out inside it inline.
 pub(crate) fn on_caller<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(feature = "parallel")]
@@ -111,6 +123,23 @@ where
         return pool.install(|| items.par_iter().map(&f).collect());
     }
     items.iter().map(f).collect()
+}
+
+/// [`try_map`] for the crate's own errors. Unarmed, it also returns an error
+/// when the heap cannot hold the list.
+pub(crate) fn try_map_items<'a, T, R>(
+    items: &'a [T],
+    f: impl Fn(&'a T) -> crate::Result<R> + Send + Sync,
+) -> crate::Result<Vec<R>>
+where
+    T: Send + Sync,
+    R: Send,
+{
+    #[cfg(feature = "parallel")]
+    if armed().is_some() {
+        return try_map(items, f);
+    }
+    crate::processor::try_collect(items.iter().map(f))
 }
 
 /// The number of threads a caller may fan out over: the pool size once armed,

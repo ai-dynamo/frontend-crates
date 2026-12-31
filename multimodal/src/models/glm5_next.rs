@@ -93,6 +93,8 @@ pub struct Glm5NextVideoSpec {
     pub fit: Glm5NextVideoFit,
     #[serde(default)]
     pub budget: Glm5NextVideoBudget,
+    #[serde(default)]
+    pub prompt: Glm5NextVideoPrompt,
 }
 
 /// How each frame of a clip fills the clip's canvas.
@@ -107,19 +109,38 @@ pub enum Glm5NextVideoFit {
     /// content size by torchvision's uint8 bicubic, then zero-padded right and
     /// bottom. Parity reference: transformers 5.19.0 `Glm5NextVideoProcessor`.
     Pad,
+    /// [`Pad`](Self::Pad), with torchvision v1's float bicubic. Parity
+    /// reference: the `glm_loop_pad` golden.
+    PadFloat,
+}
+
+/// What the engine does with the prompt that the layout expands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glm5NextVideoPrompt {
+    /// It decodes the ids and tokenizes the expanded text. The layout is
+    /// `Unsupported` for a prompt that does not keep its ids, and
+    /// [`spec_from_model_dir`](crate::registry::spec_from_model_dir) gives no
+    /// video for a tokenizer that can change them.
+    #[default]
+    Retokenize,
+    /// It takes the expanded ids from the host, so a changed `tokenizer.json` can work.
+    Splice,
 }
 
 /// How the videos of a request share `max_image_tokens`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Glm5NextVideoBudget {
+    /// Each video gets all of `max_image_tokens`, as the checkpoint's own
+    /// processor does, so a video's size does not depend on the request's
+    /// other videos.
+    /// Parity reference: transformers 5.19.0.
+    #[default]
+    PerVideo,
     /// Each of `n` videos gets `max_image_tokens / n`. Parity reference:
     /// SGLang 25c1c439.
-    #[default]
     Split,
-    /// Each video gets all of `max_image_tokens`. Parity reference:
-    /// transformers 5.19.0.
-    PerVideo,
 }
 
 /// GLM-5.3-Flash metadata-only processor. Pixel preprocessing is explicitly
@@ -460,7 +481,7 @@ pub struct Glm5NextVideoPlan {
 /// The geometry of `num_frames` sampled frames: one canvas from
 /// [`smart_resize`] under the budget for the whole clip, `temporal_patch_size`
 /// frames per group (the last frame repeats to fill the last group).
-/// With [`Glm5NextVideoFit::Stretch`], unsupported when HF's video processor,
+/// Except with [`Glm5NextVideoFit::Pad`], unsupported when HF's video processor,
 /// run on the frames resized to that canvas, plans a different canvas from it.
 /// Parity reference: SGLang 25c1c439.
 pub fn plan_video_grid(
@@ -484,7 +505,7 @@ pub fn plan_video_grid(
         )
     };
     let (resized_height, resized_width) = canvas(height, width)?;
-    if fit == Glm5NextVideoFit::Stretch
+    if fit != Glm5NextVideoFit::Pad
         && canvas(resized_height, resized_width)? != (resized_height, resized_width)
     {
         return Err(MmError::unsupported(
@@ -677,10 +698,12 @@ mod tests {
             smart_resize(4, 28, 392, 3, 28, 16, 240000).unwrap(),
             (28, 364)
         );
-        assert!(matches!(
-            plan_video_grid(4, 16, 1, &spec, Glm5NextVideoFit::Stretch),
-            Err(MmError::Unsupported { .. })
-        ));
+        for fit in [Glm5NextVideoFit::Stretch, Glm5NextVideoFit::PadFloat] {
+            assert!(matches!(
+                plan_video_grid(4, 16, 1, &spec, fit),
+                Err(MmError::Unsupported { .. })
+            ));
+        }
         assert!(plan_video_grid(4, 16, 1, &spec, Glm5NextVideoFit::Pad).is_ok());
     }
 

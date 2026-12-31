@@ -24,10 +24,11 @@ use fancy_regex::Regex;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
-use tiktoken_rs::{CoreBPE, byte_pair_split};
+use tiktoken_rs::CoreBPE;
 
 use super::{
     EncodeSegment, Encoding, Error, Result, TokenIdType, TokenizerOptions,
+    byte_pair::OrdinaryEncoder,
     traits::{DecodeResult, Decoder, Encoder, Tokenizer},
 };
 
@@ -73,25 +74,10 @@ struct TekkenSpecialToken {
     token_str: String,
 }
 
-/// Number of independent split-regex copies the tokenizer keeps. A
-/// `fancy_regex::Regex` keeps one search-cache pool; threads other than its
-/// owner contend on it, so a shared copy stops scaling past a few concurrent
-/// encodes. Same scheme as tiktoken's `regex_tls`.
-const SPLIT_REGEX_COPY_COUNT: usize = 128;
-
-fn thread_slot() -> usize {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    thread_local! {
-        static SLOT: usize = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-    SLOT.with(|slot| *slot)
-}
-
 pub struct TekkenTokenizer {
     bpe: CoreBPE,
-    split_regexes: Box<[Regex]>,
     special_token_matcher: AhoCorasick,
-    ordinary_token_ids: FxHashMap<Vec<u8>, TokenIdType>,
+    ordinary: OrdinaryEncoder,
     num_special_tokens: u32,
     vocab_size: u32,
     special_token_ids: FxHashMap<String, TokenIdType>,
@@ -227,11 +213,8 @@ impl TekkenTokenizer {
 
         Ok(Self {
             bpe,
-            split_regexes: (0..SPLIT_REGEX_COPY_COUNT)
-                .map(|_| pattern.clone())
-                .collect(),
             special_token_matcher,
-            ordinary_token_ids,
+            ordinary: OrdinaryEncoder::new(pattern, ordinary_token_ids),
             num_special_tokens,
             vocab_size,
             special_token_ids,
@@ -280,46 +263,23 @@ impl TekkenTokenizer {
         }
     }
 
-    fn encode_ordinary_into(&self, input: &str, token_ids: &mut Vec<u32>) -> Result<()> {
-        let split_regex = &self.split_regexes[thread_slot() % self.split_regexes.len()];
-        for piece in split_regex.find_iter(input) {
-            let piece = piece.context("Failed to match tekken split regex")?;
-            let bytes = piece.as_str().as_bytes();
-            if let Some(&id) = self.ordinary_token_ids.get(bytes) {
-                token_ids.push(id);
-            } else {
-                anyhow::ensure!(
-                    !bytes.is_empty(),
-                    "tekken split regex matched an empty string"
-                );
-                // Every one-byte token exists, so a missing whole piece has at
-                // least two bytes. Use the same merge primitive as CoreBPE.
-                token_ids.extend(
-                    byte_pair_split(bytes, &self.ordinary_token_ids)
-                        .into_iter()
-                        .map(|piece| self.ordinary_token_ids[piece]),
-                );
-            }
-        }
-        Ok(())
-    }
-
     fn encode_special_into(&self, input: &str, token_ids: &mut Vec<u32>) -> Result<()> {
         let mut end = 0;
         for matched in self.special_token_matcher.find_iter(input) {
-            self.encode_ordinary_into(&input[end..matched.start()], token_ids)?;
+            self.ordinary
+                .encode_into(&input[end..matched.start()], token_ids)?;
             let id = self.special_token_ids[&input[matched.start()..matched.end()]];
             token_ids.push(id);
             end = matched.end();
         }
-        self.encode_ordinary_into(&input[end..], token_ids)
+        self.ordinary.encode_into(&input[end..], token_ids)
     }
 }
 
 impl Encoder for TekkenTokenizer {
     fn encode(&self, input: &str) -> Result<Encoding> {
         let mut token_ids = Vec::new();
-        self.encode_ordinary_into(input, &mut token_ids)?;
+        self.ordinary.encode_into(input, &mut token_ids)?;
         Ok(Encoding::Sp(token_ids))
     }
 
@@ -332,7 +292,7 @@ impl Encoder for TekkenTokenizer {
         let mut token_ids = Vec::new();
         for segment in segments {
             if !segment.allow_special {
-                self.encode_ordinary_into(segment.text, &mut token_ids)?;
+                self.ordinary.encode_into(segment.text, &mut token_ids)?;
             } else if let Some(&id) = self.special_token_ids.get(segment.text) {
                 // Renderers emit one control segment per marker.
                 token_ids.push(id);
@@ -407,8 +367,11 @@ impl Tokenizer for TekkenTokenizer {
 
 #[cfg(test)]
 mod tests {
+    use tiktoken_rs::byte_pair_split;
+
     use super::*;
     use crate::DecodeStream;
+    use crate::byte_pair::heap_byte_pair_split;
     use std::sync::Arc;
 
     const FIXTURE: &str = concat!(
@@ -612,6 +575,56 @@ mod tests {
             );
             assert!(tokenizer.token_to_id(&text).is_err());
         }
+    }
+
+    #[test]
+    fn heap_split_matches_byte_pair_split() {
+        let ranks = fixture().ordinary.token_ids;
+        // Few distinct bytes give many equal ranks and overlapping merges.
+        let mut state = 1u32;
+        for (len, alphabet) in (2..3_000)
+            .step_by(7)
+            .zip(["  ", "-=", "the ing", "aé中文"].iter().cycle())
+        {
+            let piece: Vec<u8> = (0..len)
+                .map(|_| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    alphabet.as_bytes()[(state >> 16) as usize % alphabet.len()]
+                })
+                .collect();
+            assert_eq!(
+                heap_byte_pair_split(&piece, &ranks),
+                byte_pair_split(&piece, &ranks),
+                "{piece:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn heap_split_never_merges_the_maximum_rank() {
+        let ranks = [("a", 0), ("b", 1), ("ab", TokenIdType::MAX)]
+            .map(|(token, rank)| (token.as_bytes().to_vec(), rank))
+            .into_iter()
+            .collect();
+        let piece = "ab".repeat(128);
+        let parts = heap_byte_pair_split(piece.as_bytes(), &ranks);
+        assert_eq!(parts, byte_pair_split(piece.as_bytes(), &ranks));
+        assert_eq!(parts.len(), 256);
+    }
+
+    #[test]
+    fn long_runs_do_not_take_quadratic_time() {
+        let tokenizer = fixture();
+        let text = "-".repeat(500_000);
+        let start = std::time::Instant::now();
+        let encoding = tokenizer.encode(&text).unwrap();
+        // Quadratic merging takes over a minute here, even in a release build.
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+        let decoded: String = tokenizer
+            .decode(encoding.token_ids(), false)
+            .unwrap()
+            .into();
+        assert_eq!(decoded, text);
     }
 
     /// Load the fixture after `edit`, and return the load error.

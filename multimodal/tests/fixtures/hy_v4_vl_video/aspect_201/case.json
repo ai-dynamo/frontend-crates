@@ -1,0 +1,30 @@
+{
+ "media": [
+  {
+   "kind": "video",
+   "shape": [2, 20, 4020],
+   "seed": 882,
+   "fps": 2.0
+  }
+ ],
+ "prompt_ids": [120000, 13251, 120001, 120039, 59785, 287, 62, 4138, 506, 25, 19369, 120025, 120000, 3717, 120001, 120122, 120124, 120123, 46196, 13, 120025, 120000, 611, 10372, 120001, 120029],
+ "kwargs": {},
+ "loader": {},
+ "vllm": {
+  "sampled": [[0, 0]],
+  "video_grids": [[2, 2, 250]],
+  "video_spans": [[[23, 148], [157, 282]]],
+  "pixel_values_videos_blake3": "542e8316bd832a37fd6613a0f46cbf4bc92bc9fb03b64dcef3d2ded8ab2d98f3",
+  "mrope_blake3": "4571ea519212c6ca14c465242d58d84716b7b3e37dfa91dd539db21bef5d4bd0",
+  "mrope_delta": 0,
+  "served_bfloat16": {
+   "video_timestamps": [[0.0, 0.0]],
+   "num_input_ids": 293,
+   "input_ids_sha256": "0f37bc049b21ab206b7cf31f6b9c112246a7ec5bcae988f64c37a7e39c567dd4"
+  }
+ },
+ "hf": {
+  "rejects": "ValueError: absolute aspect ratio must be smaller than 200, got 201.0"
+ },
+ "vllm_differs": ["rejects"]
+}

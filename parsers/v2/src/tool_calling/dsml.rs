@@ -181,6 +181,10 @@ fn dsml_invoke_boundary() -> Box<dyn InvokeBoundary> {
 }
 
 impl InvokeBoundary for DsmlInvokeBoundary {
+    fn has_terminator(&self, invoke: &str, terminator: &str) -> bool {
+        invoke.ends_with(terminator) || invoke.ends_with(deepseek_v41::INVOKE_END)
+    }
+
     fn owns_guided_prefix(&self) -> bool {
         true
     }

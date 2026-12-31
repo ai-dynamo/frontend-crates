@@ -16,13 +16,18 @@
 //! [`QwenVlVideoSpec`], the processor also takes Qwen3-VL video.
 
 use std::borrow::Cow;
+use std::mem::MaybeUninit;
 
+use crate::buffers;
+use crate::engine_fields::EngineField;
+use crate::image::decode::DecodeLimits;
 use crate::image::resize;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
     Modality, PositionOutput, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    decode_rgb_image, grid_tensor, try_vec,
 };
-use crate::{MmError, Result, execution};
+use crate::{MmError, Result, error_text, execution};
 
 mod pre_resize;
 mod video;
@@ -64,6 +69,9 @@ pub struct QwenVlSpec {
     /// Video input (Qwen3-VL); `None` serves images only.
     #[serde(default)]
     pub video: Option<QwenVlVideoSpec>,
+    /// Apply the EXIF orientation before `convert("RGB")`.
+    #[serde(default)]
+    pub exif_transpose: bool,
 }
 
 /// Video parameters of HF's `Qwen3VLProcessor`: the token ids its prompt
@@ -87,6 +95,21 @@ pub struct QwenVlVideoSpec {
     pub pre_sampled: bool,
     pub image_mean: [f32; 3],
     pub image_std: [f32; 3],
+}
+
+impl QwenVlSpec {
+    /// Whether no media id is also a vision start or end id. The layout finds
+    /// media by id alone, so it would count that wrapper as an item.
+    pub(crate) fn media_ids_are_distinct(&self) -> bool {
+        let video = self.video.as_ref();
+        let wraps = |id| {
+            [self.vision_start_token_id, self.vision_end_token_id].contains(&Some(id))
+                || video.is_some_and(|video| {
+                    [video.vision_start_token_id, video.vision_end_token_id].contains(&id)
+                })
+        };
+        !wraps(self.image_token_id) && !video.is_some_and(|video| wraps(video.video_token_id))
+    }
 }
 
 /// One media item of a request, for [`QwenVlProcessor::video_layout`]: what
@@ -137,11 +160,11 @@ impl From<Resampler> for resize::Resample {
 
 pub struct QwenVlProcessor {
     spec: QwenVlSpec,
-    /// Per-channel u8 → normalized-f32 lookup; see [`normalize_lut`].
-    lut: [[f32; 256]; 3],
+    /// Per-channel u8 → normalized-f32 lookup; see [`Normalize`].
+    lut: Normalize,
     /// The video processor's lookup, when the spec takes video. HF video
     /// processors are torchvision-backed, so it is always the fused one.
-    video_lut: Option<[[f32; 256]; 3]>,
+    video_lut: Option<Normalize>,
 }
 
 /// `1 / rescale_factor`; the consumer's spec resolution must reject any
@@ -159,6 +182,46 @@ pub(crate) fn normalize_lut(resample: Resampler, mean: f32, std: f32) -> [f32; 2
             core::array::from_fn(|v| (v as f32 - mean) / std)
         }
     }
+}
+
+/// The three channels' [`normalize_lut`] tables, and the per-channel
+/// `(offset, divisor)` of `(v - offset) / divisor` in f32 when the CPU has AVX2
+/// and that formula gives every table value bit for bit.
+pub(crate) struct Normalize {
+    tables: [[f32; 256]; 3],
+    affine: Option<[(f32, f32); 3]>,
+}
+
+impl Normalize {
+    pub(crate) fn new(resample: Resampler, mean: &[f32; 3], std: &[f32; 3]) -> Self {
+        let tables = core::array::from_fn(|c| normalize_lut(resample, mean[c], std[c]));
+        let affine: [(f32, f32); 3] =
+            core::array::from_fn(|c| (mean[c] * INV_RESCALE, std[c] * INV_RESCALE));
+        let exact = (tables.iter().zip(&affine)).all(|(table, &(offset, divisor))| {
+            (table.iter().enumerate())
+                .all(|(v, x)| ((v as f32 - offset) / divisor).to_bits() == x.to_bits())
+        });
+        Self {
+            tables,
+            affine: (has_avx2() && exact).then_some(affine),
+        }
+    }
+
+    pub(crate) fn patchify(
+        &self,
+        frames: &[&[u8]],
+        hw: (usize, usize),
+        dims: (usize, usize, usize),
+    ) -> Result<Vec<f32>> {
+        patchify_with(frames, hw, dims, &self.tables, self.affine.as_ref())
+    }
+}
+
+pub(crate) fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return std::arch::is_x86_feature_detected!("avx2");
+    #[cfg(not(target_arch = "x86_64"))]
+    false
 }
 
 /// `torch.Tensor.to(torch.bfloat16)` on a non-NaN f32: round to nearest even.
@@ -194,10 +257,13 @@ impl QwenVlProcessor {
                 "qwen_vl spec: min_pixels must be positive and no greater than max_pixels",
             ));
         }
+        if !spec.media_ids_are_distinct() {
+            return Err(MmError::invalid_input(
+                "qwen_vl spec: the image and video ids must differ from the vision start and end ids",
+            ));
+        }
         check_mean_std(&spec.image_mean, &spec.image_std)?;
-        let lut = core::array::from_fn(|c| {
-            normalize_lut(spec.resample, spec.image_mean[c], spec.image_std[c])
-        });
+        let lut = Normalize::new(spec.resample, &spec.image_mean, &spec.image_std);
         let video_lut = match &spec.video {
             Some(video) => {
                 // `get_rope_index` merges image and video grids with one size.
@@ -207,9 +273,11 @@ impl QwenVlProcessor {
                     ));
                 }
                 check_mean_std(&video.image_mean, &video.image_std)?;
-                Some(core::array::from_fn(|c| {
-                    normalize_lut(Resampler::AtenU8, video.image_mean[c], video.image_std[c])
-                }))
+                Some(Normalize::new(
+                    Resampler::AtenU8,
+                    &video.image_mean,
+                    &video.image_std,
+                ))
             }
             None => None,
         };
@@ -236,6 +304,44 @@ impl QwenVlProcessor {
         media: &[QwenVlMedia<'_>],
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout> {
+        self.media_layout(input_ids, None, media, text)
+    }
+
+    /// [`Self::video_layout`] at the placeholders that the host names: item
+    /// `i` replaces the ids at `placeholders[i]`, with the expansion that
+    /// `video_layout` gives it. A range can hold several ids, for an engine
+    /// that replaces template ids next to the placeholder id with the item,
+    /// such as `<|vision_start|><|video_pad|><|vision_end|>` for a video.
+    /// Every id outside the ranges is text and is copied, an image id or a
+    /// video id too. The ids inside a range are not read.
+    /// [`placeholder_positions`](crate::token_layout::placeholder_positions)
+    /// gives the ranges from each item's id sequence.
+    ///
+    /// With the position of every image id and video id of the prompt, the
+    /// layout is the one of `video_layout`.
+    ///
+    /// `InvalidInput` when the ranges and the items differ in count, or when
+    /// a range is empty, ends past the prompt, or starts before the end of
+    /// the range before it. The ranges are checked before any item is
+    /// planned.
+    pub fn video_layout_at(
+        &self,
+        input_ids: &[i32],
+        placeholders: &[std::ops::Range<usize>],
+        media: &[QwenVlMedia<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
+        self.media_layout(input_ids, Some(placeholders), media, text)
+    }
+
+    /// `placeholders`: `None` takes every image id and video id of the prompt.
+    fn media_layout(
+        &self,
+        input_ids: &[i32],
+        placeholders: Option<&[std::ops::Range<usize>]>,
+        media: &[QwenVlMedia<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout> {
         let items = media.iter().map(|item| {
             let modality = match item {
                 QwenVlMedia::Image { .. } => Modality::Image,
@@ -258,7 +364,27 @@ impl QwenVlProcessor {
             };
             (modality, expansion)
         });
-        self.layout_items(input_ids, items, text)
+        let Some(placeholders) = placeholders else {
+            return self.layout_items(input_ids, items, text);
+        };
+        if placeholders.len() != media.len() {
+            return Err(MmError::invalid_input(format!(
+                "prompt has {} media placeholder(s) but {} media item(s)",
+                placeholders.len(),
+                media.len()
+            )));
+        }
+        let mut text_start = 0;
+        for (item, range) in placeholders.iter().enumerate() {
+            if range.start < text_start || range.is_empty() || range.end > input_ids.len() {
+                return Err(MmError::invalid_input(format!(
+                    "media placeholder {item} at {range:?} is empty, ends past the prompt, or \
+                     starts before the end of the one before it"
+                )));
+            }
+            text_start = range.end;
+        }
+        self.layout_at(input_ids, placeholders.iter().cloned(), items, text)
     }
 
     /// Each item gives its modality and a closure for its expansion, so every
@@ -266,7 +392,7 @@ impl QwenVlProcessor {
     fn layout_items<'a, F>(
         &self,
         input_ids: &[i32],
-        mut items: impl ExactSizeIterator<Item = (Modality, F)> + Clone,
+        items: impl ExactSizeIterator<Item = (Modality, F)> + Clone,
         text: &dyn TextEncoder,
     ) -> Result<TokenLayout>
     where
@@ -289,32 +415,49 @@ impl QwenVlProcessor {
                 "media placeholder {next} is {modality:?} but its item is {item_modality:?}"
             )));
         }
+        let sources = (input_ids.iter().enumerate())
+            .filter(|&(_, &id)| modality_of(id).is_some())
+            .map(|(pos, _)| pos..pos + 1);
+        self.layout_at(input_ids, sources, items, text)
+    }
+
+    /// Item `i` replaces the ids at the `i`-th range of `sources`. The ranges
+    /// are in prompt order and do not overlap.
+    fn layout_at<'a, F>(
+        &self,
+        input_ids: &[i32],
+        sources: impl Iterator<Item = std::ops::Range<usize>>,
+        items: impl Iterator<Item = (Modality, F)>,
+        text: &dyn TextEncoder,
+    ) -> Result<TokenLayout>
+    where
+        F: FnOnce() -> Result<ItemExpansion<'a>>,
+    {
         let mut segments = Vec::new();
         let mut text_start = 0;
-        let mut next = 0;
-        for (pos, &id) in input_ids.iter().enumerate() {
-            if modality_of(id).is_none() {
-                continue;
-            }
-            let Some((_, expansion)) = items.next() else {
-                break;
-            };
-            if text_start < pos {
-                segments.push(Segment::Text(text_start..pos));
+        for (item, (src, (modality, expansion))) in sources.zip(items).enumerate() {
+            if text_start < src.start {
+                segments.push(Segment::Text(text_start..src.start));
             }
             let expansion = match expansion()? {
                 ItemExpansion::Timed(grid, timestamps) => {
                     self.video_expansion(&grid, &timestamps, text)?
                 }
-                ItemExpansion::Count(n) => vec![ExpansionPart::Feature { id, n }],
+                ItemExpansion::Count(n) => {
+                    // The placeholder id of the item's modality.
+                    let id = match (modality, &self.spec.video) {
+                        (Modality::Video, Some(video)) => video.video_token_id,
+                        _ => self.spec.image_token_id,
+                    };
+                    vec![ExpansionPart::Feature { id, n }]
+                }
             };
+            text_start = src.end;
             segments.push(Segment::Media {
-                item: next,
-                src: pos..pos + 1,
+                item,
+                src,
                 expansion,
             });
-            next += 1;
-            text_start = pos + 1;
         }
         if text_start < input_ids.len() {
             segments.push(Segment::Text(text_start..input_ids.len()));
@@ -362,32 +505,38 @@ impl QwenVlProcessor {
         )?;
         let grid = self.grid(th, tw)?;
         let feature_token_count = self.tokens_per_image(&grid)?;
-        let resized;
-        let data = if (th, tw) != (h, w) {
-            resized = resize::try_resize_rgb(rgb, h, w, th, tw, self.spec.resample.into())?;
-            &resized
+        let resized = if (th, tw) != (h, w) {
+            Some(resize::try_resize_rgb(
+                rgb,
+                h,
+                w,
+                th,
+                tw,
+                self.spec.resample.into(),
+            )?)
         } else {
-            rgb
+            None
         };
+        let data = resized.as_deref().unwrap_or(rgb);
         let num_patches = grid[1] as usize * grid[2] as usize;
         let (ps, m, tps) = (
             self.spec.patch_size,
             self.spec.merge_size,
             self.spec.temporal_patch_size,
         );
+        let copies = try_vec(std::iter::repeat_n(data, tps))?;
+        let feature = self.lut.patchify(&copies, (th, tw), (ps, m, tps))?;
+        if let Some(resized) = resized {
+            buffers::give_back(resized);
+        }
         Ok(ProcessedItem {
             modality: Modality::Image,
             feature_token_count,
             feature: Tensor {
-                shape: vec![num_patches, self.patch_dim()],
-                data: TensorData::F32(patchify(
-                    &vec![data; tps],
-                    (th, tw),
-                    (ps, m, tps),
-                    &self.lut,
-                )),
+                shape: try_vec([num_patches, self.patch_dim()])?,
+                data: TensorData::F32(feature),
             },
-            aux: vec![grid_tensor("image_grid_thw", grid)],
+            aux: try_vec([grid_tensor("image_grid_thw", grid)?])?,
             geometry: Some(Geometry::Grid(grid)),
         })
     }
@@ -417,67 +566,238 @@ fn check_mean_std(mean: &[f32; 3], std: &[f32; 3]) -> Result<()> {
     Ok(())
 }
 
-fn grid_tensor(name: &str, grid: [u32; 3]) -> (String, Tensor) {
-    (
-        name.to_string(),
-        Tensor {
-            shape: vec![3],
-            data: TensorData::I64(grid.iter().map(|&g| g as i64).collect()),
-        },
-    )
-}
-
 /// HF flatten of `frames` (`tps` per temporal patch, each HWC u8 RGB `h` x
 /// `w`): patches ordered `(t, gh/m, gw/m, m, m)`, features `(C, tps, ps,
 /// ps)`; parallel over merged-block rows. A frame repeated within a patch
 /// (a still's temporal copies) is normalized once and copied.
 pub(crate) fn patchify(
     frames: &[&[u8]],
+    hw: (usize, usize),
+    dims: (usize, usize, usize),
+    lut: &[[f32; 256]; 3],
+) -> Result<Vec<f32>> {
+    patchify_with(frames, hw, dims, lut, None)
+}
+
+/// [`patchify`] that computes each value as `(v - offset) / divisor` with AVX2
+/// when `affine` is set; see [`Normalize`].
+fn patchify_with(
+    frames: &[&[u8]],
     (h, w): (usize, usize),
     (ps, m, tps): (usize, usize, usize),
     lut: &[[f32; 256]; 3],
-) -> Vec<f32> {
+    affine: Option<&[(f32, f32); 3]>,
+) -> Result<Vec<f32>> {
     let (gh, gw) = (h / ps, w / ps);
     let dim = 3 * tps * ps * ps;
     let block_row = gw * m * dim; // one merged-block row of patches
     let block_rows = gh / m; // per temporal patch
-    let mut out = vec![0.0f32; frames.len() / tps * gh * gw * dim];
+    assert!(
+        gh % m == 0 && gw % m == 0,
+        "patchify: grid not a multiple of merge size"
+    );
+    let len = frames.len() / tps * gh * gw * dim;
+    let mut out = buffers::try_empty(len)
+        .map_err(|_| MmError::allocation_failed("patchify: feature allocation failed"))?;
 
-    execution::for_chunks_mut(&mut out, block_row, |i, chunk| {
-        let (t, i) = (i / block_rows, i % block_rows);
-        let group = &frames[t * tps..(t + 1) * tps];
-        let mut p = 0;
-        for j in 0..gw / m {
-            for mh in 0..m {
-                for mw in 0..m {
-                    let y0 = (i * m + mh) * ps;
-                    let x0 = (j * m + mw) * ps;
-                    let patch = &mut chunk[p * dim..(p + 1) * dim];
-                    for (c, ch) in patch.chunks_exact_mut(tps * ps * ps).enumerate() {
+    // Every value is written below, so the output skips calloc's serial zero fill.
+    execution::for_chunks_mut(
+        &mut out.spare_capacity_mut()[..len],
+        block_row,
+        |i, chunk| {
+            let (t, i) = (i / block_rows, i % block_rows);
+            let group = &frames[t * tps..(t + 1) * tps];
+            let mut p = 0;
+            for j in 0..gw / m {
+                for mh in 0..m {
+                    for mw in 0..m {
+                        let y0 = (i * m + mh) * ps;
+                        let x0 = (j * m + mw) * ps;
+                        let patch = &mut chunk[p * dim..(p + 1) * dim];
+                        let n = ps * ps;
+                        let (r, gb) = patch.split_at_mut(tps * n);
+                        let (g, b) = gb.split_at_mut(tps * n);
                         for (k, frame) in group.iter().enumerate() {
-                            let (done, slot) = ch.split_at_mut(k * ps * ps);
-                            let slot = &mut slot[..ps * ps];
                             if k > 0 && std::ptr::eq(frame.as_ptr(), group[0].as_ptr()) {
-                                slot.copy_from_slice(&done[..ps * ps]);
+                                for ch in [&mut *r, &mut *g, &mut *b] {
+                                    ch.copy_within(..n, k * n);
+                                }
                                 continue;
                             }
-                            for py in 0..ps {
-                                let src = ((y0 + py) * w + x0) * 3 + c;
-                                for px in 0..ps {
-                                    slot[py * ps + px] = lut[c][frame[src + px * 3] as usize];
-                                }
-                            }
+                            let span = k * n..(k + 1) * n;
+                            let planes = [&mut r[span.clone()], &mut g[span.clone()], &mut b[span]];
+                            let src = &frame[(y0 * w + x0) * 3..];
+                            normalize_patch(src, w * 3, ps, planes, lut, affine);
                         }
+                        p += 1;
                     }
-                    p += 1;
+                }
+            }
+        },
+    );
+    // SAFETY: the block rows tile all `len` values and each patch writes all `dim` of its own.
+    unsafe { out.set_len(len) };
+    Ok(out)
+}
+
+/// Writes the `ps` x `ps` pixels of `src`, whose rows lie `stride` bytes
+/// apart, into the `[ps, ps]` planes of the three channels.
+fn normalize_patch(
+    src: &[u8],
+    stride: usize,
+    ps: usize,
+    planes: [&mut [MaybeUninit<f32>]; 3],
+    lut: &[[f32; 256]; 3],
+    affine: Option<&[(f32, f32); 3]>,
+) {
+    #[cfg(target_arch = "x86_64")]
+    if let Some(affine) = affine
+        && ps >= 8
+    {
+        // SAFETY: `Normalize::new` sets `affine` only on a CPU with AVX2.
+        return unsafe { avx2::normalize_patch(src, stride, ps, planes, affine) };
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = affine;
+    let [r, g, b] = planes;
+    let rows = (r.chunks_exact_mut(ps))
+        .zip(g.chunks_exact_mut(ps))
+        .zip(b.chunks_exact_mut(ps));
+    for (py, ((r, g), b)) in rows.enumerate() {
+        let src = &src[py * stride..][..ps * 3];
+        for (((px, r), g), b) in src.chunks_exact(3).zip(r).zip(g).zip(b) {
+            r.write(lut[0][px[0] as usize]);
+            g.write(lut[1][px[1] as usize]);
+            b.write(lut[2][px[2] as usize]);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod avx2 {
+    use std::arch::x86_64::*;
+    use std::mem::MaybeUninit;
+
+    /// `GATHER[c]` holds the `_mm_shuffle_epi8` masks that move channel `c` of
+    /// eight interleaved RGB pixels from bytes `0..16` and from bytes `16..24`
+    /// to bytes `0..8`.
+    const GATHER: [[[u8; 16]; 2]; 3] = {
+        let mut masks = [[[0x80; 16]; 2]; 3];
+        let mut c = 0;
+        while c < 3 {
+            let mut p = 0;
+            while p < 8 {
+                let byte = 3 * p + c;
+                masks[c][byte / 16][p] = (byte % 16) as u8;
+                p += 1;
+            }
+            c += 1;
+        }
+        masks
+    };
+
+    /// [`super::normalize_patch`] for `ps >= 8`, eight pixels per step. A row
+    /// width that is not a multiple of 8 ends with a step that overlaps the step
+    /// before it and writes the same values again.
+    #[target_feature(enable = "avx2")]
+    pub(super) fn normalize_patch(
+        src: &[u8],
+        stride: usize,
+        ps: usize,
+        mut planes: [&mut [MaybeUninit<f32>]; 3],
+        affine: &[(f32, f32); 3],
+    ) {
+        for py in 0..ps {
+            let row = &src[py * stride..][..ps * 3];
+            for x in (0..ps).step_by(8).map(|x| x.min(ps - 8)) {
+                let (lo, hi) = load8(&row[x * 3..]);
+                for (c, plane) in planes.iter_mut().enumerate() {
+                    let values = normalized(lo, hi, c, affine[c]);
+                    let dst = &mut plane[py * ps + x..][..8];
+                    // SAFETY: `dst` holds eight values.
+                    unsafe { _mm256_storeu_ps(dst.as_mut_ptr().cast(), values) };
                 }
             }
         }
-    });
-    out
+    }
+
+    /// [`normalize_patch`] into one `[3, ps, ps]` bfloat16 patch with one
+    /// `affine` for the three channels, each value rounded as
+    /// [`super::bf16_bits`] rounds it.
+    #[target_feature(enable = "avx2")]
+    pub(crate) fn bf16_patch(
+        src: &[u8],
+        stride: usize,
+        ps: usize,
+        patch: &mut [u16],
+        affine: (f32, f32),
+    ) {
+        for py in 0..ps {
+            let row = &src[py * stride..][..ps * 3];
+            for x in (0..ps).step_by(8).map(|x| x.min(ps - 8)) {
+                let (lo, hi) = load8(&row[x * 3..]);
+                for (c, plane) in patch.chunks_exact_mut(ps * ps).enumerate() {
+                    let bits = _mm256_castps_si256(normalized(lo, hi, c, affine));
+                    let odd = _mm256_and_si256(_mm256_srli_epi32::<16>(bits), _mm256_set1_epi32(1));
+                    let rounded =
+                        _mm256_add_epi32(_mm256_add_epi32(bits, _mm256_set1_epi32(0x7FFF)), odd);
+                    let wide = _mm256_srli_epi32::<16>(rounded);
+                    let narrow = _mm_packus_epi32(
+                        _mm256_castsi256_si128(wide),
+                        _mm256_extracti128_si256::<1>(wide),
+                    );
+                    let dst = &mut plane[py * ps + x..][..8];
+                    // SAFETY: `dst` holds eight values.
+                    unsafe { _mm_storeu_si128(dst.as_mut_ptr().cast(), narrow) };
+                }
+            }
+        }
+    }
+
+    /// Bytes `0..16` and `16..24` of `px`: eight interleaved RGB pixels.
+    #[target_feature(enable = "avx2")]
+    fn load8(px: &[u8]) -> (__m128i, __m128i) {
+        let px = &px[..24];
+        // SAFETY: `px` holds 24 bytes.
+        unsafe {
+            (
+                _mm_loadu_si128(px.as_ptr().cast()),
+                _mm_loadl_epi64(px[16..].as_ptr().cast()),
+            )
+        }
+    }
+
+    /// Channel `c` of the pixels [`load8`] loaded, as `(v - offset) / divisor`.
+    #[target_feature(enable = "avx2")]
+    fn normalized(lo: __m128i, hi: __m128i, c: usize, (offset, divisor): (f32, f32)) -> __m256 {
+        let [lo_mask, hi_mask] = &GATHER[c];
+        // SAFETY: each mask holds 16 bytes.
+        let (lo_mask, hi_mask) = unsafe {
+            (
+                _mm_loadu_si128(lo_mask.as_ptr().cast()),
+                _mm_loadu_si128(hi_mask.as_ptr().cast()),
+            )
+        };
+        let bytes = _mm_or_si128(_mm_shuffle_epi8(lo, lo_mask), _mm_shuffle_epi8(hi, hi_mask));
+        _mm256_div_ps(
+            _mm256_sub_ps(
+                _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(bytes)),
+                _mm256_set1_ps(offset),
+            ),
+            _mm256_set1_ps(divisor),
+        )
+    }
 }
 
 impl MmFamilyProcessor for QwenVlProcessor {
+    fn engine_fields(&self, item: ProcessedItem) -> Result<Vec<EngineField>> {
+        crate::engine_fields::grid_patches(item)
+    }
+
+    fn decode_image(&self, data: &[u8], limits: &DecodeLimits) -> Result<DecodedMedia> {
+        decode_rgb_image(data, limits, self.spec.exif_transpose)
+    }
+
     fn num_media_tokens(&self, media: &MediaMetadata) -> Result<usize> {
         match media {
             MediaMetadata::Image { width, height } => {
@@ -625,14 +945,14 @@ impl MmFamilyProcessor for QwenVlProcessor {
     }
 }
 
-/// The encoder behind [`QwenVlProcessor::layout`], which has none to give:
-/// only a video's expansion needs one.
-struct NoTextEncoder;
+/// The encoder behind a `layout` that has none to give: only a video's
+/// expansion needs one.
+pub(crate) struct NoTextEncoder;
 
 impl TextEncoder for NoTextEncoder {
     fn encode(&self, _text: &str) -> Result<Vec<i32>> {
         Err(MmError::invalid_input(
-            "qwen_vl: video layout needs a text encoder (layout_with_text)",
+            "video layout needs a text encoder (layout_with_text)",
         ))
     }
 }
@@ -657,9 +977,9 @@ pub fn smart_resize(
     }
     let ratio = h.max(w) / h.min(w);
     if ratio > MAX_RATIO {
-        return Err(MmError::invalid_input(format!(
+        return Err(MmError::invalid_input(error_text(format_args!(
             "absolute aspect ratio must be smaller than {MAX_RATIO}, got {ratio}"
-        )));
+        ))));
     }
     let f = factor as f64;
     // HF multiplies by the integer factor; f64 cannot hold one past 2^53.
@@ -764,6 +1084,7 @@ mod tests {
             vision_start_token_id: None,
             vision_end_token_id: None,
             video: None,
+            exif_transpose: false,
         }
     }
 
@@ -781,6 +1102,7 @@ mod tests {
             vision_start_token_id: None,
             vision_end_token_id: None,
             video: None,
+            exif_transpose: false,
         }
     }
 
@@ -1106,7 +1428,7 @@ mod tests {
             }
         }
         let proc = QwenVlProcessor::new(tiny_spec()).unwrap();
-        let pv = patchify(&[&rgb, &rgb], (h, w), (2, 2, 2), &proc.lut);
+        let pv = patchify(&[&rgb, &rgb], (h, w), (2, 2, 2), &proc.lut.tables).unwrap();
         let dim = 24; // 3 * tps * ps * ps
         assert_eq!(pv.len(), 2 * 4 * dim);
 
@@ -1125,6 +1447,28 @@ mod tests {
         assert_eq!(pv[dim + ps2], pv[dim]);
         // Channel 1 block of patch 0 → same pixel, c=1.
         assert_eq!(pv[2 * ps2], lut(0, 0, 1)); // c stride = tps*ps*ps = 8
+    }
+
+    /// The AVX2 formula writes the values the table writes, for a patch width
+    /// that is a multiple of 8 and one that is not.
+    #[test]
+    fn patchify_formula_matches_table() {
+        let norm = Normalize::new(Resampler::AtenU8, &[0.5; 3], &[0.5; 3]);
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(
+            norm.affine.is_some(),
+            std::arch::is_x86_feature_detected!("avx2")
+        );
+        let pil = Normalize::new(Resampler::Pil, &[0.5; 3], &[0.5; 3]);
+        assert!(pil.affine.is_none());
+        let bits = |v: Vec<f32>| v.into_iter().map(f32::to_bits).collect::<Vec<_>>();
+        for ps in [14, 16] {
+            let (h, w) = (2 * ps, 4 * ps);
+            let rgb: Vec<u8> = (0..h * w * 3).map(|i| (i * 7) as u8).collect();
+            let formula = norm.patchify(&[&rgb], (h, w), (ps, 2, 1)).unwrap();
+            let table = patchify(&[&rgb], (h, w), (ps, 2, 1), &norm.tables).unwrap();
+            assert_eq!(bits(formula), bits(table));
+        }
     }
 
     #[test]

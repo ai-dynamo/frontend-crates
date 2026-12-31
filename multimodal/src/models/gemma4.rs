@@ -18,16 +18,18 @@
 
 use std::borrow::Cow;
 
+use crate::engine_fields::EngineField;
 use crate::image::decode::{DecodeLimits, decode_rgb_exif_transposed};
 use crate::image::resize::{Resample, try_resize_rgb};
 use crate::image::try_filled;
 use crate::models::qwen_vl::Resampler;
 use crate::processor::{
     Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout,
+    Modality, ProcessedItem, Segment, Tensor, TensorData, TextEncoder, TokenLayout, try_collect,
+    try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_with;
-use crate::{MmError, Result};
+use crate::{MmError, Result, buffers};
 
 /// The budgets that `Gemma4ImageProcessor` accepts.
 pub const MAX_SOFT_TOKENS: [u32; 5] = [70, 140, 280, 560, 1120];
@@ -412,11 +414,10 @@ impl Gemma4Processor {
         // Before the resize: a spec, not an image, sets these sizes.
         let failed = "gemma4: feature allocation failed";
         let all_rows = rows.checked_mul(frames);
-        let mut values = try_filled(
-            all_rows.and_then(|n| n.checked_mul(patch * line)),
-            0f32,
-            failed,
-        )?;
+        let mut values = all_rows
+            .and_then(|n| n.checked_mul(patch * line))
+            .and_then(|len| buffers::try_dirty(len).ok())
+            .ok_or_else(|| MmError::allocation_failed(failed))?;
         let mut positions = try_filled(all_rows.and_then(|n| n.checked_mul(2)), -1i64, failed)?;
         let (grid_h, grid_w) = (th / patch, tw / patch);
         for ((frame, values), positions) in (rgb.chunks_exact(h * w * 3))
@@ -428,6 +429,7 @@ impl Gemma4Processor {
             } else {
                 Cow::Owned(try_resize_rgb(frame, h, w, th, tw, resample)?)
             };
+            values[grid_h * grid_w * patch * line..].fill(0.0);
             for (row, (out, xy)) in (values.chunks_exact_mut(patch * line))
                 .zip(positions.chunks_exact_mut(2))
                 .take(grid_h * grid_w)
@@ -442,13 +444,16 @@ impl Gemma4Processor {
                 }
                 xy.copy_from_slice(&[x as i64, y as i64]);
             }
+            if let Cow::Owned(resized) = resized {
+                buffers::give_back(resized);
+            }
         }
         let feature = Tensor {
-            shape: vec![frames, rows, patch * line],
+            shape: try_vec([frames, rows, patch * line])?,
             data: TensorData::F32(values),
         };
         let positions = Tensor {
-            shape: vec![frames, rows, 2],
+            shape: try_vec([frames, rows, 2])?,
             data: TensorData::I64(positions),
         };
         Ok((feature, positions, th / self.window * (tw / self.window)))
@@ -458,6 +463,33 @@ impl Gemma4Processor {
 impl MmFamilyProcessor for Gemma4Processor {
     fn capabilities(&self) -> Capabilities {
         Capabilities::new(true, self.spec.video.is_some(), false)
+    }
+
+    fn engine_fields(&self, mut item: ProcessedItem) -> Result<Vec<EngineField>> {
+        use crate::engine_fields::{batched, flat, ints, scalar, take_aux, unbatch};
+        if let Some(Geometry::FrameGroups { tokens, timestamps }) = item.geometry.take() {
+            let positions = take_aux(&mut item, "video_position_ids")?;
+            let seconds = Tensor {
+                shape: vec![timestamps.len()],
+                data: TensorData::F32(timestamps.iter().map(|&t| t as f32).collect()),
+            };
+            return Ok(vec![
+                flat("pixel_position_ids_videos", false, positions),
+                flat("pixel_values_videos", false, item.feature),
+                batched("video_frame_counts", true, scalar(tokens.len())),
+                batched(
+                    "video_num_soft_tokens",
+                    true,
+                    ints(tokens.iter().map(|&n| n.into()).collect()),
+                ),
+                batched("video_timestamps", true, seconds),
+            ]);
+        }
+        let positions = unbatch(take_aux(&mut item, "image_position_ids")?);
+        Ok(vec![
+            batched("pixel_position_ids", false, positions),
+            batched("pixel_values", false, unbatch(item.feature)),
+        ])
     }
 
     /// `transformers.image_utils.load_image`: the EXIF orientation applied,
@@ -537,8 +569,8 @@ impl MmFamilyProcessor for Gemma4Processor {
                     pixels,
                 )?;
                 let geometry = Geometry::FrameGroups {
-                    tokens: vec![tokens as u32; frames],
-                    timestamps: frame_indices.iter().map(|&i| i as f64 / fps).collect(),
+                    tokens: try_vec(std::iter::repeat_n(tokens as u32, frames))?,
+                    timestamps: try_vec(frame_indices.iter().map(|&i| i as f64 / fps))?,
                 };
                 let windows = tokens * frames;
                 (
@@ -558,7 +590,7 @@ impl MmFamilyProcessor for Gemma4Processor {
             modality: media.modality(),
             feature_token_count: windows,
             feature,
-            aux: vec![(name.to_string(), positions)],
+            aux: try_vec([(try_name(name)?, positions)])?,
             geometry,
         })
     }
@@ -570,7 +602,7 @@ impl MmFamilyProcessor for Gemma4Processor {
         media: &[DecodedMedia],
     ) -> Result<Vec<ProcessedItem>> {
         self.check_video_bytes(media)?;
-        media.iter().map(|item| self.process_item(item)).collect()
+        try_collect(media.iter().map(|item| self.process_item(item)))
     }
 
     fn layout(&self, input_ids: &[i32], items: &[ProcessedItem]) -> Result<TokenLayout> {

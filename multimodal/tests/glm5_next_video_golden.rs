@@ -3,15 +3,15 @@
 
 //! GLM-5.3-Flash video parity: `tests/fixtures/glm5_next_video/generate.py`
 //! records SGLang's GLM processor and transformers' `Glm5NextProcessor` on the
-//! same clips. With its default fields and `SparseClip::Walk` the crate must
-//! equal SGLang at each stage; with transformers' fields and the checkpoint's
-//! frame rule it must equal transformers.
+//! same clips. With the `Split` budget, the default fit and `SparseClip::Walk`
+//! the crate must equal SGLang at each stage; with the default budget,
+//! transformers' fit and the checkpoint's frame rule it must equal transformers.
 
 use std::collections::HashMap;
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::models::glm5_next::{
-    Glm5NextImageSpec, Glm5NextVideoBudget, Glm5NextVideoFit,
+    Glm5NextImageSpec, Glm5NextVideoBudget, Glm5NextVideoFit, Glm5NextVideoPrompt,
 };
 use dynamo_multimodal::processor::{
     DecodedMedia, Modality, PositionOutput, ProcessedItem, TensorData, TextEncoder,
@@ -23,10 +23,10 @@ use dynamo_multimodal::token_layout;
 use dynamo_multimodal::video::sample::{FrameRule, GlmWalk, SparseClip, plan_frames};
 
 /// Per case, the fields where SGLang differs from HF. SGLang resizes the
-/// frames itself (stretched to the canvas, uint8 bicubic) before HF's
-/// processor runs, so pixels differ everywhere; it splits the video budget
+/// frames itself (stretched to the canvas, or for GLM-5.4 padded, float
+/// bicubic) before HF's processor runs, so pixels differ everywhere; it splits the video budget
 /// across a request's videos; and HF keeps no frame of a clip under 0.5 s.
-const KNOWN_GAPS: [(&str, &[&str]); 7] = [
+const KNOWN_GAPS: [(&str, &[&str]); 8] = [
     ("fps30_3s", &["pixel_values_videos_blake3"]),
     ("odd_fill", &["pixel_values_videos_blake3"]),
     ("slow_source", &["pixel_values_videos_blake3"]),
@@ -35,6 +35,15 @@ const KNOWN_GAPS: [(&str, &[&str]); 7] = [
     ("budget_cut", &["pixel_values_videos_blake3"]),
     (
         "video_image_video",
+        &[
+            "video_grids",
+            "input_ids",
+            "video_spans",
+            "pixel_values_videos_blake3",
+        ],
+    ),
+    (
+        "glm_loop_pad",
         &[
             "video_grids",
             "input_ids",
@@ -97,13 +106,33 @@ struct Case {
     sglang_differs: Vec<String>,
 }
 
-/// The tokenizer's ids for each timestamp text, as the generator recorded them.
+/// The tokenizer's ids for each timestamp text, as the generator recorded them,
+/// between the ids of the video and image tokens in `tokenizer.json`. A decoded
+/// prompt is its ids as JSON.
 struct Recorded(HashMap<String, Vec<i32>>);
 
 impl TextEncoder for Recorded {
+    fn decode(&self, ids: &[i32]) -> dynamo_multimodal::Result<String> {
+        Ok(serde_json::json!(ids).to_string())
+    }
+
     fn encode(&self, text: &str) -> dynamo_multimodal::Result<Vec<i32>> {
-        (self.0.get(text).cloned())
-            .ok_or_else(|| MmError::invalid_input(format!("no recorded ids for {text:?}")))
+        if let Ok(ids) = serde_json::from_str(text) {
+            return Ok(ids);
+        }
+        let groups = (text.strip_prefix("<|begin_of_video|>"))
+            .and_then(|text| text.strip_suffix("<|end_of_video|>"))
+            .unwrap();
+        let mut ids = vec![154832];
+        for group in groups.split_inclusive(" seconds") {
+            let recorded = (group.strip_prefix("<|begin_of_image|><|image|><|end_of_image|>"))
+                .and_then(|timestamp| self.0.get(timestamp))
+                .ok_or_else(|| MmError::invalid_input(format!("no recorded ids for {group:?}")))?;
+            ids.extend([154830, 154854, 154831]);
+            ids.extend(recorded);
+        }
+        ids.push(154833);
+        Ok(ids)
     }
 }
 
@@ -132,11 +161,17 @@ fn grid(item: &ProcessedItem) -> Vec<i64> {
     grid.clone()
 }
 
-/// The fields of transformers' `Glm5NextVideoProcessor`.
+/// The fit of transformers' `Glm5NextVideoProcessor`.
 fn follow_hf(mut pixels: Glm5NextImageSpec) -> Glm5NextImageSpec {
     let video = pixels.planner.video.as_mut().unwrap();
     video.fit = Glm5NextVideoFit::Pad;
-    video.budget = Glm5NextVideoBudget::PerVideo;
+    video.prompt = Glm5NextVideoPrompt::Splice;
+    pixels
+}
+
+/// SGLang's budget, which splits `max_image_tokens` across a request's videos.
+fn follow_sglang(mut pixels: Glm5NextImageSpec) -> Glm5NextImageSpec {
+    pixels.planner.video.as_mut().unwrap().budget = Glm5NextVideoBudget::Split;
     pixels
 }
 
@@ -149,6 +184,7 @@ fn check(
     sparse_clip: SparseClip,
     want: &Reference,
 ) -> Result<(), MmError> {
+    let split = pixels.planner.video.as_ref().unwrap().budget == Glm5NextVideoBudget::Split;
     let spec = ProcessorSpec::Glm5NextImage(pixels);
     let Some(FrameRule::GlmWalk(walk)) = spec.frame_rule()? else {
         panic!("{name}: a glm5_next spec with video has a GLM walk");
@@ -194,11 +230,22 @@ fn check(
             }
         });
     }
+    let mut alone = Vec::new();
     for item in media.iter().filter(|m| m.modality() == Modality::Video) {
-        assert!(
-            matches!(family.process_item(item), Err(MmError::Unsupported { .. })),
-            "{name}: a video needs its request (process_items)"
-        );
+        let item = family.process_item(item);
+        if split {
+            assert!(
+                matches!(item, Err(MmError::Unsupported { .. })),
+                "{name}: a split video needs its request (process_items)"
+            );
+        } else {
+            let item = item?;
+            alone.push((
+                grid(&item),
+                item.feature_token_count,
+                digest(&f32_bytes(&item)),
+            ));
+        }
     }
 
     let items = family.process_items(&case.prompt_ids, &media)?;
@@ -214,6 +261,18 @@ fn check(
         want.pixel_values_videos_blake3,
         "{name}: pixel_values_videos"
     );
+    if !split {
+        let batch: Vec<_> = (videos.iter())
+            .map(|item| {
+                (
+                    grid(item),
+                    item.feature_token_count,
+                    digest(&f32_bytes(item)),
+                )
+            })
+            .collect();
+        assert_eq!(alone, batch, "{name}: process_item equals process_items");
+    }
 
     let layout = family.layout_with_text(
         &case.prompt_ids,
@@ -270,8 +329,14 @@ fn video_pipeline_matches_sglang_and_hf() {
         assert_eq!(pixels, want, "{name}: resolved pixel spec");
         assert!(case.sglang.mrope_blake3.is_some(), "{name}: SGLang M-RoPE");
 
-        check(name, &case, pixels.clone(), SparseClip::Walk, &case.sglang)
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        check(
+            name,
+            &case,
+            follow_sglang(pixels.clone()),
+            SparseClip::Walk,
+            &case.sglang,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
         let hf = follow_hf(pixels);
         match &case.hf {
             Outcome::Items(want) => check(

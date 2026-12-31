@@ -1,0 +1,50 @@
+name: multimodal-resize-kernels
+
+# The other jobs skip the AVX-512 VNNI and Arm dot-product tests when the
+# runner's CPU lacks the feature. Here a skipped test fails.
+on:
+  push:
+    branches:
+      - main
+      - "pull-request/[0-9]+"
+    paths:
+      - .github/workflows/multimodal-resize-kernels.yml
+      - multimodal/src/image/resize.rs
+      - multimodal/src/image/resize/**
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.cpu }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: avx512-vnni
+            runner: ubuntu-24.04
+          - cpu: arm-dot-product
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      DMM_REQUIRE_VNNI: "1"
+      DMM_REQUIRE_DOT: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Install Rust
+        run: rustup toolchain install
+      # Not every x86 runner has AVX-512 VNNI, so emulate the first server CPU with it.
+      - name: Install the Intel CPU emulator
+        if: ${{ matrix.cpu == 'avx512-vnni' }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sde.tar.xz" \
+            https://downloadmirror.intel.com/859732/sde-external-9.58.0-2025-06-16-lin.tar.xz
+          echo "f849acecad4c9b108259c643b2688fd65c35723cd23368abe5dd64b917cc18c0  $RUNNER_TEMP/sde.tar.xz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/sde"
+          tar -xf "$RUNNER_TEMP/sde.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/sde"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$RUNNER_TEMP/sde/sde64 -clx --" >> "$GITHUB_ENV"
+      - name: Test the resize kernels
+        run: cargo test --locked --release -p dynamo-multimodal --lib image::resize

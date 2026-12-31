@@ -5,15 +5,14 @@
 //! patches, and the `<t seconds>` expansion of `Qwen3VLProcessor`. Patchify
 //! and M-RoPE are shared with images in the parent module.
 
-use super::{MAX_RATIO, QwenVlProcessor, grid_tensor, patchify};
-use crate::execution;
+use super::{MAX_RATIO, QwenVlProcessor, grid_tensor};
 use crate::image::resize;
 use crate::processor::{
-    ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder,
+    ExpansionPart, Geometry, Modality, ProcessedItem, Tensor, TensorData, TextEncoder, try_vec,
 };
 use crate::video::VideoPixelBudget;
 use crate::video::sample::{CountRule, Rounding, UniformFrames};
-use crate::{MmError, Result};
+use crate::{MmError, Result, buffers, error_text, execution};
 
 /// The frames that HF's `Qwen3VLVideoProcessor.sample_frames` keeps at its
 /// class defaults. The registry resolves video only for a checkpoint that keeps
@@ -72,7 +71,7 @@ impl QwenVlProcessor {
         Ok(VideoPlan {
             size: (th, tw),
             grid: [dim(num_frames.div_ceil(tps))?, dim(th / ps)?, dim(tw / ps)?],
-            timestamps: frame_timestamps(frame_indices, fps, tps),
+            timestamps: frame_timestamps(frame_indices, fps, tps)?,
         })
     }
 
@@ -102,9 +101,9 @@ impl QwenVlProcessor {
             grid,
             timestamps,
         } = self.plan_video((h, w), frame_indices, fps)?;
-        let frames: Vec<&[u8]> = rgb.chunks_exact(h * w * 3).collect();
-        let frames: Vec<std::borrow::Cow<[u8]>> = execution::try_map(&frames, |&frame| {
-            Ok::<_, crate::MmError>(if (th, tw) == (h, w) {
+        let frames = try_vec(rgb.chunks_exact(h * w * 3))?;
+        let frames: Vec<std::borrow::Cow<[u8]>> = execution::try_map_items(&frames, |&frame| {
+            Ok(if (th, tw) == (h, w) {
                 frame.into()
             } else {
                 resize::try_resize_rgb(frame, h, w, th, tw, resize::Resample::AtenU8)?.into()
@@ -117,18 +116,23 @@ impl QwenVlProcessor {
             sizing.temporal_patch_size,
         );
         let padded = num_frames.div_ceil(tps) * tps;
-        let padded_frames: Vec<&[u8]> = (0..padded)
-            .map(|t| &*frames[t.min(num_frames - 1)])
-            .collect();
+        let padded_frames = try_vec((0..padded).map(|t| &*frames[t.min(num_frames - 1)]))?;
         let num_patches = grid.iter().map(|&g| g as usize).product::<usize>();
+        let feature = lut.patchify(&padded_frames, (th, tw), (ps, m, tps))?;
+        drop(padded_frames);
+        for frame in frames {
+            if let std::borrow::Cow::Owned(frame) = frame {
+                buffers::give_back(frame);
+            }
+        }
         Ok(ProcessedItem {
             modality: Modality::Video,
             feature_token_count: num_patches / (m * m),
             feature: Tensor {
-                shape: vec![num_patches, 3 * tps * ps * ps],
-                data: TensorData::F32(patchify(&padded_frames, (th, tw), (ps, m, tps), lut)),
+                shape: try_vec([num_patches, 3 * tps * ps * ps])?,
+                data: TensorData::F32(feature),
             },
-            aux: vec![grid_tensor("video_grid_thw", grid)],
+            aux: try_vec([grid_tensor("video_grid_thw", grid)?])?,
             geometry: Some(Geometry::TimedGrid { grid, timestamps }),
         })
     }
@@ -169,12 +173,11 @@ pub(super) struct VideoPlan {
 }
 
 /// `Qwen3VLProcessor._calculate_timestamps`.
-fn frame_timestamps(frame_indices: &[u64], fps: f64, tps: usize) -> Vec<f64> {
+fn frame_timestamps(frame_indices: &[u64], fps: f64, tps: usize) -> Result<Vec<f64>> {
     let last = frame_indices.len() - 1;
     let seconds = |i: usize| frame_indices[i.min(last)] as f64 / fps;
-    (0..frame_indices.len().div_ceil(tps))
-        .map(|g| (seconds(g * tps) + seconds(g * tps + tps - 1)) / 2.0)
-        .collect()
+    let groups = 0..frame_indices.len().div_ceil(tps);
+    try_vec(groups.map(|g| (seconds(g * tps) + seconds(g * tps + tps - 1)) / 2.0))
 }
 /// HF's video `smart_resize` (`Qwen3VLVideoProcessor`): like [`smart_resize`](super::smart_resize)
 /// but the pixel budget bounds the whole clip, `t_bar * h_bar * w_bar`, where
@@ -224,9 +227,9 @@ pub fn smart_video_resize(
     }
     let ratio = h.max(w) / h.min(w);
     if ratio > MAX_RATIO {
-        return Err(MmError::invalid_input(format!(
+        return Err(MmError::invalid_input(error_text(format_args!(
             "absolute aspect ratio must be smaller than {MAX_RATIO}, got {ratio}"
-        )));
+        ))));
     }
     let mut h_bar = ((h / f).round_ties_even() * f) as usize;
     let mut w_bar = ((w / f).round_ties_even() * f) as usize;
@@ -992,5 +995,155 @@ mod tests {
             "empty range"
         );
         assert!(positions(&[&[(1, 2)], &[(3, 4), (6, 7)]]).is_ok());
+    }
+
+    /// A 4x4 clip of one temporal patch, labeled `<0.5 seconds>`, and a 4x4
+    /// image. Each takes one feature token.
+    fn clip_and_image() -> [QwenVlMedia<'static>; 2] {
+        let clip = QwenVlMedia::Video {
+            width: 4,
+            height: 4,
+            frame_indices: &[0, 2],
+            fps: 2.0,
+        };
+        let image = QwenVlMedia::Image {
+            width: 4,
+            height: 4,
+        };
+        [clip, image]
+    }
+
+    /// The expanded prompt of `layout`, with the feature counts that it holds.
+    fn expanded(
+        ids: &[i32],
+        layout: &crate::processor::TokenLayout,
+    ) -> crate::token_layout::ExpandedPrompt {
+        let counts: Vec<usize> = (layout.segments.iter())
+            .filter_map(|segment| match segment {
+                Segment::Media { expansion, .. } => Some(
+                    (expansion.iter())
+                        .map(|part| match part {
+                            ExpansionPart::Feature { n, .. } => *n,
+                            _ => 0,
+                        })
+                        .sum(),
+                ),
+                Segment::Text(_) => None,
+            })
+            .collect();
+        crate::token_layout::apply_layout(ids, layout, &counts, usize::MAX).unwrap()
+    }
+
+    /// At one id per item, `video_layout_at` is `video_layout`. At the three
+    /// ids of a wrapped video, the same expansion replaces the wrappers too.
+    #[test]
+    fn video_layout_at_replaces_the_named_ranges() {
+        let proc = QwenVlProcessor::new(video_spec()).unwrap();
+        let media = clip_and_image();
+        let at = |ids: &[i32], placeholders: &[std::ops::Range<usize>]| {
+            let layout = proc.video_layout_at(ids, placeholders, &media, &Bytes);
+            expanded(ids, &layout.unwrap())
+        };
+        // The video id 2 alone, and between `<|vision_start|>` 3 and `<|vision_end|>` 4.
+        let bare = [7, 2, 8, 1, 9];
+        let wrapped = [7, 3, 2, 4, 8, 1, 9];
+
+        let reference = expanded(&bare, &proc.video_layout(&bare, &media, &Bytes).unwrap());
+        let mut ids = vec![7];
+        ids.extend(Bytes.encode("<0.5 seconds>").unwrap());
+        ids.extend([3, 2, 4, 8, 1, 9]);
+        assert_eq!(reference.input_ids, ids);
+
+        let one_id = at(&bare, &[1..2, 3..4]);
+        assert_eq!(
+            (&one_id.input_ids, &one_id.offsets, &one_id.feature_ranges),
+            (
+                &reference.input_ids,
+                &reference.offsets,
+                &reference.feature_ranges
+            )
+        );
+        let three_ids = at(&wrapped, &[1..4, 5..6]);
+        assert_eq!(
+            (
+                &three_ids.input_ids,
+                &three_ids.offsets,
+                &three_ids.feature_ranges
+            ),
+            (
+                &reference.input_ids,
+                &reference.offsets,
+                &reference.feature_ranges
+            )
+        );
+        // `video_layout` replaces the video id of that prompt and keeps the wrappers.
+        let kept = expanded(
+            &wrapped,
+            &proc.video_layout(&wrapped, &media, &Bytes).unwrap(),
+        );
+        assert_eq!(kept.input_ids.len(), reference.input_ids.len() + 2);
+    }
+
+    /// An image id and a video id outside the named ranges are text.
+    #[test]
+    fn video_layout_at_copies_the_ids_outside_the_ranges() {
+        let proc = QwenVlProcessor::new(video_spec()).unwrap();
+        let [clip, _] = clip_and_image();
+        let clips = [clip, clip];
+        // The image id 1 and the video id 2, then two wrapped videos.
+        let ids = [1, 2, 7, 3, 2, 4, 8, 3, 2, 4];
+        let wrapped: &[i32] = &[3, 2, 4];
+        let positions =
+            crate::token_layout::placeholder_positions(&ids, &[wrapped, wrapped]).unwrap();
+        assert_eq!(positions, [3..6, 7..10]);
+        let layout = proc.video_layout_at(&ids, &positions, &clips, &Bytes);
+
+        let one = expanded(&[2], &proc.video_layout(&[2], &[clip], &Bytes).unwrap());
+        let mut want = vec![1, 2, 7];
+        want.extend(&one.input_ids);
+        want.push(8);
+        want.extend(&one.input_ids);
+        assert_eq!(expanded(&ids, &layout.unwrap()).input_ids, want);
+        // `video_layout` reads four placeholders there.
+        assert!(proc.video_layout(&ids, &clips, &Bytes).is_err());
+    }
+
+    #[test]
+    fn video_layout_at_checks_the_ranges_before_planning() {
+        // Planning this video fails: its fps is zero.
+        let video = QwenVlMedia::Video {
+            width: 4,
+            height: 4,
+            frame_indices: &[0, 1],
+            fps: 0.0,
+        };
+        let proc = QwenVlProcessor::new(video_spec()).unwrap();
+        let message = |placeholders: &[std::ops::Range<usize>]| {
+            let videos = [video, video];
+            match proc.video_layout_at(&[7, 2, 8, 2], placeholders, &videos, &Bytes) {
+                Err(MmError::InvalidInput { message, .. }) => message,
+                _ => panic!("expected InvalidInput"),
+            }
+        };
+        assert_eq!(
+            message(&[]),
+            "prompt has 0 media placeholder(s) but 2 media item(s)"
+        );
+        let refused = |item: usize, range: std::ops::Range<usize>| {
+            format!(
+                "media placeholder {item} at {range:?} is empty, ends past the prompt, or \
+                 starts before the end of the one before it"
+            )
+        };
+        // An empty range, one past the prompt, one that overlaps the range
+        // before it, and one that comes before it.
+        assert_eq!(message(&[1..2, 3..3]), refused(1, 3..3));
+        assert_eq!(message(&[1..2, 3..5]), refused(1, 3..5));
+        assert_eq!(message(&[0..2, 1..4]), refused(1, 1..4));
+        assert_eq!(message(&[3..4, 1..2]), refused(1, 1..2));
+        assert_eq!(
+            message(&[1..2, 3..4]),
+            "qwen_vl: video fps must be a positive finite number"
+        );
     }
 }

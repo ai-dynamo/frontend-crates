@@ -4,6 +4,49 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [0.2.58](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.57...dynamo-multimodal-v0.2.58) - 2026-12-31
+
+### Features
+
+- *(multimodal)* Mark image entries that a host must not flatten ([#918](https://github.com/ai-dynamo/frontend-crates/pull/918))
+
+## [0.2.57](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.56...dynamo-multimodal-v0.2.57) - 2026-12-30
+
+### Bug fixes
+
+- *(multimodal)* Size Nemotron video frames like the checkpoint ([#919](https://github.com/ai-dynamo/frontend-crates/pull/919))
+
+### Features
+
+- *(multimodal)* Add MiniMax-M3 image token planner ([#802](https://github.com/ai-dynamo/frontend-crates/pull/802))
+- *(multimodal)* Decode more image and audio formats ([#873](https://github.com/ai-dynamo/frontend-crates/pull/873))
+- *(multimodal)* Host-named placeholders and the image marker ([#857](https://github.com/ai-dynamo/frontend-crates/pull/857))
+- *(multimodal)* Typed fetch errors, ranged fetch, opt-in env proxies ([#848](https://github.com/ai-dynamo/frontend-crates/pull/848))
+
+## [0.2.56](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.55...dynamo-multimodal-v0.2.56) - 2026-12-30
+
+### Features
+
+- *(multimodal)* Resolve GLM-5.4 images and video ([#902](https://github.com/ai-dynamo/frontend-crates/pull/902))
+
+## [0.2.55](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.54...dynamo-multimodal-v0.2.55) - 2026-12-28
+
+### Features
+
+- *(multimodal)* Add missing entries, engine fields and layout facts ([#843](https://github.com/ai-dynamo/frontend-crates/pull/843))
+
+## [0.2.54](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.53...dynamo-multimodal-v0.2.54) - 2026-12-28
+
+### Features
+
+- *(multimodal)* Add a support check, engine fields and EXIF switch ([#809](https://github.com/ai-dynamo/frontend-crates/pull/809))
+
+### Performance
+
+- *(multimodal)* Log-mel 16 frames per pass, direct WAV PCM decode ([#893](https://github.com/ai-dynamo/frontend-crates/pull/893))
+- *(multimodal)* Write preprocessor outputs into pooled buffers ([#892](https://github.com/ai-dynamo/frontend-crates/pull/892))
+- *(multimodal)* Add x86 and Arm resize kernels with exact output ([#891](https://github.com/ai-dynamo/frontend-crates/pull/891))
+
 ## [0.2.53](https://github.com/ai-dynamo/frontend-crates/compare/dynamo-multimodal-v0.2.52...dynamo-multimodal-v0.2.53) - 2026-12-23
 
 ### Performance
