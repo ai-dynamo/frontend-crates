@@ -10,6 +10,8 @@ use crate::structural_tag::wire::{
     ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, SequenceFormat, TagFormat,
     TagsWithSeparatorFormat,
 };
+use anyhow::Context;
+use dynamo_structural_tag::schema::{canonicalize_local_refs, normalize_glm_all_of};
 use serde_json::Value;
 
 /// Structural-tag grammar for flat, repeated tool-call formats.
@@ -134,12 +136,39 @@ fn is_closed_empty_object(schema: &Value) -> bool {
 }
 
 impl TemplatedToolCallFormat {
+    fn build_tool_tag(
+        &self,
+        tool: &Tool,
+        policy: &ResolvedToolCallingPolicy<'_>,
+        tool_arguments_any_order: bool,
+        leading_prefix: &str,
+    ) -> anyhow::Result<TagFormat> {
+        let json_schema = if matches!(self.arguments_style, JsonSchemaStyle::GlmXml) {
+            let mut declared = declared_tool_schema(tool, policy.schema_mode);
+            if declared.is_object() {
+                declared = normalize_glm_all_of(declared)
+                    .with_context(|| format!("GLM tool `{}`", tool.name))?;
+            }
+            canonicalize_local_refs(declared)
+        } else {
+            resolve_tool_schema(tool, policy.schema_mode)
+        };
+        Ok(self.tool_tag(
+            tool,
+            policy,
+            tool_arguments_any_order,
+            leading_prefix,
+            json_schema,
+        ))
+    }
+
     fn tool_tag(
         &self,
         tool: &Tool,
         policy: &ResolvedToolCallingPolicy<'_>,
         tool_arguments_any_order: bool,
         leading_prefix: &str,
+        json_schema: Value,
     ) -> TagFormat {
         let mut begin = String::with_capacity(
             leading_prefix.len()
@@ -152,7 +181,6 @@ impl TemplatedToolCallFormat {
         begin.push_str(&tool.name);
         begin.push_str(self.tool_call_begin_suffix);
 
-        let json_schema = resolve_tool_schema(tool, policy.schema_mode);
         if matches!(self.arguments_style, JsonSchemaStyle::QwenXml) {
             use dynamo_structural_tag::format as native;
             let content = if is_closed_empty_object(&json_schema) {
@@ -201,7 +229,27 @@ impl TemplatedToolCallFormat {
         policy
             .tools
             .iter()
-            .map(|tool| self.tool_tag(tool, policy, tool_arguments_any_order, ""))
+            .map(|tool| {
+                self.tool_tag(
+                    tool,
+                    policy,
+                    tool_arguments_any_order,
+                    "",
+                    resolve_tool_schema(tool, policy.schema_mode),
+                )
+            })
+            .collect()
+    }
+
+    fn build_tool_tags(
+        &self,
+        policy: &ResolvedToolCallingPolicy<'_>,
+        tool_arguments_any_order: bool,
+    ) -> anyhow::Result<Vec<TagFormat>> {
+        policy
+            .tools
+            .iter()
+            .map(|tool| self.build_tool_tag(tool, policy, tool_arguments_any_order, ""))
             .collect()
     }
 }
@@ -248,7 +296,7 @@ impl ToolCallGrammar for TemplatedToolCallFormat {
 
         let format = triggered_calls_format(
             self.tool_call_trigger,
-            self.tool_tags(policy, tool_arguments_any_order),
+            self.build_tool_tags(policy, tool_arguments_any_order)?,
             self.reasoning_begin,
             self.reasoning_end,
             self.free_text_excludes,
@@ -279,16 +327,16 @@ impl ToolCallGrammar for TemplatedToolCallFormat {
                 policy.tools.len() == 1,
                 "named policy must contain exactly one tool"
             );
-            return Ok(Format::Tag(self.tool_tag(
+            return Ok(Format::Tag(self.build_tool_tag(
                 policy.tools[0],
                 policy,
                 tool_arguments_any_order,
                 self.first_tool_call_prefix,
-            )));
+            )?));
         }
 
         let calls = Format::TagsWithSeparator(TagsWithSeparatorFormat {
-            tags: self.tool_tags(policy, tool_arguments_any_order),
+            tags: self.build_tool_tags(policy, tool_arguments_any_order)?,
             separator: self.tool_call_separator.to_string(),
             at_least_one: true,
             stop_after_first: policy.stop_after_first(),

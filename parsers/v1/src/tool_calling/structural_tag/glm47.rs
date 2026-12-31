@@ -7,7 +7,7 @@
 use std::{collections::HashSet, sync::LazyLock};
 
 use anyhow::Context;
-use dynamo_structural_tag::schema::canonicalize_local_refs;
+use dynamo_structural_tag::schema::{canonicalize_local_refs, normalize_glm_all_of};
 use serde_json::{Value, json};
 
 use super::builder::{ToolCallFormatBuildContext, declared_tool_schema, resolve_tools_to_include};
@@ -175,7 +175,7 @@ fn glm_schema(mut schema: Value) -> anyhow::Result<Value> {
             }
         }
     }
-    Ok(schema)
+    normalize_glm_all_of(schema)
 }
 
 pub(crate) fn build_glm47(ctx: &ToolCallFormatBuildContext<'_>) -> anyhow::Result<Option<Value>> {
@@ -427,6 +427,29 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn normalizes_finite_all_of_after_inlining_a_reference() {
+        let schema = json!({
+            "type": "object",
+            "$defs": {"Mode": {"allOf": [{"const": "auto"}, {"minLength": 0}]}},
+            "properties": {"mode": {"$ref": "#/$defs/Mode", "description": "Mode"}}
+        });
+        assert_eq!(
+            glm_schema(schema).unwrap()["properties"]["mode"],
+            json!({"const": "auto", "description": "Mode"})
+        );
+    }
+
+    #[test]
+    fn rejects_unsatisfiable_finite_all_of() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"mode": {"allOf": [{"const": "auto"}, {"minLength": 10}]}}
+        });
+        let error = glm_schema(schema).unwrap_err().to_string();
+        assert!(error.contains("no valid finite candidates"), "{error}");
     }
 
     #[test]

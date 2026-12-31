@@ -17,6 +17,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "../../../tests/glm47_schema_matrix.rs"]
+mod glm_matrix;
+
 struct Case {
     id: String,
     family: &'static str,
@@ -684,6 +687,78 @@ fn run_xgrammar(requests: Vec<Value>) -> Vec<Value> {
     let results: Vec<Value> = serde_json::from_slice(&output.stdout).expect("worker JSON");
     assert_eq!(results.len(), expected_count, "worker skipped cases");
     results
+}
+
+#[test]
+#[ignore = "requires lean Python verifier; see tests/check_structural_tag_xgrammar.py"]
+fn glm_finite_all_of_xgrammar() {
+    let builder = structural_tag_builder_for_family("glm47").unwrap();
+    let build = |parameters| {
+        let tools = [Tool {
+            name: "probe".into(),
+            description: None,
+            strict: Some(true),
+            parameters,
+        }];
+        builder
+            .build(&StructuralTagContext {
+                tools: &tools,
+                tool_choice: StructuralTagToolChoice::Named("probe"),
+                parallel_tool_calls: Some(false),
+                schema_mode: StructuralTagSchemaMode::Auto,
+                structured_output_schema: None,
+                starts_in_reasoning: false,
+            })
+            .unwrap()
+            .unwrap()
+    };
+    let mut requests = Vec::new();
+    let mut expected = Vec::new();
+    let mut add = |id, grammar: &Value, raw: &str, accepted| {
+        requests.push(json!({"id": id, "grammar": grammar, "input": glm_matrix::wire(raw)}));
+        expected.push((id, accepted, accepted));
+    };
+    for (label, schema, samples) in [
+        (
+            "const",
+            json!({"allOf": [{"const": "auto"}, {"minLength": 0}]}),
+            &[("automatic", false)][..],
+        ),
+        (
+            "enum",
+            json!({"allOf": [{"minLength": 4}, {"enum": ["off", "auto", "manual"]}]}),
+            &[("auto", true), ("manual", true), ("off", false)][..],
+        ),
+    ] {
+        let grammar = build(json!({
+            "type": "object", "properties": {"value": schema},
+            "required": ["value"], "additionalProperties": false
+        }));
+        for &(raw, accepted) in samples {
+            add(
+                format!("glm47/allOf/{label}/{raw}"),
+                &grammar,
+                raw,
+                accepted,
+            );
+        }
+    }
+
+    let mut probes = 0;
+    for case in glm_matrix::cases()
+        .into_iter()
+        .filter(|case| case.name.ends_with("_allof"))
+    {
+        probes += 1;
+        let grammar = build(case.parameters());
+        let id = format!("glm47/allOf/{}", case.name);
+        add(format!("{id}/valid"), &grammar, &case.raw, true);
+        for (index, raw) in case.invalid_raw.iter().enumerate() {
+            add(format!("{id}/invalid-{index}"), &grammar, raw, false);
+        }
+    }
+    assert_eq!(probes, 10);
+    check_cases(&run_xgrammar(requests), &expected);
 }
 
 #[test]
