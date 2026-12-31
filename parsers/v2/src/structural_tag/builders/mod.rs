@@ -30,7 +30,7 @@ use super::policy::{
 };
 use super::wire::{
     AnyTextFormat, ConstStringFormat, Format, JsonSchemaFormat, JsonSchemaStyle, OrFormat,
-    SequenceFormat, StructuralTag, TagFormat, TriggeredTagsFormat,
+    SequenceFormat, StructuralTag, TagFormat, TriggeredTagsFormat, open_embedded_arrays,
 };
 use super::{PromptChannel, ReasoningBoundary, StructuralTagContext, StructuralTagOptions};
 
@@ -151,7 +151,7 @@ impl StructuralTagBuilder {
         if exclude_special_tokens {
             super::wire::reserve_v41_closing_prefix(&mut format);
         }
-        let format = if options.reasoning_boundary == ReasoningBoundary::StructuralTag {
+        let mut format = if options.reasoning_boundary == ReasoningBoundary::StructuralTag {
             wrap_reasoning_if_needed(
                 context.starts_in_reasoning,
                 grammar,
@@ -161,6 +161,7 @@ impl StructuralTagBuilder {
         } else {
             format
         };
+        open_embedded_arrays(&mut format);
         serialize(StructuralTag { format }).map(Some)
     }
 }

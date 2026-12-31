@@ -191,7 +191,11 @@ pub(crate) fn build_glm47(ctx: &ToolCallFormatBuildContext<'_>) -> anyhow::Resul
             Ok(json!({
                 "type": "tag",
                 "begin": format!("{TOOL_CALL_BEGIN}{}", tool.name),
-                "content": {"type": "json_schema", "json_schema": schema, "style": "glm_xml"},
+                "content": {
+                    "type": "json_schema",
+                    "json_schema": dynamo_structural_tag::open_arrays_without_items(schema),
+                    "style": "glm_xml",
+                },
                 "end": TOOL_CALL_END,
             }))
         })

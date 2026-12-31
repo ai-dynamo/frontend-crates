@@ -220,7 +220,7 @@ mod local_validation {
 }
 
 /// Keys that hold reusable definitions, at the root or inside a subschema.
-const DEFINITION_KEYS: [&str; 2] = ["$defs", "definitions"];
+pub(super) const DEFINITION_KEYS: [&str; 2] = ["$defs", "definitions"];
 
 /// Deeper schemas are returned as written (a grammar backend bounds them too).
 const MAX_DEPTH: usize = 64;
@@ -248,7 +248,7 @@ pub fn canonicalize_local_refs(mut schema: Value) -> Value {
 }
 
 /// A pointer path from the root, one decoded key or array index per segment.
-type Path = Vec<String>;
+pub(super) type Path = Vec<String>;
 
 /// Every `$ref` site and definition container in the schema.
 #[derive(Default)]
@@ -374,7 +374,7 @@ impl Survey {
 
 /// How a keyword's value relates to the schema that holds it.
 #[derive(Clone, Copy)]
-enum KeywordKind {
+pub(super) enum KeywordKind {
     /// Literal instance data: never a schema, even when a `$ref` points into
     /// it (`const`, `enum`, `default`, `examples`, `$ref` itself).
     Instance,
@@ -392,7 +392,7 @@ enum KeywordKind {
 
 /// Classify a keyword per JSON Schema (draft 2020-12 plus the draft-04/07
 /// spellings tool schemas still use). Unknown keywords are annotations.
-fn keyword_kind(key: &str, value: &Value) -> KeywordKind {
+pub(super) fn keyword_kind(key: &str, value: &Value) -> KeywordKind {
     match key {
         "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas" => {
             KeywordKind::SchemaMap
@@ -716,6 +716,45 @@ fn is_plain_identifier(name: &str) -> bool {
 
 fn is_plain_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')
+}
+
+/// Resolve both standard and backend-local spellings, rejecting unsafe targets.
+pub(super) fn local_ref_targets<'a>(
+    root: &'a Value,
+    reference: &str,
+) -> Option<Vec<(Path, &'a Value)>> {
+    if reference == "#" {
+        return Some(vec![(Vec::new(), root)]);
+    }
+
+    let decoded = decode_local_ref(reference);
+    let literal = literal_segments(reference).filter(|path| Some(path) != decoded.as_ref());
+    let mut targets = Vec::new();
+    for mut path in decoded.into_iter().chain(literal) {
+        let Some(node) = node_at(root, &path) else {
+            continue;
+        };
+        if !(node.is_object() || node.is_boolean()) || !is_schema_position(root, &path) {
+            return None;
+        }
+        // Alternate index spellings still refer to the same path for the veto.
+        let mut parent = root;
+        for segment in &mut path {
+            if parent.is_array() {
+                *segment = segment.parse::<usize>().ok()?.to_string();
+            }
+            parent = node_at(parent, std::slice::from_ref(segment))?;
+        }
+        targets.push((path, node));
+    }
+    (!targets.is_empty()).then_some(targets)
+}
+
+pub(super) fn schema_object_at_mut<'a>(
+    root: &'a mut Value,
+    path: &[String],
+) -> Option<&'a mut serde_json::Map<String, Value>> {
+    node_at_mut(root, path)?.as_object_mut()
 }
 
 /// The decoded segments of a local reference (`#/a/b`), or `None` when the

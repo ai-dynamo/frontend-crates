@@ -239,39 +239,54 @@ pub(super) fn import_tag(
 /// that declares `minLength`/`maxLength` stays unguarded: XGrammar drops those bounds
 /// while `excludes` is active (mlc-ai/xgrammar#912).
 pub(super) fn reserve_v41_closing_prefix(format: &mut Format) {
-    match format {
-        Format::JsonSchema(schema) => {
-            if matches!(schema.style, JsonSchemaStyle::DeepseekV41Xml)
-                && !declares_length_bounds(&schema.json_schema)
-            {
-                schema.excludes.push("</｜".to_string());
-            }
+    visit_json_schemas(format, &mut |schema| {
+        if matches!(schema.style, JsonSchemaStyle::DeepseekV41Xml)
+            && !declares_length_bounds(&schema.json_schema)
+        {
+            schema.excludes.push("</｜".to_string());
         }
-        Format::Tag(tag) => reserve_v41_closing_prefix(&mut tag.content),
+    });
+}
+
+pub(super) fn open_embedded_arrays(format: &mut Format) {
+    visit_json_schemas(format, &mut |schema| {
+        // M3 uses omitted items to select its native XML item grammar.
+        if !matches!(schema.style, JsonSchemaStyle::MinimaxM3Xml) {
+            schema.json_schema = dynamo_structural_tag::open_arrays_without_items(std::mem::take(
+                &mut schema.json_schema,
+            ));
+        }
+    });
+}
+
+fn visit_json_schemas(format: &mut Format, visit: &mut impl FnMut(&mut JsonSchemaFormat)) {
+    match format {
+        Format::JsonSchema(schema) => visit(schema),
+        Format::Tag(tag) => visit_json_schemas(&mut tag.content, visit),
         Format::TriggeredTags(tags) => {
             for tag in &mut tags.tags {
-                reserve_v41_closing_prefix(&mut tag.content);
+                visit_json_schemas(&mut tag.content, visit);
             }
         }
         Format::TagsWithSeparator(tags) => {
             for tag in &mut tags.tags {
-                reserve_v41_closing_prefix(&mut tag.content);
+                visit_json_schemas(&mut tag.content, visit);
             }
         }
         Format::Sequence(sequence) => {
             for element in &mut sequence.elements {
-                reserve_v41_closing_prefix(element);
+                visit_json_schemas(element, visit);
             }
         }
         Format::Or(alternatives) => {
             for element in &mut alternatives.elements {
-                reserve_v41_closing_prefix(element);
+                visit_json_schemas(element, visit);
             }
         }
         Format::Optional(nested) | Format::Star(nested) => {
-            reserve_v41_closing_prefix(&mut nested.content);
+            visit_json_schemas(&mut nested.content, visit);
         }
-        Format::Repeat(repeat) => reserve_v41_closing_prefix(&mut repeat.content),
+        Format::Repeat(repeat) => visit_json_schemas(&mut repeat.content, visit),
         Format::ConstString(_)
         | Format::Regex(_)
         | Format::AnyText(_)

@@ -3,6 +3,7 @@
 
 //! Public structural tag builder API used by the Dynamo preprocessor.
 
+use dynamo_structural_tag::open_embedded_arrays;
 use dynamo_structural_tag::schema::canonicalize_local_refs;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -204,7 +205,10 @@ impl StructuralTagBuilder {
         structural_tag
             .map(|tag| self.wrap_reasoning_prefix_if_needed(ctx, tag))
             .transpose()?
-            .map(|tag| serde_json::to_value(tag).map_err(Into::into))
+            .map(|mut tag| {
+                open_embedded_arrays(&mut tag.format);
+                serde_json::to_value(tag).map_err(Into::into)
+            })
             .transpose()
     }
 

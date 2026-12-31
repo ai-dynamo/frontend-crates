@@ -78,6 +78,7 @@ _V2_QUOTE_POLICY = ["parsers/v2/tests/shared/quote_policy.rs"]
 # Keep in step with the [[test]] entries in parsers/v2/Cargo.toml.
 _V2_EXPLICIT_TESTS = {
     "structural_tag_xgrammar": "tests/registry/structural_tag_xgrammar.rs",
+    "structural_tag_open_arrays": "tests/registry/structural_tag_open_arrays.rs",
     "harmony_continuation_allocations": "tests/gpt_oss/harmony_continuation_allocations.rs",
     "native_text_allocations": "tests/shared/native_text_allocations.rs",
     "gemma4_native_recovery": "tests/gemma4/gemma4_native_recovery.rs",
@@ -272,7 +273,7 @@ workspace_crate(
     crate_features = ["harmony"],
     deps = [":parsers_structural-tag"],
     rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"],
-    tests = ["structural_tag_xgrammar"],
+    tests = ["structural_tag_xgrammar", "structural_tag_open_arrays"],
     unit_test = False,
     doc_test = False,
     test_args = ["--ignored"],

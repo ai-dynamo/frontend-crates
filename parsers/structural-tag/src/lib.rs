@@ -7,8 +7,11 @@ pub mod ergo;
 pub mod format;
 pub mod kimi_k2;
 pub mod kimi_k3;
+mod open_arrays;
 pub mod qwen_xml;
 pub mod schema;
+
+pub use open_arrays::{open_arrays_without_items, open_embedded_arrays};
 
 /// A selected tool with its resolved argument constraint (`true` means relaxed).
 pub struct Tool<'a> {
