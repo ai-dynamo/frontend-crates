@@ -8,7 +8,7 @@
 //! used by Dynamo for tool-call guided decoding. The types serialize to the JSON
 //! shape expected by xgrammar backends.
 
-use serde::ser::SerializeMap;
+use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
@@ -57,6 +57,38 @@ pub enum Format {
     Or(OrFormat),
     /// `{"type": "star", "content": ...}`
     Star(StarFormat),
+}
+
+impl Format {
+    pub(crate) fn visit_json_schemas(&mut self, visit: &mut impl FnMut(&mut JsonSchemaFormat)) {
+        match self {
+            Self::JsonSchema(schema) => visit(schema),
+            Self::Tag(tag) => tag.content.visit_json_schemas(visit),
+            Self::TriggeredTags(tags) => {
+                for tag in &mut tags.tags {
+                    tag.content.visit_json_schemas(visit);
+                }
+            }
+            Self::TagsWithSeparator(tags) => {
+                for tag in &mut tags.tags {
+                    tag.content.visit_json_schemas(visit);
+                }
+            }
+            Self::Sequence(sequence) => {
+                for element in &mut sequence.elements {
+                    element.visit_json_schemas(visit);
+                }
+            }
+            Self::Or(or) => {
+                for element in &mut or.elements {
+                    element.visit_json_schemas(visit);
+                }
+            }
+            Self::Optional(optional) => optional.content.visit_json_schemas(visit),
+            Self::Star(star) => star.content.visit_json_schemas(visit),
+            Self::AnyTokens(_) | Self::AnyText(_) | Self::ConstString(_) | Self::Regex(_) => {}
+        }
+    }
 }
 
 /// `tag` format: `begin + content + end`.
@@ -123,13 +155,23 @@ pub enum JsonSchemaStyle {
 }
 
 /// `json_schema` content format.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct JsonSchemaFormat {
     /// Full schema object, or `true` for unconstrained JSON.
     pub json_schema: Value,
 
     /// Output style for generated arguments.
     pub style: JsonSchemaStyle,
+}
+
+impl Serialize for JsonSchemaFormat {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let schema = crate::open_arrays::opened_schema(&self.json_schema);
+        let mut state = serializer.serialize_struct("JsonSchemaFormat", 2)?;
+        state.serialize_field("json_schema", schema.as_ref())?;
+        state.serialize_field("style", &self.style)?;
+        state.end()
+    }
 }
 
 /// `any_tokens` format: match zero or more tokens, excluding specific ones.
@@ -266,6 +308,41 @@ mod tests {
 
         let value = serde_json::to_value(&format).unwrap();
         assert_eq!(value["style"], "qwen_xml");
+    }
+
+    #[test]
+    fn kimi_builders_serialize_open_array_items() {
+        let parameters = json!({"type":"object", "required":["labels"],
+            "properties":{"labels":{"type":"array", "maxItems":2}}});
+        let tools = [crate::Tool {
+            name: "record",
+            parameters: &parameters,
+        }];
+        let k2 = serde_json::to_value(crate::kimi_k2::build(&tools, false, true, true).unwrap())
+            .unwrap();
+        let k3 = serde_json::to_value(
+            crate::kimi_k3::build(
+                &tools,
+                true,
+                true,
+                Format::ConstString(ConstStringFormat {
+                    value: String::new(),
+                }),
+                false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let k2_leaf = &k2["format"]["elements"][1]["content"]["elements"][2];
+        let k3_call = &k3["format"]["elements"][3]["content"]["tags"][0];
+        let k3_leaf = &k3_call["content"]["elements"][2]["elements"][0]["content"];
+        let expected = json!({"type":"array", "maxItems":2, "items":{}});
+        assert_eq!(k2_leaf["json_schema"]["properties"]["labels"], expected);
+        assert_eq!(k3_leaf["json_schema"], expected);
+        for leaf in [k2_leaf, k3_leaf] {
+            assert_eq!(leaf["type"], "json_schema");
+            assert_eq!(leaf["style"], "json");
+        }
     }
 
     #[test]

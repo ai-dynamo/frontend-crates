@@ -811,10 +811,16 @@ def test_ci_task_graph_matches_repository_readers():
             "parsers/v2/src/tool_calling/qwen3_coder.rs"} <= compat
     xgrammar_inputs = {"parsers/v2/tests/check_structural_tag_xgrammar.py",
                        "conformance/utils/structural-tag-requirements.in"}
-    for target in ("parsers_v1_unit_test", "parsers_v2_structural_tag_xgrammar",
-                   "parsers_v2_xgrammar_structural_tag_xgrammar",
-                   "parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar"):
-        assert xgrammar_inputs <= sources(f"//:{target}"), target
+    runner = "parsers/v2/tests/registry/xgrammar_runner.rs"
+    assert {"parsers/v2/tests/registry/structural_tag_open_arrays.rs", runner} <= compat
+    assert xgrammar_inputs <= sources("//:parsers_v1_unit_test")
+    for variant in ("", "_xgrammar", "_xgrammar_0_2_7"):
+        for test in ("structural_tag_xgrammar", "structural_tag_open_arrays"):
+            target = f"//:parsers_v2{variant}_{test}"
+            inputs = sources(target)
+            assert runner in inputs, target
+            if variant or test == "structural_tag_xgrammar":
+                assert xgrammar_inputs <= inputs, target
     assert {"parsers/v2/CUSTOM_PARSERS.md"} <= sources("//:parsers_v2_vendor_parser_example")
     reasoning = "parsers/v1/src/reasoning/"
     families = ("gemma4", "granite", "minimax_append_think")

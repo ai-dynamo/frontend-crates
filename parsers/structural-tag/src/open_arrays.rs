@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value};
 
 use crate::format::Format;
-use crate::schema::{
-    DEFINITION_KEYS, KeywordKind, Path, keyword_kind, local_ref_targets, schema_object_at_mut,
-};
+use crate::schema::{DEFINITION_KEYS, KeywordKind, Path, keyword_kind, local_ref_targets};
 
 const MAX_DEPTH: usize = 64;
 const MAX_WORK: usize = 65_536;
@@ -20,40 +19,88 @@ pub fn open_arrays_without_items(mut schema: Value) -> Value {
     schema
 }
 
-fn open_array_items(schema: &mut Value) {
-    let Some(paths) = Survey::collect(schema) else {
-        return;
+pub(crate) fn opened_schema(schema: &Value) -> Cow<'_, Value> {
+    let Some(survey) = Survey::collect(schema) else {
+        return Cow::Borrowed(schema);
     };
-    for path in paths {
-        schema_object_at_mut(schema, &path)
-            .expect("surveyed schema object")
-            .insert("items".to_owned(), Value::Object(Map::new()));
+    let rewrite = survey.into_rewrite(std::convert::identity);
+    let mut opened = schema.clone();
+    rewrite.apply(&mut opened);
+    Cow::Owned(opened)
+}
+
+fn open_array_items(schema: &mut Value) {
+    if let Some(survey) = Survey::collect(schema) {
+        let rewrite: Rewrite<'static> = survey.into_rewrite(|key| Cow::Owned(key.into_owned()));
+        rewrite.apply(schema);
+    }
+}
+
+type PathId = usize;
+const ROOT: PathId = 0;
+
+enum Segment<'a> {
+    Key(Cow<'a, str>),
+    Index(usize),
+}
+
+struct PathNode<'a> {
+    edge: Option<(PathId, Segment<'a>)>,
+    len: usize,
+}
+
+#[derive(Default)]
+struct Rewrite<'a> {
+    open_items: bool,
+    children: Vec<(Segment<'a>, Rewrite<'a>)>,
+}
+
+impl Rewrite<'_> {
+    fn apply(self, node: &mut Value) {
+        if self.open_items {
+            node.as_object_mut()
+                .expect("surveyed schema object")
+                .insert("items".to_owned(), Value::Object(Map::new()));
+        }
+        for (segment, rewrite) in self.children {
+            let child = match segment {
+                Segment::Key(key) => node.get_mut(key.as_ref()),
+                Segment::Index(index) => node.get_mut(index),
+            };
+            rewrite.apply(child.expect("surveyed rewrite path"));
+        }
     }
 }
 
 struct Visit<'a> {
     fields: &'a Map<String, Value>,
-    path: Path,
+    path: PathId,
     protected: bool,
     depth: usize,
 }
 
 struct Survey<'a> {
+    paths: Vec<PathNode<'a>>,
+    path_ids: HashMap<*const Value, PathId>,
     pending: VecDeque<Visit<'a>>,
-    visited: HashSet<(*const Value, bool)>,
+    visited: HashSet<(PathId, bool)>,
+    candidates: BTreeSet<PathId>,
     remaining: usize,
 }
 
 impl<'a> Survey<'a> {
-    fn collect(root: &'a Value) -> Option<BTreeSet<Path>> {
+    fn collect(root: &'a Value) -> Option<Self> {
+        root.as_object()?;
         let mut survey = Self {
+            paths: vec![PathNode { edge: None, len: 0 }],
+            path_ids: HashMap::from([(std::ptr::from_ref(root), ROOT)]),
             pending: VecDeque::new(),
             visited: HashSet::new(),
+            candidates: BTreeSet::new(),
             remaining: MAX_WORK,
         };
-        survey.enqueue(root, Vec::new(), false, 0)?;
-        let mut unprotected_candidates = BTreeSet::new();
-        let mut protected_nodes = BTreeSet::new();
+        survey.enqueue(root, false, 0, |_| Some(ROOT))?;
+        let mut protected_nodes = HashSet::new();
         while let Some(Visit {
             fields,
             path,
@@ -64,9 +111,9 @@ impl<'a> Survey<'a> {
             // Adding `items: {}` marks the tail as evaluated, bypassing `unevaluatedItems`.
             let next_protected = protected || fields.contains_key("unevaluatedItems");
             if next_protected {
-                protected_nodes.insert(path.clone());
+                protected_nodes.insert(path);
             } else if survey.is_candidate(fields)? {
-                unprotected_candidates.insert(path.clone());
+                survey.candidates.insert(path);
             }
 
             if let Some(reference) = fields.get("$ref") {
@@ -74,7 +121,9 @@ impl<'a> Survey<'a> {
                     .as_str()
                     .filter(|text| text.len() <= MAX_REF_BYTES)?;
                 for (target_path, target) in local_ref_targets(root, reference)? {
-                    survey.enqueue(target, target_path, next_protected, depth + 1)?;
+                    survey.enqueue(target, next_protected, depth + 1, |survey| {
+                        survey.intern_ref_path(root, target_path, target)
+                    })?;
                 }
             }
             for (keyword, child) in fields {
@@ -95,31 +144,31 @@ impl<'a> Survey<'a> {
                             | "dependentSchemas"
                             | "dependencies"
                     );
+                let segment = Segment::Key(Cow::Borrowed(keyword));
                 match keyword_kind(keyword, child) {
                     KeywordKind::Schema => {
-                        survey.enqueue(child, below(&path, keyword, None), protected, depth + 1)?;
+                        survey.enqueue(child, protected, depth + 1, |survey| {
+                            Some(survey.intern(path, segment, child))
+                        })?;
                     }
                     KeywordKind::SchemaList => {
                         if let Some(entries) = child.as_array() {
+                            let container = survey.intern(path, segment, child);
                             for (index, entry) in entries.iter().enumerate() {
-                                survey.enqueue(
-                                    entry,
-                                    below(&path, keyword, Some(index.to_string())),
-                                    protected,
-                                    depth + 1,
-                                )?;
+                                survey.enqueue(entry, protected, depth + 1, |survey| {
+                                    Some(survey.intern(container, Segment::Index(index), entry))
+                                })?;
                             }
                         }
                     }
                     KeywordKind::SchemaMap => {
                         if let Some(entries) = child.as_object() {
+                            let container = survey.intern(path, segment, child);
                             for (name, entry) in entries {
-                                survey.enqueue(
-                                    entry,
-                                    below(&path, keyword, Some(name.clone())),
-                                    protected,
-                                    depth + 1,
-                                )?;
+                                survey.enqueue(entry, protected, depth + 1, |survey| {
+                                    let segment = Segment::Key(Cow::Borrowed(name));
+                                    Some(survey.intern(container, segment, entry))
+                                })?;
                             }
                         }
                     }
@@ -127,8 +176,87 @@ impl<'a> Survey<'a> {
                 }
             }
         }
-        unprotected_candidates.retain(|path| !protected_nodes.contains(path));
-        Some(unprotected_candidates)
+        survey
+            .candidates
+            .retain(|path| !protected_nodes.contains(path));
+        (!survey.candidates.is_empty()).then_some(survey)
+    }
+
+    fn intern(&mut self, parent: PathId, segment: Segment<'a>, node: &'a Value) -> PathId {
+        // Ordinary edges and references share the identity of the immutable value.
+        *self
+            .path_ids
+            .entry(std::ptr::from_ref(node))
+            .or_insert_with(|| {
+                let id = self.paths.len();
+                self.paths.push(PathNode {
+                    edge: Some((parent, segment)),
+                    len: self.paths[parent].len + 1,
+                });
+                id
+            })
+    }
+
+    fn intern_ref_path(
+        &mut self,
+        root: &'a Value,
+        path: Path,
+        target: &'a Value,
+    ) -> Option<PathId> {
+        if let Some(&id) = self.path_ids.get(&std::ptr::from_ref(target)) {
+            return Some(id);
+        }
+        if path.len() > MAX_DEPTH {
+            return None;
+        }
+        let mut parent = ROOT;
+        let mut node = root;
+        for key in path {
+            let (segment, child) = match node {
+                Value::Object(fields) => {
+                    let child = &fields[&key];
+                    (Segment::Key(Cow::Owned(key)), child)
+                }
+                Value::Array(entries) => {
+                    let index: usize = key.parse().expect("resolved reference index");
+                    (Segment::Index(index), &entries[index])
+                }
+                _ => unreachable!("resolved reference path"),
+            };
+            parent = self.intern(parent, segment, child);
+            node = child;
+        }
+        Some(parent)
+    }
+
+    fn into_rewrite<'key>(
+        self,
+        keep_key: impl Fn(Cow<'a, str>) -> Cow<'key, str>,
+    ) -> Rewrite<'key> {
+        let mut retained = Vec::new();
+        retained.resize_with(self.paths.len(), || None);
+        for path in self.candidates {
+            retained[path] = Some(Rewrite {
+                open_items: true,
+                children: Vec::new(),
+            });
+        }
+        // Every parent precedes its children, so only active subtrees move up.
+        for (id, path) in self.paths.into_iter().enumerate().rev() {
+            if let Some((parent, segment)) = path.edge
+                && let Some(rewrite) = retained[id].take()
+            {
+                let segment = match segment {
+                    Segment::Key(key) => Segment::Key(keep_key(key)),
+                    Segment::Index(index) => Segment::Index(index),
+                };
+                retained[parent]
+                    .get_or_insert_with(Rewrite::default)
+                    .children
+                    .push((segment, rewrite));
+            }
+        }
+        retained[ROOT].take().expect("surviving rewrite candidate")
     }
 
     fn is_candidate(&mut self, fields: &Map<String, Value>) -> Option<bool> {
@@ -155,18 +283,19 @@ impl<'a> Survey<'a> {
     fn enqueue(
         &mut self,
         node: &'a Value,
-        path: Path,
         protected: bool,
         depth: usize,
+        path: impl FnOnce(&mut Self) -> Option<PathId>,
     ) -> Option<()> {
         self.spend(1)?;
         let Some(fields) = node.as_object() else {
             return Some(());
         };
-        if !self.visited.insert((std::ptr::from_ref(node), protected)) {
+        let path = path(self)?;
+        if !self.visited.insert((path, protected)) {
             return Some(());
         }
-        if depth > MAX_DEPTH || path.len() > MAX_DEPTH {
+        if depth > MAX_DEPTH || self.paths[path].len > MAX_DEPTH {
             return None;
         }
         self.pending.push_back(Visit {
@@ -179,42 +308,9 @@ impl<'a> Survey<'a> {
     }
 }
 
-fn below(path: &[String], keyword: &str, entry: Option<String>) -> Path {
-    let mut child = path.to_vec();
-    child.push(keyword.to_owned());
-    child.extend(entry);
-    child
-}
-
 /// Normalize the JSON Schema leaves of a shared structural-tag format.
 pub fn open_embedded_arrays(format: &mut Format) {
-    match format {
-        Format::JsonSchema(schema) => open_array_items(&mut schema.json_schema),
-        Format::Tag(tag) => open_embedded_arrays(&mut tag.content),
-        Format::TriggeredTags(tags) => {
-            for tag in &mut tags.tags {
-                open_embedded_arrays(&mut tag.content);
-            }
-        }
-        Format::TagsWithSeparator(tags) => {
-            for tag in &mut tags.tags {
-                open_embedded_arrays(&mut tag.content);
-            }
-        }
-        Format::Sequence(sequence) => {
-            for element in &mut sequence.elements {
-                open_embedded_arrays(element);
-            }
-        }
-        Format::Or(or) => {
-            for element in &mut or.elements {
-                open_embedded_arrays(element);
-            }
-        }
-        Format::Optional(optional) => open_embedded_arrays(&mut optional.content),
-        Format::Star(star) => open_embedded_arrays(&mut star.content),
-        Format::AnyTokens(_) | Format::AnyText(_) | Format::ConstString(_) | Format::Regex(_) => {}
-    }
+    format.visit_json_schemas(&mut |schema| open_array_items(&mut schema.json_schema));
 }
 
 #[cfg(test)]
@@ -254,6 +350,77 @@ mod tests {
         ] {
             assert_eq!(open_arrays_without_items(schema.clone()), schema);
         }
+    }
+
+    #[test]
+    fn opened_schema_borrows_on_no_change_or_abort() {
+        for schema in [
+            json!(true),
+            json!({"type":"array", "items":{}}),
+            json!({"type":"array", "unevaluatedItems":false}),
+            json!({"type":"array", "allOf":[{"$ref":"#missing"}]}),
+        ] {
+            assert!(
+                matches!(opened_schema(&schema), Cow::Borrowed(value) if std::ptr::eq(value, &schema))
+            );
+        }
+    }
+
+    #[test]
+    fn wide_schema_shares_long_key_across_branches() {
+        const BRANCHES: usize = 4096;
+        let name = "x".repeat(64 * 1024);
+        let schema = json!({"properties":{(name.as_str()):{
+            "anyOf": vec![json!({"type":"array"}); BRANCHES]
+        }}});
+        let survey = Survey::collect(&schema).unwrap();
+        assert_eq!(survey.paths.len(), BRANCHES + 4);
+        let mut long_keys = survey.paths.iter().filter_map(|path| match &path.edge {
+            Some((_, Segment::Key(key))) if key.len() == name.len() => Some(key),
+            _ => None,
+        });
+        assert!(matches!(long_keys.next(), Some(Cow::Borrowed(key)) if *key == name.as_str()));
+        assert!(long_keys.next().is_none());
+        drop(survey);
+
+        let opened = open_arrays_without_items(schema);
+        let branches = opened["properties"][name.as_str()]["anyOf"]
+            .as_array()
+            .unwrap();
+        assert_eq!(branches.len(), BRANCHES);
+        for branch in branches {
+            assert_eq!(branch["items"], json!({}));
+        }
+    }
+
+    #[test]
+    fn opens_embedded_arrays_in_memory() {
+        use crate::format::{JsonSchemaFormat, JsonSchemaStyle, OptionalFormat, TagFormat};
+
+        let mut format = Format::Tag(TagFormat {
+            begin: "<args>".into(),
+            content: Box::new(Format::Optional(OptionalFormat {
+                content: Box::new(Format::JsonSchema(JsonSchemaFormat {
+                    json_schema: json!({"type":"array", "maxItems":2}),
+                    style: JsonSchemaStyle::Json,
+                })),
+            })),
+            end: "</args>".into(),
+        });
+        open_embedded_arrays(&mut format);
+        let Format::Tag(tag) = format else {
+            panic!("expected a tag");
+        };
+        let Format::Optional(optional) = *tag.content else {
+            panic!("expected optional content");
+        };
+        let Format::JsonSchema(leaf) = *optional.content else {
+            panic!("expected a JSON schema");
+        };
+        assert_eq!(
+            leaf.json_schema,
+            json!({"type":"array", "maxItems":2, "items":{}})
+        );
     }
 
     #[test]
@@ -359,9 +526,17 @@ mod tests {
             assert_eq!(open_arrays_without_items(schema.clone()), schema);
         }
         // A reference and an ordinary child edge can name the same array index.
-        let schema = json!({"prefixItems":[{"type":"array"}], "unevaluatedItems":false,
-            "$ref":"#/prefixItems/00"});
-        assert_eq!(open_arrays_without_items(schema.clone()), schema);
+        let schema = json!({"prefixItems":[{"type":"array"}, {"type":"array"}],
+            "unevaluatedItems":false, "$ref":"#/prefixItems/00"});
+        let mut expected = schema.clone();
+        expected["prefixItems"][1]["items"] = json!({});
+        assert_eq!(open_arrays_without_items(schema), expected);
+
+        let schema = json!({"properties":{"0":{"type":"array"}, "00":{"type":"array"}},
+            "unevaluatedItems":false, "$ref":"#/properties/00"});
+        let mut expected = schema.clone();
+        expected["properties"]["0"]["items"] = json!({});
+        assert_eq!(open_arrays_without_items(schema), expected);
     }
 
     #[test]

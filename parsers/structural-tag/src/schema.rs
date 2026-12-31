@@ -676,36 +676,10 @@ fn node_at_mut<'a>(root: &'a mut Value, path: &[String]) -> Option<&'a mut Value
 /// the tool schema must reach that grammar as written; only the schemas it
 /// hands on to the backend are canonicalized, here, afterwards.
 pub fn canonicalize_embedded_schemas(format: &mut Format) {
-    match format {
-        Format::JsonSchema(schema) => {
-            let json_schema = std::mem::take(&mut schema.json_schema);
-            schema.json_schema = canonicalize_local_refs(json_schema);
-        }
-        Format::Tag(tag) => canonicalize_embedded_schemas(&mut tag.content),
-        Format::TriggeredTags(tags) => {
-            for tag in &mut tags.tags {
-                canonicalize_embedded_schemas(&mut tag.content);
-            }
-        }
-        Format::TagsWithSeparator(tags) => {
-            for tag in &mut tags.tags {
-                canonicalize_embedded_schemas(&mut tag.content);
-            }
-        }
-        Format::Sequence(sequence) => {
-            for element in &mut sequence.elements {
-                canonicalize_embedded_schemas(element);
-            }
-        }
-        Format::Or(or) => {
-            for element in &mut or.elements {
-                canonicalize_embedded_schemas(element);
-            }
-        }
-        Format::Optional(optional) => canonicalize_embedded_schemas(&mut optional.content),
-        Format::Star(star) => canonicalize_embedded_schemas(&mut star.content),
-        Format::AnyTokens(_) | Format::AnyText(_) | Format::ConstString(_) | Format::Regex(_) => {}
-    }
+    format.visit_json_schemas(&mut |schema| {
+        let json_schema = std::mem::take(&mut schema.json_schema);
+        schema.json_schema = canonicalize_local_refs(json_schema);
+    });
 }
 
 /// A definition name a grammar backend resolves verbatim and a URI fragment
@@ -748,13 +722,6 @@ pub(super) fn local_ref_targets<'a>(
         targets.push((path, node));
     }
     (!targets.is_empty()).then_some(targets)
-}
-
-pub(super) fn schema_object_at_mut<'a>(
-    root: &'a mut Value,
-    path: &[String],
-) -> Option<&'a mut serde_json::Map<String, Value>> {
-    node_at_mut(root, path)?.as_object_mut()
 }
 
 /// The decoded segments of a local reference (`#/a/b`), or `None` when the

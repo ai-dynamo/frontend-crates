@@ -74,6 +74,7 @@ _XGRAMMAR_TEST_ENV = {
 }
 
 _V2_QUOTE_POLICY = ["parsers/v2/tests/shared/quote_policy.rs"]
+_V2_XGRAMMAR_RUNNER = ["parsers/v2/tests/registry/xgrammar_runner.rs"]
 
 # Keep in step with the [[test]] entries in parsers/v2/Cargo.toml.
 _V2_EXPLICIT_TESTS = {
@@ -182,6 +183,8 @@ workspace_crate(
     test_compile_data = {
         "glm47": [":glm47_schema_matrix", "parsers/v2/tests/glm47/glm47_v2_schema_cases.json"],
         "hermes": _V2_QUOTE_POLICY,
+        "structural_tag_open_arrays": _V2_XGRAMMAR_RUNNER,
+        "structural_tag_xgrammar": _V2_XGRAMMAR_RUNNER,
         "unit_test": _V2_QUOTE_POLICY,
         "vendor_parser_example": ["parsers/v2/CUSTOM_PARSERS.md"],
     },
@@ -277,6 +280,10 @@ workspace_crate(
     unit_test = False,
     doc_test = False,
     test_args = ["--ignored"],
+    test_compile_data = {
+        "structural_tag_open_arrays": _V2_XGRAMMAR_RUNNER,
+        "structural_tag_xgrammar": _V2_XGRAMMAR_RUNNER,
+    },
     test_data = _XGRAMMAR_TEST_DATA,
     test_env = _XGRAMMAR_TEST_ENV,
     test_data_by_test = _O200K_TEST_DATA_BY_TEST,
@@ -292,10 +299,14 @@ workspace_crate(
     crate_features = ["harmony"],
     deps = [":parsers_structural-tag"],
     rustc_flags = ["-Copt-level=2", "-Cdebug-assertions=yes", "-Coverflow-checks=yes"],
-    tests = ["structural_tag_xgrammar"],
+    tests = ["structural_tag_xgrammar", "structural_tag_open_arrays"],
     unit_test = False,
     doc_test = False,
     test_args = ["--ignored"],
+    test_compile_data = {
+        "structural_tag_open_arrays": _V2_XGRAMMAR_RUNNER,
+        "structural_tag_xgrammar": _V2_XGRAMMAR_RUNNER,
+    },
     test_data = _XGRAMMAR_TEST_INPUTS + ["//tools/bazel:xgrammar_0_2_7_python"],
     test_env = {
         "CONFORMANCE_GRAMMAR_PYTHON": "$(rootpath //tools/bazel:xgrammar_0_2_7_python)",
@@ -430,6 +441,7 @@ filegroup(
     testonly = True,
     srcs = [
         ":parsers_v1_unit_test",
+        ":parsers_v2_xgrammar_0_2_7_structural_tag_open_arrays",
         ":parsers_v2_xgrammar_0_2_7_structural_tag_xgrammar",
         "//conformance:structural_tag_requirements",
         "parsers/structural-tag/Cargo.toml",

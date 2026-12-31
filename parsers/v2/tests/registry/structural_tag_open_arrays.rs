@@ -1,19 +1,24 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Write;
-use std::process::{Command, Stdio};
-
 use dynamo_parsers_v2::structural_tag::ergo::build_ergo_structural_tag;
 use dynamo_parsers_v2::structural_tag::{
     PromptChannel, StructuralTagContext, StructuralTagSchemaMode, StructuralTagToolChoice,
 };
 use dynamo_parsers_v2::unified::ergo::ErgoProtocol;
 use dynamo_parsers_v2::{Tool, structural_tag_builder_for_family};
+use dynamo_structural_tag::format::{ConstStringFormat, Format};
+use dynamo_structural_tag::{kimi_k2, kimi_k3};
 use serde_json::{Value, json};
+
+mod xgrammar_runner;
+use xgrammar_runner::run_xgrammar;
 
 const GLM_CALL: &str =
     "<tool_call>record<arg_key>labels</arg_key><arg_value>$ARRAY</arg_value></tool_call>";
+const KIMI_K3_CALL: &str = "<|open|>tools<|sep|><|open|>call tool=\"record\" index=\"1\"<|sep|>\
+    <|open|>argument key=\"labels\" type=\"array\"<|sep|>$ARRAY<|close|>argument<|sep|>\
+    <|close|>call<|sep|><|close|>tools<|sep|>";
 const M3_EMPTY_ARRAY: &str = "]<]minimax[>[<tool_call>\n\
     ]<]minimax[>[<invoke name=\"record\">]<]minimax[>[<labels>]<]minimax[>[</labels>]<]minimax[>[</invoke>\n\
     ]<]minimax[>[</tool_call>";
@@ -95,12 +100,7 @@ fn enforced_array_grammars() -> Vec<(&'static str, Value, &'static str)> {
             <｜DSML｜ parameter name=\"labels\" string=\"false\">$ARRAY</｜DSML｜ parameter>\n\
             </｜DSML｜ invoke>\n</｜DSML｜ calls>",
         ),
-        (
-            "kimi_k3",
-            "<|open|>tools<|sep|><|open|>call tool=\"record\" index=\"1\"<|sep|>\
-            <|open|>argument key=\"labels\" type=\"array\"<|sep|>$ARRAY<|close|>argument<|sep|>\
-            <|close|>call<|sep|><|close|>tools<|sep|>",
-        ),
+        ("kimi_k3", KIMI_K3_CALL),
         (
             "beam",
             "<|channel|>analysis<|message|>record<|end|><|start|>assistant to=record<|channel|>analysis <|constrain|>xml<|message|>\n\
@@ -113,6 +113,39 @@ fn enforced_array_grammars() -> Vec<(&'static str, Value, &'static str)> {
             input,
         ));
     }
+    let shared_tools = [dynamo_structural_tag::Tool {
+        name: &tools[0].name,
+        parameters: &tools[0].parameters,
+    }];
+    grammars.extend([
+        (
+            "kimi_k2-direct",
+            serde_json::to_value(kimi_k2::build(&shared_tools, false, true, true).unwrap())
+                .unwrap(),
+            concat!(
+                "<|tool_calls_section_begin|><|tool_call_begin|>functions.record:0",
+                r#"<|tool_call_argument_begin|>{"labels":$ARRAY}"#,
+                "<|tool_call_end|><|tool_calls_section_end|>",
+            ),
+        ),
+        (
+            "kimi_k3-direct",
+            serde_json::to_value(
+                kimi_k3::build(
+                    &shared_tools,
+                    true,
+                    true,
+                    Format::ConstString(ConstStringFormat {
+                        value: String::new(),
+                    }),
+                    false,
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+            KIMI_K3_CALL,
+        ),
+    ]);
     let answer = array_schema();
     let answer_context = context(&[], Some(&answer));
     for (id, family, channel, input) in [
@@ -217,39 +250,18 @@ fn open_arrays_xgrammar() {
         true,
     ));
 
-    let requests: Vec<_> = cases.iter().map(|(request, _)| request).collect();
-    let results = run_xgrammar(serde_json::to_vec(&requests).unwrap());
-    assert_eq!(results.len(), cases.len(), "worker skipped cases");
+    let (expected, requests): (Vec<_>, Vec<_>) = cases
+        .into_iter()
+        .map(|(request, valid)| ((request["id"].clone(), valid), request))
+        .unzip();
+    let results = run_xgrammar(requests);
     let mut failures = Vec::new();
-    for ((request, valid), result) in cases.iter().zip(&results) {
-        assert_eq!(request["id"], result["id"]);
-        if result["accepted"] != *valid || result["complete"] != *valid {
+    for ((id, valid), result) in expected.into_iter().zip(&results) {
+        assert_eq!(id, result["id"]);
+        if result["accepted"] != valid || result["complete"] != valid {
             failures.push(result.to_string());
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     eprintln!("{} array grammar cases passed", results.len());
-}
-
-fn run_xgrammar(requests: Vec<u8>) -> Vec<Value> {
-    let python = std::env::var_os("CONFORMANCE_GRAMMAR_PYTHON").unwrap_or_else(|| "python3".into());
-    let mut child = Command::new(python)
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/check_structural_tag_xgrammar.py"
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("start XGrammar worker");
-    let mut stdin = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || stdin.write_all(&requests));
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "XGrammar worker failed: {}",
-        output.status
-    );
-    writer.join().unwrap().unwrap();
-    serde_json::from_slice(&output.stdout).expect("worker JSON")
 }
