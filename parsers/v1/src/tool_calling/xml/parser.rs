@@ -1127,7 +1127,7 @@ fn integral_number_text(value: &str) -> Option<bool> {
 /// Exact integer coercion for digit-only (`42`), decimal (`42.0`) and exponent
 /// (`1e3`, `1.5e1`) spellings of a whole number, computed on the text so
 /// `9007199254740993.0` survives. `None` for non-integral or non-numeric text.
-fn coerce_integral_number(value: &str) -> Option<ParsedValue> {
+pub(super) fn coerce_integral_number(value: &str) -> Option<ParsedValue> {
     if is_integer_literal(value) {
         return coerce_integer_literal(value);
     }
@@ -1209,7 +1209,7 @@ fn value_matches(v: &Value, allowed: &HashSet<SchemaType>) -> bool {
 
 /// The `number` coercion shared by the direct-type branch and union coercion:
 /// integral tokens stay exact, whole floats become integers, the rest `f64`.
-fn coerce_number_value(value: &str) -> Option<ParsedValue> {
+pub(super) fn coerce_number_value(value: &str) -> Option<ParsedValue> {
     if let Some(integer) = coerce_integral_number(value) {
         return Some(integer);
     }

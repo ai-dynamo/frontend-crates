@@ -14,8 +14,18 @@ use uuid::Uuid;
 use super::super::ToolDefinition;
 use super::super::config::Glm47ParserConfig;
 use super::OrderedArguments;
-use super::parsed_value::{ParsedValue, coerce_integer_literal};
+use super::parsed_value::{
+    ParsedValue, normalize_decimal_spelling, parsed_json_literal, raw_number_literal,
+};
+use super::parser::coerce_integral_number;
 use super::response::{CalledFunction, ToolCallResponse, ToolCallType};
+pub(crate) use crate::tool_calling::arguments::schema::scope::{
+    has_unsupported_schema_ref_scope, resolve_local_schema_ref,
+};
+use crate::tool_calling::arguments::schema::types::{SchemaType, categorize_type};
+use crate::tool_calling::arguments::schema::{
+    NativeText, SchemaFacts, schema_has_type, schema_permits_null,
+};
 
 /// Render a tool_call block snippet for logs. Bounded so a huge truncated
 /// argument body doesn't blow up the log line; control chars are escaped
@@ -487,26 +497,31 @@ fn coerce_value(raw: &str, schema_type: Option<&str>) -> ParsedValue {
 
     // If the value already looks like JSON (object, array, or quoted string), parse it directly
     if (trimmed.starts_with('{') || trimmed.starts_with('[') || trimmed.starts_with('"'))
-        && let Ok(v) = serde_json::from_str::<Value>(trimmed)
+        && let Some(value) = parsed_json_literal(trimmed)
     {
-        return v.into();
+        return value;
     }
 
     // Use schema type hints for coercion when available
     match schema_type {
         Some("integer") | Some("int") => {
-            if let Some(value) = coerce_integer_literal(trimmed) {
+            if let Some(value) = coerce_integral_number(trimmed) {
                 return value;
             }
         }
-        Some("number") | Some("float") | Some("double") => {
-            if let Some(value) = coerce_integer_literal(trimmed) {
+        Some("number" | "float" | "double")
+            if matches!(
+                trimmed.as_bytes().first(),
+                Some(b'+' | b'-' | b'.' | b'0'..=b'9')
+            ) =>
+        {
+            if let Some(value) = coerce_integral_number(trimmed) {
                 return value;
             }
-            if let Ok(n) = trimmed.parse::<f64>()
-                && let Some(num) = serde_json::Number::from_f64(n)
+            if let Some(value) =
+                raw_number_literal(trimmed).or_else(|| normalize_decimal_spelling(trimmed))
             {
-                return Value::Number(num).into();
+                return value;
             }
         }
         Some("boolean") | Some("bool") => match trimmed.to_lowercase().as_str() {
@@ -547,8 +562,7 @@ fn get_param_schema_type<'a>(
     let schema = tool.parameters.as_ref()?;
     let props = schema.get("properties")?;
     let param = props.get(param_name)?;
-    // Prefer JSON null for a bare null when the schema permits it. The wire
-    // spelling can also represent a string; keep string preference for other values.
+    // A bare null needs its own proof, including for otherwise untyped properties.
     if raw.trim() == "null" {
         return Some(if schema_permits_null(param, schema) {
             "null"
@@ -556,306 +570,51 @@ fn get_param_schema_type<'a>(
             "string"
         });
     }
-    // Prefer string in unions because JSON-looking text is ambiguous.
-    if schema_has_type(schema, param, "string", raw) {
-        return Some("string");
+    match SchemaFacts::new(schema).native_text_type(param, raw) {
+        Some(NativeText::Json(kind)) => return Some(kind),
+        Some(NativeText::String) => return Some("string"),
+        None => {}
     }
-    if let Some(schema_type) = param.get("type").and_then(Value::as_str) {
-        return Some(schema_type);
+    let has_type = |kind| {
+        let integral = categorize_type(kind) == Some(SchemaType::Number)
+            && coerce_integral_number(raw.trim()).is_some();
+        schema_has_type(schema, param, kind, raw, integral)
+    };
+    if let Some(declared) = param.get("type").and_then(Value::as_str) {
+        let category = categorize_type(declared);
+        // A string alias such as `str` or `enum` is typed as `string`.
+        let schema_type = if category == Some(SchemaType::String) {
+            "string"
+        } else {
+            declared
+        };
+        if category.is_none() || has_type(schema_type) {
+            return Some(schema_type);
+        }
     }
     // Select a scalar hint from a union using the JSON value, not branch order.
-    let raw = raw.trim();
+    let trimmed = raw.trim();
     if !matches!(
-        raw.as_bytes().first(),
+        trimmed.as_bytes().first(),
         Some(b'n' | b't' | b'f' | b'-' | b'0'..=b'9')
     ) {
         return None;
     }
     // Preserve the integer coercer's arbitrary-length path before Value's numeric limit.
-    let candidates: &[&str] = if super::parsed_value::is_integer_literal(raw) {
+    let candidates: &[&str] = if coerce_integral_number(trimmed).is_some() {
         &["integer", "number"]
     } else {
-        match serde_json::from_str::<Value>(raw).ok()? {
-            Value::Null => &["null"],
-            Value::Bool(_) => &["boolean"],
-            Value::Number(_) => &["number"],
+        match parsed_json_literal(trimmed)? {
+            ParsedValue::Json(Value::Null) => &["null"],
+            ParsedValue::Json(Value::Bool(_)) => &["boolean"],
+            ParsedValue::RawNumber(_) => &["number"],
             _ => &[],
         }
     };
     candidates
         .iter()
         .copied()
-        .find(|candidate| schema_has_type(schema, param, candidate, raw))
-}
-
-const MAX_NULL_SCHEMA_REF_DEPTH: usize = 16;
-const MAX_NULL_SCHEMA_NODES: usize = 4096;
-
-// Only a proven match may turn the model's text into JSON null. Unknown references
-// must remain unknown through negation and oneOf, rather than counting as false.
-fn schema_permits_null(schema: &Value, root: &Value) -> bool {
-    let mut active_refs = vec![schema];
-    let mut remaining = MAX_NULL_SCHEMA_NODES;
-    schema_null_match(schema, root, &mut active_refs, 0, &mut remaining) == Some(true)
-}
-
-fn intersect_null_matches(left: Option<bool>, right: Option<bool>) -> Option<bool> {
-    match (left, right) {
-        (Some(false), _) | (_, Some(false)) => Some(false),
-        (Some(true), Some(true)) => Some(true),
-        _ => None,
-    }
-}
-
-pub(crate) fn has_unsupported_schema_ref_scope(schema: &Value) -> bool {
-    ["$id", "$dynamicRef", "$recursiveRef"]
-        .iter()
-        .any(|keyword| schema.get(*keyword).and_then(Value::as_str).is_some())
-}
-
-pub(crate) fn resolve_local_schema_ref<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
-    // URI percent-decoding precedes JSON Pointer's ~0/~1 decoding.
-    let pointer = reference.strip_prefix('#')?;
-    let decoded;
-    let pointer = if pointer.contains('%') {
-        let mut bytes = pointer.bytes();
-        let mut result = Vec::with_capacity(pointer.len());
-        while let Some(byte) = bytes.next() {
-            result.push(if byte == b'%' {
-                let high = char::from(bytes.next()?).to_digit(16)?;
-                let low = char::from(bytes.next()?).to_digit(16)?;
-                ((high << 4) | low) as u8
-            } else {
-                byte
-            });
-        }
-        decoded = String::from_utf8(result).ok()?;
-        decoded.as_str()
-    } else {
-        pointer
-    };
-    let mut bytes = pointer.bytes();
-    while let Some(byte) = bytes.next() {
-        if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
-            return None;
-        }
-    }
-    // A nested $id changes the reference scope. Do not jump through it while
-    // resolving a fragment against the original tool-parameter document.
-    for (end, _) in pointer.char_indices().filter(|(_, ch)| *ch == '/').skip(1) {
-        if has_unsupported_schema_ref_scope(root.pointer(&pointer[..end])?) {
-            return None;
-        }
-    }
-    let target = root.pointer(pointer)?;
-    matches!(target, Value::Bool(_) | Value::Object(_)).then_some(target)
-}
-
-// Evaluate only the constraints relevant to null. Ref targets and sibling
-// keywords intersect; the remaining coercion rules do not change.
-fn schema_null_match<'a>(
-    schema: &'a Value,
-    root: &'a Value,
-    active_refs: &mut Vec<&'a Value>,
-    ref_depth: usize,
-    remaining: &mut usize,
-) -> Option<bool> {
-    *remaining = (*remaining).checked_sub(1)?;
-    if let Some(allowed) = schema.as_bool() {
-        return Some(allowed);
-    }
-    if !schema.is_object()
-        || schema.get("$dynamicRef").is_some()
-        || schema.get("$recursiveRef").is_some()
-        || (schema.get("$id").is_some() && !std::ptr::eq(schema, root))
-    {
-        return None;
-    }
-    let mut permits = Some(true);
-    if let Some(reference) = schema.get("$ref") {
-        let target = reference
-            .as_str()
-            .and_then(|reference| resolve_local_schema_ref(reference, root));
-        permits = if let Some(target) = target
-            && ref_depth < MAX_NULL_SCHEMA_REF_DEPTH
-            && !active_refs
-                .iter()
-                .any(|active| std::ptr::eq(*active, target))
-        {
-            active_refs.push(target);
-            let result = schema_null_match(target, root, active_refs, ref_depth + 1, remaining);
-            active_refs.pop();
-            result
-        } else {
-            None
-        };
-    }
-    if let Some(ty) = schema.get("type") {
-        let nullable = schema.get("nullable").and_then(Value::as_bool) == Some(true);
-        if !nullable
-            && ty.as_str() != Some("null")
-            && !ty
-                .as_array()
-                .is_some_and(|types| types.iter().any(|ty| ty == "null"))
-        {
-            return Some(false);
-        }
-    }
-    if schema.get("const").is_some_and(|value| !value.is_null())
-        || schema
-            .get("enum")
-            .and_then(Value::as_array)
-            .is_some_and(|values| !values.iter().any(Value::is_null))
-    {
-        return Some(false);
-    }
-    for keyword in ["allOf", "anyOf", "oneOf"] {
-        if let Some(branches) = schema.get(keyword).and_then(Value::as_array) {
-            let mut matches = 0;
-            let mut unknown = 0;
-            for branch in branches {
-                match schema_null_match(branch, root, active_refs, ref_depth, remaining) {
-                    Some(true) => matches += 1,
-                    Some(false) => {}
-                    None => unknown += 1,
-                }
-            }
-            let branch_match = match keyword {
-                "allOf" if matches + unknown < branches.len() => Some(false),
-                "anyOf" if matches > 0 => Some(true),
-                "oneOf" if matches > 1 => Some(false),
-                _ if unknown > 0 => None,
-                "allOf" => Some(true),
-                "anyOf" => Some(false),
-                _ => Some(matches == 1),
-            };
-            permits = intersect_null_matches(permits, branch_match);
-            if permits == Some(false) {
-                return permits;
-            }
-        }
-    }
-    if let Some(not) = schema.get("not") {
-        let not_match = schema_null_match(not, root, active_refs, ref_depth, remaining);
-        permits = intersect_null_matches(permits, not_match.map(|matches| !matches));
-    }
-    permits
-}
-
-fn schema_has_type(root: &Value, schema: &Value, expected: &str, raw: &str) -> bool {
-    let mut remaining = 1024;
-    let matched = schema_type_match(root, schema, expected, raw, 0, &mut remaining);
-    remaining > 0 && matched == Some(true)
-}
-
-// None means no type hint: e.g. minLength alone must not exclude an allOf sibling's type.
-fn schema_type_match(
-    root: &Value,
-    schema: &Value,
-    expected: &str,
-    raw: &str,
-    depth: usize,
-    remaining: &mut usize,
-) -> Option<bool> {
-    // A branching reference cycle can expand exponentially even at bounded depth.
-    *remaining = remaining.checked_sub(1)?;
-    // Local references are common in strict tool schemas. Limit traversal so a
-    // cyclic definition cannot recurse indefinitely while deciding a type hint.
-    if depth > 16
-        || schema.get("$dynamicRef").is_some()
-        || schema.get("$recursiveRef").is_some()
-        || (schema.get("$id").is_some() && !std::ptr::eq(schema, root))
-    {
-        return None;
-    }
-    let reference_hint = schema
-        .get("$ref")
-        .and_then(Value::as_str)
-        .and_then(|reference| resolve_local_schema_ref(reference, root))
-        .and_then(|target| schema_type_match(root, target, expected, raw, depth + 1, remaining));
-    let matches = |ty: &Value| {
-        ty.as_str() == Some(expected) || (expected == "integer" && ty.as_str() == Some("number"))
-    };
-    let mut hint = schema.get("type").map(|ty| {
-        ty.as_array()
-            .map_or_else(|| matches(ty), |types| types.iter().any(matches))
-    });
-    // A string constant preserves literal XML text only when this value
-    // matches it. Otherwise a union's numeric/structured alternative must
-    // remain available. Intersect with types, refs, and composition siblings.
-    if expected == "string"
-        && let Some(value) = schema.get("const")
-    {
-        hint = Some(hint.unwrap_or(true) && value.as_str() == Some(raw));
-    }
-    // Modern JSON Schema applies $ref siblings as additional constraints.
-    hint = match (hint, reference_hint) {
-        (Some(left), Some(right)) => Some(left && right),
-        (left, right) => left.or(right),
-    };
-    // enum/const-derived type hint: a parameter declared only by its allowed values
-    // (`{"enum": [1, 2, 4]}`, `{"const": true}`, pydantic Literal / zod literal unions)
-    // admits the JSON types of those values. Integral numbers count as integer and number.
-    let value_matches = |value: &Value| -> bool {
-        match value {
-            Value::Null => expected == "null",
-            Value::Bool(_) => expected == "boolean",
-            Value::Number(n) => {
-                expected == "number"
-                    || (expected == "integer" && n.as_f64().is_some_and(|f| f.fract() == 0.0))
-            }
-            Value::String(_) => expected == "string",
-            Value::Array(_) => expected == "array",
-            Value::Object(_) => expected == "object",
-        }
-    };
-    let enum_hint = match schema.get("enum").and_then(Value::as_array) {
-        Some(values) if !values.is_empty() => {
-            // Mixed enums keep their string fallback. A string hint must match
-            // raw text so it cannot shadow another union branch.
-            if expected == "string" {
-                values
-                    .iter()
-                    .any(|value| value.as_str() == Some(raw))
-                    .then_some(true)
-            } else {
-                values.iter().try_fold(false, |matched, value| {
-                    (!value.is_string()).then(|| matched || value_matches(value))
-                })
-            }
-        }
-        _ => None,
-    };
-    for literal_hint in [enum_hint, schema.get("const").map(value_matches)] {
-        hint = match (hint, literal_hint) {
-            (Some(left), Some(right)) => Some(left && right),
-            (left, right) => left.or(right),
-        };
-    }
-    for keyword in ["anyOf", "oneOf", "allOf"] {
-        let Some(options) = schema.get(keyword).and_then(Value::as_array) else {
-            continue;
-        };
-        let branches = options
-            .iter()
-            .map(|option| schema_type_match(root, option, expected, raw, depth, remaining));
-        let branch_hint = if keyword == "allOf" {
-            branches.flatten().reduce(|left, right| left && right)
-        } else {
-            branches
-                .reduce(|left, right| match (left, right) {
-                    (Some(true), _) | (_, Some(true)) => Some(true),
-                    (Some(false), Some(false)) => Some(false),
-                    _ => None,
-                })
-                .flatten()
-        };
-        hint = match (hint, branch_hint) {
-            (Some(left), Some(right)) => Some(left && right),
-            (left, right) => left.or(right),
-        };
-    }
-    hint
+        .find(|candidate| has_type(candidate))
 }
 
 /// Parse a single GLM-4.7 tool call block
@@ -1051,21 +810,19 @@ mod tests {
                 serde_json::json!({"anyOf": [{"const": raw}, {"type": "integer"}]}),
                 serde_json::json!({"allOf": [{"const": raw}, {"minLength": 1}]}),
             ] {
+                // Text that is a JSON integer takes the admitted integer branch.
+                let expected = if parameter.get("anyOf").is_some() && raw.trim() == "42" {
+                    serde_json::json!(42)
+                } else {
+                    serde_json::json!(raw)
+                };
                 assert_eq!(
                     parse_schema_value(parameter.clone(), raw),
-                    serde_json::json!(raw),
+                    expected,
                     "schema={parameter}, raw={raw:?}"
                 );
             }
         }
-        assert_eq!(
-            parse_schema_value(
-                serde_json::json!({"anyOf": [{"const": "42"}, {"type": "integer"}]}),
-                " 42 "
-            ),
-            serde_json::json!(42),
-            "a string constant must match raw text, not its trimmed spelling"
-        );
     }
 
     #[test]
@@ -1122,9 +879,13 @@ mod tests {
             ),
             (serde_json::json!({"$ref": "#/$defs/Choice"}), "auto", true),
             (serde_json::json!({"$ref": "#/$defs/Choice"}), "42", false),
+            // Preserve the raw text when the schema types no other reading.
+            (serde_json::json!({"const": "42"}), "42", true),
+            (serde_json::json!({"const": "42"}), " 42 ", true),
         ] {
             assert_eq!(
-                schema_has_type(&schema, &parameter, "string", raw),
+                SchemaFacts::new(&schema).native_text_type(&parameter, raw)
+                    == Some(NativeText::String),
                 expected,
                 "schema={parameter}, raw={raw:?}"
             );
@@ -1132,17 +893,55 @@ mod tests {
     }
 
     #[test]
-    fn string_constant_unions_keep_existing_ambiguity_rules() {
+    fn ambiguous_text_prefers_admitted_json_values() {
         for (parameter, raw, expected) in [
             (
                 serde_json::json!({"anyOf": [{"type": "string"}, {"type": "integer"}]}),
                 "42",
-                serde_json::json!("42"),
+                serde_json::json!(42),
             ),
             (
                 serde_json::json!({"anyOf": [{"const": "42"}, {"type": "integer"}]}),
                 "42",
-                serde_json::json!("42"),
+                serde_json::json!(42),
+            ),
+            (
+                serde_json::json!({"anyOf": [{"const": "{\"x\":1}"}, {"type": "object"}]}),
+                "{\"x\":1}",
+                serde_json::json!({"x": 1}),
+            ),
+            // Not JSON integers, so the string branch keeps the exact text.
+            (
+                serde_json::json!({"type": ["string", "integer"]}),
+                "007",
+                serde_json::json!("007"),
+            ),
+            (
+                serde_json::json!({"type": ["string", "integer"]}),
+                "1e3",
+                serde_json::json!("1e3"),
+            ),
+            // The value must satisfy the literals, not only their types.
+            (
+                serde_json::json!({"anyOf": [{"enum": [1, 2]}, {"type": "string"}]}),
+                "3",
+                serde_json::json!("3"),
+            ),
+            (
+                serde_json::json!({"anyOf": [{"type": "string", "enum": ["auto"]}, {"type": "integer"}]}),
+                "42",
+                serde_json::json!(42),
+            ),
+            (
+                serde_json::json!({"enum": [1, "a"]}),
+                "1",
+                serde_json::json!(1),
+            ),
+            // Integer literals compare exactly, not through f64.
+            (
+                serde_json::json!({"anyOf": [{"const": 9007199254740993_u64}, {"type": "string"}]}),
+                "9007199254740992",
+                serde_json::json!("9007199254740992"),
             ),
             (
                 serde_json::json!({"anyOf": [{"const": "null"}, {"type": "null"}]}),
@@ -1164,6 +963,27 @@ mod tests {
                 "\"hello\"",
                 serde_json::json!("\"hello\""),
             ),
+            // Fall back to text when a constraint rejects the JSON value.
+            (
+                serde_json::json!({"oneOf": [{"type": ["string", "integer"]}, {"type": "integer"}]}),
+                "42",
+                serde_json::json!("42"),
+            ),
+            (
+                serde_json::json!({"type": ["string", "integer"], "not": {"const": 42}}),
+                "42",
+                serde_json::json!("42"),
+            ),
+            (
+                serde_json::json!({"anyOf": [{"const": 9007199254740992.0}, {"type": "string"}]}),
+                "9007199254740993",
+                serde_json::json!("9007199254740993"),
+            ),
+            (
+                serde_json::json!({"type": ["string", "integer"], "minimum": 100}),
+                "42",
+                serde_json::json!("42"),
+            ),
         ] {
             assert_eq!(
                 parse_schema_value(parameter.clone(), raw),
@@ -1171,6 +991,104 @@ mod tests {
                 "schema={parameter}, raw={raw:?}"
             );
         }
+    }
+
+    #[test]
+    fn json_wins_only_when_its_fit_is_proven() {
+        use serde_json::json;
+
+        let integer = json!({"type": ["string", "integer"]});
+        for (parameter, raw, expected) in [
+            (
+                json!({"oneOf": [integer, {"const": 42}]}),
+                "42",
+                json!("42"),
+            ),
+            (
+                json!({"oneOf": [{"const": "auto"}, {"type": "integer"}]}),
+                "42",
+                json!(42),
+            ),
+            (
+                json!({"type": ["string", "integer"], "not": {"enum": [42]}}),
+                "42",
+                json!("42"),
+            ),
+            (
+                json!({"type": ["string", "integer"], "not": {"const": 7}}),
+                "42",
+                json!(42),
+            ),
+            (
+                json!({"type": ["string", "integer"], "minimum": 0}),
+                "42",
+                json!(42),
+            ),
+            (
+                json!({"type": ["string", "integer"], "minimum": 0}),
+                "-5",
+                json!("-5"),
+            ),
+            (
+                json!({"type": ["string", "integer"], "minimum": 42, "exclusiveMinimum": true}),
+                "42",
+                json!("42"),
+            ),
+            (
+                json!({"type": ["string", "integer"], "exclusiveMaximum": 42.5}),
+                "42",
+                json!(42),
+            ),
+            (
+                json!({"type": ["string", "integer"], "multipleOf": 7}),
+                "42",
+                json!(42),
+            ),
+            (
+                json!({"type": ["string", "number"], "multipleOf": 0.1}),
+                "42",
+                json!("42"),
+            ),
+            (
+                json!({"type": ["string", "integer"], "maximum": 9007199254740992.0}),
+                "9007199254740993",
+                json!("9007199254740993"),
+            ),
+            (
+                json!({"anyOf": [{"const": {"n": 9007199254740992.0}}, {"type": "string"}]}),
+                r#"{"n":9007199254740993}"#,
+                json!(r#"{"n":9007199254740993}"#),
+            ),
+            (
+                json!({"type": ["string", "integer"], "$ref": "#/$defs/Missing"}),
+                "42",
+                json!("42"),
+            ),
+            (
+                json!({"type": ["string", "object"], "properties": {"x": {"type": "integer"}}}),
+                r#"{"x":1}"#,
+                json!(r#"{"x":1}"#),
+            ),
+        ] {
+            assert_eq!(
+                parse_schema_value(parameter.clone(), raw),
+                expected,
+                "{parameter} {raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unfinished_walk_leaves_json_unproven() {
+        use serde_json::json;
+
+        let mut negated = json!({"const": 42});
+        // The enum stops the type-only walk before it reaches the depth limit.
+        for _ in 0..65 {
+            negated = json!({"enum": [42, "42"], "not": negated});
+        }
+        let parameter = json!({"type": ["string", "integer"], "not": negated});
+        assert_eq!(parse_schema_value(parameter, "42"), json!("42"));
     }
 
     #[test]
@@ -1222,25 +1140,74 @@ mod tests {
     }
 
     #[test]
-    fn branching_reference_cycles_exhaust_a_shared_budget() {
-        let reference = serde_json::json!({"$ref": "#/$defs/Cycle"});
-        let schema = serde_json::json!({
-            "$defs": {"Cycle": {"anyOf": vec![reference.clone(); 8]}},
-            "properties": {"value": reference}
-        });
-        let mut remaining = 64;
+    fn string_type_aliases_keep_native_text() {
+        for alias in [
+            serde_json::json!({"type": "str"}),
+            serde_json::json!({"type": "text"}),
+            serde_json::json!({"type": "String"}),
+            serde_json::json!({"type": "enum", "enum": ["plain", "x"]}),
+        ] {
+            for raw in [r#"{"a":1}"#, "[1,2]", r#""quoted""#] {
+                assert_eq!(
+                    parse_schema_value(alias.clone(), raw),
+                    serde_json::json!(raw),
+                    "{alias} {raw}"
+                );
+            }
+        }
+        for raw in ["007", "1e3"] {
+            assert_eq!(
+                parse_schema_value(serde_json::json!({"type": ["str", "int"]}), raw),
+                serde_json::json!(raw)
+            );
+        }
+    }
+
+    #[test]
+    fn wide_unions_type_within_one_walk_budget() {
+        let mut branches: Vec<Value> = (0..600)
+            .map(|index| serde_json::json!({"const": format!("c{index}")}))
+            .collect();
+        branches.push(serde_json::json!({"type": "integer"}));
+        let parameter = serde_json::json!({"anyOf": branches});
         assert_eq!(
-            schema_type_match(
-                &schema,
-                &schema["properties"]["value"],
-                "string",
-                "value",
-                0,
-                &mut remaining
-            ),
+            parse_schema_value(parameter.clone(), "42"),
+            serde_json::json!(42)
+        );
+        assert_eq!(parse_schema_value(parameter, "c7"), serde_json::json!("c7"));
+    }
+
+    #[test]
+    fn branching_references_exhaust_the_work_budget() {
+        // Each level doubles the work without increasing reference depth proportionally.
+        let mut definitions = serde_json::Map::new();
+        for level in 0..24 {
+            let next = serde_json::json!({"$ref": format!("#/$defs/L{}", level + 1)});
+            definitions.insert(
+                format!("L{level}"),
+                serde_json::json!({"anyOf": [next.clone(), next]}),
+            );
+        }
+        definitions.insert("L24".into(), serde_json::json!({"type": "integer"}));
+        let schema = serde_json::json!({
+            "$defs": definitions,
+            "properties": {"value": {"$ref": "#/$defs/L0"}}
+        });
+        // The integer leaf would admit 42, so None shows the walk ran out of budget.
+        assert_eq!(
+            SchemaFacts::new(&schema).native_text_type(&schema["properties"]["value"], "42"),
             None
         );
-        assert_eq!(remaining, 0);
+
+        let tools = vec![ToolDefinition {
+            name: "probe".into(),
+            parameters: Some(schema),
+            strict: None,
+        }];
+        let wire = "<tool_call>probe<arg_key>value</arg_key><arg_value>42</arg_value></tool_call>";
+        let (calls, _) = try_tool_call_parse_glm47(wire, &get_test_config(), Some(&tools)).unwrap();
+        let arguments: Value = serde_json::from_str(&calls[0].function.arguments).unwrap();
+        assert_eq!(arguments["value"], serde_json::json!("42"));
     }
 
     #[test]
@@ -1261,6 +1228,11 @@ mod tests {
                     "$id": "https://example.com/scoped",
                     "$defs": {"postal code": {"type": "string"}},
                     "$ref": "#/$defs/postal%20code"
+                },
+                "NumericScope": {
+                    "$id": "numeric",
+                    "$defs": {"Scalar": {"type": "integer"}},
+                    "anyOf": [{"type": "string"}, {"$ref": "#/$defs/Scalar"}]
                 },
                 "Dynamic": {"$dynamicRef": "#/$defs/postal%20code"},
                 "Recursive": {"$recursiveRef": "#"},
@@ -1285,6 +1257,8 @@ mod tests {
                 "allof_narrow": {"$ref": "#/$defs/Scalar", "allOf": [{"type": "integer"}]},
                 "chain": {"$ref": "#/$defs/Alias"},
                 "scoped": {"$ref": "#/$defs/Scoped"},
+                "scoped_by_pointer": {"$ref": "#/$defs/NumericScope"},
+                "scoped_by_id": {"$ref": "numeric#/$defs/Scalar"},
                 "dynamic": {"$ref": "#/$defs/Dynamic"},
                 "recursive": {"$ref": "#/$defs/Recursive"}
             }
@@ -1308,6 +1282,8 @@ mod tests {
             ("allof_narrow", "42", serde_json::json!(42)),
             ("chain", "42", serde_json::json!(42)),
             ("scoped", "42", serde_json::json!("42")),
+            ("scoped_by_pointer", "42", serde_json::json!(42)),
+            ("scoped_by_id", "42", serde_json::json!(42)),
             ("dynamic", "42", serde_json::json!("42")),
             ("recursive", "42", serde_json::json!("42")),
         ] {
@@ -1529,6 +1505,39 @@ mod tests {
             assert_eq!(
                 parse_null_with_parameters(null_ref_parameters(parameter.clone())),
                 serde_json::json!("null"),
+                "{parameter}"
+            );
+        }
+    }
+
+    #[test]
+    fn null_coercion_evaluates_scoped_schemas() {
+        // A nested `$id` rebases only its references; its own keywords still apply.
+        for (parameter, expected) in [
+            (
+                serde_json::json!({"$id": "nested", "type": ["string", "null"]}),
+                Value::Null,
+            ),
+            (
+                serde_json::json!({"$id": "nested", "type": "integer", "nullable": true}),
+                Value::Null,
+            ),
+            (
+                serde_json::json!({"$id": "nested", "enum": ["a", null]}),
+                Value::Null,
+            ),
+            (
+                serde_json::json!({"$id": "nested", "type": "string"}),
+                serde_json::json!("null"),
+            ),
+            (
+                serde_json::json!({"$id": "nested", "anyOf": [{"$ref": "#/$defs/Nullable"}]}),
+                serde_json::json!("null"),
+            ),
+        ] {
+            assert_eq!(
+                parse_null_with_parameters(null_ref_parameters(parameter.clone())),
+                expected,
                 "{parameter}"
             );
         }
@@ -2132,31 +2141,72 @@ mod tests {
     }
 
     #[test]
-    fn test_string_schema_keeps_json_looking_values_verbatim() {
-        for param_schema in [
-            serde_json::json!({"type": "string"}),
-            serde_json::json!({"type": ["string"]}),
-            serde_json::json!({"type": ["string", "null"]}),
-            serde_json::json!({"type": ["null", "string"]}),
-            serde_json::json!({"type": ["object", "array", "string"]}),
-            serde_json::json!({"anyOf": [{"type": "string"}, {"type": "null"}]}),
-            serde_json::json!({"oneOf": [{"type": "null"}, {"type": "string"}]}),
-            serde_json::json!({"allOf": [{"type": "string"}]}),
-            serde_json::json!({"allOf": [{"minLength": 1}, {"type": "string"}]}),
-            serde_json::json!({"allOf": [
-                {"anyOf": [
-                    {"type": "null"},
-                    {"oneOf": [{"type": "array"}, {"type": "string"}]}
-                ]},
-                {"minLength": 1}
-            ]}),
-            serde_json::json!({"oneOf": [
-                {"type": "null"}, {"allOf": [{"type": "string"}, {"minLength": 1}]}
-            ]}),
-            serde_json::json!({"anyOf": [
-                {"type": "object"},
-                {"oneOf": [{"type": "array"}, {"type": ["null", "string"]}]}
-            ]}),
+    fn json_looking_text_stays_verbatim_unless_its_json_type_is_admitted() {
+        // A schema that also admits an object or array takes that JSON value.
+        for (param_schema, admits_object, admits_array) in [
+            (serde_json::json!({"type": "string"}), false, false),
+            (serde_json::json!({"type": ["string"]}), false, false),
+            (
+                serde_json::json!({"type": ["string", "null"]}),
+                false,
+                false,
+            ),
+            (
+                serde_json::json!({"type": ["null", "string"]}),
+                false,
+                false,
+            ),
+            (
+                serde_json::json!({"type": ["object", "array", "string"]}),
+                true,
+                true,
+            ),
+            (
+                serde_json::json!({"anyOf": [{"type": "string"}, {"type": "null"}]}),
+                false,
+                false,
+            ),
+            (
+                serde_json::json!({"oneOf": [{"type": "null"}, {"type": "string"}]}),
+                false,
+                false,
+            ),
+            (
+                serde_json::json!({"allOf": [{"type": "string"}]}),
+                false,
+                false,
+            ),
+            (
+                serde_json::json!({"allOf": [{"minLength": 1}, {"type": "string"}]}),
+                false,
+                false,
+            ),
+            (
+                serde_json::json!({"allOf": [
+                    {"anyOf": [
+                        {"type": "null"},
+                        {"oneOf": [{"type": "array"}, {"type": "string"}]}
+                    ]},
+                    {"minLength": 1}
+                ]}),
+                false,
+                true,
+            ),
+            (
+                serde_json::json!({"oneOf": [
+                    {"type": "null"}, {"allOf": [{"type": "string"}, {"minLength": 1}]}
+                ]}),
+                false,
+                false,
+            ),
+            (
+                serde_json::json!({"anyOf": [
+                    {"type": "object"},
+                    {"oneOf": [{"type": "array"}, {"type": ["null", "string"]}]}
+                ]}),
+                true,
+                true,
+            ),
         ] {
             let config = get_test_config();
             let tools = vec![ToolDefinition {
@@ -2194,11 +2244,18 @@ mod tests {
             let args: HashMap<String, Value> =
                 serde_json::from_str(&calls[0].function.arguments).unwrap();
 
-            assert_eq!(
-                args["object_text"],
-                Value::String("{\"key\": \"value\"}".to_string())
-            );
-            assert_eq!(args["array_text"], Value::String("[1, 2, 3]".to_string()));
+            let object_text = if admits_object {
+                serde_json::json!({"key": "value"})
+            } else {
+                serde_json::json!("{\"key\": \"value\"}")
+            };
+            let array_text = if admits_array {
+                serde_json::json!([1, 2, 3])
+            } else {
+                serde_json::json!("[1, 2, 3]")
+            };
+            assert_eq!(args["object_text"], object_text, "{param_schema}");
+            assert_eq!(args["array_text"], array_text, "{param_schema}");
             assert_eq!(args["quoted_text"], Value::String("\"quoted\"".to_string()));
             assert_eq!(args["payload"], serde_json::json!({"key": "value"}));
             assert_eq!(
@@ -2503,7 +2560,7 @@ mod enum_const_type_hint {
         );
         assert_eq!(
             run(serde_json::json!({"enum":[1,"a"]}), "1"),
-            serde_json::json!("1")
+            serde_json::json!(1)
         );
     }
 
