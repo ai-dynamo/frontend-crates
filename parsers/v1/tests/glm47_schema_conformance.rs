@@ -131,6 +131,42 @@ async fn glm47_unions_prefer_json_values() {
 }
 
 #[tokio::test]
+async fn glm47_types_relative_refs_from_the_enclosing_resource() {
+    let tool = probe_tool(json!({
+        "$id": "https://example.org/root",
+        "type": "object",
+        "$defs": {
+            "a": {
+                "$id": "nested/",
+                "$ref": "shared",
+                "$defs": {
+                    "text": {"$id": "shared", "type": "string"},
+                    "empty": {"type": "null"}
+                }
+            },
+            "z": {"$id": "shared", "type": "integer"}
+        },
+        "properties": {
+            "text": {"$ref": "nested/"},
+            "count": {"$ref": "shared"},
+            "empty": {"$ref": "./nested/#/$defs/empty"}
+        }
+    }));
+    let wire = concat!(
+        "<tool_call>probe",
+        "<arg_key>text</arg_key><arg_value>42</arg_value>",
+        "<arg_key>count</arg_key><arg_value>42</arg_value>",
+        "<arg_key>empty</arg_key><arg_value>null</arg_value>",
+        "</tool_call>"
+    );
+    let actual = raw_arguments(wire, tool).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&actual).unwrap(),
+        json!({"text": "42", "count": 42, "empty": null})
+    );
+}
+
+#[tokio::test]
 async fn glm47_jail_types_arguments_split_inside_values() {
     let tool = probe_tool(json!({"type": "object", "properties": {
         "count": {"type": ["string", "integer"]},

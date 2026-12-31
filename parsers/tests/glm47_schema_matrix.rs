@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Shared by the v1 and v2 test binaries; each reads only its own expectation.
-#![allow(dead_code)]
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -12,13 +9,9 @@ pub struct Case {
     pub name: String,
     pub schema: Value,
     pub value: Value,
-    // What native text yields under v2's shared JSON-first policy, where that
-    // differs from the authored `value`.
+    // The JSON-first reading of the native text, if it differs from `value`.
     #[serde(default)]
     pub text_value: Option<Value>,
-    // What v1's legacy string preference yields, where that differs from `value`.
-    #[serde(default)]
-    pub v1_value: Option<Value>,
     pub raw: String,
     #[serde(default)]
     pub defs: Option<Value>,
@@ -57,12 +50,6 @@ impl Case {
         wire(&self.raw)
     }
 
-    // v1's result: the authored value unless v1's legacy reading differs.
-    pub fn expected(&self) -> Value {
-        json!({"value": self.v1_value.as_ref().unwrap_or(&self.value)})
-    }
-
-    // v2's result under the shared JSON-first policy.
     pub fn json_first_expected(&self) -> Value {
         json!({"value": self.text_value.as_ref().unwrap_or(&self.value)})
     }

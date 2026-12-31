@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use serde_json::Value;
+use std::collections::HashSet;
 use std::rc::Rc;
 pub(crate) mod scope;
 pub(crate) mod types;
@@ -45,7 +46,7 @@ impl<'a> SchemaFacts<'a> {
     // Leave unknown references and cycles untouched; do not discard sibling constraints.
     fn resolve_ref(&mut self, schema: &'a Value) -> Option<&'a Value> {
         let mut current = schema;
-        let mut visited = Vec::new();
+        let mut visited = HashSet::new();
         while let Some(reference) = current.get("$ref").and_then(Value::as_str) {
             if !self.spend_work() {
                 return None;
@@ -64,14 +65,15 @@ impl<'a> SchemaFacts<'a> {
                             | "$comment"
                     )
                 })
-            }) || visited.contains(&reference)
-            {
+            }) {
                 return Some(schema);
             }
             let Some(target) = self.scope.resolve(current, reference) else {
                 return Some(schema);
             };
-            visited.push(reference);
+            if !visited.insert(std::ptr::from_ref(target)) {
+                return Some(schema);
+            }
             current = target;
         }
         Some(current)
@@ -916,4 +918,50 @@ pub(crate) fn schema_has_type(
         );
     }
     remaining > 0 && hint == Some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn repeated_ref_spelling_can_reach_distinct_targets() {
+        let root = json!({
+            "$id": "https://example.org/root",
+            "$defs": {
+                "start": {"$ref": "nested/shared#/$defs/value"},
+                "nested": {
+                    "$id": "nested/shared",
+                    "$defs": {
+                        "value": {"$ref": "nested/shared#/$defs/value"},
+                        "inner": {
+                            "$id": "nested/shared",
+                            "$defs": {"value": {"type": "integer"}}
+                        }
+                    }
+                }
+            }
+        });
+        let defs = &root["$defs"];
+        let target = &defs["nested"]["$defs"]["inner"]["$defs"]["value"];
+        let actual = SchemaFacts::new(&root).resolve_ref(&defs["start"]).unwrap();
+        assert!(std::ptr::eq(actual, target));
+    }
+
+    #[test]
+    fn ref_cycle_stops_when_a_target_repeats() {
+        let root = json!({
+            "$id": "https://example.org/root",
+            "$defs": {
+                "start": {"$ref": "#/$defs/a"},
+                "a": {"$ref": "root#/$defs/b"},
+                "b": {"$ref": "./root#/$defs/a"}
+            }
+        });
+        let start = &root["$defs"]["start"];
+        let mut facts = SchemaFacts::new(&root);
+        assert!(std::ptr::eq(facts.resolve_ref(start).unwrap(), start));
+        assert_eq!(facts.remaining_work, MAX_SCHEMA_WORK - 3);
+    }
 }

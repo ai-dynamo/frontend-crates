@@ -932,11 +932,6 @@ mod tests {
                 "42",
                 serde_json::json!(42),
             ),
-            (
-                serde_json::json!({"enum": [1, "a"]}),
-                "1",
-                serde_json::json!(1),
-            ),
             // Integer literals compare exactly, not through f64.
             (
                 serde_json::json!({"anyOf": [{"const": 9007199254740993_u64}, {"type": "string"}]}),
@@ -1003,11 +998,6 @@ mod tests {
                 json!({"oneOf": [integer, {"const": 42}]}),
                 "42",
                 json!("42"),
-            ),
-            (
-                json!({"oneOf": [{"const": "auto"}, {"type": "integer"}]}),
-                "42",
-                json!(42),
             ),
             (
                 json!({"type": ["string", "integer"], "not": {"enum": [42]}}),
@@ -2142,7 +2132,6 @@ mod tests {
 
     #[test]
     fn json_looking_text_stays_verbatim_unless_its_json_type_is_admitted() {
-        // A schema that also admits an object or array takes that JSON value.
         for (param_schema, admits_object, admits_array) in [
             (serde_json::json!({"type": "string"}), false, false),
             (serde_json::json!({"type": ["string"]}), false, false),

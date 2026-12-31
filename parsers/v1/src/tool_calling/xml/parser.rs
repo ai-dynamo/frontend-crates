@@ -12,6 +12,10 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::super::ToolDefinition;
+use super::super::arguments::schema::types::{
+    SchemaType, TYPE_LEVEL_KEYWORDS, categorize_type, complement_types, intersect_types,
+    value_category,
+};
 use super::super::config::XmlParserConfig;
 use super::OrderedArguments;
 use super::parsed_value::{
@@ -596,48 +600,6 @@ impl SchemaCoercion {
     }
 }
 
-/// Coarse JSON-schema type category, used to resolve a composed schema to the
-/// set of types it actually allows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum SchemaType {
-    String,
-    Integer,
-    Number,
-    Boolean,
-    Object,
-    Array,
-    Null,
-}
-
-/// Map a schema type name (including the aliases `convert_param_value`
-/// recognizes) to its category. Unknown names return `None`.
-fn categorize_type(name: &str) -> Option<SchemaType> {
-    let t = name.to_lowercase();
-    let t = t.as_str();
-    if matches!(t, "string" | "str" | "text" | "varchar" | "char" | "enum") {
-        Some(SchemaType::String)
-    } else if matches!(t, "boolean" | "bool" | "binary") {
-        Some(SchemaType::Boolean)
-    } else if matches!(t, "null" | "none") {
-        Some(SchemaType::Null)
-    } else if t.starts_with("int")
-        || t.starts_with("uint")
-        || t.starts_with("long")
-        || t.starts_with("short")
-        || t.starts_with("unsigned")
-    {
-        Some(SchemaType::Integer)
-    } else if t.starts_with("num") || t.starts_with("float") {
-        Some(SchemaType::Number)
-    } else if t == "object" || t.starts_with("dict") {
-        Some(SchemaType::Object)
-    } else if t == "array" || t == "arr" || t.starts_with("list") {
-        Some(SchemaType::Array)
-    } else {
-        None
-    }
-}
-
 /// Collect the set of types a (possibly composed) schema allows, walking
 /// `type`, `const`/`enum`, `$ref`, `anyOf`/`oneOf`/`allOf`, `not`,
 /// `if`/`then`/`else` and OpenAPI `nullable`.
@@ -856,16 +818,6 @@ fn collect_type_constraints(
     })
 }
 
-const ALL_SCHEMA_TYPES: [SchemaType; 7] = [
-    SchemaType::String,
-    SchemaType::Integer,
-    SchemaType::Number,
-    SchemaType::Boolean,
-    SchemaType::Object,
-    SchemaType::Array,
-    SchemaType::Null,
-];
-
 /// The determinate type set of a nested applicator schema, or `None` when it
 /// constrains nothing (no types, or a contradictory empty intersection).
 fn subschema_types(
@@ -891,27 +843,6 @@ fn subschema_types(
     )
     .filter(|types| !types.is_empty())
 }
-
-/// Keywords that never narrow a schema below a whole JSON type.
-const TYPE_LEVEL_KEYWORDS: [&str; 17] = [
-    "type",
-    "$ref",
-    "allOf",
-    "anyOf",
-    "oneOf",
-    "not",
-    "nullable",
-    "$defs",
-    "definitions",
-    "$id",
-    "$schema",
-    "$comment",
-    "title",
-    "description",
-    "default",
-    "examples",
-    "deprecated",
-];
 
 /// Per-walk cache of resolved reference results, so a reference shared by many
 /// branches of a definition graph is expanded once.
@@ -1162,18 +1093,6 @@ pub(super) fn coerce_integral_number(value: &str) -> Option<ParsedValue> {
     raw_number_literal(&text)
 }
 
-fn complement_types(excluded: &HashSet<SchemaType>) -> HashSet<SchemaType> {
-    ALL_SCHEMA_TYPES
-        .iter()
-        .copied()
-        .filter(|ty| !excluded.contains(ty))
-        .collect()
-}
-
-fn intersect_types(left: &HashSet<SchemaType>, right: &HashSet<SchemaType>) -> HashSet<SchemaType> {
-    left.intersection(right).copied().collect()
-}
-
 // A float-backed schema literal has already passed through f64: an integral-looking
 // value may have originated as a large fraction. Retain the number alternative.
 // Explicit integer types still intersect this set and exclude fractional arguments.
@@ -1181,24 +1100,6 @@ fn literal_type_constraints(value: &Value) -> HashSet<SchemaType> {
     match value_category(value) {
         SchemaType::Number => HashSet::from([SchemaType::Integer, SchemaType::Number]),
         category => HashSet::from([category]),
-    }
-}
-
-/// The storage category, without inferring mathematical integrality from f64.
-fn value_category(v: &Value) -> SchemaType {
-    match v {
-        Value::String(_) => SchemaType::String,
-        Value::Bool(_) => SchemaType::Boolean,
-        Value::Number(n) => {
-            if n.is_i64() || n.is_u64() {
-                SchemaType::Integer
-            } else {
-                SchemaType::Number
-            }
-        }
-        Value::Object(_) => SchemaType::Object,
-        Value::Array(_) => SchemaType::Array,
-        Value::Null => SchemaType::Null,
     }
 }
 
@@ -1478,7 +1379,7 @@ fn convert_param_value(
         // Note: Whole numbers (e.g., 42.0) are stored as integers for better JSON compatibility
         // when they fit in i64. Larger finite whole numbers must not be cast with `as i64`,
         // which saturates to i64::MIN/MAX and corrupts model-emitted arguments.
-        t if t.starts_with("num") || t.starts_with("float") => {
+        t if t.starts_with("num") || t.starts_with("float") || t == "double" => {
             if let Some(coerced) = coerce_integral_number(&param_value) {
                 coerced
             } else {
@@ -2615,6 +2516,27 @@ mod schema_composition_tests {
             ser(&convert_param_value("21.0", "x", &cfg, "f")),
             "\"21.0\""
         );
+    }
+
+    #[test]
+    fn double_coerces_numbers_but_not_boolean_text() {
+        for schema in [
+            json!({"type": "double"}),
+            json!({"allOf": [{"type": "double"}]}),
+        ] {
+            let cfg = one_param("x", schema.clone());
+            for (raw, expected) in [
+                ("9007199254740993.0", "9007199254740993"),
+                ("2.5", "2.5"),
+                ("true", r#""true""#),
+            ] {
+                assert_eq!(
+                    ser(&convert_param_value(raw, "x", &cfg, "f")),
+                    expected,
+                    "{raw} under {schema}"
+                );
+            }
+        }
     }
 
     #[test]

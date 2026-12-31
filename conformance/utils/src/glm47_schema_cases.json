@@ -1788,11 +1788,10 @@
       ]
     },
     "value": 42,
-    "v1_value": "42",
     "raw": "42",
     "grammar": false,
     "conformance": false,
-    "note": "The enum restricts the string branch to \"auto\", so only the integer admits 42. v1 keeps its legacy string hint, the schema-invalid \"42\" (v1_value)."
+    "note": "The enum restricts the string branch to \"auto\", so only the integer admits 42."
   },
   {
     "name": "type_array_string_integer",

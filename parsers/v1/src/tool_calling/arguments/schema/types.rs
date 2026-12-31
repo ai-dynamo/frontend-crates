@@ -355,7 +355,7 @@ const ALL_SCHEMA_TYPES: [SchemaType; 7] = [
 ];
 
 /// Keywords that never narrow a schema below a whole JSON type.
-const TYPE_LEVEL_KEYWORDS: [&str; 17] = [
+pub(crate) const TYPE_LEVEL_KEYWORDS: [&str; 17] = [
     "type",
     "$ref",
     "allOf",
@@ -523,7 +523,7 @@ fn has_dynamic_ref_scope(schema: &Value) -> bool {
         .any(|keyword| schema.get(*keyword).and_then(Value::as_str).is_some())
 }
 
-fn complement_types(excluded: &HashSet<SchemaType>) -> HashSet<SchemaType> {
+pub(crate) fn complement_types(excluded: &HashSet<SchemaType>) -> HashSet<SchemaType> {
     ALL_SCHEMA_TYPES
         .iter()
         .copied()
@@ -531,7 +531,10 @@ fn complement_types(excluded: &HashSet<SchemaType>) -> HashSet<SchemaType> {
         .collect()
 }
 
-fn intersect_types(left: &HashSet<SchemaType>, right: &HashSet<SchemaType>) -> HashSet<SchemaType> {
+pub(crate) fn intersect_types(
+    left: &HashSet<SchemaType>,
+    right: &HashSet<SchemaType>,
+) -> HashSet<SchemaType> {
     left.intersection(right).copied().collect()
 }
 
@@ -549,7 +552,7 @@ fn literal_type_constraints(value: &Value, literals: LiteralTypes<'_>) -> HashSe
 }
 
 /// The storage category, without inferring mathematical integrality from f64.
-fn value_category(v: &Value) -> SchemaType {
+pub(crate) fn value_category(v: &Value) -> SchemaType {
     match v {
         Value::String(_) => SchemaType::String,
         Value::Bool(_) => SchemaType::Boolean,
