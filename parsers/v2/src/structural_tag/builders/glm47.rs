@@ -51,7 +51,74 @@ mod tests {
     use super::{GLM47, THINK_BEGIN, THINK_END, TOOL_CALL_END, TOOL_CALL_MARKERS};
     use crate::Tool;
     use crate::structural_tag::test_support::{build, tools};
-    use crate::structural_tag::{StructuralTagSchemaMode, StructuralTagToolChoice};
+    use crate::structural_tag::{
+        StructuralTagContext, StructuralTagSchemaMode, StructuralTagToolChoice,
+    };
+
+    #[test]
+    fn glm47_finite_all_of_is_normalized_only_when_enforced() {
+        for (min_length, strict, mode, expected) in [
+            (
+                0,
+                Some(true),
+                StructuralTagSchemaMode::Auto,
+                Some(json!({"const": "auto"})),
+            ),
+            (
+                0,
+                Some(false),
+                StructuralTagSchemaMode::Strict,
+                Some(json!({"const": "auto"})),
+            ),
+            (10, Some(true), StructuralTagSchemaMode::Auto, None),
+            (
+                10,
+                Some(false),
+                StructuralTagSchemaMode::Auto,
+                Some(json!(true)),
+            ),
+        ] {
+            let tools = [Tool {
+                name: "probe".into(),
+                description: None,
+                parameters: json!({"type": "object", "properties": {"value": {
+                    "allOf": [{"const": "auto"}, {"minLength": min_length}]
+                }}}),
+                strict,
+            }];
+            for choice in [
+                StructuralTagToolChoice::Auto,
+                StructuralTagToolChoice::Required,
+                StructuralTagToolChoice::Named("probe"),
+            ] {
+                let result = GLM47.build(&StructuralTagContext {
+                    tool_choice: choice,
+                    tools: &tools,
+                    parallel_tool_calls: Some(false),
+                    schema_mode: mode,
+                    starts_in_reasoning: false,
+                    structured_output_schema: None,
+                });
+                if let Some(expected) = &expected {
+                    let tag = result.unwrap().unwrap();
+                    let call = if matches!(choice, StructuralTagToolChoice::Named(_)) {
+                        &tag["format"]
+                    } else {
+                        &tag["format"]["tags"][0]
+                    };
+                    let schema = &call["content"]["json_schema"];
+                    let argument = if schema.is_object() {
+                        &schema["properties"]["value"]
+                    } else {
+                        schema
+                    };
+                    assert_eq!(argument, expected, "{choice:?}/{mode:?}/{strict:?}");
+                } else {
+                    assert!(result.is_err(), "{choice:?}/{mode:?}/{strict:?}");
+                }
+            }
+        }
+    }
 
     /// PR #516 review (rmccorm4): the v2 GLM builder forwards the schema to the
     /// backend without resolving `$ref`s, so it takes the canonical spelling —

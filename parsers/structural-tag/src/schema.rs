@@ -34,8 +34,9 @@
 //! argument value; neither is acceptable, so the mixed case keeps today's
 //! behaviour and is simply not canonicalized.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 use crate::format::Format;
@@ -47,8 +48,13 @@ pub(crate) use local_validation::local_validator;
 pub(crate) use local_validation::{MAX_SCHEMA_DEPTH, safe_to_validate};
 
 mod local_validation {
-    use serde_json::Value;
+    use jsonschema::{Registry, Validator};
+    use serde_json::{Value, json};
     use std::collections::HashSet;
+    use std::fmt::Write;
+
+    const GLM_SCHEMA_URI: &str = "https://tool-schema.invalid/root";
+    pub(super) const GLM_DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
 
     struct NoExternalSchemas;
 
@@ -65,9 +71,19 @@ mod local_validation {
         root: &'a Value,
         remaining: usize,
         active: HashSet<usize>,
+        has_refs: bool,
     }
 
     impl<'a> SchemaGuard<'a> {
+        fn new(root: &'a Value) -> Self {
+            Self {
+                root,
+                remaining: MAX_SCHEMA_VISITS,
+                active: HashSet::new(),
+                has_refs: false,
+            }
+        }
+
         fn spend(&mut self) -> bool {
             let Some(remaining) = self.remaining.checked_sub(1) else {
                 return false;
@@ -117,6 +133,7 @@ mod local_validation {
                 }
                 let safe = match keyword.as_str() {
                     "$ref" => {
+                        self.has_refs = true;
                         let Some(reference) = value.as_str() else {
                             return false;
                         };
@@ -189,12 +206,50 @@ mod local_validation {
     }
 
     pub(crate) fn safe_to_validate(schema: &Value) -> bool {
-        SchemaGuard {
-            root: schema,
-            remaining: MAX_SCHEMA_VISITS,
-            active: HashSet::new(),
+        SchemaGuard::new(schema).visit(schema, 0)
+    }
+
+    pub(super) fn glm_validator<'a>(
+        root: &'a Value,
+        node: &'a Value,
+        path: &[String],
+        registry: &mut Option<Registry<'a>>,
+    ) -> Option<Validator> {
+        let mut guard = SchemaGuard::new(root);
+        if !guard.visit(node, 0) {
+            return None;
         }
-        .visit(schema, 0)
+        let options = jsonschema::options().with_retriever(NoExternalSchemas);
+        if path.is_empty() || !guard.has_refs {
+            return options.build(node).ok();
+        }
+        if registry.is_none() {
+            *registry = Some(
+                Registry::new()
+                    .retriever(NoExternalSchemas)
+                    .add(GLM_SCHEMA_URI, root)
+                    .ok()?
+                    .prepare()
+                    .ok()?,
+            );
+        }
+        let pointer = path
+            .iter()
+            .fold(jsonschema::paths::Location::new(), |p, key| {
+                p.join(key.as_str())
+            });
+        let mut reference = format!("{GLM_SCHEMA_URI}#");
+        for byte in pointer.as_str().bytes() {
+            if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+                reference.push(char::from(byte));
+            } else {
+                write!(reference, "%{byte:02X}").unwrap();
+            }
+        }
+        options
+            .with_registry(registry.as_ref()?)
+            .build(&json!({"$ref": reference}))
+            .ok()
     }
 
     impl jsonschema::Retrieve for NoExternalSchemas {
@@ -261,12 +316,15 @@ struct Survey {
     /// Schema objects already visited, so a reference target reached twice is
     /// surveyed once and its `$ref` site recorded once.
     visited: BTreeSet<Path>,
+    skip_unreferenced_defs: bool,
 }
 
 impl Survey {
-    /// `None` when the schema exceeds the depth or node budget.
-    fn collect(schema: &Value) -> Option<Self> {
-        let mut survey = Self::default();
+    fn collect(schema: &Value, skip_unreferenced_defs: bool) -> Option<Self> {
+        let mut survey = Self {
+            skip_unreferenced_defs,
+            ..Self::default()
+        };
         let mut budget = MAX_NODES;
         survey.walk(schema, &mut Vec::new(), &mut budget)?;
         // A grammar backend follows a local `$ref` wherever it points, so a
@@ -303,6 +361,9 @@ impl Survey {
                 // the whole schema is returned as written (deliberate exception;
                 // see the module docs). Proposed by keivenchang on #516.
                 if !is_schema_position(schema, &target) {
+                    if skip_unreferenced_defs {
+                        continue;
+                    }
                     return None;
                 }
                 let mut path = target.clone();
@@ -354,8 +415,12 @@ impl Survey {
                     let Some(entries) = child.as_object() else {
                         continue;
                     };
+                    let definitions = DEFINITION_KEYS.contains(&key.as_str());
+                    if definitions && self.skip_unreferenced_defs {
+                        continue;
+                    }
                     path.push(key.clone());
-                    if DEFINITION_KEYS.contains(&key.as_str()) {
+                    if definitions {
                         self.containers
                             .push((path.clone(), entries.keys().cloned().collect()));
                     }
@@ -425,6 +490,238 @@ fn keyword_kind(key: &str, value: &Value) -> KeywordKind {
     }
 }
 
+/// Lower finite `allOf` intersections that XGrammar cannot enforce in `glm_xml`.
+pub fn normalize_glm_all_of(mut schema: Value) -> Result<Value> {
+    if !schema.is_object() {
+        return Ok(schema);
+    }
+    let Some(survey) = Survey::collect(&schema, true) else {
+        ensure!(
+            !contains_reachable_all_of(&schema),
+            "GLM schema exceeds the allOf analysis budget"
+        );
+        return Ok(schema);
+    };
+    let mut edits = Vec::new();
+    {
+        let mut registry = None;
+        let mut standard_dialect = None;
+        let mut unevaluated = None;
+        // Descendants precede their parents, but each proof sees the original document.
+        for path in survey.visited.iter().rev() {
+            let node = node_at(&schema, path).unwrap();
+            let Some(branches) = node.get("allOf").and_then(Value::as_array) else {
+                continue;
+            };
+            let location = || format!("GLM allOf at #/{}", path.join("/"));
+            ensure!(
+                !branches.contains(&Value::Bool(false)),
+                "{} contains an unsatisfiable false branch",
+                location()
+            );
+            let Some(candidates) = conjunctive_candidates(node) else {
+                if branches.contains(&Value::Bool(true)) {
+                    edits.push((path, None));
+                }
+                continue;
+            };
+            ensure!(
+                *standard_dialect.get_or_insert_with(|| survey.visited.iter().all(|path| {
+                    node_at(&schema, path)
+                        .unwrap()
+                        .get("$schema")
+                        .is_none_or(|draft| {
+                            draft.as_str().is_some_and(|draft| {
+                                draft.trim_end_matches('#') == local_validation::GLM_DRAFT
+                            })
+                        })
+                })),
+                "{} uses a schema dialect that cannot be validated safely",
+                location()
+            );
+            const MAX_CANDIDATES: usize = 256;
+            ensure!(
+                candidates.len() <= MAX_CANDIDATES,
+                "{} exceeds {MAX_CANDIDATES} finite candidates",
+                location()
+            );
+            let validator = local_validation::glm_validator(&schema, node, path, &mut registry)
+                .with_context(|| format!("{} cannot be validated safely", location()))?;
+            let mut values = Vec::new();
+            for candidate in candidates {
+                if validator.is_valid(candidate)
+                    && !values
+                        .iter()
+                        .any(|value| jsonschema::json::cmp::equal(value, candidate))
+                {
+                    values.push(candidate.clone());
+                }
+            }
+            ensure!(
+                !values.is_empty(),
+                "{} has no valid finite candidates",
+                location()
+            );
+            // An enclosing unevaluated* assertion can observe annotations lost by this rewrite.
+            if values
+                .iter()
+                .any(|value| value.is_object() || value.is_array())
+            {
+                let sensitive = unevaluated.get_or_insert_with(|| {
+                    survey
+                        .visited
+                        .iter()
+                        .filter(|path| {
+                            let node = node_at(&schema, path).unwrap();
+                            node.get("unevaluatedProperties").is_some()
+                                || node.get("unevaluatedItems").is_some()
+                        })
+                        .collect::<Vec<_>>()
+                });
+                ensure!(
+                    sensitive.iter().all(|other| other.starts_with(path)),
+                    "{} cannot preserve unevaluated array or object constraints",
+                    location()
+                );
+            }
+            let finite = if values.len() == 1 {
+                ("const", values.pop().unwrap())
+            } else {
+                ("enum", Value::Array(values))
+            };
+            edits.push((path, Some(finite)));
+        }
+    }
+    if !edits.is_empty() && !survey.refs.is_empty() {
+        let refs = Survey::collect(&schema, false)
+            .context("GLM allOf cannot preserve local references")?;
+        ensure!(
+            refs.visited.iter().all(|path| {
+                let node = node_at(&schema, path).unwrap();
+                ["$id", "id", "$anchor", "$dynamicAnchor", "$recursiveAnchor"]
+                    .iter()
+                    .all(|keyword| node.get(keyword).is_none())
+            }),
+            "GLM allOf cannot preserve scoped references"
+        );
+        let targets: BTreeSet<_> = refs
+            .refs
+            .into_iter()
+            .flat_map(|(_, raw, decoded)| decoded.into_iter().chain(literal_segments(&raw)))
+            .collect();
+        for (path, finite) in &edits {
+            // Removing a branch or shifting an array index must not retarget a pointer.
+            let loses_target = targets
+                .range((*path).clone()..)
+                .take_while(|target| target.starts_with(path))
+                .any(|target| {
+                    target.get(path.len()).is_some_and(|key| {
+                        if finite.is_some() {
+                            !keep_glm_keyword(key)
+                        } else {
+                            key == "allOf"
+                        }
+                    })
+                });
+            ensure!(
+                !loses_target,
+                "GLM allOf at #/{} contains a local reference target",
+                path.join("/")
+            );
+        }
+    }
+    for (path, finite) in edits {
+        let object = node_at_mut(&mut schema, path)
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        if let Some((keyword, value)) = finite {
+            object.retain(|key, _| keep_glm_keyword(key));
+            object.insert(keyword.into(), value);
+        } else if let Some(Value::Array(branches)) = object.get_mut("allOf") {
+            branches.retain(|branch| branch != &Value::Bool(true));
+            if branches.is_empty() {
+                object.remove("allOf");
+            }
+        }
+    }
+    Ok(schema)
+}
+
+fn contains_reachable_all_of(schema: &Value) -> bool {
+    let mut pending = vec![schema];
+    let mut visited: HashSet<*const Value> = HashSet::new();
+    while let Some(node) = pending.pop() {
+        if !visited.insert(std::ptr::from_ref(node)) {
+            continue;
+        }
+        let Value::Object(fields) = node else {
+            continue;
+        };
+        if fields.contains_key("allOf") {
+            return true;
+        }
+        if let Some(reference) = fields.get("$ref").and_then(Value::as_str) {
+            for path in decode_local_ref(reference)
+                .into_iter()
+                .chain(literal_segments(reference))
+            {
+                if let Some(target) = schema_position_at(schema, &path)
+                    && target.is_object()
+                {
+                    pending.push(target);
+                }
+            }
+        }
+        for (key, child) in fields {
+            match keyword_kind(key, child) {
+                KeywordKind::Schema if child.is_object() => pending.push(child),
+                KeywordKind::SchemaList => {
+                    if let Some(items) = child.as_array() {
+                        pending.extend(items.iter().filter(|item| item.is_object()));
+                    }
+                }
+                KeywordKind::SchemaMap if !DEFINITION_KEYS.contains(&key.as_str()) => {
+                    if let Some(entries) = child.as_object() {
+                        pending.extend(entries.values().filter(|entry| entry.is_object()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+fn conjunctive_candidates(node: &Value) -> Option<&[Value]> {
+    if let Some(value) = node.get("const") {
+        return Some(std::slice::from_ref(value));
+    }
+    if let Some(values) = node.get("enum").and_then(Value::as_array) {
+        return Some(values);
+    }
+    node.get("allOf")?
+        .as_array()?
+        .iter()
+        .find_map(conjunctive_candidates)
+}
+
+fn keep_glm_keyword(key: &str) -> bool {
+    DEFINITION_KEYS.contains(&key)
+        || matches!(
+            key,
+            "$schema"
+                | "$comment"
+                | "title"
+                | "description"
+                | "default"
+                | "examples"
+                | "deprecated"
+                | "readOnly"
+                | "writeOnly"
+        )
+}
+
 /// Definition renames, keyed by container path and original name.
 type Renames = BTreeMap<(Path, String), String>;
 
@@ -438,7 +735,7 @@ struct Plan {
 
 impl Plan {
     fn analyze(schema: &Value) -> Option<Self> {
-        let survey = Survey::collect(schema)?;
+        let survey = Survey::collect(schema, false)?;
 
         // Start from every definition that cannot be referenced literally, then
         // withdraw a rename while some reference that is kept as written passes
@@ -621,44 +918,41 @@ fn literal_targets(raw: &str, containers: &[(Path, Vec<String>)]) -> Vec<(Path, 
 /// contents are argument values the model must reproduce, not constraints.
 /// Unknown keywords are passable, because a backend follows a `$ref` into them.
 fn is_schema_position(root: &Value, path: &[String]) -> bool {
+    schema_position_at(root, path).is_some()
+}
+
+fn schema_position_at<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
     let mut node = root;
     let mut index = 0;
-    while index < path.len() {
-        let Value::Object(map) = node else {
-            return false;
-        };
-        let key = &path[index];
-        let Some(child) = map.get(key) else {
-            return false;
-        };
+    while let Some(key) = path.get(index) {
+        let child = node.as_object()?.get(key)?;
         match keyword_kind(key, child) {
-            KeywordKind::Instance => return false,
+            KeywordKind::Instance => return None,
             KeywordKind::Schema | KeywordKind::Unknown => {
                 node = child;
                 index += 1;
             }
             KeywordKind::SchemaList | KeywordKind::SchemaMap => {
                 // The container itself is not a schema; its next segment is.
-                let Some(entry) = path.get(index + 1) else {
-                    return false;
-                };
-                let Some(element) = node_at(child, std::slice::from_ref(entry)) else {
-                    return false;
-                };
-                node = element;
+                node = child_at(child, path.get(index + 1)?)?;
                 index += 2;
             }
         }
     }
-    true
+    Some(node)
 }
 
-fn node_at<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
-    path.iter().try_fold(root, |node, segment| match node {
+fn child_at<'a>(node: &'a Value, segment: &str) -> Option<&'a Value> {
+    match node {
         Value::Object(map) => map.get(segment),
         Value::Array(items) => items.get(segment.parse::<usize>().ok()?),
         _ => None,
-    })
+    }
+}
+
+fn node_at<'a>(root: &'a Value, path: &[String]) -> Option<&'a Value> {
+    path.iter()
+        .try_fold(root, |node, segment| child_at(node, segment))
 }
 
 fn node_at_mut<'a>(root: &'a mut Value, path: &[String]) -> Option<&'a mut Value> {
@@ -770,6 +1064,284 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn normalizes_every_glm_matrix_all_of_constant_as_a_string() {
+        for value in [
+            "auto",
+            "\"hello\"",
+            "{\"x\":1}",
+            "[1,2]",
+            "42",
+            "true",
+            "null",
+            "  spaced  ",
+            "café",
+            "&lt;",
+        ] {
+            let schema = json!({"type": "object", "properties": {"value": {
+                "allOf": [{"const": value}, {"minLength": 0}]
+            }}});
+            assert_eq!(
+                normalize_glm_all_of(schema).unwrap()["properties"]["value"],
+                json!({"const": value})
+            );
+        }
+    }
+
+    #[test]
+    fn finds_candidates_in_either_order_and_in_required_conjunctions() {
+        for schema in [
+            json!({"allOf": [{"minLength": 0}, {"const": "auto"}]}),
+            json!({"const": "auto", "allOf": [true, {"minLength": 0}]}),
+            json!({"allOf": [{"allOf": [{"const": "auto"}, {"minLength": 0}]}, {"type": "string"}]}),
+        ] {
+            assert_eq!(
+                normalize_glm_all_of(schema).unwrap(),
+                json!({"const": "auto"})
+            );
+        }
+    }
+
+    #[test]
+    fn filters_finite_candidates_against_the_whole_conjunction() {
+        for (schema, expected) in [
+            (
+                json!({"description": "Mode", "type": "string", "maxLength": 4,
+                    "allOf": [{"enum": ["slow", "fast", "slow", 42, "s", "longer", "else"]},
+                              {"minLength": 4, "pattern": "^[fs]"}]}),
+                json!({"description": "Mode", "enum": ["slow", "fast"]}),
+            ),
+            (
+                json!({"type": "integer", "exclusiveMinimum": 2, "exclusiveMaximum": 8,
+                    "allOf": [{"enum": [2, 3, 4, 6, 8, 10]}, {"multipleOf": 2, "maximum": 9}]}),
+                json!({"enum": [4, 6]}),
+            ),
+            (
+                json!({"minItems": 2, "uniqueItems": true, "allOf": [
+                    {"enum": [[1], [1, 1], [1, 2], [1, 2, 3]]}, {"maxItems": 2}]}),
+                json!({"const": [1, 2]}),
+            ),
+            (
+                json!({"required": ["x"], "allOf": [
+                    {"enum": [{}, {"x": 1}, {"x": 1, "extra": true}, {"x": "1"}]},
+                    {"properties": {"x": {"type": "integer"}}, "additionalProperties": false}]}),
+                json!({"const": {"x": 1}}),
+            ),
+            (
+                json!({"allOf": [{"enum": ["auto", 2, {}]}],
+                    "oneOf": [{"type": "string"}, {"const": "auto"}, {"type": "integer"}]}),
+                json!({"const": 2}),
+            ),
+        ] {
+            assert_eq!(
+                normalize_glm_all_of(schema.clone()).unwrap(),
+                expected,
+                "{schema}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unsatisfiable_and_unprovable_finite_conjunctions() {
+        for schema in [
+            json!({"allOf": [{"const": "auto"}, {"minLength": 10}]}),
+            json!({"allOf": [{"const": "a"}, {"const": "b"}]}),
+            json!({"allOf": [{"const": "42"}, {"type": "integer"}]}),
+            json!({"allOf": [true, false]}),
+            json!({"allOf": [{"const": "auto"}, {"$ref": "#/$defs/Missing"}]}),
+            json!({"allOf": [{"const": "auto"}, {"$dynamicRef": "#mode"}]}),
+        ] {
+            assert!(normalize_glm_all_of(schema.clone()).is_err(), "{schema}");
+        }
+    }
+
+    #[test]
+    fn keeps_nonfinite_conjunctions_and_strips_only_true() {
+        for branch in [
+            json!({"minLength": 1}),
+            json!({"anyOf": [{"const": "x"}, {"type": "integer"}]}),
+            json!({"oneOf": [{"enum": ["x"]}, {"type": "integer"}]}),
+            json!({"not": {"const": "x"}}),
+        ] {
+            let expected = json!({"allOf": [branch, {"maxLength": 5}]});
+            let schema = json!({"allOf": [true, branch, {"maxLength": 5}]} );
+            assert_eq!(normalize_glm_all_of(schema).unwrap(), expected);
+        }
+        assert_eq!(
+            normalize_glm_all_of(json!({"allOf": [true, true]})).unwrap(),
+            json!({})
+        );
+    }
+
+    #[test]
+    fn proves_local_refs_in_the_original_schema_and_preserves_targets() {
+        let schema = json!({
+            "$defs": {"Length~1": {"minLength": 4}},
+            "properties": {
+                "value": {"allOf": [{"enum": ["no", "auto"]}, {"$ref": "#/$defs/Length~01"}]},
+                "copy": {"$ref": "#/$defs/Length~01"}
+            }
+        });
+        let mut expected = schema.clone();
+        expected["properties"]["value"] = json!({"const": "auto"});
+        assert_eq!(normalize_glm_all_of(schema).unwrap(), expected);
+    }
+
+    #[test]
+    fn validates_all_of_at_escaped_property_paths() {
+        let schema = json!({
+            "$defs": {"Min": {"minLength": 4}, "Max": {"maxLength": 3}},
+            "properties": {
+                "a/b": {"allOf": [{"enum": ["no", "auto"]}, {"$ref": "#/$defs/Min"}]},
+                "a~b": {"allOf": [{"enum": ["no", "auto"]}, {"$ref": "#/$defs/Max"}]},
+                "a~1b": {"const": "wrong"},
+                "a~0b": {"const": "wrong"}
+            }
+        });
+        let mut expected = schema.clone();
+        expected["properties"]["a/b"] = json!({"const": "auto"});
+        expected["properties"]["a~b"] = json!({"const": "no"});
+        assert_eq!(normalize_glm_all_of(schema).unwrap(), expected);
+    }
+
+    #[test]
+    fn normalizes_all_of_only_in_reachable_definitions() {
+        for key in DEFINITION_KEYS {
+            for branches in [
+                json!([false]),
+                json!([{"const": "auto"}, {"minLength": 10}]),
+            ] {
+                let mut schema = json!({"type": "object", key: {"Unused": {"allOf": branches}}});
+                assert_eq!(normalize_glm_all_of(schema.clone()).unwrap(), schema);
+
+                let target = format!("#/{key}/Used");
+                schema[key]["Used"] = json!({"allOf": branches});
+                schema[key]["Alias"] = json!({"$ref": target});
+                for reference in [target.clone(), format!("#/{key}/Alias")] {
+                    schema["properties"]["mode"] = json!({"$ref": reference});
+                    let error = normalize_glm_all_of(schema.clone())
+                        .unwrap_err()
+                        .to_string();
+                    assert!(error.contains(&target), "{reference}: {error}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn oversized_schemas_without_all_of_are_returned_unchanged() {
+        let mut deep = json!({"type": "integer"});
+        for _ in 0..=MAX_DEPTH {
+            deep = json!({"items": deep});
+        }
+        let wide = json!({"anyOf": vec![json!({}); MAX_NODES]});
+        let assert_budget_error = |schema| {
+            let error = normalize_glm_all_of(schema).unwrap_err().to_string();
+            assert!(error.contains("analysis budget"), "{error}");
+        };
+        for mut schema in [deep, wide] {
+            assert!(Survey::collect(&schema, true).is_none());
+            assert_eq!(normalize_glm_all_of(schema.clone()).unwrap(), schema);
+
+            schema["const"] = json!({"allOf": [false]});
+            schema["$ref"] = json!("#/const");
+            schema["$defs"] = json!({"Unused": {"allOf": [false]}});
+            schema["definitions"] = json!({"Unused": {"allOf": [false]}});
+            schema["properties"] = json!({"allOf": {"type": "string"}});
+            assert_eq!(normalize_glm_all_of(schema.clone()).unwrap(), schema);
+
+            let mut active = schema.clone();
+            active["allOf"] = json!([false]);
+            assert_budget_error(active);
+
+            let mut referenced = schema.clone();
+            referenced["$ref"] = json!("#/$defs/Used");
+            referenced["$defs"]["Used"] = json!({"allOf": [false]});
+            assert_budget_error(referenced);
+
+            if schema.get("anyOf").is_some() {
+                schema["anyOf"][MAX_NODES - 1]["allOf"] = json!([false]);
+            } else {
+                let mut leaf = &mut schema;
+                for _ in 0..=MAX_DEPTH {
+                    leaf = &mut leaf["items"];
+                }
+                leaf["allOf"] = json!([false]);
+            }
+            assert_budget_error(schema);
+        }
+    }
+
+    #[test]
+    fn reachable_all_of_matches_survey() {
+        let all_of = json!({"allOf": [false]});
+        let cycle = json!({
+            "$ref": "#/$defs/A",
+            "$defs": {"A": {"$ref": "#/$defs/B"}, "B": {"$ref": "#/$defs/A"}}
+        });
+        let mut cycle_with_all_of = cycle.clone();
+        cycle_with_all_of["$defs"]["B"]["allOf"] = json!([false]);
+
+        for (schema, expected) in [
+            (
+                json!({"$ref": "#/custom/$defs/Used", "custom": {"$defs": {"Used": all_of}}}),
+                true,
+            ),
+            (json!({"$ref": "#/custom%ZZ", "custom%ZZ": all_of}), true),
+            (
+                json!({"$ref": "#/custom%20name", "custom name": all_of, "custom%20name": {}}),
+                true,
+            ),
+            (
+                json!({"$ref": "#/custom%20name", "custom name": {}, "custom%20name": all_of}),
+                true,
+            ),
+            (
+                json!({"$ref": "#/properties", "properties": {"allOf": {"type": "string"}}}),
+                false,
+            ),
+            (json!({"$ref": "#"}), false),
+            (json!({"$ref": "#", "items": all_of}), true),
+            (cycle, false),
+            (cycle_with_all_of, true),
+        ] {
+            let survey = Survey::collect(&schema, true).unwrap();
+            let surveyed = survey
+                .visited
+                .iter()
+                .any(|path| node_at(&schema, path).unwrap().get("allOf").is_some());
+            assert_eq!(surveyed, expected, "{schema}");
+            assert_eq!(contains_reachable_all_of(&schema), surveyed, "{schema}");
+        }
+    }
+
+    #[test]
+    fn fails_closed_when_lowering_would_remove_a_local_pointer_target() {
+        let mut schema = json!({
+            "$defs": {"Mode": {"allOf": [{"const": "auto", "$defs": {"Length": {"minLength": 0}}}]}},
+            "properties": {"value": {"$ref": "#/$defs/Mode/allOf/0/$defs/Length"}}
+        });
+        assert_eq!(normalize_glm_all_of(schema.clone()).unwrap(), schema);
+        schema["properties"]["mode"] = json!({"$ref": "#/$defs/Mode"});
+        let error = normalize_glm_all_of(schema).unwrap_err().to_string();
+        assert!(
+            error.contains("contains a local reference target"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn normalizes_only_schema_positions() {
+        let literal = json!({"allOf": [false]});
+        let schema = json!({"properties": {
+            "single": {"const": literal, "default": literal, "examples": [literal]},
+            "multiple": {"allOf": [{"enum": [literal, 5]}, {"type": "object"}]}
+        }});
+        let mut expected = schema.clone();
+        expected["properties"]["multiple"] = json!({"const": literal});
+        assert_eq!(normalize_glm_all_of(schema).unwrap(), expected);
+    }
 
     fn issue_schema() -> Value {
         json!({
