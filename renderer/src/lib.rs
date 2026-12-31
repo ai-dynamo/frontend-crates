@@ -53,11 +53,10 @@ pub mod request_rules;
 mod template;
 pub mod thinking;
 
-pub use template::HfJinjaRenderer;
 pub use template::{
-    ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, MediaPlaceholders,
-    deepseek_formatter_for, kimi_k3_formatter_for, may_be_fix_tool_schema, native_formatter_for,
-    native_formatter_for_with, qwen4_formatter_for,
+    ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, HfJinjaRenderer,
+    MediaPlaceholders, deepseek_formatter_for, kimi_k3_formatter_for, may_be_fix_tool_schema,
+    native_formatter_for, native_formatter_for_with, qwen4_formatter_for,
 };
 
 /// Selects which context-mixin behaviors a template renders with.

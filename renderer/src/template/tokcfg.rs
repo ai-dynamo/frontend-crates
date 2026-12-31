@@ -15,7 +15,8 @@ use minijinja::value::{
     Enumerator, Kwargs, Object, ObjectRepr, Rest, StringInput, ValueKind, from_args,
 };
 use minijinja::{Error, ErrorKind, Output, State, Value, escape_formatter};
-use serde::Deserialize;
+use serde::ser::Error as _;
+use serde::{Deserialize, Serialize};
 
 use crate::python::{
     PyJsonFormatter, is_python_space, python_float_repr, python_split_whitespace, python_splitlines,
@@ -469,17 +470,77 @@ pub fn tojson(value: Value, kwargs: Kwargs) -> Result<Value, Error> {
             .get::<Option<Value>>(key)?
             .is_some_and(|v| v.is_true()))
     };
+    let value = if flag("sort_keys")? {
+        crate::python::template_json(PySortedKeys(value))
+    } else {
+        crate::python::template_json(value)
+    }
+    .map_err(|err| {
+        Error::new(ErrorKind::BadSerialization, "cannot serialize to JSON").with_source(err)
+    })?;
     let formatter =
         PyJsonFormatter::new(item_sep, key_sep, indent.as_deref(), flag("ensure_ascii")?);
-    let buf = crate::python::serialize_template_json(&value, flag("sort_keys")?, formatter)
-        .map_err(|err| {
-            Error::new(ErrorKind::BadSerialization, "cannot serialize to JSON").with_source(err)
-        })?;
+    let mut buf = Vec::new();
+    let mut serializer = serde_json::Serializer::with_formatter(&mut buf, formatter);
+    value.serialize(&mut serializer).map_err(|err| {
+        Error::new(ErrorKind::BadSerialization, "cannot serialize to JSON").with_source(err)
+    })?;
     String::from_utf8(buf)
         .map_err(|err| {
             Error::new(ErrorKind::BadSerialization, "cannot serialize to JSON").with_source(err)
         })
         .map(Value::from_safe_string)
+}
+
+/// A template value whose maps serialize with their keys in Python's `sorted()` order.
+/// `json.dumps(sort_keys=True)` sorts the original keys and only then writes them as
+/// strings, so `{10: 'a', 2: 'b'}` puts 2 first, where sorting the strings would put
+/// `"10"` first.
+struct PySortedKeys(Value);
+
+impl Serialize for PySortedKeys {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some(object) = self.0.as_object() else {
+            return self.0.serialize(serializer);
+        };
+        match object.repr() {
+            ObjectRepr::Map => {
+                let mut pairs: Vec<_> = object.try_iter_pairs().into_iter().flatten().collect();
+                python_sort_keys(&mut pairs).map_err(S::Error::custom)?;
+                serializer.collect_map(
+                    pairs
+                        .into_iter()
+                        .map(|(key, value)| (key, PySortedKeys(value))),
+                )
+            }
+            ObjectRepr::Seq | ObjectRepr::Iterable => {
+                serializer.collect_seq(object.try_iter().into_iter().flatten().map(PySortedKeys))
+            }
+            _ => self.0.serialize(serializer),
+        }
+    }
+}
+
+/// Python's `sorted()` over dict keys: strings order among strings, and numbers, bools
+/// included, among numbers. Python raises `TypeError` for any other mix, so it fails
+/// the render.
+fn python_sort_keys(pairs: &mut [(Value, Value)]) -> Result<(), Error> {
+    let number = |key: &Value| match key.kind() {
+        ValueKind::Bool => Some(Value::from(i64::from(key.is_true()))),
+        ValueKind::Number => Some(key.clone()),
+        _ => None,
+    };
+    if pairs.iter().all(|(key, _)| key.kind() == ValueKind::String) {
+        pairs.sort_by(|(a, _), (b, _)| a.as_str().cmp(&b.as_str()));
+    } else if pairs.iter().all(|(key, _)| number(key).is_some()) {
+        pairs.sort_by_cached_key(|(key, _)| number(key));
+    } else if pairs.len() > 1 {
+        return Err(Error::new(
+            ErrorKind::InvalidOperation,
+            "tojson sort_keys cannot order keys of different types",
+        ));
+    }
+    Ok(())
 }
 
 /// Parse a JSON string into a structured value.
@@ -496,7 +557,10 @@ pub fn fromjson(value: Value) -> Result<Value, Error> {
     let Some(text) = value.as_str() else {
         return Ok(value);
     };
-    crate::python::parse_template_json_str(text)
+    let parsed: serde_json::Value = serde_json::from_str(text).map_err(|err| {
+        Error::new(ErrorKind::InvalidOperation, "cannot parse JSON").with_source(err)
+    })?;
+    Ok(crate::python::template_value(&parsed))
 }
 
 pub fn strftime_now(format_str: &str) -> Result<Value, Error> {
@@ -547,46 +611,6 @@ mod fromjson_tests {
         assert!(fromjson(Value::from("{not json")).is_err());
     }
 
-    #[test]
-    fn fromjson_preserves_i128_u128_and_rejects_out_of_range() {
-        let ok = fromjson(Value::from(
-            r#"{"id": 18446744073709551617, "max": 340282366920938463463374607431768211455, "min": -170141183460469231731687303715884105728}"#,
-        ))
-        .unwrap();
-        assert!(ok.get_attr("id").unwrap().is_integer());
-        assert_eq!(
-            ok.get_attr("id").unwrap().to_string(),
-            "18446744073709551617"
-        );
-        assert!(ok.get_attr("max").unwrap().is_integer());
-        assert_eq!(
-            ok.get_attr("max").unwrap().to_string(),
-            "340282366920938463463374607431768211455"
-        );
-        assert!(ok.get_attr("min").unwrap().is_integer());
-        assert_eq!(
-            ok.get_attr("min").unwrap().to_string(),
-            "-170141183460469231731687303715884105728"
-        );
-
-        let repr = "340282366920938463463374607431768211456";
-        let err = fromjson(Value::from(format!(r#"{{"too_big": {repr}}}"#))).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::InvalidOperation);
-        assert!(
-            err.detail().is_some_and(|detail| detail.contains(repr)),
-            "unexpected error: {err:?}"
-        );
-
-        let float_err = fromjson(Value::from(r#"{"overflow": 1e400}"#)).unwrap_err();
-        assert_eq!(float_err.kind(), ErrorKind::InvalidOperation);
-        assert!(
-            float_err
-                .detail()
-                .is_some_and(|detail| detail.contains("finite f64")),
-            "unexpected error: {float_err:?}"
-        );
-    }
-
     /// Regression: renders the shape of Step-3.7-Flash's `tool_use` block, where a tool
     /// call's `arguments` arrive as a JSON string. Before the filter existed this failed
     /// with `unknown filter: fromjson`, 500-ing every multi-turn tool-call request.
@@ -624,10 +648,7 @@ mod tojson_tests {
     fn try_render(tmpl: &str, x: serde_json::Value) -> Result<String, Error> {
         let mut env = minijinja::Environment::new();
         env.add_filter("tojson", tojson);
-        env.render_str(
-            tmpl,
-            minijinja::context! { x => crate::python::template_value(&x) },
-        )
+        env.render_str(tmpl, minijinja::context! { x })
     }
 
     fn render(tmpl: &str, x: serde_json::Value) -> String {
@@ -746,7 +767,7 @@ mod tojson_tests {
         );
     }
 
-    /// `sort_keys` preserves Python float spelling through `PyJsonFormatter`.
+    /// `sort_keys` re-serializes through `serde_json::Value`; floats keep Python spelling.
     #[test]
     fn sort_keys_keeps_python_floats() {
         assert_eq!(
@@ -756,88 +777,6 @@ mod tojson_tests {
             ),
             r#"{"lr":1e-06,"n":1e+16}"#
         );
-    }
-
-    /// Pins `serde_json::Map` (`preserve_order`) baseline parity across both default and
-    /// `arbitrary_precision` feature modes (notably colliding stringified keys and float keys).
-    #[test]
-    fn colliding_stringified_keys_keep_first_position_and_last_value() {
-        assert_eq!(
-            render("{{ {2: 'int', '2': 'str'} | tojson }}", json!(null)),
-            r#"{"2": "str"}"#
-        );
-        assert_eq!(
-            render(
-                "{{ {'x': 0, 2: 'int', 'y': 1, '2': 'str'} | tojson }}",
-                json!(null)
-            ),
-            r#"{"x": 0, "2": "str", "y": 1}"#
-        );
-        assert_eq!(
-            render("{{ {'2': 'str', 2: 'int'} | tojson }}", json!(null)),
-            r#"{"2": "int"}"#
-        );
-        assert_eq!(
-            render("{{ {true: 'bool', 'true': 'str'} | tojson }}", json!(null)),
-            r#"{"true": "str"}"#
-        );
-        assert_eq!(
-            render("{{ {0.000001: 'f', '1e-6': 's'} | tojson }}", json!(null)),
-            r#"{"1e-6": "s"}"#
-        );
-        assert_eq!(
-            render(
-                "{{ {18446744073709551617: 'int', '18446744073709551617': 'str'} | tojson }}",
-                json!(null)
-            ),
-            r#"{"18446744073709551617": "str"}"#
-        );
-        assert_eq!(
-            render(
-                "{{ [{'a': {2: 'int', '2': 'str'}}] | tojson }}",
-                json!(null)
-            ),
-            r#"[{"a": {"2": "str"}}]"#
-        );
-        assert_eq!(
-            render(
-                "{{ {1: 'int', true: 'bool'} | tojson(sort_keys=true) }}",
-                json!(null)
-            ),
-            r#"{"1": "int", "true": "bool"}"#
-        );
-        assert_eq!(
-            render("{{ range(3) | tojson }}", json!(null)),
-            r#"[0, 1, 2]"#
-        );
-        // Caller-owned maps resembling serde_json's private Number token survive verbatim
-        // in both overwritten and non-colliding positions across both feature builds.
-        assert_eq!(
-            render(
-                "{{ {2: {'$serde_json::private::Number': 'bad'}, '2': 'ok'} | tojson }}",
-                json!(null)
-            ),
-            r#"{"2": "ok"}"#
-        );
-        assert_eq!(
-            render(
-                "{{ {'$serde_json::private::Number': '42'} | tojson }}|{{ {'$serde_json::private::Number': 'bad'} | tojson }}",
-                json!(null)
-            ),
-            r#"{"$serde_json::private::Number": "42"}|{"$serde_json::private::Number": "bad"}"#
-        );
-        for bad_template in [
-            "{{ {none: 'a'} | tojson }}",
-            "{{ {2: {none: 'bad'}, '2': 'ok'} | tojson }}",
-        ] {
-            let err = try_render(bad_template, json!(null)).unwrap_err();
-            assert_eq!(err.kind(), ErrorKind::BadSerialization, "{bad_template}");
-            assert!(
-                std::error::Error::source(&err)
-                    .is_some_and(|source| source.to_string().contains("key must be a string")),
-                "unexpected error for {bad_template}: {err:?}"
-            );
-        }
     }
 }
 

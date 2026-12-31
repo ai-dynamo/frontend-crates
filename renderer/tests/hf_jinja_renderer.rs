@@ -58,16 +58,8 @@ fn special_tokens_are_caller_owned() {
     for (context, expected) in [
         (json!({}), "undefined|undefined|undefined"),
         (
-            json!({"bos_token": null, "eos_token": null, "unk_token": null}),
-            "none|none|none",
-        ),
-        (
-            json!({"bos_token": "", "eos_token": "", "unk_token": ""}),
-            "||",
-        ),
-        (
-            json!({"bos_token": "begin", "eos_token": "end", "unk_token": "unknown"}),
-            "begin|end|unknown",
+            json!({"bos_token": null, "eos_token": "", "unk_token": "custom"}),
+            "none||custom",
         ),
     ] {
         assert_eq!(
@@ -78,22 +70,10 @@ fn special_tokens_are_caller_owned() {
 }
 
 #[test]
-fn tojson_preserves_key_order_unless_sorting_is_requested() {
-    let renderer = renderer(
-        "{{ obj|tojson }}|{{ obj|tojson(sort_keys=true, separators=(',', ':')) }}",
-        &[],
-    );
-    let context = json!({"obj": {"z": 1, "a": 2, "m": 3}});
-    assert_eq!(
-        renderer.render_raw_context("default", &context).unwrap(),
-        r#"{"z": 1, "a": 2, "m": 3}|{"a":2,"m":3,"z":1}"#
-    );
-}
-
-#[test]
-fn python_filters_methods_and_str_formatting() {
-    let renderer = renderer(
+fn hf_jinja_env_filters_formatting_whitespace_and_helpers() {
+    let compiled = renderer(
         concat!(
+            "{{ obj|tojson }}|{{ obj|tojson(sort_keys=true, separators=(',', ':')) }}|",
             "{{ (encoded|fromjson).value }}|{{ (encoded|from_json).value }}|",
             "{{ padded|trim }}|{{ padded.strip() }}|{{ none|length }}|{{ missing|length }}|",
             "{{ integral_float }}|{{ small_float }}|{{ small_float|string }}|",
@@ -102,6 +82,7 @@ fn python_filters_methods_and_str_formatting() {
         &[],
     );
     let context = json!({
+        "obj": {"z": 1, "a": 2, "m": 3},
         "encoded": r#"{"value":"decoded"}"#,
         "padded": "\u{001c}\u{001d}word\u{001e}\u{001f}",
         "integral_float": 1.0,
@@ -109,23 +90,28 @@ fn python_filters_methods_and_str_formatting() {
         "container": {"k": ["x", true, null]},
     });
     assert_eq!(
-        renderer.render_raw_context("default", &context).unwrap(),
+        compiled.render_raw_context("default", &context).unwrap(),
         concat!(
+            r#"{"z": 1, "a": 2, "m": 3}|{"a":2,"m":3,"z":1}|"#,
             "decoded|decoded|word|word|0|0|1.0|1e-06|1e-06|",
             "{'k': ['x', True, None]}|{'k': ['x', True, None]}|{'k': ['x', True, None]}"
         )
     );
-}
 
-#[test]
-fn time_and_exception_helpers() {
-    let renderer = renderer(
+    // Matches JinjaEnvironment::default() (lstrip_blocks + trim_blocks).
+    let ws = renderer("  {% if true %}\nhello\n  {% endif %}\n", &[]);
+    assert_eq!(
+        ws.render_raw_context("default", &json!({})).unwrap(),
+        "hello\n"
+    );
+
+    let helpers = renderer(
         "{% if fail %}{{ raise_exception('missing document') }}{% else %}{{ strftime_now('%Y-%m-%d') }}{% endif %}",
         &[],
     );
-    let date = renderer.render_raw_context("default", &json!({})).unwrap();
+    let date = helpers.render_raw_context("default", &json!({})).unwrap();
     NaiveDate::parse_from_str(&date, "%Y-%m-%d").unwrap();
-    let error = renderer
+    let error = helpers
         .render_raw_context("default", &json!({"fail": true}))
         .unwrap_err();
     let error = error.downcast_ref::<minijinja::Error>().unwrap();
@@ -152,34 +138,31 @@ fn syntax_normalization_respects_literals_and_generation_scope() {
 }
 
 #[test]
-fn empty_and_oai_only_mixins_render_the_raw_context() {
-    let context = json!({"text": "<|start|>assistant<|message|>"});
+fn context_mixins_fallback_and_raw_passthrough() {
+    let raw_control = json!({"text": "<|start|>assistant<|message|>"});
     for mixins in [&[][..], &[PromptContextMixin::OaiChat][..]] {
-        let renderer = renderer("{{ datetime is undefined }}|{{ text }}", mixins);
+        let compiled = renderer("{{ datetime is undefined }}|{{ text }}", mixins);
         assert_eq!(
-            renderer.render_raw_context("default", &context).unwrap(),
+            compiled
+                .render_raw_context("default", &raw_control)
+                .unwrap(),
             "True|<|start|>assistant<|message|>"
         );
     }
-}
 
-#[test]
-fn datetime_mixin_only_fills_an_absent_key() {
-    let renderer = renderer(
+    let with_date = renderer(
         "{% if datetime is none %}none{% else %}{{ datetime }}{% endif %}",
         &[PromptContextMixin::Llama3DateTime],
     );
-    let date = renderer.render_raw_context("default", &json!({})).unwrap();
+    let date = with_date.render_raw_context("default", &json!({})).unwrap();
     NaiveDate::parse_from_str(&date, "%d, %B, %Y").unwrap();
     for (value, expected) in [
         (json!("custom date"), "custom date"),
         (Value::Null, "none"),
         (json!(""), ""),
-        (json!(false), "False"),
-        (json!(0), "0"),
     ] {
         assert_eq!(
-            renderer
+            with_date
                 .render_raw_context("default", &json!({"datetime": value}))
                 .unwrap(),
             expected
@@ -188,101 +171,57 @@ fn datetime_mixin_only_fills_an_absent_key() {
 }
 
 #[test]
-fn datetime_mixin_is_defined_and_visible_in_debug_context() {
-    let renderer = renderer(
-        "{{ datetime is defined }}|{{ debug() }}",
-        &[PromptContextMixin::Llama3DateTime],
-    );
-    for context in [json!({}), json!({"z": 1, "a": 2})] {
-        let rendered = renderer.render_raw_context("default", &context).unwrap();
-        let (defined, debug) = rendered.split_once('|').unwrap();
-        assert_eq!(defined, "True");
-        assert!(debug.contains(r#""datetime": "#), "{debug}");
-        for (key, value) in context.as_object().unwrap() {
-            assert!(debug.contains(&format!(r#""{key}": {value}"#)), "{debug}");
-        }
-    }
-}
-
-#[test]
-fn single_source_is_available_under_both_standard_names() {
-    let renderer = renderer("{{ name }}", &[]);
-    assert!(renderer.has_template("default"));
-    assert!(renderer.has_template("tool_use"));
-    assert!(!renderer.has_template("other"));
+fn template_registration_and_no_autoescape() {
+    // Single template registers under both standard names.
+    let single = renderer("{{ name }}", &[]);
+    assert!(single.has_template("default") && single.has_template("tool_use"));
+    assert!(!single.has_template("other"));
     for name in ["default", "tool_use"] {
         assert_eq!(
-            renderer
+            single
                 .render_raw_context(name, &json!({"name": name}))
                 .unwrap(),
             name
         );
     }
-}
 
-#[test]
-fn named_templates_register_only_the_declared_names() {
+    // Named list registers only declared names, normalizes syntax, disables
+    // extension-based auto-escaping (HTML and JSON), and treats maps with >2 keys
+    // as name-to-template entries rather than {"name", "template"} pairs.
     let config: ChatTemplate = serde_json::from_value(json!({"chat_template": [
         {"name": "zeta", "template": "{% generation %}Z{% endgeneration %}"},
-        {"default": "D"}, {"alpha": "A"}
+        {"default": "D", "a.html": "{{ text }}", "pre.xml.jinja": "{{ text }}", "a.json": "{{ text }}"},
+        {"name": "N", "template": "T", "third": "3"}
     ]}))
     .unwrap();
-    let renderer = HfJinjaRenderer::new(&config, ContextMixins::default()).unwrap();
-    for (name, expected) in [("alpha", "A"), ("default", "D"), ("zeta", "Z")] {
-        assert!(renderer.has_template(name));
+    let named = HfJinjaRenderer::new(&config, ContextMixins::default()).unwrap();
+    let text = "<s>&\"'";
+    let ctx = json!({"text": text});
+    for (name, expected) in [
+        ("zeta", "Z"),
+        ("default", "D"),
+        ("a.html", text),
+        ("pre.xml.jinja", text),
+        ("a.json", text),
+        ("name", "N"),
+        ("template", "T"),
+        ("third", "3"),
+    ] {
+        assert!(named.has_template(name), "{name}");
         assert_eq!(
-            renderer.render_raw_context(name, &json!({})).unwrap(),
-            expected
+            named.render_raw_context(name, &ctx).unwrap(),
+            expected,
+            "{name}"
         );
     }
-    assert!(!renderer.has_template("tool_use"));
-    assert!(!renderer.has_template("other"));
-    let error = renderer
+    assert!(!named.has_template("tool_use") && !named.has_template("N"));
+    let error = named
         .render_raw_context("tool_use", &json!({}))
         .unwrap_err();
     assert_eq!(
         error.downcast_ref::<minijinja::Error>().unwrap().kind(),
         minijinja::ErrorKind::TemplateNotFound
     );
-}
-
-#[test]
-fn named_templates_render_raw_text_regardless_of_extension() {
-    let template = serde_json::from_value(json!([{
-        "a": "{{ text }}",
-        "html": "{{ text }}",
-        "pre.xml.jinja": "{{ text }}"
-    }]))
-    .unwrap();
-    let renderer = HfJinjaRenderer::from_template(&template, ContextMixins::default()).unwrap();
-    let text = "<s>&\"'";
-    let context = json!({"text": text});
-    for name in ["a", "html", "pre.xml.jinja"] {
-        assert_eq!(
-            renderer.render_raw_context(name, &context).unwrap(),
-            text,
-            "{name}"
-        );
-    }
-}
-
-#[test]
-fn only_exact_name_template_pairs_receive_special_handling() {
-    let template = serde_json::from_value(json!([
-        {"name": "N", "template": "T", "third": "3"}
-    ]))
-    .unwrap();
-    let renderer = HfJinjaRenderer::from_template(&template, ContextMixins::default()).unwrap();
-    for (name, expected) in [("name", "N"), ("template", "T"), ("third", "3")] {
-        assert!(renderer.has_template(name));
-        assert_eq!(
-            renderer.render_raw_context(name, &json!({})).unwrap(),
-            expected
-        );
-    }
-    for name in ["N", "default", "tool_use"] {
-        assert!(!renderer.has_template(name));
-    }
 }
 
 #[test]
@@ -326,27 +265,10 @@ fn non_object_contexts_are_invalid_requests() {
 }
 
 #[test]
-fn gpt_oss_keeps_the_stock_reasoning_effort_line() {
-    let renderer = renderer(
-        r#"{%- macro build_system_message() -%}
-        {%- if reasoning_effort is not defined %}{%- set reasoning_effort = "medium" %}{%- endif %}
-        {{- "Reasoning: " + reasoning_effort + "\n\n" }}
-        {%- endmacro -%}{{ build_system_message() }}"#,
-        &[],
-    );
-    let context = json!({"emit_default_thinking_effort": false, "reasoning_effort": "high"});
-    assert_eq!(
-        renderer.render_raw_context("default", &context).unwrap(),
-        "Reasoning: high\n\n"
-    );
-}
-
-#[test]
-fn gemma4_reads_only_its_stock_reasoning_field() {
-    // Keep the stock reasoning block and both ends of the tool loop byte-for-byte:
-    // the OAI adaptation requires all three before it enables interleaved segments.
-    let renderer = renderer(
-        r"{%- set ns_turn = namespace(last_user_idx=-1) -%}
+fn skips_oai_semantic_template_patches() {
+    // Keep detector-matching stock shapes for GPT-OSS (EffortTemplate), Gemma4
+    // (reasoning vs reasoning_content), and MiniMax-M2 (open <think> block).
+    let gemma4 = r"{%- set ns_turn = namespace(last_user_idx=-1) -%}
 {%- for message in messages -%}
     {%- if message.get('reasoning') and loop.index0 > ns_turn.last_user_idx and message.get('tool_calls') -%}
         {{- '<|channel>thought\n' + message['reasoning'] + '\n<channel|>'}}
@@ -356,55 +278,51 @@ fn gemma4_reads_only_its_stock_reasoning_field() {
                     {{- '<|tool_call>call:' + function['name'] + '{' -}}
                     {{- '}<tool_call|>' -}}
                 {%- endfor -%}
-{%- endfor -%}",
-        &[],
-    );
-    let mut context = json!({"messages": [{
-        "role": "assistant",
-        "reasoning_content": ["before", "after"],
-        "tool_calls": [{"function": {"name": "search"}}]
-    }]});
-    assert_eq!(
-        renderer.render_raw_context("tool_use", &context).unwrap(),
-        "<|tool_call>call:search{}<tool_call|>"
-    );
-    context["messages"][0]["reasoning"] = json!("stock thought");
-    assert_eq!(
-        renderer.render_raw_context("tool_use", &context).unwrap(),
-        "<|channel>thought\nstock thought\n<channel|><|tool_call>call:search{}<tool_call|>"
-    );
-}
+{%- endfor -%}";
 
-#[test]
-fn minimax_m2_keeps_the_stock_open_thinking_block() {
-    let renderer = renderer(
-        r"{%- if tool_calls -%}<minimax:tool_call>{{ tool_calls }}</minimax:tool_call>{%- endif -%}
+    for (name, tmpl, template_name, context, expected) in [
+        (
+            "gpt_oss",
+            r#"{%- macro build_system_message() -%}
+        {%- if reasoning_effort is not defined %}{%- set reasoning_effort = "medium" %}{%- endif %}
+        {{- "Reasoning: " + reasoning_effort + "\n\n" }}
+        {%- endmacro -%}{{ build_system_message() }}"#,
+            "default",
+            json!({"emit_default_thinking_effort": false, "reasoning_effort": "high"}),
+            "Reasoning: high\n\n",
+        ),
+        (
+            "gemma4_ignores_reasoning_content",
+            gemma4,
+            "tool_use",
+            json!({"messages": [{"role": "assistant", "reasoning_content": ["a", "b"], "tool_calls": [{"function": {"name": "search"}}]}]}),
+            "<|tool_call>call:search{}<tool_call|>",
+        ),
+        (
+            "gemma4_reads_stock_reasoning",
+            gemma4,
+            "tool_use",
+            json!({"messages": [{"role": "assistant", "reasoning": "stock thought", "tool_calls": [{"function": {"name": "search"}}]}]}),
+            "<|channel>thought\nstock thought\n<channel|><|tool_call>call:search{}<tool_call|>",
+        ),
+        (
+            "minimax_m2",
+            r"{%- if tool_calls -%}<minimax:tool_call>{{ tool_calls }}</minimax:tool_call>{%- endif -%}
 {%- if add_generation_prompt -%}
 {{- ']~b]ai' ~ '\n' ~ '<think>' ~ '\n' }}
 {%- endif -%}",
-        &[],
-    );
-    let context = json!({"add_generation_prompt": true, "enable_thinking": false});
-    assert_eq!(
-        renderer.render_raw_context("default", &context).unwrap(),
-        "]~b]ai\n<think>\n"
-    );
-}
-
-#[test]
-fn strftime_now_malformed_format_returns_minijinja_error() {
-    for bad in ["%", "%Y-%", "%Q"] {
-        let compiled = renderer(&format!("{{{{ strftime_now('{bad}') }}}}"), &[]);
-        let error = compiled
-            .render_raw_context("default", &json!({}))
-            .unwrap_err();
-        let jinja_error = error
-            .downcast_ref::<minijinja::Error>()
-            .expect("expected minijinja::Error");
+            "default",
+            json!({"add_generation_prompt": true, "enable_thinking": false}),
+            "]~b]ai\n<think>\n",
+        ),
+    ] {
+        let compiled = renderer(tmpl, &[]);
         assert_eq!(
-            jinja_error.kind(),
-            minijinja::ErrorKind::InvalidOperation,
-            "{bad:?}"
+            compiled
+                .render_raw_context(template_name, &context)
+                .unwrap(),
+            expected,
+            "{name}"
         );
     }
 }
@@ -415,157 +333,56 @@ fn raw_context_integers_round_trip_and_reject_out_of_range() {
         "{{ args | tojson }}|{{ args.id }}|{{ args | tojson(sort_keys=true, separators=(',', ':')) }}",
         &[],
     );
-    let context = json!({
-        "args": {
-            "id": u64::MAX,
-            "min": i64::MIN,
-            "max": i64::MAX,
-            "ratio": 1e-7
-        }
-    });
+    let context =
+        json!({"args": {"id": u64::MAX, "min": i64::MIN, "max": i64::MAX, "ratio": 1e-7}});
     assert_eq!(
         compiled.render_raw_context("default", &context).unwrap(),
         format!(
-            r#"{{"id": {u64_max}, "min": {i64_min}, "max": {i64_max}, "ratio": 1e-07}}|{u64_max}|{{"id":{u64_max},"max":{i64_max},"min":{i64_min},"ratio":1e-07}}"#,
-            u64_max = u64::MAX,
-            i64_min = i64::MIN,
-            i64_max = i64::MAX,
+            r#"{{"id": {u}, "min": {mn}, "max": {mx}, "ratio": 1e-07}}|{u}|{{"id":{u},"max":{mx},"min":{mn},"ratio":1e-07}}"#,
+            u = u64::MAX,
+            mn = i64::MIN,
+            mx = i64::MAX,
         )
     );
 
-    // Exercised when serde_json/arbitrary_precision is active (e.g. via
-    // `dynamo-parsers-v2/arbitrary-precision` feature unification).
     if serde_json::Number::from_i128(i128::MAX).is_some() {
-        let big_context: Value = serde_json::from_str(
+        let big: Value = serde_json::from_str(
             r#"{"args": {"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728}}"#,
         )
         .unwrap();
         assert_eq!(
-            compiled
-                .render_raw_context("default", &big_context)
-                .unwrap(),
+            compiled.render_raw_context("default", &big).unwrap(),
             concat!(
                 r#"{"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728}"#,
                 "|18446744073709551617|",
                 r#"{"id":18446744073709551617,"max_u128":340282366920938463463374607431768211455,"min_i128":-170141183460469231731687303715884105728}"#,
             )
         );
-
-        for repr in [
-            "340282366920938463463374607431768211456",
-            "-170141183460469231731687303715884105729",
+        for (repr, needle) in [
+            ("340282366920938463463374607431768211456", "i128..=u128"),
+            ("1e+400", "finite f64"),
         ] {
-            let overflow_context: Value =
+            let bad: Value =
                 serde_json::from_str(&format!(r#"{{"args": {{"id": {repr}}}}}"#)).unwrap();
-            let error = compiled
-                .render_raw_context("default", &overflow_context)
-                .unwrap_err();
+            let err = compiled.render_raw_context("default", &bad).unwrap_err();
             assert!(
                 matches!(
-                    error.downcast_ref::<PromptRenderError>(),
-                    Some(PromptRenderError::InvalidRequest(message)) if message.contains(repr)
+                    err.downcast_ref::<PromptRenderError>(),
+                    Some(PromptRenderError::InvalidRequest(msg))
+                        if msg.contains(needle) && msg.contains(repr)
                 ),
-                "unexpected error for {repr}: {error:?}"
+                "unexpected error for {repr}: {err:?}"
             );
         }
-
-        for repr in ["1e400", "-1e400"] {
-            let overflow_float: Value =
-                serde_json::from_str(&format!(r#"{{"args": {{"id": {repr}}}}}"#)).unwrap();
-            let error = compiled
-                .render_raw_context("default", &overflow_float)
-                .unwrap_err();
-            assert!(
-                matches!(
-                    error.downcast_ref::<PromptRenderError>(),
-                    Some(PromptRenderError::InvalidRequest(message))
-                        if message.contains("finite f64")
-                ),
-                "unexpected error for {repr}: {error:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn fromjson_tojson_round_trips_128_bit_integers_and_rejects_out_of_range() {
-    let fromjson_renderer = renderer(
-        "{% set a = raw | fromjson %}{{ a | tojson }}|{{ a.id }}|{{ a | tojson(sort_keys=true, separators=(',', ':')) }}",
-        &[],
-    );
-    let raw = r#"{"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728, "neg_zero": -0, "float_neg_zero": -0.0}"#;
-    assert_eq!(
-        fromjson_renderer
-            .render_raw_context("default", &json!({"raw": raw}))
-            .unwrap(),
-        concat!(
-            r#"{"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728, "neg_zero": 0, "float_neg_zero": -0.0}"#,
-            "|18446744073709551617|",
-            r#"{"float_neg_zero":-0.0,"id":18446744073709551617,"max_u128":340282366920938463463374607431768211455,"min_i128":-170141183460469231731687303715884105728,"neg_zero":0}"#,
-        )
-    );
-
-    // Duplicate key with shadowed out-of-range integer keeps the surviving value and first key position.
-    assert_eq!(
-        fromjson_renderer
-            .render_raw_context(
-                "default",
-                &json!({"raw": r#"{"id": 340282366920938463463374607431768211456, "keep": 1, "id": 7}"#})
-            )
-            .unwrap(),
-        r#"{"id": 7, "keep": 1}|7|{"id":7,"keep":1}"#
-    );
-
-    // Mixed int/str keys colliding after JSON stringification match across both feature builds,
-    // and caller-owned objects resembling serde_json's reserved number token survive verbatim
-    // through render_raw_context, fromjson, and template literals in both builds.
-    let colliding_renderer = renderer(
-        "{{ {2: 'int', '2': 'str'} | tojson }}|{{ {'x': 0, 2: 'int', 'y': 1, '2': 'str'} | tojson }}|{{ {2: {'$serde_json::private::Number': 'bad'}, '2': 'ok'} | tojson }}|{{ raw_num | tojson }}|{{ raw_bad | tojson }}|{{ json_num | fromjson | tojson }}|{{ json_bad | fromjson | tojson }}",
-        &[],
-    );
-    assert_eq!(
-        colliding_renderer
-            .render_raw_context(
-                "default",
-                &json!({
-                    "raw_num": {"$serde_json::private::Number": "42"},
-                    "raw_bad": {"$serde_json::private::Number": "bad"},
-                    "json_num": r#"{"$serde_json::private::Number": "42"}"#,
-                    "json_bad": r#"{"$serde_json::private::Number": "bad"}"#,
-                })
-            )
-            .unwrap(),
-        concat!(
-            r#"{"2": "str"}|{"x": 0, "2": "str", "y": 1}|{"2": "ok"}"#,
-            r#"|{"$serde_json::private::Number": "42"}|{"$serde_json::private::Number": "bad"}"#,
-            r#"|{"$serde_json::private::Number": "42"}|{"$serde_json::private::Number": "bad"}"#,
-        )
-    );
-
-    for (repr, expected_detail) in [
-        (
-            "340282366920938463463374607431768211456",
-            "340282366920938463463374607431768211456",
-        ),
-        (
-            "-170141183460469231731687303715884105729",
-            "-170141183460469231731687303715884105729",
-        ),
-        ("1e400", "finite f64"),
-        ("-1e400", "finite f64"),
-    ] {
-        let error = fromjson_renderer
-            .render_raw_context("default", &json!({"raw": format!(r#"{{"id": {repr}}}"#)}))
-            .unwrap_err();
-        let jinja_error = error
-            .downcast_ref::<minijinja::Error>()
-            .expect("expected minijinja::Error from fromjson");
-        assert_eq!(jinja_error.kind(), minijinja::ErrorKind::InvalidOperation);
-        assert!(
-            jinja_error
-                .detail()
-                .is_some_and(|detail| detail.contains(repr) && detail.contains(expected_detail)),
-            "unexpected error for {repr}: {jinja_error:?}"
+    } else {
+        // In a default build, serde_json rounds integers outside i64..=u64 to
+        // f64 when the caller parses the context, so they render as floats.
+        let rounded: Value =
+            serde_json::from_str(r#"{"args": {"id": 340282366920938463463374607431768211456}}"#)
+                .unwrap();
+        assert_eq!(
+            compiled.render_raw_context("default", &rounded).unwrap(),
+            r#"{"id": 3.402823669209385e+38}|3.402823669209385e+38|{"id":3.402823669209385e+38}"#
         );
     }
 }

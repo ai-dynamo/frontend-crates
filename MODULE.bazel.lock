@@ -509,7 +509,7 @@
           "FILE:@@//decisions/Cargo.toml 1cc2c296d5c47a18442107173467cfb61d4a690dec436573f84a641e45191f3c",
           "FILE:@@//parsers/v1/Cargo.toml 887f6f0dca67a60b791363cda98f240529f437577b454edd6dd85dc262597c1f",
           "FILE:@@//parsers/structural-tag/Cargo.toml cfae2cd6dae328f0ee0bf35fa5df37b64ac646130cfdfbdd8ac83928df490cdf",
-          "FILE:@@//renderer/Cargo.toml c2c1af851bcfa4ac6db4e4026a27fcea6a80d76c1d140930d7e3dbe7b552064d",
+          "FILE:@@//renderer/Cargo.toml e5598c38c9600193a5deeb426fcbd84595469505c9cf65d6e981c9aacf4396f8",
           "FILE:@@//tokenizers/Cargo.toml 54a4e8df9d6d9e381e9b5c3d5dc283218a068177bab964618a4767a44eb0bbe0",
           "FILE:@@//parsers/v2/Cargo.toml 2dedeb3960b8c06d2dec211f5b6e85ab4255edaf26b6ef0353f92d4fd1467acf",
           "FILE:@@//conformance/Cargo.toml 4d6efccbe0dda8dd7d4b149a62241a3f17710acc4f661997f10a6351231ce291",

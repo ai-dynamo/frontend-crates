@@ -23,8 +23,9 @@ use crate::PromptRenderError;
 /// The MiniJinja environment uses Python `str` formatting for floats, lists,
 /// and dictionaries during template interpolation and `|string`, and for list
 /// and dict arguments in `|format`. It provides the `format`, `string`, `trim`,
-/// `length`, `tojson`, and `fromjson` / `from_json` filters, the `python_methods`
-/// callback, and the `raise_exception` and `strftime_now` functions. It translates
+/// `length`, `tojson`, and `fromjson` / `from_json` filters, `minijinja-contrib`'s
+/// `pycompat` methods with Python whitespace/line-break semantics, and the
+/// `raise_exception` and `strftime_now` functions. It translates
 /// executable `{% generation %}` / `{% endgeneration %}` to `{% with %}` /
 /// `{% endwith %}` and `.items()` to `|items`. It skips Dynamo's OpenAI request
 /// rewrites, load-time capability probes, and semantic patches for
@@ -97,9 +98,13 @@ impl HfJinjaRenderer {
 
     /// Render the named template with the supplied JSON object and any mixin
     /// fallbacks. Returns [`PromptRenderError::InvalidRequest`] for a non-object
-    /// context or a JSON number outside MiniJinja's representable range
-    /// (integers outside `i128..=u128` or non-finite floats), and propagates
-    /// MiniJinja lookup and rendering errors.
+    /// context or, when `serde_json/arbitrary_precision` is enabled, for a JSON
+    /// number outside MiniJinja's representable range (integers outside
+    /// `i128..=u128` or non-finite floats). In a default build (without
+    /// `arbitrary_precision`), `serde_json` rounds integers outside `i64..=u64`
+    /// to `f64` when the caller parses the context, so they render as floats
+    /// rather than returning `InvalidRequest`. Propagates MiniJinja lookup and
+    /// rendering errors.
     pub fn render_raw_context(
         &self,
         template_name: &str,
