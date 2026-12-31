@@ -2538,12 +2538,12 @@ records:
           name: null
           arguments: </tool_call><tool_call>get_weather</tool_call> after"
           complete: false
-      - expected: []
       - expected:
         - kind: tool_call
           name: null
           arguments: '}'
           complete: true
+      - expected: []
   glm47_reference_type_intersection:
     case_key: UNIFIED.glm5-reference_type_intersection
     request: 9d436633af0c5f9e00fdb31d0abf3fc111ac6b9dca10f164ce44a383faa41c2d
