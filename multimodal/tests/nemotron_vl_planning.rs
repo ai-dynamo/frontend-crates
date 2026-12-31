@@ -24,7 +24,7 @@ use dynamo_multimodal::processor::{
 use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs, spec_from_model_dir,
 };
-use dynamo_multimodal::token_layout::apply_layout;
+use dynamo_multimodal::token_layout::{apply_layout, media_token_counts};
 use dynamo_multimodal::{MmError, Result};
 use serde_json::{Value, json};
 
@@ -596,8 +596,9 @@ fn from_sizes(spec: &Value, input_ids: &[i32], sizes: &[(u32, u32)]) -> Result<V
         .map(|&(width, height)| MediaMetadata::Image { width, height })
         .collect();
     let layout = family.layout_from_metadata(input_ids, &metadata)?;
-    let counts: Vec<usize> = (common::layout_counts(&layout).iter())
-        .map(|&(features, _)| features)
+    let counts: Vec<usize> = media_token_counts(input_ids, &layout, sizes.len(), usize::MAX)?
+        .into_iter()
+        .map(|item| item.feature_tokens)
         .collect();
     // The request decides each image's span, so the per-item count is refused.
     for image in &metadata {
