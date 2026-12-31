@@ -1490,9 +1490,23 @@ impl InvokeBoundaryFactory {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReasoningBlockOpen {
+    Opens,
+    NeedMore,
+    Quotation,
+}
+
 /// Family-owned request-local invoke-boundary contract.
-///
 pub(crate) trait InvokeBoundary: Send {
+    fn reasoning_block_open(&self, _after_opener: &str, _flush: bool) -> ReasoningBlockOpen {
+        ReasoningBlockOpen::Opens
+    }
+
+    fn quoted_invoke_strays(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Restore request/channel context after a retained candidate is rebased.
     fn set_guided_context(&mut self, _context: GuidedInvokePrefixContext) {}
 
@@ -1936,6 +1950,8 @@ pub(crate) enum ProseGrammarSpan {
     NotOwned,
     Owned(usize),
     Pending,
+    /// Recheck a split grammar prefix when more bytes arrive, not just at EOF.
+    NeedMore,
 }
 
 pub(crate) enum ProseControl {
@@ -2034,6 +2050,36 @@ impl ProseControlState {
         text: &str,
         markers: impl IntoIterator<Item = &'a str>,
         flush: bool,
+        grammar: impl FnMut(&str, usize, bool) -> ProseGrammarSpan,
+    ) -> ProseControl {
+        self.classify_marker(
+            text,
+            || {
+                markers
+                    .into_iter()
+                    .filter_map(|marker| text.find(marker))
+                    .min()
+            },
+            flush,
+            grammar,
+        )
+    }
+
+    fn consume_pending_prefix(&mut self, text: &str) {
+        let pending = self.pending.take();
+        self.consume(text);
+        self.pending = pending.map(|mut pending| {
+            pending.at -= text.len();
+            pending.scanned -= text.len();
+            pending
+        });
+    }
+
+    fn classify_marker(
+        &mut self,
+        text: &str,
+        marker_at: impl FnOnce() -> Option<usize>,
+        flush: bool,
         mut grammar: impl FnMut(&str, usize, bool) -> ProseGrammarSpan,
     ) -> ProseControl {
         if self.inactive_invoke_header || self.quote_blind {
@@ -2047,11 +2093,7 @@ impl ProseControlState {
             }
             (pending.at, pending.scanned, pending.state)
         } else {
-            let Some(at) = markers
-                .into_iter()
-                .filter_map(|marker| text.find(marker))
-                .min()
-            else {
+            let Some(at) = marker_at() else {
                 return ProseControl::Ordinary;
             };
             let mut state = self.state.clone();
@@ -2063,7 +2105,7 @@ impl ProseControlState {
                         cursor = (cursor + length).min(at);
                         continue;
                     }
-                    ProseGrammarSpan::Pending => break,
+                    ProseGrammarSpan::Pending | ProseGrammarSpan::NeedMore => break,
                     ProseGrammarSpan::NotOwned => {}
                 }
                 let character = text[cursor..].chars().next().expect("prose cursor");
@@ -2085,18 +2127,18 @@ impl ProseControlState {
                     cursor += length;
                     continue;
                 }
-                ProseGrammarSpan::Pending => {
-                    if !flush {
-                        self.pending = Some(PendingProseControl {
-                            at,
-                            scanned: cursor,
-                            state,
-                            grammar_pending: true,
-                        });
-                        return ProseControl::Pending(at);
-                    }
+                span @ (ProseGrammarSpan::Pending | ProseGrammarSpan::NeedMore) if !flush => {
+                    self.pending = Some(PendingProseControl {
+                        at,
+                        scanned: cursor,
+                        state,
+                        grammar_pending: matches!(span, ProseGrammarSpan::Pending),
+                    });
+                    return ProseControl::Pending(at);
                 }
-                ProseGrammarSpan::NotOwned => {}
+                ProseGrammarSpan::Pending
+                | ProseGrammarSpan::NeedMore
+                | ProseGrammarSpan::NotOwned => {}
             }
             let character = text[cursor..].chars().next().expect("prose cursor");
             if !flush && character == '\'' && cursor + character.len_utf8() == text.len() {
@@ -2230,8 +2272,8 @@ enum InReasoning {
     Narrated { len: usize, open: bool },
     /// The span's own closer — reasoning ends here.
     Close,
-    /// A tool opener — suspend the thought, resume after the call closes.
-    ToolOpen,
+    /// A tool opener: explicit block length, or `None` for a bare invoke.
+    ToolOpen(Option<usize>),
     /// Malformed markup to strip, carrying its length.
     Stray(usize),
 }
@@ -2370,6 +2412,7 @@ pub(crate) struct WrappedBlockScanner<E: InvokeEmitter> {
     /// call closes. Without this the tail of the thought would surface as
     /// visible text instead of reasoning.
     resume_reasoning: bool,
+    quoted_invoke_in_thought: bool,
     /// A bare invoke header was stripped from the open thought as narration;
     /// its `invoke_end` is stripped too when it arrives (a bare `invoke_end`
     /// with no narrated header stays literal, as it does outside a thought).
@@ -2443,6 +2486,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             in_reasoning: false,
             accept_redundant_reasoning_start: false,
             resume_reasoning: false,
+            quoted_invoke_in_thought: false,
             narrated_invoke_open: false,
             narrated_boundary: None,
             narrated_body: String::new(),
@@ -2780,6 +2824,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         // Without this a reset mid-thought leaves "resume reasoning after the call"
         // armed, and the NEXT stream's first post-call answer is emitted as reasoning.
         self.resume_reasoning = false;
+        self.quoted_invoke_in_thought = false;
         self.clear_narration();
         self.suppress_normal_text = false;
         self.next_index = 0;
@@ -2831,6 +2876,8 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             self.uncommitted_block.push_str(&self.buffer[..bytes]);
         }
         self.buffer_previous = self.buffer[..bytes].chars().next_back();
+        #[cfg(test)]
+        crate::tool_calling::kimi_progress::count_shifted_bytes(self.buffer.len() - bytes);
         self.buffer.drain(..bytes);
         if let Some(boundary) = self.invoke_boundary.as_mut() {
             boundary.discard_prefix(bytes);
@@ -3208,7 +3255,9 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
     }
 
     fn update_bare_name_holdback(&mut self) {
-        self.holding_bare_name = !self.buffer.is_empty()
+        let quoted_in_reasoning = self.in_reasoning && self.quoted_invoke_in_thought;
+        self.holding_bare_name = !quoted_in_reasoning
+            && !self.buffer.is_empty()
             && self
                 .invoke_boundary
                 .as_ref()
@@ -3245,6 +3294,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         let bare = self
             .invoke_boundary
             .as_ref()
+            .filter(|_| !(self.in_reasoning && self.quoted_invoke_in_thought))
             .map(|boundary| boundary.bare_invoke_holdback(&self.buffer))
             .unwrap_or_default();
         // A narrated invoke's terminator is stripped from the thought once it is
@@ -3322,21 +3372,12 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         }
     }
 
-    /// Consume buffered reasoning up to its closer, or as far as is safe.
-    ///
-    /// Returns `true` once the reasoning span yielded (closer seen, tool opener
-    /// reached, or promoted at EOF) and the caller should keep draining; `false`
-    /// means more input is needed.
-    fn drain_reasoning<S: EventSink + ?Sized>(
+    fn first_reasoning_marker(
         &mut self,
-        out: &mut S,
+        reasoning: ReasoningSpec,
         flush: bool,
-    ) -> anyhow::Result<bool> {
-        let Some(reasoning) = self.reasoning else {
-            anyhow::bail!("reasoning state active without a reasoning spec");
-        };
+    ) -> Option<(usize, InReasoning)> {
         let (start, end) = (reasoning.start, reasoning.end);
-
         // Everything that can interrupt an open thought, as (position, meaning).
         // Collecting them into ONE list and taking the earliest keeps the
         // precedence rule in a single place — and makes it visible in a debugger
@@ -3357,15 +3398,12 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
         //    [`Self::bare_invoke_in_reasoning_is_narration`]): its header and
         //    terminator are stripped like stray markup and the thought stays open.
         let narration = self.bare_invoke_in_reasoning_is_narration();
-        let tool_open = find_first(&self.buffer, &self.spec.block_starts)
-            .map(|(pos, _)| pos)
-            .into_iter()
-            .chain(if narration {
-                None
-            } else {
-                self.find_invoke_start(&self.buffer)
-            })
-            .min();
+        let block_open = find_first(&self.buffer, &self.spec.block_starts);
+        let bare_open = if narration {
+            None
+        } else {
+            self.find_invoke_start(&self.buffer)
+        };
         let closer = self.buffer.find(end);
         let narrated = if narration {
             self.narrated_invoke_marker(closer, flush)
@@ -3383,36 +3421,195 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             &self.spec.orphan_markers,
         );
 
-        if let Some((at, what)) = earliest([
+        earliest([
             closer.map(|pos| (pos, InReasoning::Close)),
-            tool_open.map(|pos| (pos, InReasoning::ToolOpen)),
+            block_open.map(|(pos, len)| (pos, InReasoning::ToolOpen(Some(len)))),
+            bare_open.map(|pos| (pos, InReasoning::ToolOpen(None))),
             stray.map(|(pos, len)| (pos, InReasoning::Stray(len))),
             narrated,
-        ]) {
-            // A narrated header whose `>` has not streamed yet: emit the thought
-            // before it and wait, so no header byte is shown and the complete
-            // header is stripped in one piece.
-            if let InReasoning::Narrated { len: 0, .. } = what {
-                if at > 0 {
-                    push_run(out, Kind::Reasoning, &self.buffer[..at]);
-                    self.prose
-                        .consume_recovery(&self.buffer[..at], &self.spec.invoke_start);
-                    self.consume_buffer_prefix(at);
+        ])
+    }
+
+    fn quoted_reasoning_marker_at(
+        &self,
+        at: usize,
+        reasoning: ReasoningSpec,
+        flush: bool,
+    ) -> Option<InReasoning> {
+        let tail = &self.buffer[at..];
+        if tail.starts_with(reasoning.end) {
+            return Some(InReasoning::Close);
+        }
+        if let Some(opener) = self
+            .spec
+            .block_starts
+            .iter()
+            .find(|m| tail.starts_with(m.as_str()))
+        {
+            return Some(InReasoning::ToolOpen(Some(opener.len())));
+        }
+        if tail.starts_with(reasoning.start)
+            && let Some(len) = self.opener_len_at(at, flush)
+        {
+            return Some(InReasoning::Stray(len));
+        }
+        self.spec
+            .orphan_markers
+            .iter()
+            .map(String::as_str)
+            .chain(
+                self.invoke_boundary
+                    .as_ref()
+                    .map_or(&[][..], |b| b.quoted_invoke_strays())
+                    .iter()
+                    .copied(),
+            )
+            .find(|marker| tail.starts_with(marker))
+            .map(|marker| InReasoning::Stray(marker.len()))
+    }
+
+    /// Consume buffered reasoning up to its closer, or as far as is safe.
+    ///
+    /// Returns `true` once the reasoning span yielded (closer seen, tool opener
+    /// reached, or promoted at EOF) and the caller should keep draining; `false`
+    /// means more input is needed.
+    fn drain_reasoning<S: EventSink + ?Sized>(
+        &mut self,
+        out: &mut S,
+        flush: bool,
+    ) -> anyhow::Result<bool> {
+        let Some(reasoning) = self.reasoning else {
+            anyhow::bail!("reasoning state active without a reasoning spec");
+        };
+        let mut first = if self.quoted_invoke_in_thought {
+            None
+        } else {
+            self.first_reasoning_marker(reasoning, flush)
+        };
+        let quote_aware = !self.special_token_markers && quote_aware_parsing();
+        // Walk tags once and defer compaction across consecutive strips.
+        let mut tags = self.buffer.match_indices('<');
+        let mut consumed = 0;
+        loop {
+            let marker = if self.quoted_invoke_in_thought {
+                tags.find_map(|(at, _)| {
+                    #[cfg(test)]
+                    crate::tool_calling::kimi_progress::count_work(0, 1);
+                    if at < consumed {
+                        return None;
+                    }
+                    self.quoted_reasoning_marker_at(at, reasoning, flush)
+                        .map(|what| (at, what))
+                })
+            } else {
+                first.take()
+            };
+            let Some((at, mut what)) = marker else { break };
+            if quote_aware && self.quoted_invoke_in_thought {
+                let invoke_start = &self.spec.invoke_start;
+                let boundary = self
+                    .invoke_boundary
+                    .as_deref()
+                    .expect("rejected invoke has a boundary");
+                let factory = &self.spec.invoke_boundary_factory;
+                let control = self.prose.classify_marker(
+                    &self.buffer[consumed..],
+                    || Some(at - consumed),
+                    flush,
+                    |text, at, flush| {
+                        let suffix = &text[at..];
+                        if !flush && invoke_start.starts_with(suffix) {
+                            return ProseGrammarSpan::NeedMore;
+                        }
+                        let Some(body) = suffix.strip_prefix(invoke_start.as_str()) else {
+                            return ProseGrammarSpan::NotOwned;
+                        };
+                        match boundary.reasoning_block_open(body, flush) {
+                            ReasoningBlockOpen::Quotation => ProseGrammarSpan::NotOwned,
+                            ReasoningBlockOpen::NeedMore => ProseGrammarSpan::NeedMore,
+                            ReasoningBlockOpen::Opens if !flush => ProseGrammarSpan::Pending,
+                            ReasoningBlockOpen::Opens => {
+                                // Quotes in a viable invoke body cannot close the prose quote.
+                                let mut body_boundary =
+                                    factory.clone().expect("invoke boundary factory").create();
+                                let end = body_boundary
+                                    .end_append(body, body, true, 0)
+                                    .unwrap_or(body.len());
+                                ProseGrammarSpan::Owned(invoke_start.len() + end)
+                            }
+                        }
+                    },
+                );
+                match control {
+                    ProseControl::Literal(end) => {
+                        let text = &self.buffer[consumed..consumed + end];
+                        push_run(out, Kind::Reasoning, text);
+                        self.prose.consume(text);
+                        consumed += end;
+                        continue;
+                    }
+                    ProseControl::Pending(before_marker) => {
+                        let text = &self.buffer[consumed..consumed + before_marker];
+                        push_run(out, Kind::Reasoning, text);
+                        self.prose.consume_pending_prefix(text);
+                        self.consume_buffer_prefix(consumed + before_marker);
+                        return Ok(false);
+                    }
+                    ProseControl::Unmatched(before_marker) => {
+                        push_run(
+                            out,
+                            Kind::Reasoning,
+                            &self.buffer[consumed..consumed + before_marker],
+                        );
+                        self.prose.clear();
+                        consumed += before_marker;
+                    }
+                    ProseControl::Ordinary => {}
                 }
+            }
+            let wait = match what {
+                InReasoning::ToolOpen(Some(len)) => {
+                    let verdict = self
+                        .invoke_boundary
+                        .as_ref()
+                        .map_or(ReasoningBlockOpen::Opens, |boundary| {
+                            boundary.reasoning_block_open(&self.buffer[at + len..], flush)
+                        });
+                    match verdict {
+                        ReasoningBlockOpen::Opens => false,
+                        ReasoningBlockOpen::NeedMore => true,
+                        ReasoningBlockOpen::Quotation => {
+                            self.quoted_invoke_in_thought = true;
+                            what = InReasoning::Stray(len);
+                            false
+                        }
+                    }
+                }
+                InReasoning::Narrated { len: 0, .. } => true,
+                _ => false,
+            };
+            if !wait || at > consumed {
+                let text = &self.buffer[consumed..at];
+                push_run(out, Kind::Reasoning, text);
+                self.prose.consume_recovery(text, &self.spec.invoke_start);
+            }
+            if wait {
+                self.consume_buffer_prefix(at);
                 return Ok(false);
             }
             // One transition table: how many marker bytes to consume, and the state
             // the span is left in. ToolOpen consumes nothing — the block handler
             // still needs to see its own opener.
             let (consume, in_reasoning, resume) = match what {
-                InReasoning::Close => (end.len(), false, false),
-                InReasoning::ToolOpen => (0, false, true),
+                InReasoning::Close => (reasoning.end.len(), false, false),
+                InReasoning::ToolOpen(_) => (0, false, true),
                 InReasoning::Stray(len) | InReasoning::Narrated { len, .. } => (len, true, false),
             };
-            push_run(out, Kind::Reasoning, &self.buffer[..at]);
-            self.prose
-                .consume_recovery(&self.buffer[..at], &self.spec.invoke_start);
             self.prose.clear();
+            if self.quoted_invoke_in_thought && matches!(what, InReasoning::Stray(_)) {
+                consumed = at + consume;
+                continue;
+            }
             self.consume_buffer_prefix(at + consume);
             self.in_reasoning = in_reasoning;
             self.resume_reasoning = resume;
@@ -3439,12 +3636,17 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                         "stream stripped a narrated bare invoke marker inside a reasoning span"
                     );
                 }
-                InReasoning::Narrated { open: false, .. }
-                | InReasoning::Close
-                | InReasoning::ToolOpen => self.clear_narration(),
+                InReasoning::Close => {
+                    self.quoted_invoke_in_thought = false;
+                    self.clear_narration();
+                }
+                InReasoning::Narrated { open: false, .. } | InReasoning::ToolOpen(_) => {
+                    self.clear_narration();
+                }
             }
             return Ok(true);
         }
+        self.consume_buffer_prefix(consumed);
 
         // Nothing complete yet: stream what has arrived, holding back ANY marker
         // this scanner reacts to that is split across the chunk boundary.
@@ -3462,6 +3664,7 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
             // as reasoning — not dropped, and not leaked as visible text.
             self.in_reasoning = false;
             self.resume_reasoning = false;
+            self.quoted_invoke_in_thought = false;
             self.clear_narration();
             tracing::debug!(
                 why = %format!("{}_reasoning_open_at_eof", self.spec.family),
@@ -4074,7 +4277,12 @@ impl<E: InvokeEmitter> WrappedBlockScanner<E> {
                 }
             }
 
-            if !self.in_block && !self.anchored_invoke && !self.special_token_markers {
+            let quoted_in_reasoning = self.in_reasoning && self.quoted_invoke_in_thought;
+            if !self.in_block
+                && !self.anchored_invoke
+                && !self.special_token_markers
+                && !quoted_in_reasoning
+            {
                 let control = self.prose.classify(
                     &self.buffer,
                     self.spec

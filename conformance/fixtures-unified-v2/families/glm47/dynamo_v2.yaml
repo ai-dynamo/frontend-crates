@@ -3328,13 +3328,15 @@ records:
     output:
       assembled:
       - kind: reasoning
-        text: The literal "
+        text: The literal "" marker is part of the explanation.
       chunks:
       - expected:
         - kind: reasoning
           text: The literal "
       - expected: []
-      - expected: []
+      - expected:
+        - kind: reasoning
+          text: '" marker is part of the explanation.'
       - expected: []
   native_quoted_incomplete_header:
     case_key: UNIFIED.8-native_quoted_incomplete_header
@@ -3535,13 +3537,15 @@ records:
     output:
       assembled:
       - kind: reasoning
-        text: 'The literal ''doesn''t '
+        text: The literal 'doesn't  marker' stays quoted.
       chunks:
       - expected:
         - kind: reasoning
           text: 'The literal ''doesn''t '
       - expected: []
-      - expected: []
+      - expected:
+        - kind: reasoning
+          text: ' marker'' stays quoted.'
       - expected: []
   native_single_quote_contraction_response:
     case_key: UNIFIED.8-native_single_quote_contraction_response

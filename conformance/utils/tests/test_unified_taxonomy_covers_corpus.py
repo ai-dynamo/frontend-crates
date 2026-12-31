@@ -1508,6 +1508,11 @@ def _family_value(scenario, family):
         }
         if scenario in beam_quoted:
             return beam_quoted[scenario]
+    if family == "glm47":
+        if scenario == "native_quoted_control_in_reasoning":
+            return 'The literal "" marker is part of the explanation.'
+        if scenario == "native_single_quote_contraction_reasoning":
+            return "The literal 'doesn't  marker' stays quoted."
     if scenario in {
         "native_quoted_control_in_response",
         "native_quoted_control_in_reasoning",
