@@ -1,22 +1,22 @@
-capture_selection: {"family":"muse_spark","implementation":"vllm_python_batch","lineage":[{"family":"muse_spark","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/vllm_python_batch-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"860837aa968caf858d00b106df8b73c7b148a2b47405d9939e9fac6c416af481","source":"conformance/fixtures-unified-v2/families/muse_spark/vllm_python_batch-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"muse_spark","implementation":"vllm_python_batch","lineage":[{"family":"muse_spark","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/muse_spark/vllm_python_batch-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"e6ac9d05da767ed09dd59916f9c02f0131a0f9a82843fe1e8df4045d7f6e49ce","source":"conformance/fixtures-unified-v2/families/muse_spark/vllm_python_batch-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 execution_proof:
   receipt:
     implementation: vllm_python_batch
-    version: 0.34.0
-    artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-    extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+    version: 0.35.0
+    artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+    extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
     status: executed
     parser_apis:
       protocol: entrypoints.openai.chat_completion.protocol
       tools: tool_parsers
       reasoning: reasoning
       combined: parser.parser_manager
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: 93d78c8fd990267e4316bc43b5fcc83583dbab5c796e084a88aa643aff5c75b6
-    results_sha256: fdf7109f99f9c9bae069c40bf23f25570a9b9539164b9d3e6fbaa8ff12b205b6
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: 3653dcf82f7ed30d80d1e10272e2950fc026da9607b95195de8d9debcaf67e5b
+    results_sha256: fc287090594e45f298306dd8809c59c577272908990bf08770a48bb73485cc65
   requests:
     tool_only: 738f1674fb7c8e3e4205144f4c60be2eefc3ffeab8879928b98beb85062490b6
     reason_only: e6bef04fd51dee2c7a72b12d1b4883f997f5faf4b2b6bbb93978d026f4766695
@@ -340,42 +340,42 @@ execution_proof:
     UNIFIED.40-native_quoted_reasoning_closer_default: 9fea628cb7102f0c302ea23039d511db5454ee5d78c0abeb3cf3eb9fe50fb30b
     UNIFIED.40-native_raw_string_before_reasoning_closer: b9fb73f64aa0e6be0a1cf5e7152680a7f712ea99e7802796226155b91bd895dc
     UNIFIED.8-native_quoted_complete_call_default: f8a5702f5a8ff859feea6bcafa3e0dd9417d8468db3898479b8edbaef4af1371
-    inch_mark_before_reasoning_closer: e0581e98a6e58ccf24d711bbcd7883a38f2674be0d5c97117a7ebc62642763c3
-    decade_apostrophe_before_reasoning_closer: b01b79fccc66158c3ed5142ebc439c8af6e398a759bc554f188730545826de4b
-    decade_apostrophe_before_reasoning_closer_mixed_quotes: 48e4e4053a6541b06e119a584dc52bf06daa45c1c96a3089f9daae33327c8de8
-    native_unquoted_reasoning_closer_in_sentence_then_closer: 34227c88e88b6d4ecb3db6cba64e066988de737068285b63a4f7c2640a22d95a
-    native_unquoted_reasoning_closer_in_sentence: 97ae6828a7c37ae883915f8a17af70ea63264cad2c347380fea9871ce025ef56
-    native_reasoning_closer_in_quoted_sentence: 14ba04ade6882b81aaf7d0df2e78109027afefd0d170aedd9c12ad95ce7091f0
     closed_command_quote_before_reasoning_closer: eb7b6de8f53bb857c54112e4267329cad88325760099d2bee21929899bd7e4f3
-    unclosed_command_quote_before_reasoning_closer: c989c0da87283dd099b05b52bccd7c2d33cea2e01f4fe41289bb077e9f4d81fc
-    unclosed_command_backtick_before_reasoning_closer: 7d15466f6329126a62c892b3cc8fffdcf28f14f85fee57ef4cd6c2d34297766b
-    sql_fragment_before_reasoning_closer: 141068340412bd82d2a99f1777f02f215584f63d63b18a36b8f3aff4e72876a0
-    quoted_name_possessive_inline_closer: 606ba5c797cc7ac187141a258f0d817b8a631a73e492ebfc281ad499ab222f97
-    inch_mark_before_reasoning_closer_quoted_answer: a443024a24ff51ceb31df9716d6a9419748771e10207edbe03ae6ba2739828ed
-    unclosed_backtick_before_reasoning_closer: 4786e70616f95966e8853b7845cec8051d69c9fe7b3f7a8d2696d088c7a69d86
+    decade_apostrophe_before_reasoning_closer: b01b79fccc66158c3ed5142ebc439c8af6e398a759bc554f188730545826de4b
     decade_apostrophe_before_reasoning_closer_leading_apostrophe: 1eac2de167e0fab0ddbecc13f4baf0c58bbd44f771fd610437ae662c2b70e13c
-    unclosed_command_backtick_before_reasoning_closer_later_backticks: 935c8c476e435faf0e8d05f6eefaa92b2efc648008384ea57098aa5bc4228cb2
+    decade_apostrophe_before_reasoning_closer_mixed_quotes: 48e4e4053a6541b06e119a584dc52bf06daa45c1c96a3089f9daae33327c8de8
+    inch_mark_before_reasoning_closer: e0581e98a6e58ccf24d711bbcd7883a38f2674be0d5c97117a7ebc62642763c3
+    inch_mark_before_reasoning_closer_quoted_answer: a443024a24ff51ceb31df9716d6a9419748771e10207edbe03ae6ba2739828ed
     mixed_quotes_before_reasoning_closer: 8e9a268b77e813613311e64c37be896c0849d371c1206710b40b2d39613ea134
-    native_quoted_reasoning_closer_then_answer: 87de091809cde924fd7ba8c66d8453918e44811430c1e5b17857fdde0d5773f8
+    native_quoted_control_then_call_progress: 18ed0ae6a95a766f30da0c2d4e2769c3b4b433251373caa07656b5211b6ed867
     native_quoted_reasoning_closer_in_sentence: 109fe08ddea2dba048b958ec655f379e96f586f269360794585b381fce919c6f
+    native_quoted_reasoning_closer_then_answer: 87de091809cde924fd7ba8c66d8453918e44811430c1e5b17857fdde0d5773f8
+    native_reasoning_closer_in_quoted_sentence: 14ba04ade6882b81aaf7d0df2e78109027afefd0d170aedd9c12ad95ce7091f0
+    native_unquoted_reasoning_closer_in_sentence: 97ae6828a7c37ae883915f8a17af70ea63264cad2c347380fea9871ce025ef56
+    native_unquoted_reasoning_closer_in_sentence_then_closer: 34227c88e88b6d4ecb3db6cba64e066988de737068285b63a4f7c2640a22d95a
+    quoted_name_possessive_inline_closer: 606ba5c797cc7ac187141a258f0d817b8a631a73e492ebfc281ad499ab222f97
     reason_markup_in_arg_empty_span_then_text: 61f00c20a6d6fcb2155b96255b50d636065d1fc4b77fda810782a6ff67ea42cb
     reason_markup_in_arg_empty_span_then_text_with_path: d8209f3b154494f4b0d7cf16715d5088d3aaed79d9894b6c4a394b689b48369b
-    native_quoted_control_then_call_progress: 18ed0ae6a95a766f30da0c2d4e2769c3b4b433251373caa07656b5211b6ed867
+    sql_fragment_before_reasoning_closer: 141068340412bd82d2a99f1777f02f215584f63d63b18a36b8f3aff4e72876a0
+    unclosed_backtick_before_reasoning_closer: 4786e70616f95966e8853b7845cec8051d69c9fe7b3f7a8d2696d088c7a69d86
+    unclosed_command_backtick_before_reasoning_closer: 7d15466f6329126a62c892b3cc8fffdcf28f14f85fee57ef4cd6c2d34297766b
+    unclosed_command_backtick_before_reasoning_closer_later_backticks: 935c8c476e435faf0e8d05f6eefaa92b2efc648008384ea57098aa5bc4228cb2
+    unclosed_command_quote_before_reasoning_closer: c989c0da87283dd099b05b52bccd7c2d33cea2e01f4fe41289bb077e9f4d81fc
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_fcfb4fdc03a3c1df
+  origin: origin_4c17ddc83eb075a1
 origins:
-  origin_fcfb4fdc03a3c1df:
-    crate_version: 0.34.0
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: 93d78c8fd990267e4316bc43b5fcc83583dbab5c796e084a88aa643aff5c75b6
+  origin_4c17ddc83eb075a1:
+    crate_version: 0.35.0
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: 3653dcf82f7ed30d80d1e10272e2950fc026da9607b95195de8d9debcaf67e5b
 producers:
-  producer_e3e4739fa7933a7b:
+  producer_c5acf4254b9fef66:
     captured_with:
-      vllm_python_batch: 0.34.0
-    capture_origin: origin_fcfb4fdc03a3c1df
+      vllm_python_batch: 0.35.0
+    capture_origin: origin_4c17ddc83eb075a1
 contexts:
   context_707dc69eabc3a207:
     mode: unified
@@ -491,7 +491,7 @@ contexts:
         - name: get_weather
           arguments:
             value: "0.0e-400"
-  context_211bb225ba1ae219:
+  context_1b20a9d12b2b3d34:
     mode: unified
     record_metadata:
       batch_final:
@@ -500,8 +500,8 @@ contexts:
         calls:
         - name: get_weather
           arguments:
-            value: 9007199254740992.0
-  context_b9cdf6922dd7cfda:
+            value: 9007199254740992
+  context_02f503a7202e13b8:
     mode: unified
     record_metadata:
       batch_final:
@@ -510,7 +510,7 @@ contexts:
         calls:
         - name: get_weather
           arguments:
-            value: -9007199254740992.0
+            value: -9007199254740992
   context_b729c303d5ed701d:
     mode: unified
     record_metadata:
@@ -521,7 +521,7 @@ contexts:
         - name: get_weather
           arguments:
             value: 42.5
-  context_c8aa238c68298e30:
+  context_3ba4f5107598304f:
     mode: unified
     record_metadata:
       batch_final:
@@ -530,7 +530,7 @@ contexts:
         calls:
         - name: get_weather
           arguments:
-            value: 9007199254740994.0
+            value: 9007199254740994
   context_98344b0040c476dc:
     mode: unified
     record_metadata:
@@ -541,7 +541,7 @@ contexts:
         - name: get_weather
           arguments:
             value: 0.1
-  context_53ad74ee7f60969b:
+  context_8514da09b7fb50e2:
     mode: unified
     record_metadata:
       batch_final:
@@ -551,8 +551,8 @@ contexts:
         - name: inspect
           arguments:
             nested:
-              fraction: 9007199254740992.0
-              tiny: 0.0
+              fraction: 9007199254740992
+              tiny: 0
             values:
             - 9007199254740993
             - -9007199254740993
@@ -567,7 +567,7 @@ contexts:
           arguments:
             city: Paris
             value: 1.5
-  context_863387433324d6f0:
+  context_76b7dffd1b46b184:
     mode: unified
     record_metadata:
       batch_final:
@@ -577,8 +577,8 @@ contexts:
         - name: echo
           arguments:
             city: Paris
-            value: -.inf
-  context_a9dfe3d88451e25f:
+            value: -Infinity
+  context_6066dc44dd277cf8:
     mode: unified
     record_metadata:
       batch_final:
@@ -588,7 +588,7 @@ contexts:
         - name: echo
           arguments:
             city: Paris
-            value: .inf
+            value: Infinity
   context_fc00a9ff99cd96bd:
     mode: unified
     record_metadata:
@@ -619,31 +619,22 @@ contexts:
         - name: get_weather
           arguments:
             city: São Paulo 東京
-  context_fd32ee57d0b8b18d:
+  context_91526ea2f51f2479:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: Check weather.
-        normal_text: '
-
-
-
-          '
+        normal_text: ''
         calls:
         - name: get_weather
           arguments:
             city: Paris
-  context_a24244098d220fdf:
+  context_ebf2d8a30cfdc2d4:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: '
-
-
-
-
-          '
+        normal_text: ''
         calls:
         - name: get_weather
           arguments:
@@ -651,42 +642,22 @@ contexts:
         - name: get_weather
           arguments:
             city: Tokyo
-  context_997100b65bf25fa0:
+  context_49cbcb7afcb4ea29:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: '
-
-
-          Done.'
+        normal_text: ''
         calls:
         - name: get_weather
           arguments:
             city: Paris
-  context_fb0e4ac772dda57a:
+  context_8457f1acf23922c1:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: '
-
-
-          '
-        calls:
-        - name: get_weather
-          arguments:
-            city: Paris
-  context_2c0bb2284b840f1a:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: 'Pressing it now.
-
-
-
-          '
+        normal_text: Pressing it now.
         calls:
         - name: get_weather
           arguments:
@@ -711,7 +682,7 @@ contexts:
         - name: get_weather
           arguments:
             city: Paris
-  context_52c294c79ae6dad8:
+  context_bd51935d23371880:
     mode: unified
     record_metadata:
       batch_final:
@@ -720,8 +691,8 @@ contexts:
         calls:
         - name: capture_payload
           arguments:
-            amount: 21.5
-            retries: 37
+            amount: "21.5"
+            retries: "37"
   context_647744860c2eed45:
     mode: unified
     record_metadata:
@@ -729,12 +700,12 @@ contexts:
         reasoning_text: let me recall
         normal_text: Hello there. The capital is Paris.
         calls: []
-  context_8cfebf528f409e2c:
+  context_b18bd3a388f62e8d:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: checking the forecast
-        normal_text: 'Sure, one sec. '
+        normal_text: Sure, one sec.
         calls:
         - name: get_weather
           arguments:
@@ -810,7 +781,7 @@ contexts:
             - temperature
             - humidity
             count: 5
-  context_f88ba27419798fd7:
+  context_46bca24454e752fa:
     mode: unified
     record_metadata:
       batch_final:
@@ -819,9 +790,9 @@ contexts:
         calls:
         - name: capture_payload
           arguments:
-            space: 42
-            utf8_plus: 42
-            pointer: 42
+            space: "42"
+            utf8_plus: "42"
+            pointer: "42"
   context_0213508f20e00dec:
     mode: unified
     record_metadata:
@@ -846,7 +817,7 @@ contexts:
           arguments:
             payload:
               x: 1
-  context_1273a9c6749787ac:
+  context_be5c6eae723d6fc0:
     mode: unified
     record_metadata:
       batch_final:
@@ -855,9 +826,9 @@ contexts:
         calls:
         - name: capture_payload
           arguments:
-            count: 42
-            ratio: 3.5
-            flag: true
+            count: "42"
+            ratio: "3.5"
+            flag: 'true'
             narrowed: 42
   context_1b02a0e215e5c654:
     mode: unified
@@ -871,19 +842,23 @@ contexts:
         - name: not_offered
           arguments:
             x: 2
-  context_5cac963f145b642c:
+  context_6697bebf482012de:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: '"'
+        normal_text: '"" trailing'
         calls: []
-  context_5f7ff944cd707ad6:
+  context_1aa043fd2e429a25:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: literal
+        normal_text: 'literal</atem:parameter>
+
+          </atem:invoke>
+
+          </atem:function_calls>'
         calls: []
   context_15c2b5635f3c3ce8:
     mode: unified
@@ -892,12 +867,12 @@ contexts:
         reasoning_text: ''
         normal_text: Answer
         calls: []
-  context_58bd22f6ceeaaf5f:
+  context_57baeeaa76a14a24:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: recovered
+        normal_text: ''
         calls:
         - name: lookup
           arguments:
@@ -909,12 +884,12 @@ contexts:
         reasoning_text: let me think
         normal_text: The answer is 42.
         calls: []
-  context_362c031f011816e9:
+  context_acf10d012dccd23d:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: a
-        normal_text: 'Here you go: '
+        normal_text: 'Here you go:'
         calls:
         - name: get_weather
           arguments:
@@ -945,7 +920,7 @@ contexts:
         - name: echo
           arguments:
             value: Café
-  context_4e9297d7c27e1153:
+  context_659465cf2e92e0a0:
     mode: unified
     record_metadata:
       batch_final:
@@ -954,13 +929,7 @@ contexts:
         calls:
         - name: get_weather
           arguments:
-            location: 'unfinished</atem:function_calls>
-
-              <atem:function_calls>
-
-              <atem:invoke name="get_weather">
-
-              <atem:parameter name="location">Paris'
+            location: Paris
   context_fc0d5d74b2350cd5:
     mode: unified
     record_metadata:
@@ -1016,12 +985,12 @@ contexts:
         reasoning_text: Maybe <atem:invoke name="x and more thought
         normal_text: Done.
         calls: []
-  context_dfc8a895b631a258:
+  context_ebf6fe2fc2dd0ad0:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: ' then I''ll run  and '
+        normal_text: ''
         calls:
         - name: get_weather
           arguments:
@@ -1032,7 +1001,7 @@ contexts:
         - name: g
           arguments:
             y: '"2"'
-  context_5dbaac880219d88e:
+  context_ea6442b6fe0937a8:
     mode: unified
     record_metadata:
       batch_final:
@@ -1041,7 +1010,7 @@ contexts:
         calls:
         - name: capture_payload
           arguments:
-            count: -2500
+            count: "-2500"
             text: "42"
   context_be365ed108d2bb8c:
     mode: unified
@@ -1061,12 +1030,12 @@ contexts:
         reasoning_text: ''
         normal_text: 'I will check that. '
         calls: []
-  context_810a3b6589ac16fc:
+  context_77c7a303d7888318:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: Look it up.Now answer.
-        normal_text: It's 18C.
+        normal_text: ''
         calls:
         - name: get_weather
           arguments:
@@ -1097,27 +1066,19 @@ contexts:
         - name: g
           arguments:
             y: '"2"'
-  context_ab387ef65fc856b7:
+  context_195eb1b7be445952:
     mode: unified
     record_metadata:
       batch_final:
-        reasoning_text: 'reconsider</atem:parameter>
-
-          </atem:invoke>
-
-          </atem:function_calls>'
+        reasoning_text: ''
         normal_text: ''
         calls: []
-  context_902e260c8d3f1bd1:
+  context_b6355b2e2043072f:
     mode: unified
     record_metadata:
       batch_final:
-        reasoning_text: 'reconsider</atem:parameter>
-
-          </atem:invoke>
-
-          </atem:function_calls>'
-        normal_text: 'Logging now:  done.'
+        reasoning_text: ''
+        normal_text: 'Logging now: '
         calls: []
   context_a071386851798c68:
     mode: unified
@@ -1126,35 +1087,12 @@ contexts:
         reasoning_text: just thinking, no answer
         normal_text: ''
         calls: []
-  context_91526ea2f51f2479:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: Check weather.
-        normal_text: ''
-        calls:
-        - name: get_weather
-          arguments:
-            city: Paris
   context_12f91150621ce8e6:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ABC
         normal_text: ''
-        calls:
-        - name: f
-          arguments:
-            x: '"1"'
-        - name: g
-          arguments:
-            y: '"2"'
-  context_60e848c2b6a10792:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: AB
-        normal_text: working on it
         calls:
         - name: f
           arguments:
@@ -1238,7 +1176,7 @@ contexts:
         - name: schema_probe
           arguments:
             value: '"42"'
-  context_5757722252b70461:
+  context_e298f979a0d89fff:
     mode: unified
     record_metadata:
       batch_final:
@@ -1247,7 +1185,7 @@ contexts:
         calls:
         - name: schema_probe
           arguments:
-            value: 3
+            value: "3"
   context_0e84dce19705cefa:
     mode: unified
     record_metadata:
@@ -1401,6 +1339,16 @@ contexts:
         - name: schema_probe
           arguments:
             value: 'null'
+  context_bcc2d58a5632e48d:
+    mode: unified
+    record_metadata:
+      batch_final:
+        reasoning_text: ''
+        normal_text: ''
+        calls:
+        - name: schema_probe
+          arguments:
+            value: '{"x":1}'
   context_82b49ca2116db130:
     mode: unified
     record_metadata:
@@ -1411,7 +1359,7 @@ contexts:
         - name: schema_probe
           arguments:
             value: "42"
-  context_7fc20aded856afde:
+  context_4a15c343a25077b7:
     mode: unified
     record_metadata:
       batch_final:
@@ -1420,23 +1368,23 @@ contexts:
         calls:
         - name: schema_probe
           arguments:
-            value: -7
-  context_10d70a67efcbd53d:
+            value: "-7"
+  context_730f8936eadf093b:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: 'On it: '
+        normal_text: 'On it:'
         calls:
         - name: get_weather
           arguments:
             city: Paris
-  context_34d5ba4617e53d03:
+  context_c52aec4ff7a8458f:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: ' then '
+        normal_text: ''
         calls:
         - name: f
           arguments:
@@ -1451,12 +1399,12 @@ contexts:
         reasoning_text: ''
         normal_text: The answer is 42, no tools needed.
         calls: []
-  context_4775f5fab299d48b:
+  context_12f276a2d6574952:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: check Acheck B
-        normal_text: 'Sure.  and '
+        normal_text: Sure.
         calls:
         - name: f
           arguments:
@@ -1464,23 +1412,16 @@ contexts:
         - name: g
           arguments:
             y: '"2"'
-  context_799e54085df65447:
+  context_a333208373b4df77:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: ''
-        normal_text: Before.  After.
+        normal_text: Before.
         calls:
         - name: get_weather
           arguments:
             city: Paris
-  context_195eb1b7be445952:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls: []
   context_21fae7860a426ffb:
     mode: unified
     record_metadata:
@@ -1504,39 +1445,12 @@ contexts:
         - name: get_weather
           arguments:
             city: Paris
-  context_03380d263d7e8892:
+  context_5e4c8440e0f9260d:
     mode: unified
     record_metadata:
       batch_final:
         reasoning_text: I should check.  now answer
-        normal_text: Sure.  Here you go.
-        calls:
-        - name: get_weather
-          arguments:
-            city: Paris
-  context_c9bec0d168e0b917:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: <|eom|>
-        calls: []
-  context_49cbcb7afcb4ea29:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: get_weather
-          arguments:
-            city: Paris
-  context_7c854b889512d27b:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: The forecast shows clear skies for the rest of the week.
+        normal_text: Sure.
         calls:
         - name: get_weather
           arguments:
@@ -1555,32 +1469,6 @@ contexts:
         reasoning_text: firstsecond
         normal_text: done
         calls: []
-  context_c52aec4ff7a8458f:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: f
-          arguments:
-            x: '"1"'
-        - name: g
-          arguments:
-            y: '"2"'
-  context_ebf2d8a30cfdc2d4:
-    mode: unified
-    record_metadata:
-      batch_final:
-        reasoning_text: ''
-        normal_text: ''
-        calls:
-        - name: get_weather
-          arguments:
-            city: Paris
-        - name: get_weather
-          arguments:
-            city: Tokyo
   context_aaf3bbf333bfc398:
     mode: unified
     record_metadata:
@@ -1621,8 +1509,8 @@ contexts:
           arguments:
             value: '{''a'':1}'
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/muse_spark/vllm_python_batch-0.34.0.yaml
-  producer: producer_e3e4739fa7933a7b
+  member: conformance/fixtures-unified-v2/families/muse_spark/vllm_python_batch-0.35.0.yaml
+  producer: producer_c5acf4254b9fef66
   context: context_707dc69eabc3a207
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
@@ -1681,14 +1569,14 @@ records:
           city: null
   arg_json_null_const:
     case_key: arg_json_null_const
-    context: context_1c291d5964c325d5
+    context: context_1cb7924ed73cd992
     request: 74a0b404d06414aed5f7d5728a7a6c413e0442924b100c5554b038db2d77b7d5
     output:
       assembled:
       - kind: tool_call
         name: get_weather
         arguments:
-          city: null
+          city: 'null'
   arg_json_null_nullable:
     case_key: arg_json_null_nullable
     context: context_1cb7924ed73cd992
@@ -1711,14 +1599,14 @@ records:
           city: null
   arg_json_null_ref:
     case_key: arg_json_null_ref
-    context: context_1c291d5964c325d5
+    context: context_1cb7924ed73cd992
     request: 67c1596410ab2fb2b2cf7f94ce811363c57408658b1f635182aef2fda5e2908a
     output:
       assembled:
       - kind: tool_call
         name: get_weather
         arguments:
-          city: null
+          city: 'null'
   arg_marker_in_string:
     case_key: arg_marker_in_string
     context: context_067c0afeb0679e1b
@@ -1833,24 +1721,24 @@ records:
           value: "0.0e-400"
   arg_numeric_15_exponent:
     case_key: arg_numeric_15_exponent
-    context: context_211bb225ba1ae219
+    context: context_1b20a9d12b2b3d34
     request: adb5f02a5bbe80b4a176a760ed2c580dcc392b24252d0f86fb4830a4ddca8b08
     output:
       assembled:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 9007199254740992.0
+          value: 9007199254740992
   arg_numeric_15_negative:
     case_key: arg_numeric_15_negative
-    context: context_b9cdf6922dd7cfda
+    context: context_02f503a7202e13b8
     request: f13ac4a93924abdd4698e288b50f72caad2ae353b2638aa88dec52dccb7b9930
     output:
       assembled:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: -9007199254740992.0
+          value: -9007199254740992
   arg_numeric_15_ordinary:
     case_key: arg_numeric_15_ordinary
     context: context_b729c303d5ed701d
@@ -1863,34 +1751,34 @@ records:
           value: 42.5
   arg_numeric_15_quarter:
     case_key: arg_numeric_15_quarter
-    context: context_c8aa238c68298e30
+    context: context_3ba4f5107598304f
     request: bb91946d18bce3396c0064ca58e54366ffefd6ff1306917798b7f0d101a1cf05
     output:
       assembled:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 9007199254740994.0
+          value: 9007199254740994
   arg_numeric_15_round_down:
     case_key: arg_numeric_15_round_down
-    context: context_211bb225ba1ae219
+    context: context_1b20a9d12b2b3d34
     request: aaf4947da8f3b9f6eb55b613062e4e0b5cabb406e685c50167b52a4db3506085
     output:
       assembled:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 9007199254740992.0
+          value: 9007199254740992
   arg_numeric_15_round_up:
     case_key: arg_numeric_15_round_up
-    context: context_c8aa238c68298e30
+    context: context_3ba4f5107598304f
     request: 2ce3646713c53c1be23d416ee314e18398bcf57876b8e20546a76906de43ee14
     output:
       assembled:
       - kind: tool_call
         name: get_weather
         arguments:
-          value: 9007199254740994.0
+          value: 9007199254740994
   arg_numeric_15_small:
     case_key: arg_numeric_15_small
     context: context_98344b0040c476dc
@@ -1903,7 +1791,7 @@ records:
           value: 0.1
   arg_numeric_nested_exact:
     case_key: arg_numeric_nested_exact
-    context: context_53ad74ee7f60969b
+    context: context_8514da09b7fb50e2
     request: 17061b9ed7af71022817e0089155ce66308b7531b05fa93be3a4c383a6af27df
     output:
       assembled:
@@ -1911,8 +1799,8 @@ records:
         name: inspect
         arguments:
           nested:
-            fraction: 9007199254740992.0
-            tiny: 0.0
+            fraction: 9007199254740992
+            tiny: 0
           values:
           - 9007199254740993
           - -9007199254740993
@@ -1929,7 +1817,7 @@ records:
           value: 1.5
   arg_numeric_overflow_siblings_negative:
     case_key: arg_numeric_overflow_siblings_negative
-    context: context_863387433324d6f0
+    context: context_76b7dffd1b46b184
     request: 81d5ceb323074860a255cb46ba323f39215658ecad6a8e0a60dae7ab7da2de6f
     output:
       assembled:
@@ -1937,10 +1825,10 @@ records:
         name: echo
         arguments:
           city: Paris
-          value: -.inf
+          value: -Infinity
   arg_numeric_overflow_siblings_positive:
     case_key: arg_numeric_overflow_siblings_positive
-    context: context_a9dfe3d88451e25f
+    context: context_6066dc44dd277cf8
     request: d471258024476f545b34c316db4ef457c62245dfefbf6745608010d4b190133c
     output:
       assembled:
@@ -1948,7 +1836,7 @@ records:
         name: echo
         arguments:
           city: Paris
-          value: .inf
+          value: Infinity
   arg_object_quoted_parameter_close:
     case_key: arg_object_quoted_parameter_close
     context: context_fc00a9ff99cd96bd
@@ -2051,35 +1939,22 @@ records:
           city: São Paulo 東京
   blank_framing_after_reasoning:
     case_key: blank_framing_after_reasoning
-    context: context_fd32ee57d0b8b18d
+    context: context_91526ea2f51f2479
     request: 03a8e2ea82c41e1ef220f4fbcc902be9b4426161694a06b099582bed7bdf9d93
     output:
       assembled:
       - kind: reasoning
         text: Check weather.
-      - kind: text
-        text: '
-
-
-
-          '
       - kind: tool_call
         name: get_weather
         arguments:
           city: Paris
   blank_framing_between_calls_single_chunk:
     case_key: blank_framing_between_calls_single_chunk
-    context: context_a24244098d220fdf
+    context: context_ebf2d8a30cfdc2d4
     request: 628fe38932831aaa14f81114a898a70d586e89a004b1753ad5480d0133c4d6c0
     output:
       assembled:
-      - kind: text
-        text: '
-
-
-
-
-          '
       - kind: tool_call
         name: get_weather
         arguments:
@@ -2090,46 +1965,32 @@ records:
           city: Tokyo
   blank_framing_prose_after_call:
     case_key: blank_framing_prose_after_call
-    context: context_997100b65bf25fa0
+    context: context_49cbcb7afcb4ea29
     request: 49eada9bd51943687cf41eab72f72dace0b0d0978f7bc763f0ac5a85fb1e0f77
     output:
       assembled:
-      - kind: text
-        text: '
-
-
-          Done.'
       - kind: tool_call
         name: get_weather
         arguments:
           city: Paris
   blank_framing_tool_only:
     case_key: blank_framing_tool_only
-    context: context_fb0e4ac772dda57a
+    context: context_49cbcb7afcb4ea29
     request: 0492e2b0b933adf2b295915a0f237509ba13bdef643aabb115e31dd0617abc4c
     output:
       assembled:
-      - kind: text
-        text: '
-
-
-          '
       - kind: tool_call
         name: get_weather
         arguments:
           city: Paris
   blank_framing_with_prose:
     case_key: blank_framing_with_prose
-    context: context_2c0bb2284b840f1a
+    context: context_8457f1acf23922c1
     request: 877d9c1afb9a26e7d72586c7bb7b3a14de238e95af9e219f6df9f4d330a57c2f
     output:
       assembled:
       - kind: text
-        text: 'Pressing it now.
-
-
-
-          '
+        text: Pressing it now.
       - kind: tool_call
         name: get_weather
         arguments:
@@ -2165,15 +2026,15 @@ records:
           city: Paris
   conditional_schema_number_types:
     case_key: conditional_schema_number_types
-    context: context_52c294c79ae6dad8
+    context: context_bd51935d23371880
     request: 024ccbd7f1b61f9e545108ea6e7f7643e4c26fa153e674756026d99d4ce174a3
     output:
       assembled:
       - kind: tool_call
         name: capture_payload
         arguments:
-          amount: 21.5
-          retries: 37
+          amount: "21.5"
+          retries: "37"
   content_then_reason:
     case_key: content_then_reason
     context: context_647744860c2eed45
@@ -2186,14 +2047,14 @@ records:
         text: Hello there. The capital is Paris.
   content_then_reason_then_tool:
     case_key: content_then_reason_then_tool
-    context: context_8cfebf528f409e2c
+    context: context_b18bd3a388f62e8d
     request: a5212f3418bf2b0a6757e079f45c12b34916a8f5cd7215007a7182e2d6026cd1
     output:
       assembled:
       - kind: reasoning
         text: checking the forecast
       - kind: text
-        text: 'Sure, one sec. '
+        text: Sure, one sec.
       - kind: tool_call
         name: get_weather
         arguments:
@@ -2291,16 +2152,16 @@ records:
           count: 5
   glm_ref_encoded_targets:
     case_key: glm_ref_encoded_targets
-    context: context_f88ba27419798fd7
+    context: context_46bca24454e752fa
     request: 851aff8557bdd4c4c5e924edb7a310da3939fe5e9459f0ead7134cd51916cb70
     output:
       assembled:
       - kind: tool_call
         name: capture_payload
         arguments:
-          space: 42
-          utf8_plus: 42
-          pointer: 42
+          space: "42"
+          utf8_plus: "42"
+          pointer: "42"
   glm_ref_json_looking_strings:
     case_key: glm_ref_json_looking_strings
     context: context_0213508f20e00dec
@@ -2327,16 +2188,16 @@ records:
             x: 1
   glm_ref_scalar_types:
     case_key: glm_ref_scalar_types
-    context: context_1273a9c6749787ac
+    context: context_be5c6eae723d6fc0
     request: 96dd78142067b82bb7c14666ae8da51a2feddfcb2210efa12c334134e991bdeb
     output:
       assembled:
       - kind: tool_call
         name: capture_payload
         arguments:
-          count: 42
-          ratio: 3.5
-          flag: true
+          count: "42"
+          ratio: "3.5"
+          flag: 'true'
           narrowed: 42
   gpt_oss_multiple_unknown_and_empty_tools:
     case_key: gpt_oss_multiple_unknown_and_empty_tools
@@ -2353,20 +2214,24 @@ records:
           x: 2
   gpt_oss_quoted_call_header_then_visible_prose:
     case_key: gpt_oss_quoted_call_header_then_visible_prose
-    context: context_5cac963f145b642c
+    context: context_6697bebf482012de
     request: 4fd54360f61ed1a83035422a20f655c00cb8c1287a5a7c6040db225867a48bb0
     output:
       assembled:
       - kind: text
-        text: '"'
+        text: '"" trailing'
   gpt_oss_quoted_message_header_literal:
     case_key: gpt_oss_quoted_message_header_literal
-    context: context_5f7ff944cd707ad6
+    context: context_1aa043fd2e429a25
     request: a695672e0f73e26890ed299f73ca143524104bc63d9bec3dd06df30a4245d250
     output:
       assembled:
       - kind: text
-        text: literal
+        text: 'literal</atem:parameter>
+
+          </atem:invoke>
+
+          </atem:function_calls>'
   gpt_oss_quoted_truncated_tool_then_final:
     case_key: gpt_oss_quoted_truncated_tool_then_final
     context: context_15c2b5635f3c3ce8
@@ -2377,12 +2242,10 @@ records:
         text: Answer
   gpt_oss_truncated_tool_resynchronizes_at_next_message:
     case_key: gpt_oss_truncated_tool_resynchronizes_at_next_message
-    context: context_58bd22f6ceeaaf5f
+    context: context_57baeeaa76a14a24
     request: 137d4dc711e6b750c18c8152e4db8a15bc0117860ae58c5ea14f69ad094b436c
     output:
       assembled:
-      - kind: text
-        text: recovered
       - kind: tool_call
         name: lookup
         arguments:
@@ -2711,14 +2574,14 @@ records:
         text: The answer is 42.
   interstitial_text:
     case_key: interstitial_text
-    context: context_362c031f011816e9
+    context: context_acf10d012dccd23d
     request: 8149b30eb0982921060bed030041aa84d7b8685cae63e49d8291455ae232cd37
     output:
       assembled:
       - kind: reasoning
         text: a
       - kind: text
-        text: 'Here you go: '
+        text: 'Here you go:'
       - kind: tool_call
         name: get_weather
         arguments:
@@ -2753,20 +2616,14 @@ records:
           value: Café
   missing_inner_closers_then_valid_call:
     case_key: missing_inner_closers_then_valid_call
-    context: context_4e9297d7c27e1153
+    context: context_659465cf2e92e0a0
     request: 79c818d6502dffe51f576d958ff51f95171659e297a53ef72151956a6168ec7a
     output:
       assembled:
       - kind: tool_call
         name: get_weather
         arguments:
-          location: 'unfinished</atem:function_calls>
-
-            <atem:function_calls>
-
-            <atem:invoke name="get_weather">
-
-            <atem:parameter name="location">Paris'
+          location: Paris
   mixed_quotes_before_reasoning_closer:
     case_key: mixed_quotes_before_reasoning_closer
     request: 8e9a268b77e813613311e64c37be896c0849d371c1206710b40b2d39613ea134
@@ -2880,12 +2737,10 @@ records:
         text: Done.
   narrated_calls:
     case_key: narrated_calls
-    context: context_dfc8a895b631a258
+    context: context_ebf6fe2fc2dd0ad0
     request: 07eea82f3dbfac15e560bb09ea80e39a7854c39a1d49675320b8de82b5905eb4
     output:
       assembled:
-      - kind: text
-        text: ' then I''ll run  and '
       - kind: tool_call
         name: get_weather
         arguments:
@@ -2984,14 +2839,14 @@ records:
       detail: Legacy batch API cannot apply this authored initialization or finish reason
   not_keyword_type_complement:
     case_key: not_keyword_type_complement
-    context: context_5dbaac880219d88e
+    context: context_ea6442b6fe0937a8
     request: b94f39b402dffdbb69e766cbc101fd9118802d08667a59ca4440213d7efa4633
     output:
       assembled:
       - kind: tool_call
         name: capture_payload
         arguments:
-          count: -2500
+          count: "-2500"
           text: "42"
   nullable_reference_alias_literals:
     case_key: nullable_reference_alias_literals
@@ -3128,14 +2983,12 @@ records:
       detail: Legacy batch API cannot apply this authored initialization or finish reason
   reason_after_tool:
     case_key: reason_after_tool
-    context: context_810a3b6589ac16fc
+    context: context_77c7a303d7888318
     request: 593ba97cf6f2e9f5218e0f8b19a0bbb21292ead2e06befebc518a88c0ef3cd27
     output:
       assembled:
       - kind: reasoning
         text: Look it up.Now answer.
-      - kind: text
-        text: It's 18C.
       - kind: tool_call
         name: get_weather
         arguments:
@@ -3174,16 +3027,10 @@ records:
           y: '"2"'
   reason_markup_in_arg:
     case_key: reason_markup_in_arg
-    context: context_ab387ef65fc856b7
+    context: context_195eb1b7be445952
     request: b33b749cf33288ae566693cb1dc1590b500b98364381061ef956bf995440e2d9
     output:
-      assembled:
-      - kind: reasoning
-        text: 'reconsider</atem:parameter>
-
-          </atem:invoke>
-
-          </atem:function_calls>'
+      assembled: []
   reason_markup_in_arg_empty_span_then_text:
     case_key: reason_markup_in_arg_empty_span_then_text
     request: 61f00c20a6d6fcb2155b96255b50d636065d1fc4b77fda810782a6ff67ea42cb
@@ -3198,18 +3045,12 @@ records:
       detail: Legacy batch API cannot apply this authored initialization or finish reason
   reason_markup_in_arg_with_text:
     case_key: reason_markup_in_arg_with_text
-    context: context_902e260c8d3f1bd1
+    context: context_b6355b2e2043072f
     request: 6b63e7df972791caa34ba476ab6c3ff20bb61ccf8117f0ad8659947455af6fb5
     output:
       assembled:
-      - kind: reasoning
-        text: 'reconsider</atem:parameter>
-
-          </atem:invoke>
-
-          </atem:function_calls>'
       - kind: text
-        text: 'Logging now:  done.'
+        text: 'Logging now: '
   reason_only:
     case_key: reason_only
     context: context_a071386851798c68
@@ -3258,14 +3099,12 @@ records:
           y: '"2"'
   reason_tool_text_reason_tool:
     case_key: reason_tool_text_reason_tool
-    context: context_60e848c2b6a10792
+    context: context_8747c5b17bb022d0
     request: dbc9c6badbc310e51fcd9445bc7297355e25a01288512362524cc8491f90632c
     output:
       assembled:
       - kind: reasoning
         text: AB
-      - kind: text
-        text: working on it
       - kind: tool_call
         name: f
         arguments:
@@ -3503,14 +3342,14 @@ records:
           value: '"42"'
   schema_const_numeric_bare:
     case_key: schema_const_numeric_bare
-    context: context_5757722252b70461
+    context: context_e298f979a0d89fff
     request: 11e832dce82a68c2afb0cc7f84584b54be3555f827576f18f611802e06e12edf
     output:
       assembled:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: 3
+          value: "3"
   schema_const_object_allof:
     case_key: schema_const_object_allof
     context: context_0e84dce19705cefa
@@ -3906,14 +3745,14 @@ records:
           value: 'null'
   schema_object_const_union:
     case_key: schema_object_const_union
-    context: context_0e84dce19705cefa
+    context: context_bcc2d58a5632e48d
     request: 7cae92b755770d9ab2471a9cb787fd1292e895b7fd77084d71fbdad305027b36
     output:
       assembled:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: '"{\"x\":1}"'
+          value: '{"x":1}'
   schema_percent_ref_const:
     case_key: schema_percent_ref_const
     context: context_82b49ca2116db130
@@ -3936,14 +3775,14 @@ records:
           value: 42
   schema_ref_union_anyof_integer:
     case_key: schema_ref_union_anyof_integer
-    context: context_7fc20aded856afde
+    context: context_4a15c343a25077b7
     request: b8c0fe648bdfd082572dab216aa2ca65d30c814d97111577a6f16d01d30083c4
     output:
       assembled:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: -7
+          value: "-7"
   schema_ref_union_anyof_string:
     case_key: schema_ref_union_anyof_string
     context: context_905bcbf299fef52c
@@ -3956,14 +3795,14 @@ records:
           value: auto
   schema_ref_union_oneof_integer:
     case_key: schema_ref_union_oneof_integer
-    context: context_7fc20aded856afde
+    context: context_4a15c343a25077b7
     request: f9a08cc1748fb89014bc57a7a8df49f61c7663fa4db9810fc6bf582436a58300
     output:
       assembled:
       - kind: tool_call
         name: schema_probe
         arguments:
-          value: -7
+          value: "-7"
   schema_ref_union_oneof_string:
     case_key: schema_ref_union_oneof_string
     context: context_905bcbf299fef52c
@@ -4534,24 +4373,22 @@ records:
       detail: Parser-only batch capture does not execute structural-tag generation constraints.
   text_before_tool:
     case_key: text_before_tool
-    context: context_10d70a67efcbd53d
+    context: context_730f8936eadf093b
     request: a9d855ec61b91888c62c8d0c411d040a58bc7a60f91094ca553e04b9919d0494
     output:
       assembled:
       - kind: text
-        text: 'On it: '
+        text: 'On it:'
       - kind: tool_call
         name: get_weather
         arguments:
           city: Paris
   text_between_calls:
     case_key: text_between_calls
-    context: context_34d5ba4617e53d03
+    context: context_c52aec4ff7a8458f
     request: 1e037101034748a5bb0e008ca78fe69e399bd30b69b04b25359287ba57e1da76
     output:
       assembled:
-      - kind: text
-        text: ' then '
       - kind: tool_call
         name: f
         arguments:
@@ -4570,14 +4407,14 @@ records:
         text: The answer is 42, no tools needed.
   text_reason_tool_text_reason_tool:
     case_key: text_reason_tool_text_reason_tool
-    context: context_4775f5fab299d48b
+    context: context_12f276a2d6574952
     request: 6bf756d873ad89ff4e6b976169432047e1e55e7bf861fceeb5f8e03f344f97be
     output:
       assembled:
       - kind: reasoning
         text: check Acheck B
       - kind: text
-        text: 'Sure.  and '
+        text: Sure.
       - kind: tool_call
         name: f
         arguments:
@@ -4588,12 +4425,12 @@ records:
           y: '"2"'
   text_sandwich:
     case_key: text_sandwich
-    context: context_799e54085df65447
+    context: context_a333208373b4df77
     request: 03aa8233467a3246b468a174cd2035aef23f1b9b4b8619b52ac03d9e0c311e98
     output:
       assembled:
       - kind: text
-        text: Before.  After.
+        text: Before.
       - kind: tool_call
         name: get_weather
         arguments:
@@ -4638,26 +4475,24 @@ records:
           city: Paris
   tool_in_reason_with_text:
     case_key: tool_in_reason_with_text
-    context: context_03380d263d7e8892
+    context: context_5e4c8440e0f9260d
     request: db74a172bb3cdcb2525929c5841ae5b60b949dbebf47c5384347631ce8a98144
     output:
       assembled:
       - kind: reasoning
         text: I should check.  now answer
       - kind: text
-        text: Sure.  Here you go.
+        text: Sure.
       - kind: tool_call
         name: get_weather
         arguments:
           city: Paris
   tool_markup_only_emits_nothing:
     case_key: tool_markup_only_emits_nothing
-    context: context_c9bec0d168e0b917
+    context: context_195eb1b7be445952
     request: 0d2dace69ffcf23a11870231f21763ff0b19444c3b56d077af74120212f1f5a0
     output:
-      assembled:
-      - kind: text
-        text: <|eom|>
+      assembled: []
   tool_no_close:
     case_key: tool_no_close
     context: context_49cbcb7afcb4ea29
@@ -4680,12 +4515,10 @@ records:
           city: Paris
   trailing_text_after_tool:
     case_key: trailing_text_after_tool
-    context: context_7c854b889512d27b
+    context: context_49cbcb7afcb4ea29
     request: ab1a9805a84a69ab37e02238ee994cb93e389f41008e35dae5106c88ba5429f4
     output:
       assembled:
-      - kind: text
-        text: The forecast shows clear skies for the rest of the week.
       - kind: tool_call
         name: get_weather
         arguments:

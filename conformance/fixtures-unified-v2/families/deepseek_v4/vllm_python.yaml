@@ -1,39 +1,39 @@
-capture_selection: {"family":"deepseek_v4","implementation":"vllm_python","lineage":[{"family":"deepseek_v4","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"89f6c3e932fee6994d59d98f39251f8e6e9107e3bdd4c209ae0897dc71d73ab2","source":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"deepseek_v4","implementation":"vllm_python","lineage":[{"family":"deepseek_v4","implementation":"vllm_python","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"36e874ce0149b79c9a35d23de6c3c583b71e7c0758966edc6fe789f175393b2f","source":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: legacy
   captured_with:
-    vllm_python: 0.34.0
+    vllm_python: 0.35.0
 origins: {}
 producers:
-  producer_48a18b546ec28556:
+  producer_9cec5326e97d1818:
     captured_with:
-      vllm_python: 0.34.0
+      vllm_python: 0.35.0
 contexts:
-  context_45ff3667cf2628e1:
+  context_7bb6c20132293abc:
     mode: unified
     record_metadata:
       vllm_capture_provenance:
         implementation: vllm_python
-        version: 0.34.0
-        artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-        extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+        version: 0.35.0
+        artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+        extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
         status: executed
         parser_apis:
           protocol: entrypoints.openai.chat_completion.protocol
           tools: tool_parsers
           reasoning: reasoning
           combined: parser.parser_manager
-        source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-        adapter_sha256: aa1bb58b98296504d9b08c3b3399e86f324041c9a4cc798f764c8be1272b3cda
-        job_sha256: 41657a25c617367e7e20ce6f6f45647430e417fa4b81a11573ae28e1c938043c
+        source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+        adapter_sha256: ae9adaeae664bfd729b5798c7cee29afcad9b1a3300831acc551dffd4b72a870
+        job_sha256: 1f5c0fd520963c0ee9fe1d4170d2e011700c702b061657ec26980b2692ef1668
         results_sha256: ed1a04240e530fcbc4b3fb68d06664a3c5422c65c7839b50eccbfeff607435cb
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python-0.34.0.yaml
-  producer: producer_48a18b546ec28556
-  context: context_45ff3667cf2628e1
+  member: conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python-0.35.0.yaml
+  producer: producer_9cec5326e97d1818
+  context: context_7bb6c20132293abc
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
     case_key: UNIFIED.40-native_quoted_reasoning_closer_default

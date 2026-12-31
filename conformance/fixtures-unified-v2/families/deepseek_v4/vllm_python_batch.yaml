@@ -1,21 +1,21 @@
-capture_selection: {"family":"deepseek_v4","implementation":"vllm_python_batch","lineage":[{"family":"deepseek_v4","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python_batch-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"be93eb1474ce04e85e62c5b505f8721624d158976eec5b2a2b56a0fe7d6f25e7","source":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python_batch-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"deepseek_v4","implementation":"vllm_python_batch","lineage":[{"family":"deepseek_v4","implementation":"vllm_python_batch","kind":"history","path":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python_batch-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"99c6e4c4a1334fdc12289f74b5699c26e14fda17bd99dc24d53c71ad2daaeaed","source":"conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python_batch-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 execution_proof:
   receipt:
     implementation: vllm_python_batch
-    version: 0.34.0
-    artifact_sha256: 79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2
-    extracted_package_sha256: 94399d73419d728e3b83553c623fe36322de2d373b3b69da1cdd40946f0f8a97
+    version: 0.35.0
+    artifact_sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
+    extracted_package_sha256: fd4c619639c3680869921f0cc33c75aa731b3ef7061053b9cb7412299dea5729
     status: executed
     parser_apis:
       protocol: entrypoints.openai.chat_completion.protocol
       tools: tool_parsers
       reasoning: reasoning
       combined: parser.parser_manager
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: ff238f56f3e4106f5158f4c43ac0af38bc438452daaae0a3a7206c9a700f46bf
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: 082eca0eb4e3f0d0a615bf5fd2e09f007ecf5537e330ff8d00482ab396223bf6
     results_sha256: 453ac66eeb2d10bbc6e32d978b35aa40dec8a0e987824d2099e64394c3e24d2b
   requests:
     tool_only: d12dbf972f56dc22f023016f521fa57bf11ec214e9e86279ff41b8b300447c27
@@ -329,42 +329,42 @@ execution_proof:
     UNIFIED.40-native_quoted_reasoning_closer_default: 8ec0fc62d4f0aed90c0573c4826e5970671355dd3a8be2b49f076ab0b1ece4d4
     UNIFIED.40-native_raw_string_before_reasoning_closer: da632a1ae3342d8ceb8f07bed5f7198499052ae06dc11e23328809293ef07fad
     UNIFIED.8-native_quoted_complete_call_default: fdbd28058b014a5b41981993cc6126ea04027e044112022e2a281cd7c8ecd8ac
-    inch_mark_before_reasoning_closer: fd453812decf50ed7d49af92561485893e355cfa666b8ae05699d4856decf9ec
-    decade_apostrophe_before_reasoning_closer: a9e8f53fa894d198aa56725ba3bc7dba4d004295b613d7ad03c4fe47faadc37e
-    decade_apostrophe_before_reasoning_closer_mixed_quotes: 86932f70a0a02c3a6c5d04ff7076c1ffb9f8926818718ff5137894d25e86a7bc
-    native_unquoted_reasoning_closer_in_sentence_then_closer: 5fa11fd6bf79ada6c3a6f2deb0d1017d1275e3d44f005074f86d26698ac41aac
-    native_unquoted_reasoning_closer_in_sentence: 31231374e4ae37fb4f617d6f24635721105e3b33ef447d464b085a775a610591
-    native_reasoning_closer_in_quoted_sentence: bfcf9f083c45a75f02a94dc1e43463076c567c631516c3155bf2e1a8edf076b1
     closed_command_quote_before_reasoning_closer: 4c4d56f0ed35b32a61314759ccc935fa3423b2d0b484117ebb5c35e894dbe4fc
-    unclosed_command_quote_before_reasoning_closer: bdbdb00044984e69ca1938a3947fb32d2a84e2196c1d9793920a7d68edee8de5
-    unclosed_command_backtick_before_reasoning_closer: 4339065b4c0af2a2c2fcd98f9221de4bcd773a1a629a6ada18f427123cbfb266
-    sql_fragment_before_reasoning_closer: 0a351ec6831a4828665f02897e3df9f67f0251a45d4ab1ffe011882751be3dff
-    quoted_name_possessive_inline_closer: 650fc6d18b09ecda0770925216ed69680a3cf262779f10bc874ee754b6e13e86
-    inch_mark_before_reasoning_closer_quoted_answer: a25cd2bb559cf7a4d92b15cdb0b7b7073f3ff9e8ec9e16468544b29c88628089
-    unclosed_backtick_before_reasoning_closer: 0bfd6ddcf8e7fc3fa807e93142a6f620937b55d940310118ece733832d7968ed
+    decade_apostrophe_before_reasoning_closer: a9e8f53fa894d198aa56725ba3bc7dba4d004295b613d7ad03c4fe47faadc37e
     decade_apostrophe_before_reasoning_closer_leading_apostrophe: 0a0d9446e430656f4bef4fad97910011bb15caae9599bd82fc2b963d886849db
-    unclosed_command_backtick_before_reasoning_closer_later_backticks: 21adf7e2971a3aaebaa2284c20bc3c56e122075a387a7d754d2023af8ca4edef
+    decade_apostrophe_before_reasoning_closer_mixed_quotes: 86932f70a0a02c3a6c5d04ff7076c1ffb9f8926818718ff5137894d25e86a7bc
+    inch_mark_before_reasoning_closer: fd453812decf50ed7d49af92561485893e355cfa666b8ae05699d4856decf9ec
+    inch_mark_before_reasoning_closer_quoted_answer: a25cd2bb559cf7a4d92b15cdb0b7b7073f3ff9e8ec9e16468544b29c88628089
     mixed_quotes_before_reasoning_closer: 0fb1c9d4b222a6ab6afea7ab400bb1d263cdb021aa732c9447f6ad9787bb54f3
-    native_quoted_reasoning_closer_then_answer: a4876338bfda7cc3a1dc239ac7bef87b76ef163a0241cba1334fa070f674b926
+    native_quoted_control_then_call_progress: 41eda56d25c96bf05e21cdcff7eb4d7c510223db015d22e9be7be6449a42dccf
     native_quoted_reasoning_closer_in_sentence: 8af32ebdcd8fcaa9851bcb19b027fe59ac8f4c0f7fc810f60428acc402ff3dde
+    native_quoted_reasoning_closer_then_answer: a4876338bfda7cc3a1dc239ac7bef87b76ef163a0241cba1334fa070f674b926
+    native_reasoning_closer_in_quoted_sentence: bfcf9f083c45a75f02a94dc1e43463076c567c631516c3155bf2e1a8edf076b1
+    native_unquoted_reasoning_closer_in_sentence: 31231374e4ae37fb4f617d6f24635721105e3b33ef447d464b085a775a610591
+    native_unquoted_reasoning_closer_in_sentence_then_closer: 5fa11fd6bf79ada6c3a6f2deb0d1017d1275e3d44f005074f86d26698ac41aac
+    quoted_name_possessive_inline_closer: 650fc6d18b09ecda0770925216ed69680a3cf262779f10bc874ee754b6e13e86
     reason_markup_in_arg_empty_span_then_text: b13ae068fb42dd8a4edbf13df40a7a4cca31ebe3a3e3be608995de26624c5dba
     reason_markup_in_arg_empty_span_then_text_with_path: c21a65e089f5c0d857911bc761c4b06f932239a8e03334bba6a8229312a8a13c
-    native_quoted_control_then_call_progress: 41eda56d25c96bf05e21cdcff7eb4d7c510223db015d22e9be7be6449a42dccf
+    sql_fragment_before_reasoning_closer: 0a351ec6831a4828665f02897e3df9f67f0251a45d4ab1ffe011882751be3dff
+    unclosed_backtick_before_reasoning_closer: 0bfd6ddcf8e7fc3fa807e93142a6f620937b55d940310118ece733832d7968ed
+    unclosed_command_backtick_before_reasoning_closer: 4339065b4c0af2a2c2fcd98f9221de4bcd773a1a629a6ada18f427123cbfb266
+    unclosed_command_backtick_before_reasoning_closer_later_backticks: 21adf7e2971a3aaebaa2284c20bc3c56e122075a387a7d754d2023af8ca4edef
+    unclosed_command_quote_before_reasoning_closer: bdbdb00044984e69ca1938a3947fb32d2a84e2196c1d9793920a7d68edee8de5
 schema_version: 3
 provenance:
   status: captured
-  origin: origin_2d975879a3ca0f92
+  origin: origin_29735e565b2a413b
 origins:
-  origin_2d975879a3ca0f92:
-    crate_version: 0.34.0
-    source_sha256: fc41bff0cb6b7bfdea1610bcd7ce35ffa04fb5236fc2e29fef4c9e46cfa839bb
-    adapter_sha256: f9490f34ccd65dccff0a63de9156e6e8164938facac2388304cfcc7cb8260fea
-    job_sha256: ff238f56f3e4106f5158f4c43ac0af38bc438452daaae0a3a7206c9a700f46bf
+  origin_29735e565b2a413b:
+    crate_version: 0.35.0
+    source_sha256: 2b3648d33ac4aee83528f50de1124a6f80917508a1601e01f90f1540457949ff
+    adapter_sha256: 3b97b15f5b42f11ddf83a0a6076c241364b557087cfcf402d192db55dc69bb02
+    job_sha256: 082eca0eb4e3f0d0a615bf5fd2e09f007ecf5537e330ff8d00482ab396223bf6
 producers:
-  producer_333a938126d272bc:
+  producer_1b59bca1bb06c836:
     captured_with:
-      vllm_python_batch: 0.34.0
-    capture_origin: origin_2d975879a3ca0f92
+      vllm_python_batch: 0.35.0
+    capture_origin: origin_29735e565b2a413b
 contexts:
   context_707dc69eabc3a207:
     mode: unified
@@ -1479,8 +1479,8 @@ contexts:
           arguments:
             value: '{''a'':1}'
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python_batch-0.34.0.yaml
-  producer: producer_333a938126d272bc
+  member: conformance/fixtures-unified-v2/families/deepseek_v4/vllm_python_batch-0.35.0.yaml
+  producer: producer_1b59bca1bb06c836
   context: context_707dc69eabc3a207
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:

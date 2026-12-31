@@ -1,30 +1,30 @@
-capture_selection: {"family":"qwen3","implementation":"vllm_rust","lineage":[{"family":"qwen3","implementation":"vllm_rust","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3/vllm_rust-0.34.0.yaml","version":"0.34.0"}],"mode":"unified","payload_sha256":"748aa83115da0a96b1860127ba1f63a90679bf33650fb0702ebfb0170f49aa04","source":"conformance/fixtures-unified-v2/families/qwen3/vllm_rust-0.34.0.yaml","surface":"unified","version":"0.34.0"}
+capture_selection: {"family":"qwen3","implementation":"vllm_rust","lineage":[{"family":"qwen3","implementation":"vllm_rust","kind":"history","path":"conformance/fixtures-unified-v2/families/qwen3/vllm_rust-0.35.0.yaml","version":"0.35.0"}],"mode":"unified","payload_sha256":"4a24f9e3004af6c51431aa770257166f820adaf9af3965cd1db5b0a40a3843c6","source":"conformance/fixtures-unified-v2/families/qwen3/vllm_rust-0.35.0.yaml","surface":"unified","version":"0.35.0"}
 document:
   mode: unified
 schema_version: 3
 provenance:
   status: legacy
   captured_with:
-    vllm_rust: 0.34.0
+    vllm_rust: 0.35.0
 origins: {}
 producers:
-  producer_508f6c456a3465a5:
+  producer_cc41a580e5cfb8b6:
     captured_with:
-      vllm_rust: 0.34.0
+      vllm_rust: 0.35.0
 contexts:
-  context_98f04465cb7123af:
+  context_3f804307f8500782:
     mode: unified
     record_metadata:
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
-  context_7d2433be60c24e95:
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
+  context_ad3daa58fda9c761:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -44,14 +44,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
-  context_44844963ee7e42bc:
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
+  context_e04c165248940492:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -69,14 +69,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
-  context_d1ad8330e9132a39:
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
+  context_ed5ee4a68e7894a3:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -106,14 +106,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
-  context_8403df4ac71190fc:
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
+  context_179e0cb08cae5194:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -122,28 +122,28 @@ contexts:
           text: '"'
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
-  context_b7bafa92b382b3e3:
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
+  context_f2851281a51b7e30:
     mode: unified
     record_metadata:
       partial_chunks:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
-  context_b19dc2c609af5f38:
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
+  context_050883ddad36a882:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -160,14 +160,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
-  context_619e6beada5a9227:
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
+  context_8fc7bf6866b68b00:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -176,14 +176,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
-  context_f854d97ee3dd7bfd:
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
+  context_e69e7085bd16144a:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -199,14 +199,14 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
-  context_311b2f267da1cf21:
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
+  context_a5caef900d9ea6ee:
     mode: unified
     record_metadata:
       partial_chunks:
@@ -224,17 +224,17 @@ contexts:
       - expected: []
       vllm_rust_capture_provenance:
         implementation: vllm_rust
-        version: 0.34.0
-        git_commit: 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
+        version: 0.35.0
+        git_commit: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+        source_sha256: 99116bcfe05a3ebdc4f2c28a97e16f01cf2474966f2c2f420b0b99b54ffc92d9
+        adapter_sha256: 8ff71766bbc93d5866e99f43a5b00247d47ddf4276307dffa3b1c4064f2a1b4e
         status: executed
-        source_sha256: 90e17ff3474fa72c341c46e0a0bcb8bf282fd1ee4a7816581fcda19fb1b3f393
-        adapter_sha256: e93e9be80a046c8f247320c4d7cac7c3cd4544946cfbfacba344617ab1b21c9e
-        job_sha256: 824c853af2d34d317e956f57425ac6e8882f7673800433ecabecf149cc3fbd14
-        results_sha256: a6c84f33728e33ec45a173f900ef76d00bd79213ba2b43c2ffee7c588b4c6956
+        job_sha256: 01dd6af4807f12c43b0f07b84239255dda4c326f90f5405aed4250db35126741
+        results_sha256: e7b5e5abdc9f479c5d4da5b83cf90569e40343c799bdc0091584a8aa3044dcba
 record_defaults:
-  member: conformance/fixtures-unified-v2/families/qwen3/vllm_rust-0.34.0.yaml
-  producer: producer_508f6c456a3465a5
-  context: context_98f04465cb7123af
+  member: conformance/fixtures-unified-v2/families/qwen3/vllm_rust-0.35.0.yaml
+  producer: producer_cc41a580e5cfb8b6
+  context: context_3f804307f8500782
 records:
   UNIFIED.40-native_quoted_reasoning_closer_default:
     case_key: UNIFIED.40-native_quoted_reasoning_closer_default
@@ -310,9 +310,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": ["é \\\" </atem:parameter>"]}'
+          kind: tool_call
           name: record
-          arguments: '{"value":["é \\\" </atem:parameter>"]}'
       - expected: []
   arg_json_null_anyof:
     case_key: arg_json_null_anyof
@@ -331,9 +331,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_json_null_const:
     case_key: arg_json_null_const
@@ -352,9 +352,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_json_null_nullable:
     case_key: arg_json_null_nullable
@@ -373,9 +373,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_json_null_oneof:
     case_key: arg_json_null_oneof
@@ -394,9 +394,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_json_null_ref:
     case_key: arg_json_null_ref
@@ -415,13 +415,13 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_marker_in_string:
     case_key: arg_marker_in_string
-    context: context_7d2433be60c24e95
+    context: context_ad3daa58fda9c761
     request: 6ef3c5f5dd7bd17aa724da7a8155463bb7a135cf539141994ad275f37af97047
     error:
       code: peer_parser_error
@@ -457,9 +457,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"label": null, "note": null, "literal": "null"}'
+          kind: tool_call
           name: set_labels
-          arguments: '{"label":null,"note":null,"literal":"null"}'
       - expected: []
   arg_numeric_14_const_decimal:
     case_key: arg_numeric_14_const_decimal
@@ -482,9 +482,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":42}'
       - expected: []
   arg_numeric_14_const_exponent:
     case_key: arg_numeric_14_const_exponent
@@ -507,9 +507,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":42}'
       - expected: []
   arg_numeric_14_enum_decimal:
     case_key: arg_numeric_14_enum_decimal
@@ -532,9 +532,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":42}'
       - expected: []
   arg_numeric_14_enum_exponent:
     case_key: arg_numeric_14_enum_exponent
@@ -557,9 +557,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":42}'
       - expected: []
   arg_numeric_14_fraction_fallback:
     case_key: arg_numeric_14_fraction_fallback
@@ -582,9 +582,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42.5"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":"42.5"}'
       - expected: []
   arg_numeric_14_fraction_near_integer:
     case_key: arg_numeric_14_fraction_near_integer
@@ -607,9 +607,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":42}'
       - expected: []
   arg_numeric_14_fraction_underflow:
     case_key: arg_numeric_14_fraction_underflow
@@ -632,9 +632,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 0}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":0}'
       - expected: []
   arg_numeric_14_large_decimal:
     case_key: arg_numeric_14_large_decimal
@@ -657,9 +657,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 9007199254740992}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":9007199254740992}'
       - expected: []
   arg_numeric_14_large_exponent:
     case_key: arg_numeric_14_large_exponent
@@ -682,9 +682,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 9007199254740992}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":9007199254740992}'
       - expected: []
   arg_numeric_14_negative:
     case_key: arg_numeric_14_negative
@@ -707,9 +707,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": -42}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":-42}'
       - expected: []
   arg_numeric_14_negative_exponent:
     case_key: arg_numeric_14_negative_exponent
@@ -732,9 +732,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":42}'
       - expected: []
   arg_numeric_14_zero_underflow:
     case_key: arg_numeric_14_zero_underflow
@@ -757,9 +757,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 0}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":0}'
       - expected: []
   arg_numeric_15_exponent:
     case_key: arg_numeric_15_exponent
@@ -782,9 +782,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 9007199254740992.0}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":9007199254740992.0}'
       - expected: []
   arg_numeric_15_negative:
     case_key: arg_numeric_15_negative
@@ -807,9 +807,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": -9007199254740992.0}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":-9007199254740992.0}'
       - expected: []
   arg_numeric_15_ordinary:
     case_key: arg_numeric_15_ordinary
@@ -832,9 +832,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42.5}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":42.5}'
       - expected: []
   arg_numeric_15_quarter:
     case_key: arg_numeric_15_quarter
@@ -857,9 +857,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 9007199254740994.0}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":9007199254740994.0}'
       - expected: []
   arg_numeric_15_round_down:
     case_key: arg_numeric_15_round_down
@@ -882,9 +882,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 9007199254740992.0}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":9007199254740992.0}'
       - expected: []
   arg_numeric_15_round_up:
     case_key: arg_numeric_15_round_up
@@ -907,9 +907,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 9007199254740994.0}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":9007199254740994.0}'
       - expected: []
   arg_numeric_15_small:
     case_key: arg_numeric_15_small
@@ -932,9 +932,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 0.1}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"value":0.1}'
       - expected: []
   arg_numeric_nested_exact:
     case_key: arg_numeric_nested_exact
@@ -966,9 +966,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"nested": {"fraction": 9007199254740992.0, "tiny": 0.0}, "values": [9007199254740993, -9007199254740993]}'
+          kind: tool_call
           name: inspect
-          arguments: '{"nested":{"fraction":9007199254740992.0,"tiny":0.0},"values":[9007199254740993,-9007199254740993]}'
       - expected: []
   arg_numeric_overflow_siblings_finite:
     case_key: arg_numeric_overflow_siblings_finite
@@ -982,9 +982,9 @@ records:
           value: 1.5
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris", "value": 1.5}'
+          kind: tool_call
           name: echo
-          arguments: '{"city":"Paris","value":1.5}'
   arg_numeric_overflow_siblings_negative:
     case_key: arg_numeric_overflow_siblings_negative
     request: 3abf2b9db2690a14d97d98061a06f3c496c74d4304625a19b1536708653e0523
@@ -997,9 +997,9 @@ records:
           value: "-1E+400"
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris", "value": "-1E+400"}'
+          kind: tool_call
           name: echo
-          arguments: '{"city":"Paris","value":"-1E+400"}'
   arg_numeric_overflow_siblings_positive:
     case_key: arg_numeric_overflow_siblings_positive
     request: eb82096bef3f4ea53c7b0b2abca3601f8769a9d784fe9f268bbe1da65b010c55
@@ -1012,9 +1012,9 @@ records:
           value: "1e400"
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris", "value": "1e400"}'
+          kind: tool_call
           name: echo
-          arguments: '{"city":"Paris","value":"1e400"}'
   arg_object_quoted_parameter_close:
     case_key: arg_object_quoted_parameter_close
     request: 5bac64836fec433e19ae7987f43217c95fc17a6931e6b886047b677b329fcbbe
@@ -1039,9 +1039,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": {"s": "</atem:parameter>"}}'
+          kind: tool_call
           name: record
-          arguments: '{"value":{"s":"</atem:parameter>"}}'
       - expected: []
   arg_string_null_const:
     case_key: arg_string_null_const
@@ -1060,9 +1060,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_string_null_enum:
     case_key: arg_string_null_enum
@@ -1081,9 +1081,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_string_null_ref:
     case_key: arg_string_null_ref
@@ -1102,9 +1102,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "null"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
       - expected: []
   arg_string_null_sibling_anyof:
     case_key: arg_string_null_sibling_anyof
@@ -1123,9 +1123,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_string_null_sibling_oneof:
     case_key: arg_string_null_sibling_oneof
@@ -1144,9 +1144,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_string_null_union:
     case_key: arg_string_null_union
@@ -1165,9 +1165,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_string_null_untyped_branch:
     case_key: arg_string_null_untyped_branch
@@ -1186,9 +1186,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   arg_unicode:
     case_key: arg_unicode
@@ -1211,9 +1211,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "São Paulo 東京"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"São Paulo 東京"}'
       - expected: []
   blank_framing_after_reasoning:
     case_key: blank_framing_after_reasoning
@@ -1248,9 +1248,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
       - expected:
         - kind: text
@@ -1288,16 +1288,16 @@ records:
           text: '
 
             '
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
         - kind: text
           text: '
 
             '
-        - kind: tool_call
+        - arguments: '{"city": "Tokyo"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Tokyo"}'
       - expected:
         - kind: text
           text: '
@@ -1305,7 +1305,7 @@ records:
             '
   blank_framing_incomplete_call:
     case_key: blank_framing_incomplete_call
-    context: context_44844963ee7e42bc
+    context: context_e04c165248940492
     request: c51ca9b4cb0e641413d936dedb3be2521d62a3d8ba0345099927f65fbabb6667
     error:
       code: peer_parser_error
@@ -1344,9 +1344,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected:
         - kind: text
           text: '
@@ -1387,9 +1387,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
       - expected:
         - kind: text
@@ -1426,9 +1426,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
       - expected:
         - kind: text
@@ -1495,9 +1495,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"amount": "21.5", "retries": "37"}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"amount":"21.5","retries":"37"}'
       - expected: []
   content_then_reason:
     case_key: content_then_reason
@@ -1556,9 +1556,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
   decade_apostrophe_before_reasoning_closer:
     case_key: decade_apostrophe_before_reasoning_closer
@@ -1610,7 +1610,7 @@ records:
       - expected: []
   deepseek_v41_mixed_control_text_in_string:
     case_key: deepseek_v41_mixed_control_text_in_string
-    context: context_d1ad8330e9132a39
+    context: context_ed5ee4a68e7894a3
     request: 2265cf929ee180d55608c508d42a9f2da9e60da2a50ae08773f50ec34c687366
     error:
       code: peer_parser_error
@@ -1631,9 +1631,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{}'
+          kind: tool_call
           name: a.b
-          arguments: '{}'
       - expected: []
   dotted_name_mixed_punctuation:
     case_key: dotted_name_mixed_punctuation
@@ -1656,9 +1656,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"location": "Beijing"}'
+          kind: tool_call
           name: my-tool.v2
-          arguments: '{"location":"Beijing"}'
       - expected: []
   dotted_name_multiple_segments:
     case_key: dotted_name_multiple_segments
@@ -1681,9 +1681,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"location": "Beijing"}'
+          kind: tool_call
           name: server.tools.weather
-          arguments: '{"location":"Beijing"}'
       - expected: []
   dotted_name_shared_prefix:
     case_key: dotted_name_shared_prefix
@@ -1710,9 +1710,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"location": "Beijing"}'
+          kind: tool_call
           name: server.weather
-          arguments: '{"location":"Beijing"}'
       - expected: []
       - expected: []
       - expected: []
@@ -1724,9 +1724,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"timezone": "Asia/Shanghai"}'
+          kind: tool_call
           name: server.time
-          arguments: '{"timezone":"Asia/Shanghai"}'
       - expected: []
   empty_args:
     case_key: empty_args
@@ -1744,9 +1744,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{}'
+          kind: tool_call
           name: get_weather
-          arguments: '{}'
       - expected: []
   enum_contradicting_declared_type:
     case_key: enum_contradicting_declared_type
@@ -1760,9 +1760,9 @@ records:
           count: "5"
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"metrics": "[\"temperature\",\"humidity\"]", "count": "5"}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"metrics":"[\"temperature\",\"humidity\"]","count":"5"}'
   glm_ref_encoded_targets:
     case_key: glm_ref_encoded_targets
     request: 7befa34f3bd750f758274657afc9e33e3ddc457acf957cb02fc35e6547b15e6f
@@ -1794,9 +1794,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"space": "42", "utf8_plus": "42", "pointer": "42"}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"space":"42","utf8_plus":"42","pointer":"42"}'
       - expected: []
   glm_ref_json_looking_strings:
     case_key: glm_ref_json_looking_strings
@@ -1834,9 +1834,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"object_text": "{\"x\":1}", "array_text": "[1,2]", "quoted_text": "\"hello\"", "inline_text": "{\"x\":1}"}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"object_text":"{\"x\":1}","array_text":"[1,2]","quoted_text":"\"hello\"","inline_text":"{\"x\":1}"}'
       - expected: []
   glm_ref_object:
     case_key: glm_ref_object
@@ -1860,9 +1860,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"payload": {"x": 1}}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"payload":{"x":1}}'
       - expected: []
   glm_ref_scalar_types:
     case_key: glm_ref_scalar_types
@@ -1900,9 +1900,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"count": 42, "ratio": 3.5, "flag": true, "narrowed": "42"}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"count":42,"ratio":3.5,"flag":true,"narrowed":"42"}'
       - expected: []
   gpt_oss_multiple_unknown_and_empty_tools:
     case_key: gpt_oss_multiple_unknown_and_empty_tools
@@ -1924,9 +1924,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{}'
+          kind: tool_call
           name: run
-          arguments: '{}'
       - expected: []
       - expected: []
       - expected: []
@@ -1938,13 +1938,13 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"x": "2"}'
+          kind: tool_call
           name: not_offered
-          arguments: '{"x":"2"}'
       - expected: []
   gpt_oss_quoted_call_header_then_visible_prose:
     case_key: gpt_oss_quoted_call_header_then_visible_prose
-    context: context_8403df4ac71190fc
+    context: context_179e0cb08cae5194
     request: f0d07e46ce6835a278daa78ae888da9533ead25bf802669b1eea1d170b30a518
     error:
       code: peer_parser_error
@@ -2278,20 +2278,20 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
   invoke_close_inside_open_parameter_then_call:
     case_key: invoke_close_inside_open_parameter_then_call
-    context: context_b7bafa92b382b3e3
+    context: context_f2851281a51b7e30
     request: 15ede8e0b1aa70a1ea7026fd9b5b65db124a1a24e2ee2afedc2c31a8732888f6
     error:
       code: peer_parser_error
       detail: 'UnifiedParserError::Tool(ParsingFailed { message: "near \"<function=get_weather><parameter=city>bad</function></tool_call><tool_call><func\": " })'
   invoke_close_inside_open_parameter_then_empty_call:
     case_key: invoke_close_inside_open_parameter_then_empty_call
-    context: context_b7bafa92b382b3e3
+    context: context_f2851281a51b7e30
     request: ac37240a9d35732c4949c92f491f84e19e4947cc59089d26398614dfda23c88a
     error:
       code: peer_parser_error
@@ -2317,9 +2317,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"count": 42}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"count":42}'
       - expected: []
   malformed_json_then_two_valid_calls:
     case_key: malformed_json_then_two_valid_calls
@@ -2340,19 +2340,19 @@ records:
           value: Café
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"x\":\"unfinished"}'
+          kind: tool_call
           name: bad
-          arguments: '{"value":"{\"x\":\"unfinished"}'
-        - kind: tool_call
+        - arguments: '{"value": "é"}'
+          kind: tool_call
           name: echo
-          arguments: '{"value":"é"}'
-        - kind: tool_call
+        - arguments: '{"value": "Café"}'
+          kind: tool_call
           name: echo
-          arguments: '{"value":"Café"}'
       - expected: []
   missing_inner_closers_then_valid_call:
     case_key: missing_inner_closers_then_valid_call
-    context: context_b7bafa92b382b3e3
+    context: context_f2851281a51b7e30
     request: 4cd612ab412f41d91c0edb0613d99e208899892aabda291f4785160082780001
     error:
       code: peer_parser_error
@@ -2459,9 +2459,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"label_count": 48}'
+          kind: tool_call
           name: queue_label_print_job
-          arguments: '{"label_count":48}'
       - expected: []
   narrated_calls:
     case_key: narrated_calls
@@ -2496,9 +2496,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected:
         - kind: text
           text: ' then I''ll run '
@@ -2513,9 +2513,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"x": "1"}'
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
       - expected:
         - kind: text
           text: ' and '
@@ -2530,9 +2530,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"y": "2"}'
+          kind: tool_call
           name: g
-          arguments: '{"y":"2"}'
       - expected: []
   native_quoted_control_in_reasoning:
     case_key: native_quoted_control_in_reasoning
@@ -2718,9 +2718,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"count": "-2500", "text": "42"}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"count":"-2500","text":"42"}'
       - expected: []
   nullable_reference_alias_literals:
     case_key: nullable_reference_alias_literals
@@ -2748,9 +2748,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"const_text": null, "enum_text": null}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"const_text":null,"enum_text":null}'
       - expected: []
   orphan_close_after_prose:
     case_key: orphan_close_after_prose
@@ -2797,9 +2797,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "London"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"London"}'
       - expected: []
   prefilled_reasoning_then_text:
     case_key: prefilled_reasoning_then_text
@@ -2851,13 +2851,13 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
   prefilled_reasoning_truncated:
     case_key: prefilled_reasoning_truncated
-    context: context_b19dc2c609af5f38
+    context: context_050883ddad36a882
     request: 211fe33540ec1118a070ca983305f76e5cb8a7d8fa51f4628bb18bef87407690
     error:
       code: peer_parser_error
@@ -2895,9 +2895,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
   prefilled_response_reasoning_markers_literal:
     case_key: prefilled_response_reasoning_markers_literal
@@ -3043,9 +3043,9 @@ records:
           text: ' check is fine, but `open(''/tmp/x'')` is not.'
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected:
         - kind: text
           text: '
@@ -3190,9 +3190,9 @@ records:
           text: ' check is fine, but `open(''/tmp/x'')` is not.'
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected:
         - kind: text
           text: '
@@ -3232,9 +3232,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": null}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":null}'
       - expected: []
   qwen_string_null:
     case_key: qwen_string_null
@@ -3253,9 +3253,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "null"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"null"}'
       - expected: []
   reason_after_tool:
     case_key: reason_after_tool
@@ -3289,9 +3289,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
       - expected:
         - kind: reasoning
@@ -3328,9 +3328,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"x": "1"}'
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
       - expected: []
       - expected:
         - kind: reasoning
@@ -3347,9 +3347,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"y": "2"}'
+          kind: tool_call
           name: g
-          arguments: '{"y":"2"}'
       - expected: []
   reason_interleaved:
     case_key: reason_interleaved
@@ -3385,9 +3385,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"x": "1"}'
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
       - expected: []
       - expected:
         - kind: reasoning
@@ -3404,9 +3404,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"y": "2"}'
+          kind: tool_call
           name: g
-          arguments: '{"y":"2"}'
       - expected: []
   reason_markup_in_arg:
     case_key: reason_markup_in_arg
@@ -3437,9 +3437,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"note": ""}'
+          kind: tool_call
           name: log
-          arguments: '{"note":""}'
       - expected: []
   reason_markup_in_arg_empty_span_then_text:
     case_key: reason_markup_in_arg_empty_span_then_text
@@ -3489,9 +3489,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"note": ""}'
+          kind: tool_call
           name: log
-          arguments: '{"note":""}'
       - expected:
         - kind: text
           text: ' done.'
@@ -3557,9 +3557,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
   reason_tool_reason_tool_reason:
     case_key: reason_tool_reason_tool_reason
@@ -3597,9 +3597,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"x": "1"}'
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
       - expected: []
       - expected:
         - kind: reasoning
@@ -3616,9 +3616,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"y": "2"}'
+          kind: tool_call
           name: g
-          arguments: '{"y":"2"}'
       - expected: []
       - expected:
         - kind: reasoning
@@ -3661,9 +3661,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"x": "1"}'
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
       - expected:
         - kind: text
           text: working on it
@@ -3683,9 +3683,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"y": "2"}'
+          kind: tool_call
           name: g
-          arguments: '{"y":"2"}'
       - expected: []
   reason_unterminated:
     case_key: reason_unterminated
@@ -3742,9 +3742,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"category": {"label": "Garden Tools", "children": []}, "tree": {"label": "root", "children": [{"label": "leaf", "children": []}]}, "retries": 37, "dry_run": "false"}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"category":{"label":"Garden Tools","children":[]},"tree":{"label":"root","children":[{"label":"leaf","children":[]}]},"retries":37,"dry_run":"false"}'
       - expected: []
   retired__30_14:
     case_key: retired__30_14
@@ -3815,9 +3815,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "[1,2]"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
       - expected: []
   schema_const_array_bare:
     case_key: schema_const_array_bare
@@ -3840,9 +3840,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "[1,2]"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
       - expected: []
   schema_const_array_ref:
     case_key: schema_const_array_ref
@@ -3865,9 +3865,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "[1,2]"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
       - expected: []
   schema_const_array_typed:
     case_key: schema_const_array_typed
@@ -3890,9 +3890,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "[1,2]"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
       - expected: []
   schema_const_boolean_allof:
     case_key: schema_const_boolean_allof
@@ -3915,9 +3915,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "true"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
       - expected: []
   schema_const_boolean_bare:
     case_key: schema_const_boolean_bare
@@ -3940,9 +3940,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "true"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
       - expected: []
   schema_const_boolean_ref:
     case_key: schema_const_boolean_ref
@@ -3965,9 +3965,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "true"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
       - expected: []
   schema_const_boolean_typed:
     case_key: schema_const_boolean_typed
@@ -3990,9 +3990,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "true"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
       - expected: []
   schema_const_entity_allof:
     case_key: schema_const_entity_allof
@@ -4015,9 +4015,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "&lt;"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"&lt;"}'
       - expected: []
   schema_const_entity_bare:
     case_key: schema_const_entity_bare
@@ -4040,9 +4040,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "&lt;"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"&lt;"}'
       - expected: []
   schema_const_entity_ref:
     case_key: schema_const_entity_ref
@@ -4065,9 +4065,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "&lt;"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"&lt;"}'
       - expected: []
   schema_const_entity_typed:
     case_key: schema_const_entity_typed
@@ -4090,9 +4090,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "&lt;"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"&lt;"}'
       - expected: []
   schema_const_null_allof:
     case_key: schema_const_null_allof
@@ -4115,9 +4115,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": null}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":null}'
       - expected: []
   schema_const_null_bare:
     case_key: schema_const_null_bare
@@ -4140,9 +4140,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "null"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"null"}'
       - expected: []
   schema_const_null_ref:
     case_key: schema_const_null_ref
@@ -4165,9 +4165,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "null"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"null"}'
       - expected: []
   schema_const_null_typed:
     case_key: schema_const_null_typed
@@ -4190,9 +4190,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "null"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"null"}'
       - expected: []
   schema_const_number_allof:
     case_key: schema_const_number_allof
@@ -4215,9 +4215,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_const_number_bare:
     case_key: schema_const_number_bare
@@ -4240,9 +4240,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_const_number_ref:
     case_key: schema_const_number_ref
@@ -4265,9 +4265,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_const_number_typed:
     case_key: schema_const_number_typed
@@ -4290,9 +4290,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_const_numeric_bare:
     case_key: schema_const_numeric_bare
@@ -4305,9 +4305,9 @@ records:
           value: 3
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 3}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":3}'
   schema_const_object_allof:
     case_key: schema_const_object_allof
     request: c71378a7120770e6dd6709d00a486932357dbb5997dd45e86b84c517f1aa0b0a
@@ -4329,9 +4329,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"x\":1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
       - expected: []
   schema_const_object_bare:
     case_key: schema_const_object_bare
@@ -4354,9 +4354,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"x\":1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
       - expected: []
   schema_const_object_ref:
     case_key: schema_const_object_ref
@@ -4379,9 +4379,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"x\":1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
       - expected: []
   schema_const_object_typed:
     case_key: schema_const_object_typed
@@ -4404,9 +4404,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"x\":1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
       - expected: []
   schema_const_plain_allof:
     case_key: schema_const_plain_allof
@@ -4429,9 +4429,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_const_plain_bare:
     case_key: schema_const_plain_bare
@@ -4454,9 +4454,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_const_plain_ref:
     case_key: schema_const_plain_ref
@@ -4479,9 +4479,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_const_plain_typed:
     case_key: schema_const_plain_typed
@@ -4504,9 +4504,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_const_quoted_allof:
     case_key: schema_const_quoted_allof
@@ -4529,9 +4529,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "\"hello\""}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
       - expected: []
   schema_const_quoted_bare:
     case_key: schema_const_quoted_bare
@@ -4554,9 +4554,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "\"hello\""}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
       - expected: []
   schema_const_quoted_ref:
     case_key: schema_const_quoted_ref
@@ -4579,9 +4579,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "\"hello\""}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
       - expected: []
   schema_const_quoted_typed:
     case_key: schema_const_quoted_typed
@@ -4604,9 +4604,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "\"hello\""}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
       - expected: []
   schema_const_space_allof:
     case_key: schema_const_space_allof
@@ -4629,9 +4629,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "  spaced  "}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"  spaced  "}'
       - expected: []
   schema_const_space_bare:
     case_key: schema_const_space_bare
@@ -4654,9 +4654,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "  spaced  "}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"  spaced  "}'
       - expected: []
   schema_const_space_ref:
     case_key: schema_const_space_ref
@@ -4679,9 +4679,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "  spaced  "}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"  spaced  "}'
       - expected: []
   schema_const_space_typed:
     case_key: schema_const_space_typed
@@ -4704,9 +4704,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "  spaced  "}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"  spaced  "}'
       - expected: []
   schema_const_unicode_allof:
     case_key: schema_const_unicode_allof
@@ -4729,9 +4729,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "café"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"café"}'
       - expected: []
   schema_const_unicode_bare:
     case_key: schema_const_unicode_bare
@@ -4754,9 +4754,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "café"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"café"}'
       - expected: []
   schema_const_unicode_ref:
     case_key: schema_const_unicode_ref
@@ -4779,9 +4779,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "café"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"café"}'
       - expected: []
   schema_const_unicode_typed:
     case_key: schema_const_unicode_typed
@@ -4804,9 +4804,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "café"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"café"}'
       - expected: []
   schema_declared_array:
     case_key: schema_declared_array
@@ -4831,9 +4831,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": [1, 2]}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":[1,2]}'
       - expected: []
   schema_declared_boolean:
     case_key: schema_declared_boolean
@@ -4856,9 +4856,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": true}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":true}'
       - expected: []
   schema_declared_integer:
     case_key: schema_declared_integer
@@ -4881,9 +4881,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":42}'
       - expected: []
   schema_declared_integer_boolean_number_order:
     case_key: schema_declared_integer_boolean_number_order
@@ -4896,9 +4896,9 @@ records:
           value: 1
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 1}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":1}'
   schema_declared_null:
     case_key: schema_declared_null
     request: a6dce2273b1fb7bfca6a0e8374ef9476a8e56cfe254e6e92788f88923b6a0c3b
@@ -4920,9 +4920,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": null}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":null}'
       - expected: []
   schema_declared_number:
     case_key: schema_declared_number
@@ -4945,9 +4945,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 3.5}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":3.5}'
       - expected: []
   schema_declared_object:
     case_key: schema_declared_object
@@ -4971,9 +4971,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": {"x": 1}}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":{"x":1}}'
       - expected: []
   schema_declared_string:
     case_key: schema_declared_string
@@ -4996,9 +4996,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "plain"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"plain"}'
       - expected: []
   schema_enum_const_narrowing:
     case_key: schema_enum_const_narrowing
@@ -5011,9 +5011,9 @@ records:
           value: 1
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 1}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":1}'
   schema_enum_inferred_integer:
     case_key: schema_enum_inferred_integer
     request: 90d9a68a6bb10e206d50d9bc95e507448f14b33d78dedd28a50c6427c378d333
@@ -5025,9 +5025,9 @@ records:
           value: 2
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 2}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":2}'
   schema_enum_integer:
     case_key: schema_enum_integer
     request: 35d53bdd562c1ce811d2bfbbcc4466c39be03585bbe41d4dc48677dd24a73fa4
@@ -5049,9 +5049,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":42}'
       - expected: []
   schema_enum_string:
     case_key: schema_enum_string
@@ -5074,9 +5074,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_escaped_ref_const:
     case_key: schema_escaped_ref_const
@@ -5099,9 +5099,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "\"hello\""}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"\"hello\""}'
       - expected: []
   schema_id_direct_integer:
     case_key: schema_id_direct_integer
@@ -5124,9 +5124,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":42}'
       - expected: []
   schema_integer_const_ambiguous:
     case_key: schema_integer_const_ambiguous
@@ -5149,9 +5149,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_intersection_anyof:
     case_key: schema_intersection_anyof
@@ -5174,9 +5174,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_intersection_oneof:
     case_key: schema_intersection_oneof
@@ -5199,9 +5199,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_null_union_ambiguous:
     case_key: schema_null_union_ambiguous
@@ -5224,9 +5224,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": null}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":null}'
       - expected: []
   schema_nullable_string:
     case_key: schema_nullable_string
@@ -5249,9 +5249,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": null}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":null}'
       - expected: []
   schema_object_const_union:
     case_key: schema_object_const_union
@@ -5274,9 +5274,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"x\":1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
       - expected: []
   schema_percent_ref_const:
     case_key: schema_percent_ref_const
@@ -5299,9 +5299,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_ref_sibling_integer:
     case_key: schema_ref_sibling_integer
@@ -5324,9 +5324,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_ref_union_anyof_integer:
     case_key: schema_ref_union_anyof_integer
@@ -5349,9 +5349,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "-7"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"-7"}'
       - expected: []
   schema_ref_union_anyof_string:
     case_key: schema_ref_union_anyof_string
@@ -5374,9 +5374,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_ref_union_oneof_integer:
     case_key: schema_ref_union_oneof_integer
@@ -5399,9 +5399,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "-7"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"-7"}'
       - expected: []
   schema_ref_union_oneof_string:
     case_key: schema_ref_union_oneof_string
@@ -5424,9 +5424,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_type_array_integer_null:
     case_key: schema_type_array_integer_null
@@ -5449,9 +5449,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":42}'
       - expected: []
   schema_type_array_integer_null_null:
     case_key: schema_type_array_integer_null_null
@@ -5474,9 +5474,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": null}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":null}'
       - expected: []
   schema_type_array_string_integer:
     case_key: schema_type_array_string_integer
@@ -5499,9 +5499,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_union_anyof_array_reverse_string:
     case_key: schema_union_anyof_array_reverse_string
@@ -5524,9 +5524,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_array_reverse_typed:
     case_key: schema_union_anyof_array_reverse_typed
@@ -5551,9 +5551,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": [1, 2]}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":[1,2]}'
       - expected: []
   schema_union_anyof_array_string:
     case_key: schema_union_anyof_array_string
@@ -5576,9 +5576,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_array_typed:
     case_key: schema_union_anyof_array_typed
@@ -5601,9 +5601,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "[1,2]"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
       - expected: []
   schema_union_anyof_boolean_reverse_string:
     case_key: schema_union_anyof_boolean_reverse_string
@@ -5626,9 +5626,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_boolean_reverse_typed:
     case_key: schema_union_anyof_boolean_reverse_typed
@@ -5651,9 +5651,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": true}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":true}'
       - expected: []
   schema_union_anyof_boolean_string:
     case_key: schema_union_anyof_boolean_string
@@ -5676,9 +5676,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_boolean_typed:
     case_key: schema_union_anyof_boolean_typed
@@ -5701,9 +5701,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "true"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
       - expected: []
   schema_union_anyof_integer_reverse_string:
     case_key: schema_union_anyof_integer_reverse_string
@@ -5726,9 +5726,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_integer_reverse_typed:
     case_key: schema_union_anyof_integer_reverse_typed
@@ -5751,9 +5751,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":42}'
       - expected: []
   schema_union_anyof_integer_string:
     case_key: schema_union_anyof_integer_string
@@ -5776,9 +5776,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_integer_typed:
     case_key: schema_union_anyof_integer_typed
@@ -5801,9 +5801,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_union_anyof_null_reverse_string:
     case_key: schema_union_anyof_null_reverse_string
@@ -5826,9 +5826,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_null_reverse_typed:
     case_key: schema_union_anyof_null_reverse_typed
@@ -5851,9 +5851,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": null}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":null}'
       - expected: []
   schema_union_anyof_null_string:
     case_key: schema_union_anyof_null_string
@@ -5876,9 +5876,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_null_typed:
     case_key: schema_union_anyof_null_typed
@@ -5901,9 +5901,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": null}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":null}'
       - expected: []
   schema_union_anyof_number_reverse_string:
     case_key: schema_union_anyof_number_reverse_string
@@ -5926,9 +5926,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_number_reverse_typed:
     case_key: schema_union_anyof_number_reverse_typed
@@ -5951,9 +5951,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 3.5}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":3.5}'
       - expected: []
   schema_union_anyof_number_string:
     case_key: schema_union_anyof_number_string
@@ -5976,9 +5976,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_number_typed:
     case_key: schema_union_anyof_number_typed
@@ -6001,9 +6001,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "3.5"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"3.5"}'
       - expected: []
   schema_union_anyof_object_reverse_string:
     case_key: schema_union_anyof_object_reverse_string
@@ -6026,9 +6026,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_object_reverse_typed:
     case_key: schema_union_anyof_object_reverse_typed
@@ -6052,9 +6052,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": {"x": 1}}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":{"x":1}}'
       - expected: []
   schema_union_anyof_object_string:
     case_key: schema_union_anyof_object_string
@@ -6077,9 +6077,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_anyof_object_typed:
     case_key: schema_union_anyof_object_typed
@@ -6102,9 +6102,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"x\":1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
       - expected: []
   schema_union_oneof_array_reverse_string:
     case_key: schema_union_oneof_array_reverse_string
@@ -6127,9 +6127,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_array_reverse_typed:
     case_key: schema_union_oneof_array_reverse_typed
@@ -6154,9 +6154,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": [1, 2]}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":[1,2]}'
       - expected: []
   schema_union_oneof_array_string:
     case_key: schema_union_oneof_array_string
@@ -6179,9 +6179,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_array_typed:
     case_key: schema_union_oneof_array_typed
@@ -6204,9 +6204,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "[1,2]"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"[1,2]"}'
       - expected: []
   schema_union_oneof_boolean_reverse_string:
     case_key: schema_union_oneof_boolean_reverse_string
@@ -6229,9 +6229,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_boolean_reverse_typed:
     case_key: schema_union_oneof_boolean_reverse_typed
@@ -6254,9 +6254,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": true}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":true}'
       - expected: []
   schema_union_oneof_boolean_string:
     case_key: schema_union_oneof_boolean_string
@@ -6279,9 +6279,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_boolean_typed:
     case_key: schema_union_oneof_boolean_typed
@@ -6304,9 +6304,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "true"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"true"}'
       - expected: []
   schema_union_oneof_integer_reverse_string:
     case_key: schema_union_oneof_integer_reverse_string
@@ -6329,9 +6329,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_integer_reverse_typed:
     case_key: schema_union_oneof_integer_reverse_typed
@@ -6354,9 +6354,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 42}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":42}'
       - expected: []
   schema_union_oneof_integer_string:
     case_key: schema_union_oneof_integer_string
@@ -6379,9 +6379,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_integer_typed:
     case_key: schema_union_oneof_integer_typed
@@ -6404,9 +6404,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "42"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"42"}'
       - expected: []
   schema_union_oneof_null_reverse_string:
     case_key: schema_union_oneof_null_reverse_string
@@ -6429,9 +6429,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_null_reverse_typed:
     case_key: schema_union_oneof_null_reverse_typed
@@ -6454,9 +6454,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": null}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":null}'
       - expected: []
   schema_union_oneof_null_string:
     case_key: schema_union_oneof_null_string
@@ -6479,9 +6479,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_null_typed:
     case_key: schema_union_oneof_null_typed
@@ -6504,9 +6504,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": null}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":null}'
       - expected: []
   schema_union_oneof_number_reverse_string:
     case_key: schema_union_oneof_number_reverse_string
@@ -6529,9 +6529,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_number_reverse_typed:
     case_key: schema_union_oneof_number_reverse_typed
@@ -6554,9 +6554,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": 3.5}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":3.5}'
       - expected: []
   schema_union_oneof_number_string:
     case_key: schema_union_oneof_number_string
@@ -6579,9 +6579,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_number_typed:
     case_key: schema_union_oneof_number_typed
@@ -6604,9 +6604,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "3.5"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"3.5"}'
       - expected: []
   schema_union_oneof_object_reverse_string:
     case_key: schema_union_oneof_object_reverse_string
@@ -6629,9 +6629,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_object_reverse_typed:
     case_key: schema_union_oneof_object_reverse_typed
@@ -6655,9 +6655,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": {"x": 1}}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":{"x":1}}'
       - expected: []
   schema_union_oneof_object_string:
     case_key: schema_union_oneof_object_string
@@ -6680,9 +6680,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "auto"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"auto"}'
       - expected: []
   schema_union_oneof_object_typed:
     case_key: schema_union_oneof_object_typed
@@ -6705,9 +6705,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"x\":1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"x\":1}"}'
       - expected: []
   sql_fragment_before_reasoning_closer:
     case_key: sql_fragment_before_reasoning_closer
@@ -6757,9 +6757,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
   text_between_calls:
     case_key: text_between_calls
@@ -6788,9 +6788,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"x": "1"}'
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
       - expected:
         - kind: text
           text: ' then '
@@ -6805,9 +6805,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"y": "2"}'
+          kind: tool_call
           name: g
-          arguments: '{"y":"2"}'
       - expected: []
   text_only:
     case_key: text_only
@@ -6862,9 +6862,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"x": "1"}'
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
       - expected:
         - kind: text
           text: ' and '
@@ -6884,9 +6884,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"y": "2"}'
+          kind: tool_call
           name: g
-          arguments: '{"y":"2"}'
       - expected: []
   text_sandwich:
     case_key: text_sandwich
@@ -6916,9 +6916,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected:
         - kind: text
           text: ' After.'
@@ -6931,7 +6931,7 @@ records:
       detail: Parser-only replay supports serving stop or length termination.
   tool_block_never_closed_then_text:
     case_key: tool_block_never_closed_then_text
-    context: context_619e6beada5a9227
+    context: context_8fc7bf6866b68b00
     request: 64c108f4625c5d298b4c607041afb47ace6014eab910a067574a47234f4a177b
     error:
       code: peer_parser_error
@@ -6951,12 +6951,12 @@ records:
           city: Paris
       chunks:
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
   tool_in_reason:
     case_key: tool_in_reason
     request: cbeda6ab910445ef97515203a0181c59f33de3a5473e7384d1b84143ef459aa1
@@ -7113,7 +7113,7 @@ records:
       - expected: []
   tool_no_close:
     case_key: tool_no_close
-    context: context_f854d97ee3dd7bfd
+    context: context_e69e7085bd16144a
     request: b748296172438389eeacdd7d8a87514f8dfc262bdfb016e9891a4bfea0c90328
     error:
       code: peer_parser_error
@@ -7139,9 +7139,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
   trailing_text_after_tool:
     case_key: trailing_text_after_tool
@@ -7166,16 +7166,16 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected:
         - kind: text
           text: The forecast shows clear skies for the rest of the week.
       - expected: []
   truncated_tool_eof:
     case_key: truncated_tool_eof
-    context: context_311b2f267da1cf21
+    context: context_a5caef900d9ea6ee
     request: 6f91338020ee187bbe6358b8bb32a3b90d0839184b7838b6b1365365519aab4d
     error:
       code: peer_parser_error
@@ -7229,9 +7229,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"x": "1"}'
+          kind: tool_call
           name: f
-          arguments: '{"x":"1"}'
       - expected: []
       - expected: []
       - expected: []
@@ -7243,9 +7243,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"y": "2"}'
+          kind: tool_call
           name: g
-          arguments: '{"y":"2"}'
       - expected: []
   two_calls_same_name:
     case_key: two_calls_same_name
@@ -7272,9 +7272,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Paris"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Paris"}'
       - expected: []
       - expected: []
       - expected: []
@@ -7286,9 +7286,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"city": "Tokyo"}'
+          kind: tool_call
           name: get_weather
-          arguments: '{"city":"Tokyo"}'
       - expected: []
   two_reason_spans:
     case_key: two_reason_spans
@@ -7412,9 +7412,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"count": 42, "flag": false, "text": "null"}'
+          kind: tool_call
           name: capture_payload
-          arguments: '{"count":42,"flag":false,"text":"null"}'
       - expected: []
   xml_custom_type_double_quoted_object:
     case_key: xml_custom_type_double_quoted_object
@@ -7437,9 +7437,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"a\":1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"a\":1}"}'
       - expected: []
   xml_custom_type_single_quoted_object:
     case_key: xml_custom_type_single_quoted_object
@@ -7462,9 +7462,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{''a'':1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{''a'':1}"}'
       - expected: []
   xml_string_type_double_quoted_object:
     case_key: xml_string_type_double_quoted_object
@@ -7487,9 +7487,9 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{\"a\":1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{\"a\":1}"}'
       - expected: []
   xml_string_type_single_quoted_object:
     case_key: xml_string_type_single_quoted_object
@@ -7512,7 +7512,7 @@ records:
       - expected: []
       - expected: []
       - expected:
-        - kind: tool_call
+        - arguments: '{"value": "{''a'':1}"}'
+          kind: tool_call
           name: schema_probe
-          arguments: '{"value":"{''a'':1}"}'
       - expected: []
