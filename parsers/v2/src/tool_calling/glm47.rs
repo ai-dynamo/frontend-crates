@@ -13,6 +13,7 @@
 //! recovers a missing value closer and leaves the following bytes as text.
 //! Publishing that ambiguous suffix early would make this recovery impossible
 //! without retracting already-emitted argument bytes.
+//! In that value suffix, a nested `<tool_call>` defers the boundary only while a `<tool_call>NAME<arg_key>` header is possible. Normal value scanning resumes on mismatch.
 
 use crate::tool_calling::scan::{
     BareRecoveryLatch, GuidedInvokePrefix, GuidedInvokePrefixContext, InvokeBoundary,
@@ -490,24 +491,45 @@ impl InvokeEmitter for Glm47Emitter {
 fn has_incomplete_argument_header(invoke: &str) -> bool {
     let mut rest = invoke.strip_suffix(BLOCK_END).unwrap_or(invoke);
     let mut after_value = false;
+    let mut missing_value = false;
     loop {
         let Some(start) = rest.find(ARG_KEY_START) else {
             let tail = rest.trim();
-            return after_value && !tail.is_empty() && ARG_KEY_START.starts_with(tail);
+            return missing_value
+                || (after_value && !tail.is_empty() && ARG_KEY_START.starts_with(tail));
         };
         rest = &rest[start + ARG_KEY_START.len()..];
         let Some(end) = rest.find(ARG_KEY_END) else {
             return true;
         };
+        let raw_key = &rest[..end];
+        if let Some(nested) = raw_key.rfind(ARG_KEY_START) {
+            rest = &rest[nested..];
+            continue;
+        }
+        let claims_value = !raw_key.is_empty() && !raw_key.contains('<');
+        let valid_key = claims_value && !raw_key.trim().is_empty();
         rest = rest[end + ARG_KEY_END.len()..].trim_start();
         let Some(value) = rest.strip_prefix(ARG_VALUE_START) else {
-            if rest.contains(ARG_KEY_START) {
-                continue;
-            }
-            return true;
+            missing_value = true;
+            continue;
         };
+        if !claims_value {
+            // An unowned value cannot hide keys, but its closer still anchors the tail guard.
+            let next_key = value.find(ARG_KEY_START).unwrap_or(value.len());
+            if let Some(end) = value[..next_key].find(ARG_VALUE_END) {
+                rest = &value[end + ARG_VALUE_END.len()..];
+                after_value = true;
+            } else {
+                rest = &value[next_key..];
+            }
+            continue;
+        }
+        if valid_key {
+            missing_value = false;
+        }
         let Some(end) = value.find(ARG_VALUE_END) else {
-            return false;
+            return missing_value;
         };
         rest = &value[end + ARG_VALUE_END.len()..];
         after_value = true;
@@ -520,6 +542,9 @@ struct Glm47BoundaryProgress {
     in_arg_value: bool,
     completed_arg_value: bool,
     possible_outer_end: Option<usize>,
+    nested_name_start: Option<usize>,
+    #[cfg(test)]
+    searched_bytes: usize,
 }
 
 impl Glm47BoundaryProgress {
@@ -527,20 +552,34 @@ impl Glm47BoundaryProgress {
         while self.cursor < text.len() {
             let rest = &text[self.cursor..];
             if self.in_arg_value {
-                if rest.starts_with(BLOCK_START) && self.possible_outer_end.is_some() {
-                    let body = &rest[BLOCK_START.len()..];
-                    match body.find(ARG_KEY_START) {
-                        Some(at)
-                            if !body[..at].is_empty()
-                                && body[..at].chars().all(|ch| {
-                                    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')
-                                }) =>
-                        {
+                if let Some(name_start) = self.nested_name_start {
+                    let name_bytes = rest
+                        .chars()
+                        .take_while(|&ch| is_tool_identifier_char(ch))
+                        .map(char::len_utf8)
+                        .sum::<usize>();
+                    self.cursor += name_bytes;
+                    #[cfg(test)]
+                    {
+                        self.searched_bytes += name_bytes;
+                    }
+                    let tail = &text[self.cursor..];
+                    if self.cursor > name_start {
+                        if tail.starts_with(ARG_KEY_START) {
                             return self.possible_outer_end;
                         }
-                        None if !flush => return None,
-                        _ => {}
+                        if !flush && ARG_KEY_START.starts_with(tail) {
+                            return None;
+                        }
                     }
+                    // The mismatching byte can start a real closer.
+                    self.nested_name_start = None;
+                    continue;
+                }
+                if rest.starts_with(BLOCK_START) && self.possible_outer_end.is_some() {
+                    self.cursor += BLOCK_START.len();
+                    self.nested_name_start = Some(self.cursor);
+                    continue;
                 }
                 if !flush
                     && self.possible_outer_end.is_some()
@@ -553,6 +592,7 @@ impl Glm47BoundaryProgress {
                     self.in_arg_value = false;
                     self.completed_arg_value = true;
                     self.possible_outer_end = None;
+                    self.nested_name_start = None;
                     self.cursor += ARG_VALUE_END.len();
                     continue;
                 }
@@ -1034,6 +1074,24 @@ mod tests {
             .collect()
     }
 
+    fn at_every_split(input: &str, check: impl Fn(&[&str])) {
+        check(&[input]);
+        check(&char_chunks(input));
+        for split in input.char_indices().map(|(at, _)| at).chain([input.len()]) {
+            check(&[&input[..split], &input[split..]]);
+        }
+    }
+
+    fn assert_incomplete_at_every_split(tools: &[Tool], input: &str) {
+        at_every_split(input, |chunks| {
+            let output = legacy(tools, chunks);
+            assert!(
+                output.calls.iter().all(|call| !call.complete),
+                "unexpected completion for {chunks:?}: {output:?}"
+            );
+        });
+    }
+
     fn batch_arguments(tools: &[Tool], input: &str) -> String {
         let definitions: Vec<_> = tools.iter().map(ToolDefinition::from).collect();
         let invoke = input.strip_prefix(BLOCK_START).unwrap_or(input);
@@ -1460,6 +1518,193 @@ mod tests {
     }
 
     #[test]
+    fn native_missing_value_rejects_invalid_replacements_at_every_split() {
+        let mut tools = tools();
+        tools.extend(file_tools());
+        for (prefix, missing) in [
+            ("<tool_call>run", "cmd"),
+            (
+                "<tool_call>write_file<arg_key>path</arg_key><arg_value>文件.txt</arg_value>",
+                "content",
+            ),
+        ] {
+            for invalid in ["", " \t\u{2003}", "bad<junk>", "bad<arg_key>"] {
+                for value_end in ["", ARG_VALUE_END] {
+                    let input = format!(
+                        "{prefix}<arg_key>{missing}</arg_key><arg_key>{invalid}</arg_key>\
+                         <arg_value>中文{value_end}{BLOCK_END}"
+                    );
+                    assert_incomplete_at_every_split(&tools, &input);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn native_whitespace_key_hides_inner_replacement_pair() {
+        let input = concat!(
+            "<tool_call>run<arg_key>cmd</arg_key><arg_key> \t\u{2003}</arg_key><arg_value>",
+            "<arg_key>cmd</arg_key><arg_value>hidden</arg_value></arg_value></tool_call>"
+        );
+        assert_incomplete_at_every_split(&tools(), input);
+    }
+
+    #[test]
+    fn native_missing_value_recovers_at_a_valid_replacement_pair() {
+        let tools = tools();
+        for skipped in [
+            "",
+            "<arg_key></arg_key><arg_value>",
+            "<arg_key>bad<junk></arg_key><arg_value>",
+            "<arg_key>broken",
+            "<arg_key> </arg_key><arg_value><arg_key>cmd</arg_key><arg_value>hidden</arg_value>",
+        ] {
+            for value_end in ["", ARG_VALUE_END] {
+                let input = format!(
+                    "<tool_call>run<arg_key>cmd</arg_key>{skipped}\
+                     <arg_key>cmd</arg_key>\n<arg_value>恢复中文{value_end}{BLOCK_END}"
+                );
+                at_every_split(&input, |chunks| {
+                    assert_append_only(legacy(&tools, chunks), r#"{"cmd":"恢复中文"}"#);
+                });
+            }
+        }
+        at_every_split("<tool_call>run</tool_call>", |chunks| {
+            assert_append_only(legacy(&tools, chunks), "{}");
+        });
+    }
+
+    #[test]
+    fn native_unowned_value_does_not_hide_missing_inner_value() {
+        let input = concat!(
+            "<tool_call>run<arg_key></arg_key><arg_value><arg_key>cmd</arg_key>",
+            "<arg_key></arg_key><arg_value>Paris</arg_value></arg_value></tool_call>"
+        );
+        assert_incomplete_at_every_split(&tools(), input);
+    }
+
+    #[test]
+    fn native_unowned_value_preserves_terminal_partial_key_guard() {
+        let tools = tools();
+        for invalid in ["", "bad<junk>"] {
+            let prefix =
+                format!("<tool_call>run<arg_key>{invalid}</arg_key><arg_value>ignored</arg_value>");
+            for tail in ["<arg_", "<arg_ke", "<arg_key>"] {
+                assert_incomplete_at_every_split(&tools, &format!("{prefix}{tail}{BLOCK_END}"));
+            }
+            at_every_split(&format!("{prefix}<arg_ke prose{BLOCK_END}"), |chunks| {
+                assert_append_only(legacy(&tools, chunks), "{}");
+            });
+        }
+    }
+
+    #[test]
+    fn native_literal_nested_opener_does_not_delay_real_outer_close() {
+        let tools = tools();
+        let opener = "<tool_call>run<arg_key>cmd</arg_key><arg_value>prefix";
+        for tail in [" after", "中文", "get_time", ""] {
+            let literal = format!("{BLOCK_END}{BLOCK_START}{tail}");
+            let mut parser = Glm47ToolStreamParser::new(&tools);
+            let mut output = parser.push(opener).unwrap();
+            for chunk in char_chunks(&literal) {
+                assert!(parser.push(chunk).unwrap().calls.is_empty());
+            }
+            let closed_value = parser.push(ARG_VALUE_END).unwrap();
+            assert_eq!(closed_value.calls.len(), 1);
+            assert!(!closed_value.calls[0].complete);
+            assert_eq!(closed_value.calls[0].arguments, format!("{literal}\""));
+            output.append(closed_value);
+
+            let closed_call = parser.push(BLOCK_END).unwrap();
+            assert_eq!(closed_call.calls.len(), 1, "outer close after {literal}");
+            assert!(closed_call.calls[0].complete);
+            assert_eq!(closed_call.calls[0].arguments, "}");
+            output.append(closed_call);
+            assert!(parser.finish().unwrap().calls.is_empty());
+
+            let expected = format!(r#"{{"cmd":"prefix{literal}"}}"#);
+            assert_append_only(output, &expected);
+            let input = format!("{opener}{literal}{ARG_VALUE_END}{BLOCK_END}");
+            at_every_split(&input, |chunks| {
+                assert_append_only(legacy(&tools, chunks), &expected);
+            });
+        }
+    }
+
+    #[test]
+    fn native_nested_name_advances_per_byte_until_complete_key_opener() {
+        let first = "run<arg_key>cmd</arg_key><arg_value>first</tool_call>";
+        let mut text = format!("{first}{BLOCK_START}");
+        let mut boundary = Glm47BoundaryProgress::default();
+        assert_eq!(boundary.end(&text, false), None);
+        for ch in "lookup_0.-".repeat(512).chars() {
+            text.push(ch);
+            assert_eq!(boundary.end(&text, false), None);
+            assert_eq!(boundary.cursor, text.len(), "nested name was not consumed");
+        }
+        for ch in "<arg_key".chars() {
+            text.push(ch);
+            assert_eq!(boundary.end(&text, false), None);
+        }
+        text.push('>');
+        assert_eq!(boundary.end(&text, false), Some(first.len()));
+
+        let mut parser = Glm47ToolStreamParser::new(&tools());
+        let mut output = parser
+            .push(&format!("{BLOCK_START}{first}{BLOCK_START}"))
+            .unwrap();
+        for chunk in char_chunks("get_weather<arg_key") {
+            output.append(parser.push(chunk).unwrap());
+        }
+        assert!(output.calls.iter().all(|call| !call.complete));
+
+        let recovered = parser.push(">").unwrap();
+        assert_eq!(recovered.calls.len(), 1);
+        assert_eq!(recovered.calls[0].tool_index, 0);
+        assert!(recovered.calls[0].complete);
+        output.append(recovered);
+
+        let second = parser
+            .push("city</arg_key><arg_value>Paris</arg_value></tool_call>")
+            .unwrap();
+        assert_eq!(second.calls.len(), 1);
+        assert_eq!(second.calls[0].tool_index, 1);
+        assert!(second.calls[0].complete);
+        output.append(second);
+        output.append(parser.finish().unwrap());
+
+        let complete = output.coalesce_calls();
+        assert_eq!(complete.calls.len(), 2);
+        assert_eq!(complete.calls[0].name.as_deref(), Some("run"));
+        assert_eq!(complete.calls[0].arguments, r#"{"cmd":"first"}"#);
+        assert_eq!(complete.calls[1].name.as_deref(), Some("get_weather"));
+        assert_eq!(complete.calls[1].arguments, r#"{"city":"Paris"}"#);
+    }
+
+    #[test]
+    fn native_boundary_scan_keeps_up_with_repeated_nested_openers() {
+        let first = "run<arg_key>cmd</arg_key><arg_value>prefix</tool_call>";
+        let literal = "<tool_call>literal_name and ";
+        let [small, medium, large] = [256, 512, 1024].map(|repeats| {
+            let value = format!("{first}{}", literal.repeat(repeats));
+            let mut boundary = Glm47BoundaryProgress::default();
+            for end in first.len()..=value.len() {
+                assert_eq!(boundary.end(&value[..end], false), None);
+                assert!(
+                    end - boundary.cursor < BLOCK_START.len(),
+                    "cursor stalled at {end}"
+                );
+            }
+            let input = format!("{value}{ARG_VALUE_END}{BLOCK_END}");
+            assert_eq!(boundary.end(&input, false), Some(input.len()));
+            boundary.searched_bytes
+        });
+        assert_eq!(small, 256 * "literal_name".len());
+        assert_eq!(medium, 2 * small);
+        assert_eq!(large, 4 * small);
+    }
+
+    #[test]
     fn native_reset_clears_partial_arguments_and_restarts_index_zero() {
         let tools = file_tools();
         let mut scanner = glm47_scanner(&tools);
@@ -1469,6 +1714,7 @@ mod tests {
             "<tool_call>write_file<arg_key>content",
             "<tool_call>write_file<arg_key>content</arg_key><arg_value>old",
             "<tool_call>write_file<arg_key>content</arg_key><arg_value>old</tool_call> withheld",
+            "<tool_call>write_file<arg_key>content</arg_key><arg_value>old</tool_call><tool_call>pending_name",
             "<tool_call>write_file<arg_key>count</arg_key><arg_value>123",
             "<tool_call>write_file<arg_key>path</arg_key><arg_value>old</arg_value><arg_key>path</arg_key>",
         ] {
