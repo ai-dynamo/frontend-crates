@@ -21,6 +21,11 @@ pub struct ModalityEntry {
     /// false, it takes RGB, and [`crate::processor::MmFamilyProcessor::decode_image`]
     /// gives the family's own way to flatten transparency.
     pub reads_alpha: bool,
+    /// [`crate::processor::MmFamilyProcessor::decode_image`] composites
+    /// transparency over the background of the model's own processor, which no
+    /// loader flatten gives, so a host must not flatten the image first. Image
+    /// entries only.
+    pub flattens_alpha: bool,
     /// The rate the processor takes audio at, so a host resamples to it.
     /// `None` for image and video.
     pub sample_rate: Option<u32>,
@@ -132,6 +137,7 @@ impl ProcessorSpec {
         let plain = self.marker(modality).map(|marker| ModalityEntry {
             marker,
             reads_alpha: false,
+            flattens_alpha: false,
             sample_rate: None,
             count_depends_on_request: false,
             around: [None; 2],
@@ -218,6 +224,7 @@ impl ProcessorSpec {
                 })
                 .map(|entry| ModalityEntry {
                     around: [spec.marker(), None],
+                    flattens_alpha: true,
                     ..entry
                 }),
             ProcessorSpec::NemotronVl(spec) => plain

@@ -10,7 +10,9 @@ mod common;
 use std::path::Path;
 
 use dynamo_multimodal::engine_fields::{EngineField, FieldLayout};
-use dynamo_multimodal::image::decode::DecodeLimits;
+use dynamo_multimodal::image::decode::{
+    DecodeLimits, decode_rgb, decode_rgb_on_white, decode_rgb_smart,
+};
 use dynamo_multimodal::models::glm5_next::{Glm5NextImageSpec, Glm5NextVideoBudget};
 use dynamo_multimodal::processor::{
     DecodedMedia, MediaMetadata, Modality, ProcessedItem, Tensor, TensorData,
@@ -156,6 +158,67 @@ fn image_entries_mark_and_bind_the_reference_cases() {
     );
 }
 
+/// The alpha facts of each image entry against what `decode_image` gives for
+/// a transparent PNG: RGBA, the PNG's own pixels, when the entry reads alpha,
+/// and RGB that no loader flatten gives when the entry flattens alpha. Each
+/// family with an image entry: one served case of each parity table, Muse
+/// Spark and Muse Spark Omni.
+#[test]
+fn alpha_facts_match_the_decoded_pixels() {
+    let rgba: Vec<u8> = (0..64u32)
+        .flat_map(|k| [200, 40, 80, (255 * (7 - k % 8) / 7) as u8])
+        .collect();
+    let mut png = Vec::new();
+    (image::RgbaImage::from_raw(8, 8, rgba.clone()).unwrap())
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let limits = DecodeLimits::default();
+    let loaders = [decode_rgb, decode_rgb_on_white, decode_rgb_smart]
+        .map(|decode| decode(&png, &limits).unwrap().0);
+
+    let mut specs = Vec::new();
+    for path in common::tables() {
+        let table = common::read_json(&path);
+        let case = (table["cases"].as_array().unwrap().iter())
+            .find(|case| case.get("expected").is_some() && case.get("rust_error").is_none())
+            .unwrap();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        specs.push((
+            name,
+            serde_json::from_value(common::case_spec(&table, case)).unwrap(),
+        ));
+    }
+    let muse = common::muse_spark_fixture("cases.json")["spec"].clone();
+    specs.push((
+        "muse_spark".into(),
+        ProcessorSpec::MuseSpark(serde_json::from_value(muse).unwrap()),
+    ));
+    specs.push((
+        "muse_spark_omni".into(),
+        ProcessorSpec::MuseSparkOmni(common::muse_spark_audio_spec()),
+    ));
+
+    let mut flattens = Vec::new();
+    for (label, spec) in specs {
+        let Ok(entry) = spec.entry(Modality::Image) else {
+            continue;
+        };
+        let decoded = (build_processor(spec).unwrap())
+            .decode_image(&png, &limits)
+            .unwrap_or_else(|error| panic!("{label}: {error}"));
+        let facts = match decoded {
+            DecodedMedia::ImageRgba { rgba: decoded, .. } => (true, decoded != rgba),
+            DecodedMedia::Image { rgb, .. } => (false, !loaders.contains(&rgb)),
+            _ => unreachable!(),
+        };
+        assert_eq!((entry.reads_alpha, entry.flattens_alpha), facts, "{label}");
+        if entry.flattens_alpha {
+            flattens.push(label);
+        }
+    }
+    assert_eq!(flattens, ["inkling-2-mini"]);
+}
+
 /// Each entry of a spec marks what its processor reads as that modality, and
 /// an image at an image entry's marker lays out, by item and by metadata. A
 /// spec has no entry for a modality that its processor does not take, nor a
@@ -265,26 +328,26 @@ fn entries_mark_what_the_processor_reads() {
     assert_eq!(
         entries,
         [
-            "qwen3_5 Image: ModalityEntry { marker: Id(248056), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
-            "qwen3_5 Video: ModalityEntry { marker: Id(248057), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
-            "qwen3_5 same ids Image: ModalityEntry { marker: Id(248056), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "qwen3_5 Image: ModalityEntry { marker: Id(248056), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "qwen3_5 Video: ModalityEntry { marker: Id(248057), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "qwen3_5 same ids Image: ModalityEntry { marker: Id(248056), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
             "qwen3_5 same ids Video: none",
-            "glm5_next Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
-            "glm5_next Video: ModalityEntry { marker: Id(154855), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
-            "glm5_next split Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
-            "glm5_next split Video: ModalityEntry { marker: Id(154855), reads_alpha: false, sample_rate: None, count_depends_on_request: true, around: [None, None] }",
+            "glm5_next Image: ModalityEntry { marker: Id(154854), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "glm5_next Video: ModalityEntry { marker: Id(154855), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "glm5_next split Image: ModalityEntry { marker: Id(154854), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "glm5_next split Video: ModalityEntry { marker: Id(154855), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: true, around: [None, None] }",
             "glm5_next same ids Image: none",
             "glm5_next same ids Video: none",
-            "muse_spark Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
-            "muse_spark_omni Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
-            "muse_spark_omni Video: ModalityEntry { marker: Id(200091), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
-            "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, sample_rate: Some(24000), count_depends_on_request: false, around: [None, None] }",
-            "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120118), Some(120119)] }",
-            "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120122), Some(120123)] }",
-            "hy4 video start pad Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120118), Some(120119)] }",
+            "muse_spark Image: ModalityEntry { marker: Id(200092), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "muse_spark_omni Image: ModalityEntry { marker: Id(200092), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "muse_spark_omni Video: ModalityEntry { marker: Id(200091), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, flattens_alpha: false, sample_rate: Some(24000), count_depends_on_request: false, around: [None, None] }",
+            "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120118), Some(120119)] }",
+            "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120122), Some(120123)] }",
+            "hy4 video start pad Image: ModalityEntry { marker: Id(120120), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120118), Some(120119)] }",
             "hy4 video start pad Video: none",
-            "gemma4 Image: ModalityEntry { marker: Id(258880), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
-            "gemma4 Video: ModalityEntry { marker: Id(258884), reads_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "gemma4 Image: ModalityEntry { marker: Id(258880), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "gemma4 Video: ModalityEntry { marker: Id(258884), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
             "inkling2 marker ids Image: none",
             "inkling2 32px Image: none",
         ]
@@ -498,9 +561,9 @@ fn nemotron_omni_image_entries_need_a_pixel_path() {
         [
             "hf Image: None",
             "hf Video: None",
-            "vllm Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, sample_rate: None, count_depends_on_request: true, around: [None, None] })",
+            "vllm Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: true, around: [None, None] })",
             "vllm Video: None",
-            "sglang Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, sample_rate: None, count_depends_on_request: true, around: [None, None] })",
+            "sglang Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: true, around: [None, None] })",
             "sglang Video: None",
         ]
     );
@@ -535,7 +598,7 @@ fn qwen3_asr_audio_binds() {
     let fields = family.engine_fields(item).unwrap();
     assert_eq!(
         format!("{entry:?}: {}", describe(&fields)),
-        "ModalityEntry { marker: Id(151676), reads_alpha: false, sample_rate: Some(16000), count_depends_on_request: false, around: [None, None] }: audio_feature_lengths Batched cpu i64[] = [100], feature_attention_mask Batched cpu i64[3000] weighted sum 5050, input_audio_features Batched f32[128, 3000]"
+        "ModalityEntry { marker: Id(151676), reads_alpha: false, flattens_alpha: false, sample_rate: Some(16000), count_depends_on_request: false, around: [None, None] }: audio_feature_lengths Batched cpu i64[] = [100], feature_attention_mask Batched cpu i64[3000] weighted sum 5050, input_audio_features Batched f32[128, 3000]"
     );
 }
 
