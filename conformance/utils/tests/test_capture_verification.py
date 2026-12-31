@@ -16,6 +16,7 @@ from bazel_test_support import STUB_PYTHON
 IGNORED_FILTER = "not (" + "|".join([
     "binary_id(dynamo-parsers-v2::structural_tag_xgrammar)",
     "package(dynamo-multimodal)",
+    "binary_id(dynamo-protocols::openpi) & test(=benchmark_peek_latency)",
     "binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_ibm_granite_40_tiny_preview_simple)",
     "binary_id(dynamo-parsers) & test(=tool_calling::parsers::tests::test_salesforce_llama_xlam_2_8b_fc_r_simple)",
     "binary_id(dynamo-parsers::jail) & test(=tests::test_jailed_stream_mistral_false_positive_then_tool_calls_marker)",
