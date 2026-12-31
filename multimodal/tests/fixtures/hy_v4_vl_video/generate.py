@@ -424,6 +424,8 @@ def rust_spec(files, resolved):
                 min_pixels=image["min_pixels"], max_pixels=image["max_pixels"],
                 image_mean=image["image_mean"], image_std=image["image_std"],
                 video=dict(video_token_id=config["video_token_id"],
+                           video_start_token_id=config["video_start_token_id"],
+                           video_end_token_id=config["video_end_token_id"],
                            **{key: resolved[key] for key in (
                                "fps", "min_frames", "max_frames", "timestamp_token_per_frame",
                                "timestamp_token_reserve", "video_max_image_size", "max_pixels")}))

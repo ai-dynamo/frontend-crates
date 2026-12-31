@@ -10,7 +10,9 @@ mod common;
 use std::path::Path;
 
 use dynamo_multimodal::engine_fields::{EngineField, FieldLayout};
-use dynamo_multimodal::image::decode::DecodeLimits;
+use dynamo_multimodal::image::decode::{
+    DecodeLimits, decode_rgb, decode_rgb_on_white, decode_rgb_smart,
+};
 use dynamo_multimodal::models::glm5_next::{Glm5NextImageSpec, Glm5NextVideoBudget};
 use dynamo_multimodal::processor::{
     DecodedMedia, MediaMetadata, Modality, ProcessedItem, Tensor, TensorData,
@@ -20,12 +22,13 @@ use dynamo_multimodal::registry::{
 };
 
 /// In each parity case, the reference prompt holds the image entry's marker
-/// once per image. The layout of each table's first decoded case finds no
-/// image once the markers are gone, and the first item of that case binds
-/// the fields in the golden list. An image decodes to RGBA only when the entry
-/// reads alpha. A family with no image entry binds no field. In a case of two
-/// or more images, each `Flat` field has one shape past axis 0 in every item,
-/// so an engine can join the items.
+/// once per image, between the entry's `around` ids, and the model facts name
+/// the same marker. The layout of each
+/// table's first decoded case finds no image once the markers are gone, and
+/// the first item of that case binds the fields in the golden list. An image
+/// decodes to RGBA only when the entry reads alpha. A family with no image
+/// entry binds no field. In a case of two or more images, each `Flat` field
+/// has one shape past axis 0 in every item, so an engine can join the items.
 #[test]
 fn image_entries_mark_and_bind_the_reference_cases() {
     let mut bound = Vec::new();
@@ -45,6 +48,7 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             let spec: ProcessorSpec =
                 serde_json::from_value(common::case_spec(&table, case)).unwrap();
             let entry = spec.entry(Modality::Image);
+            let image_marker = spec.model_facts().unwrap().image_marker;
             let family = build_processor(spec).unwrap();
             let Ok(entry) = entry else {
                 let fields = family.engine_fields(item(Modality::Image, Vec::new()));
@@ -68,6 +72,13 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             let (marked, unmarked): (Vec<i32>, Vec<i32>) =
                 input_ids.iter().partition(|&&id| marks(id));
             assert_eq!(marked, expected, "{label}");
+            // The facts give a router the same marker without an entry.
+            assert_eq!(image_marker, entry.marker, "{label}");
+            let [before, after] = entry.around;
+            for at in (0..input_ids.len()).filter(|&at| marks(input_ids[at])) {
+                assert!(before.is_none_or(|id| input_ids[at - 1] == id), "{label}");
+                assert!(after.is_none_or(|id| input_ids[at + 1] == id), "{label}");
+            }
 
             // mm_parity owns the cases whose images the crate refuses to decode.
             let Ok(media) = (images.iter())
@@ -134,7 +145,8 @@ fn image_entries_mark_and_bind_the_reference_cases() {
             "llama-4-scout Id(200090): aspect_ratios Batched cpu i64[2] = [1, 1], patches_per_image Batched cpu i64[] = [1], pixel_values Flat bf16[1, 3, 336, 336]",
             "llava-1.5 Id(32000): pixel_values Batched f32[3, 336, 336]",
             "llava-v1.6-mistral-7b Id(32000): image_sizes Batched cpu i64[2] = [80, 96], pixel_values Batched f32[3, 3, 336, 336]",
-            "mistral-large-4 Id(10): pixel_values Batched f32[3, 84, 112]",
+            "minimax-m3: no entry",
+            "mistral-large-4 Id(10): image_sizes Batched cpu i64[2] = [84, 112], pixel_values Batched f32[3, 84, 112]",
             "nemotron-3-nano-omni Id(18): imgs_sizes List cpu i64[2] = [512, 512], num_tokens_per_image List cpu i64[] = [256], pixel_values_flat Flat bf16[1024, 768]",
             "nemotron-3.5-super-vl Id(18): pixel_values Batched bf16[3, 448, 640]",
             "phi-3.5-vision Ordinal(32044): image_sizes Batched cpu i64[2] = [672, 672], pixel_values Batched f32[5, 3, 336, 336]",
@@ -146,13 +158,76 @@ fn image_entries_mark_and_bind_the_reference_cases() {
     );
 }
 
+/// The alpha facts of each image entry against what `decode_image` gives for
+/// a transparent PNG: RGBA, the PNG's own pixels, when the entry reads alpha,
+/// and RGB that no loader flatten gives when the entry flattens alpha. Each
+/// family with an image entry: one served case of each parity table, Muse
+/// Spark and Muse Spark Omni.
+#[test]
+fn alpha_facts_match_the_decoded_pixels() {
+    let rgba: Vec<u8> = (0..64u32)
+        .flat_map(|k| [200, 40, 80, (255 * (7 - k % 8) / 7) as u8])
+        .collect();
+    let mut png = Vec::new();
+    (image::RgbaImage::from_raw(8, 8, rgba.clone()).unwrap())
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let limits = DecodeLimits::default();
+    let loaders = [decode_rgb, decode_rgb_on_white, decode_rgb_smart]
+        .map(|decode| decode(&png, &limits).unwrap().0);
+
+    let mut specs = Vec::new();
+    for path in common::tables() {
+        let table = common::read_json(&path);
+        let case = (table["cases"].as_array().unwrap().iter())
+            .find(|case| case.get("expected").is_some() && case.get("rust_error").is_none())
+            .unwrap();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        specs.push((
+            name,
+            serde_json::from_value(common::case_spec(&table, case)).unwrap(),
+        ));
+    }
+    let muse = common::muse_spark_fixture("cases.json")["spec"].clone();
+    specs.push((
+        "muse_spark".into(),
+        ProcessorSpec::MuseSpark(serde_json::from_value(muse).unwrap()),
+    ));
+    specs.push((
+        "muse_spark_omni".into(),
+        ProcessorSpec::MuseSparkOmni(common::muse_spark_audio_spec()),
+    ));
+
+    let mut flattens = Vec::new();
+    for (label, spec) in specs {
+        let Ok(entry) = spec.entry(Modality::Image) else {
+            continue;
+        };
+        let decoded = (build_processor(spec).unwrap())
+            .decode_image(&png, &limits)
+            .unwrap_or_else(|error| panic!("{label}: {error}"));
+        let facts = match decoded {
+            DecodedMedia::ImageRgba { rgba: decoded, .. } => (true, decoded != rgba),
+            DecodedMedia::Image { rgb, .. } => (false, !loaders.contains(&rgb)),
+            _ => unreachable!(),
+        };
+        assert_eq!((entry.reads_alpha, entry.flattens_alpha), facts, "{label}");
+        if entry.flattens_alpha {
+            flattens.push(label);
+        }
+    }
+    assert_eq!(flattens, ["inkling-2-mini"]);
+}
+
 /// Each entry of a spec marks what its processor reads as that modality, and
 /// an image at an image entry's marker lays out, by item and by metadata. A
 /// spec has no entry for a modality that its processor does not take, nor a
 /// video entry when its video id equals its image id. GLM-5.3-Flash then has
-/// no image entry either. HY4-VL marks a video with its own id. Inkling 2 has
-/// an image entry only at the 40x40 cells and the marker ids of vLLM's worker,
-/// or at a negative placeholder.
+/// no image entry either. HY4-VL and Gemma 4 mark a video with its own id,
+/// HY4-VL between its own start and end ids. HY4-VL has no entry whose start
+/// or end id is a placeholder id, because the layout counts that id as a
+/// second item. Inkling 2 has an image entry only at the 40x40 cells and the
+/// marker ids of vLLM's worker, or at a negative placeholder.
 #[test]
 fn entries_mark_what_the_processor_reads() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -170,8 +245,17 @@ fn entries_mark_what_the_processor_reads() {
     spec.video.as_mut().unwrap().video_token_id = spec.image_token_id;
     let muse_image = common::muse_spark_fixture("cases.json")["spec"].clone();
     let muse_image = serde_json::from_value(muse_image).unwrap();
-    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/checkpoints.json"));
-    let hy4: ProcessorSpec = serde_json::from_value(hy4["spec"].clone()).unwrap();
+    let hy4 = common::read_json(&fixtures.join("hy_v4_vl_video/checkpoints.json"))["spec"].clone();
+    let mut hy4_video_start = hy4.clone();
+    hy4_video_start["video"]["video_start_token_id"] = hy4["image_token_id"].clone();
+    let mut hy4_image_end = hy4.clone();
+    hy4_image_end["image_end_token_id"] = hy4["video"]["video_token_id"].clone();
+    let [hy4, hy4_video_start, hy4_image_end] = [hy4, hy4_video_start, hy4_image_end]
+        .map(|spec| serde_json::from_value::<ProcessorSpec>(spec).unwrap());
+    let declined = hy4_image_end.entry(Modality::Image).unwrap_err();
+    assert_eq!(declined.to_string(), "this spec has no Image entry");
+    let gemma4 = common::read_json(&fixtures.join("gemma4_video/checkpoints.json"));
+    let gemma4: ProcessorSpec = serde_json::from_value(gemma4["spec"].clone()).unwrap();
     let inkling2 = |image_token_id: i32, cell: u32| {
         serde_json::from_value(serde_json::json!({
             "family": "inkling2", "image_token_id": image_token_id,
@@ -194,6 +278,8 @@ fn entries_mark_what_the_processor_reads() {
             ProcessorSpec::MuseSparkOmni(common::muse_spark_audio_spec()),
         ),
         ("hy4", hy4),
+        ("hy4 video start pad", hy4_video_start),
+        ("gemma4", gemma4),
         ("inkling2 marker ids", inkling2(200005, 40)),
         ("inkling2 32px", inkling2(200054, 32)),
     ];
@@ -242,22 +328,26 @@ fn entries_mark_what_the_processor_reads() {
     assert_eq!(
         entries,
         [
-            "qwen3_5 Image: ModalityEntry { marker: Id(248056), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
-            "qwen3_5 Video: ModalityEntry { marker: Id(248057), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
-            "qwen3_5 same ids Image: ModalityEntry { marker: Id(248056), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "qwen3_5 Image: ModalityEntry { marker: Id(248056), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "qwen3_5 Video: ModalityEntry { marker: Id(248057), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "qwen3_5 same ids Image: ModalityEntry { marker: Id(248056), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
             "qwen3_5 same ids Video: none",
-            "glm5_next Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
-            "glm5_next Video: ModalityEntry { marker: Id(154855), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
-            "glm5_next split Image: ModalityEntry { marker: Id(154854), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
-            "glm5_next split Video: ModalityEntry { marker: Id(154855), reads_alpha: false, sample_rate: None, count_depends_on_request: true }",
+            "glm5_next Image: ModalityEntry { marker: Id(154854), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "glm5_next Video: ModalityEntry { marker: Id(154855), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "glm5_next split Image: ModalityEntry { marker: Id(154854), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "glm5_next split Video: ModalityEntry { marker: Id(154855), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: true, around: [None, None] }",
             "glm5_next same ids Image: none",
             "glm5_next same ids Video: none",
-            "muse_spark Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
-            "muse_spark_omni Image: ModalityEntry { marker: Id(200092), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
-            "muse_spark_omni Video: ModalityEntry { marker: Id(200091), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
-            "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, sample_rate: Some(24000), count_depends_on_request: false }",
-            "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
-            "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, sample_rate: None, count_depends_on_request: false }",
+            "muse_spark Image: ModalityEntry { marker: Id(200092), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "muse_spark_omni Image: ModalityEntry { marker: Id(200092), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "muse_spark_omni Video: ModalityEntry { marker: Id(200091), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "muse_spark_omni Audio: ModalityEntry { marker: Id(200038), reads_alpha: false, flattens_alpha: false, sample_rate: Some(24000), count_depends_on_request: false, around: [None, None] }",
+            "hy4 Image: ModalityEntry { marker: Id(120120), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120118), Some(120119)] }",
+            "hy4 Video: ModalityEntry { marker: Id(120124), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120122), Some(120123)] }",
+            "hy4 video start pad Image: ModalityEntry { marker: Id(120120), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [Some(120118), Some(120119)] }",
+            "hy4 video start pad Video: none",
+            "gemma4 Image: ModalityEntry { marker: Id(258880), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
+            "gemma4 Video: ModalityEntry { marker: Id(258884), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: false, around: [None, None] }",
             "inkling2 marker ids Image: none",
             "inkling2 32px Image: none",
         ]
@@ -411,16 +501,45 @@ fn items_without_a_parity_table_bind() {
             "qwen3_5 video: video_grid_thw Batched cpu i64[3] = [1, 2, 3], patches_per_video Batched i64[] = [6], pixel_values_videos Flat f32[6, 4]",
             "muse_spark_omni audio: audio_sample_counts Batched cpu i64[] = [24000], audio_token_counts Batched cpu i64[] = [13], input_features Flat f32[24000]",
             "muse_spark_omni image: image_patch_counts Batched cpu i64[] = [6], image_pixel_counts Batched cpu i64[] = [14112], image_target_hw Batched cpu i64[2] = [56, 84], images Flat f32[14112]",
-            "muse_spark_omni video: video_frame_counts Batched cpu i64[] = [4], video_target_hw Batched cpu i64[2] = [56, 56], videos Flat f32[37632]",
+            "muse_spark_omni video: video_frame_counts Batched cpu i64[] = [4], video_patch_counts Batched cpu i64[] = [8], video_target_hw Batched cpu i64[2] = [56, 56], videos Flat f32[37632]",
             "hy4 video: pixel_values_videos Flat f32[32, 768], video_grid_thw Batched cpu i64[3] = [2, 4, 4], video_patch_counts Batched cpu i64[] = [32], video_timestamp_counts Batched cpu i64[] = [2], video_timestamps Flat cpu f32[2]",
         ]
     );
 }
 
+/// Gemma 4 video binds its frames and positions flat, and each frame's soft
+/// tokens and time on the CPU.
+#[test]
+fn gemma4_video_binds() {
+    let checkpoints = common::read_json(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gemma4_video/checkpoints.json"),
+    );
+    let spec = serde_json::from_value(checkpoints["spec"].clone()).unwrap();
+    let gemma4 = build_processor(spec).unwrap();
+    let video = DecodedMedia::Video {
+        rgb: vec![128; 2 * 64 * 64 * 3],
+        height: 64,
+        width: 64,
+        frame_indices: vec![0, 12],
+        fps: 24.0,
+    };
+    let fields = gemma4
+        .engine_fields(gemma4.process_item(&video).unwrap())
+        .unwrap();
+    assert_eq!(
+        describe(&fields),
+        "pixel_position_ids_videos Flat i64[2, 630, 2] weighted sum 34330740, pixel_values_videos Flat f32[2, 630, 768], video_frame_counts Batched cpu i64[] = [2], video_num_soft_tokens Batched cpu i64[2] = [64, 64], video_timestamps Batched cpu f32[2]"
+    );
+    let TensorData::F32(seconds) = &fields[4].value.data else {
+        panic!("video_timestamps is not f32");
+    };
+    assert_eq!(seconds, &[0.0, 0.5]);
+}
+
 /// Nemotron 3 Nano Omni has an image entry only under a profile with a pixel
 /// path, vLLM's and SGLang's, and its images there share a request budget. Its
-/// videos have no entry: vLLM's `rewrite_prompt` refuses them, and SGLang's
-/// writes the image marker for them.
+/// videos have no entry: vLLM's `rewrite_prompt_with_media` refuses them next to
+/// images, and SGLang's writes the image marker for them.
 #[test]
 fn nemotron_omni_image_entries_need_a_pixel_path() {
     let case = common::read_json(
@@ -442,9 +561,9 @@ fn nemotron_omni_image_entries_need_a_pixel_path() {
         [
             "hf Image: None",
             "hf Video: None",
-            "vllm Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, sample_rate: None, count_depends_on_request: true })",
+            "vllm Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: true, around: [None, None] })",
             "vllm Video: None",
-            "sglang Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, sample_rate: None, count_depends_on_request: true })",
+            "sglang Image: Some(ModalityEntry { marker: Id(18), reads_alpha: false, flattens_alpha: false, sample_rate: None, count_depends_on_request: true, around: [None, None] })",
             "sglang Video: None",
         ]
     );
@@ -479,14 +598,15 @@ fn qwen3_asr_audio_binds() {
     let fields = family.engine_fields(item).unwrap();
     assert_eq!(
         format!("{entry:?}: {}", describe(&fields)),
-        "ModalityEntry { marker: Id(151676), reads_alpha: false, sample_rate: Some(16000), count_depends_on_request: false }: audio_feature_lengths Batched cpu i64[] = [100], feature_attention_mask Batched cpu i64[3000] weighted sum 5050, input_audio_features Batched f32[128, 3000]"
+        "ModalityEntry { marker: Id(151676), reads_alpha: false, flattens_alpha: false, sample_rate: Some(16000), count_depends_on_request: false, around: [None, None] }: audio_feature_lengths Batched cpu i64[] = [100], feature_attention_mask Batched cpu i64[3000] weighted sum 5050, input_audio_features Batched f32[128, 3000]"
     );
 }
 
 /// vLLM's renderer writes Inkling 2's `<|content_image|>` without the image
 /// entry's marker after it. `rewrite_prompt` adds the marker, so each parity
 /// prompt in vLLM's form, and with one image in each form, becomes the chat
-/// template's form. The template form stays as it is.
+/// template's form. The template form stays as it is. The image entry names
+/// `<|content_image|>` as the id before the marker.
 #[test]
 fn inkling2_rewrite_marks_vllm_prompts() {
     const CONTENT_IMAGE: i32 = 200005;
@@ -497,7 +617,9 @@ fn inkling2_rewrite_marks_vllm_prompts() {
         let mut spec = common::case_spec(&table, case);
         spec["content_image_id"] = CONTENT_IMAGE.into();
         let spec: ProcessorSpec = serde_json::from_value(spec).unwrap();
-        let Marker::Id(marker) = spec.entry(Modality::Image).unwrap().marker else {
+        let entry = spec.entry(Modality::Image).unwrap();
+        assert_eq!(entry.around, [Some(CONTENT_IMAGE), None], "{label}");
+        let Marker::Id(marker) = entry.marker else {
             unreachable!("{label}: Inkling 2 marks an image by id")
         };
         let family = build_processor(spec).unwrap();
@@ -583,12 +705,13 @@ fn exif_transpose_turns_the_decode_and_exif_oriented_follows() {
             "llama-4-scout: 56x48 oriented, 56x48 oriented, 56x48 oriented",
             "llava-1.5: 56x48 oriented, 56x48 oriented, 56x48 oriented",
             "llava-v1.6-mistral-7b: 56x48 oriented, 56x48 oriented, 56x48 oriented",
+            "minimax-m3: 56x48 oriented, refused, refused",
             "mistral-large-4: 48x56, 48x56, 56x48 oriented",
             "nemotron-3-nano-omni: 56x48 oriented, 56x48 oriented, 56x48 oriented",
             "nemotron-3.5-super-vl: 56x48 oriented, 48x56, 56x48 oriented",
             "phi-3.5-vision: 56x48 oriented, 56x48 oriented, 56x48 oriented",
-            "qwen2-vl: 48x56, 48x56, 56x48 oriented",
-            "qwen3-omni: 48x56, 48x56, 56x48 oriented",
+            "qwen2-vl: 56x48 oriented, 48x56, 56x48 oriented",
+            "qwen3-omni: 56x48 oriented, 48x56, 56x48 oriented",
             "step-3.7-flash: 56x48 oriented, 56x48 oriented, 56x48 oriented",
             "step3: 56x48 oriented, 56x48 oriented, 56x48 oriented",
             "muse-spark: 48x56, 48x56, 56x48 oriented",

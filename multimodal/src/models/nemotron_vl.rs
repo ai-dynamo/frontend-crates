@@ -6,7 +6,7 @@
 // nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16@fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe, with
 // its processing_nemotron_h_omni.py. Video math adapted from SGLang's nano_nemotron_vl.py,
 // internvl_utils.py and evs_core.py (Apache-2.0), pinned source
-// sgl-project/sglang@25c1c439424d0d781d409c462e944cf6197b250c. The strict request budget and
+// sgl-project/sglang@d51c5aa9c14c24e586fedf1b18866b510729f631. The strict request budget and
 // the inline video prompt adapted from vLLM's transformers_utils/processors/nano_nemotron_vl.py
 // (Apache-2.0) at vllm-project/vllm@v0.34.0.
 
@@ -30,7 +30,8 @@
 //! A video's placeholder is `<image>` too, as the model sees it;
 //! [`MmFamilyProcessor::rewrite_prompt`] turns the chat template's `<video>`
 //! into it. With `prompt = inline_replacement`, [`NemotronVlProcessor::rewrite_video_prompt`]
-//! turns it into [`VIDEO_SLOT_MARKER`], and `rewrite_prompt` refuses a video. Each group
+//! and [`MmFamilyProcessor::rewrite_prompt_with_media`] turn it into
+//! [`VIDEO_SLOT_MARKER`], and `rewrite_prompt` refuses a video. Each group
 //! of `temporal_patch_size` frames expands to its frame label, `<img>`, its
 //! `<image>` run and `</img>`, with the groups joined by a newline. The host
 //! samples the frames. Labels are text, so a video layout needs the host's
@@ -45,9 +46,9 @@ use crate::image::decode::{DecodeLimits, decode_rgb_on_white};
 use crate::image::resize::{Filter, Resample, resize_rgb_f32_bicubic, try_resize_rgb};
 use crate::models::qwen_vl::{Resampler, bf16_bits, normalize_lut};
 use crate::processor::{
-    Capabilities, DecodedMedia, ExpansionPart, Geometry, MediaMetadata, MmFamilyProcessor,
-    Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout, int_tensor, try_collect,
-    try_name, try_vec,
+    Capabilities, DecodedMedia, ExpansionPart, Geometry, ItemMetadata, MediaMetadata,
+    MmFamilyProcessor, Modality, ProcessedItem, Tensor, TensorData, TextEncoder, TokenLayout,
+    int_tensor, try_collect, try_name, try_vec,
 };
 use crate::token_layout::layout_by_placeholder_reserving;
 use crate::video::evs_retained_tokens;
@@ -70,8 +71,9 @@ pub enum NemotronVlTileRule {
     ClosestPatch,
     /// The native patch grid, each side rounded half to even, scaled into the
     /// patch limit. It enables the pixel path, which resizes 8-bit pixels with
-    /// PIL's bicubic. With `target_num_patches = 0`, each video frame is one
-    /// square `image_size` tile. Parity reference: SGLang 25c1c439.
+    /// PIL's bicubic. A video frame gets the [`Self::ClosestPatch`] video grid, or
+    /// one square `image_size` tile with `target_num_patches = 0`. Parity
+    /// reference: SGLang 25c1c439, and d51c5aa9 for the video grid.
     NativeRound,
 }
 
@@ -744,26 +746,8 @@ impl NemotronVlProcessor {
                 "nemotron_vl: a video needs frames with positive dimensions",
             ));
         }
-        let target = f64::from(video.target_num_patches);
-        let aspect = f64::from(width) / f64::from(height);
         let frame = match self.spec.tile_rule {
-            NemotronVlTileRule::ClosestPatch => {
-                let (w, h) = hf_video_patches(video, aspect);
-                self.plan(w, h)?
-            }
-            NemotronVlTileRule::NativeRound if video.target_num_patches > 0 => {
-                // `get_video_target_size_and_feature_size`.
-                let snap = |patches: f64| ((patches / 2.0).round_ties_even() as u64 * 2).max(2);
-                let (w, h) = if video.maintain_aspect_ratio {
-                    let h = (target / aspect.max(1e-6)).sqrt();
-                    (snap(h * aspect), snap(h))
-                } else {
-                    let side = snap(target.sqrt().trunc());
-                    (side, side)
-                };
-                self.plan(w, h)?
-            }
-            NemotronVlTileRule::NativeRound => {
+            NemotronVlTileRule::NativeRound if video.target_num_patches == 0 => {
                 // One `image_size` tile; the prompt holds `rows * cols` of its tokens.
                 let side = u64::from(video.image_size / self.spec.patch_size);
                 let rows = (side * side / 4).isqrt();
@@ -774,6 +758,10 @@ impl NemotronVlProcessor {
                         MmError::limit_exceeded("nemotron_vl: video token count exceeds u32 range")
                     })?,
                 }
+            }
+            _ => {
+                let (w, h) = hf_video_patches(video, f64::from(width) / f64::from(height));
+                self.plan(w, h)?
             }
         };
         let groups = num_frames.div_ceil(video.temporal_patch_size as usize);
@@ -796,6 +784,13 @@ impl NemotronVlProcessor {
                     group_tokens[0] = kept as u32;
                 }
                 NemotronVlPrunedTokens::Spread => {
+                    // SGLang fails to embed a pruned video that has an empty frame group.
+                    if kept < groups as u64 {
+                        return Err(MmError::invalid_input(
+                            "nemotron_vl: pruning_rate keeps fewer tokens than the video has \
+                             frame groups; raise target_num_patches or lower pruning_rate",
+                        ));
+                    }
                     let base = kept / groups as u64;
                     group_tokens.fill(base as u32);
                     group_tokens[groups - 1] = (base + kept % groups as u64) as u32;
@@ -1018,20 +1013,24 @@ impl NemotronVlProcessor {
     }
 
     fn check_video_sizes(&self, sizes: &[(u32, u32)]) -> Result<()> {
-        let video = self.video()?;
+        self.video()?;
         if self.video_rules.first_video_only && sizes.len() > 1 {
             return Err(MmError::unsupported(
                 "nemotron_vl: the selected profile expands only the first video of a prompt",
             ));
         }
-        if self.spec.tile_rule == NemotronVlTileRule::NativeRound
-            && video.target_num_patches > 0
-            && sizes.iter().any(|size| *size != sizes[0])
-        {
-            return Err(MmError::unsupported(
-                "nemotron_vl: tile_rule = native_round sizes every video by the first one; \
-                 videos of different frame sizes are not supported",
-            ));
+        if self.spec.tile_rule == NemotronVlTileRule::NativeRound {
+            let mut frame = None;
+            for &(width, height) in sizes {
+                let plan = self.plan_video(width, height, 1)?;
+                let size = (plan.resized_width, plan.resized_height);
+                if *frame.get_or_insert(size) != size {
+                    return Err(MmError::invalid_input(
+                        "nemotron_vl: tile_rule = native_round needs every video of a request \
+                         to resize to the same frame size",
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -1315,7 +1314,7 @@ impl MmFamilyProcessor for NemotronVlProcessor {
 
     /// `prompt = split_spans`: each span between placeholders encodes alone,
     /// because `video_context_token` is not one token. With `prompt = inline_replacement`
-    /// a video is `Unsupported`: call [`NemotronVlProcessor::rewrite_video_prompt`].
+    /// a video is `Unsupported`: call [`MmFamilyProcessor::rewrite_prompt_with_media`].
     fn rewrite_prompt(
         &self,
         input_ids: &[i32],
@@ -1328,13 +1327,39 @@ impl MmFamilyProcessor for NemotronVlProcessor {
         if videos > 0 && self.inline_prompt() {
             return Err(MmError::unsupported(
                 "nemotron_vl: with prompt = inline_replacement the rewrite needs each video's \
-                 frames; call rewrite_video_prompt",
+                 frames; call rewrite_prompt_with_media",
             ));
         }
         if videos == 0 || self.spec.video.is_none() {
             return Ok(None);
         }
         self.rewrite_videos(input_ids, videos, &[], text).map(Some)
+    }
+
+    fn rewrite_prompt_with_media(
+        &self,
+        input_ids: &[i32],
+        media: &[ItemMetadata<'_>],
+        text: &dyn TextEncoder,
+    ) -> Result<Option<Vec<i32>>> {
+        let videos: Vec<_> = (media.iter())
+            .filter(|item| item.modality == Modality::Video)
+            .map(|item| NemotronVlVideo {
+                width: item.width,
+                height: item.height,
+                frame_indices: item.frame_indices,
+                fps: item.fps,
+            })
+            .collect();
+        if videos.is_empty() || self.spec.video.is_none() {
+            return Ok(None);
+        }
+        if videos.len() < media.len() {
+            return Err(MmError::unsupported(
+                "nemotron_vl: a request with both images and videos is not supported",
+            ));
+        }
+        (self.rewrite_video_prompt(input_ids, &videos, text)).map(Some)
     }
 
     fn process_items(
@@ -1355,9 +1380,11 @@ impl MmFamilyProcessor for NemotronVlProcessor {
             self.spec.image_token_id
         };
         let placeholders = input_ids.iter().filter(|&&id| id == placeholder).count();
-        if placeholders != media.len() {
+        // vLLM's processor cache passes the whole prompt with only the items that it lacks.
+        // SGLang sizes each item by the whole request, so it needs every item.
+        if placeholders < media.len() || (placeholders > media.len() && !self.spec.vllm_profile()) {
             return Err(MmError::invalid_input(format!(
-                "nemotron_vl: prompt has {placeholders} image placeholder(s) but {} media item(s)",
+                "nemotron_vl: prompt has {placeholders} placeholder(s) but {} media item(s)",
                 media.len()
             )));
         }
@@ -1482,7 +1509,8 @@ fn group_separator(index: usize, group: usize, timestamps: &[Option<f64>]) -> St
     format!("{newline}{label}: ")
 }
 
-/// `_compute_target_patches_video`: `(w, h)` in patches.
+/// `_compute_target_patches_video`, and SGLang's
+/// `get_video_target_size_and_feature_size` with a target: `(w, h)` in patches.
 fn hf_video_patches(video: &NemotronVlVideoSpec, aspect: f64) -> (u64, u64) {
     let target = u64::from(video.target_num_patches);
     if !video.maintain_aspect_ratio {

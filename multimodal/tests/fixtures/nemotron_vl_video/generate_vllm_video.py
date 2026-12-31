@@ -20,10 +20,10 @@ of each item by name: the field layout, `keep_on_cpu`, shape and dtype, with
 the values of an integer tensor or the blake3 of a pixel tensor.
 - `hf`: the checkpoint's remote-code processor (`processing.py` and
   `image_processing.py`), one video per prompt, float32.
-- `sglang_profile`: SGLang 25c1c439 `video_to_pixel_values` (PIL bicubic at
+- `sglang_profile`: SGLang d51c5aa9 `video_to_pixel_values` (PIL bicubic at
   its own frame size, `ToTensor`, `Normalize`, bfloat16), which the crate's
-  `tile_rule = native_round` mirrors; it reproduces the three
-  `sglang_target_1024_*` goldens.
+  `tile_rule = native_round` mirrors; it reproduces the
+  `sglang_target_1024_*` goldens of the same clips.
 
 Digests are blake3 of the little-endian bytes: u8, bfloat16 bits as `<u2`, `<f4`.
 
@@ -90,8 +90,8 @@ CASES = {
     "two_videos_evs": ("two items, pruning", TWO, [WIDE, WIDE_B], EVS),
     "on_target_512": ("sizes: no resize", ONE, [clip(512, 512, 31, 30.0, [0, 10, 20, 30])], 0.0),
     "downscale_720p": ("sizes: downscale", ONE, [clip(1280, 720, 100, 25.0, [0, 25, 50, 75])], 0.0),
-    "rounds_down_400x252": ("sizes: vLLM and SGLang grids differ", ONE, [clip(400, 252, 24, 24.0, [0, 12])], 0.0),
-    "thin_3760x1120": ("sizes: grids differ, fps 29.97", ONE, [clip(3760, 1120, 91, 29.97, [0, 45, 90])], 0.0),
+    "rounds_down_400x252": ("sizes: the grid rounds down", ONE, [clip(400, 252, 24, 24.0, [0, 12])], 0.0),
+    "thin_3760x1120": ("sizes: thin, the grid rounds down, fps 29.97", ONE, [clip(3760, 1120, 91, 29.97, [0, 45, 90])], 0.0),
     "thin_3000x10": ("sizes: more patches than the target", ONE, [clip(3000, 10, 2, 30.0)], 0.0),
     "single_frame_evs": ("pruning: one group keeps every token", ONE, [clip(640, 360, 1, 30.0)], EVS),
     "ntsc_offset_indices": ("request: fps 23.976, indices from 3", ONE,
@@ -211,10 +211,14 @@ def hf_cell(hf, text, frames, c):
 
 
 def sglang_size(width, height, target):
-    """SGLang 25c1c439 `get_video_target_size_and_feature_size`, aspect ratio kept."""
+    """SGLang d51c5aa9 `get_video_target_size_and_feature_size`, aspect ratio kept."""
     aspect = width / max(height, 1)
-    ph = math.sqrt(target / max(aspect, 1e-6))
-    return max(2, int(round(ph * aspect / 2)) * 2) * 16, max(2, int(round(ph / 2)) * 2) * 16
+    ph = max(round(math.sqrt(target / aspect)), 1)
+    pw = max(round(math.sqrt(target * aspect)), 1)
+    ph_up, pw_up = ph + ph % 2, pw + pw % 2
+    if ph_up * pw_up <= target:
+        return pw_up * 16, ph_up * 16
+    return max(2, pw - pw % 2) * 16, max(2, ph - ph % 2) * 16
 
 
 def sglang_cell(frames, c, config, target):

@@ -19,7 +19,7 @@ use dynamo_multimodal::models::nemotron_vl::{
     NemotronVlVideoSpec,
 };
 use dynamo_multimodal::processor::{
-    DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, TextEncoder,
+    DecodedMedia, MediaMetadata, MmFamilyProcessor, Modality, TensorData, TextEncoder,
 };
 use dynamo_multimodal::registry::{
     ProcessorSpec, build_processor, processor_from_spec, spec_from_hf_configs, spec_from_model_dir,
@@ -146,11 +146,9 @@ fn model_dir_resolves_the_per_image_spec_and_text_aware_differs_in_five_fields()
     let spec = resolve("hf", &config, &pre, &tokenizer).unwrap();
     assert_eq!(spec, with_video(&fixture["hf_spec"], video()));
 
-    // What SGLang resolved under `--context-length 16384`: config.json has no
-    // `video_target_num_patches`, its `video_pruning_rate` is 0.7, and the loader
-    // applies the EXIF orientation.
+    // What SGLang resolved under `--context-length 16384`: config.json's
+    // `video_pruning_rate` is 0.7, and the loader applies the EXIF orientation.
     let sglang_video = NemotronVlVideoSpec {
-        target_num_patches: 0,
         pruning_rate: 0.7,
         missing_fps: NemotronVlMissingFps::Zero,
         ..video()
@@ -974,6 +972,30 @@ fn nano_parsed() -> [Value; 3] {
     [NANO_CONFIG, NANO_PREPROCESSOR, TOKENIZER].map(|json| serde_json::from_str(json).unwrap())
 }
 
+/// vLLM's processor cache passes the whole prompt with only the items that it
+/// lacks. An item then sizes as in a prompt that holds it alone.
+#[test]
+fn process_items_sizes_the_items_it_gets() {
+    let processor = NemotronVlProcessor::new(nano_spec()).unwrap();
+    let image = DecodedMedia::Image {
+        rgb: (0..96 * 64 * 3).map(|i| (i % 251) as u8).collect(),
+        height: 64,
+        width: 96,
+    };
+    let [whole, alone] = [&[IMAGE, TEXT, IMAGE][..], &[IMAGE, TEXT]].map(|ids| {
+        let mut items = processor
+            .process_items(ids, std::slice::from_ref(&image))
+            .unwrap();
+        let item = items.remove(0);
+        let TensorData::Bf16(pixels) = item.feature.data else {
+            unreachable!("Nemotron pixels are bf16")
+        };
+        (item.feature_token_count, item.feature.shape, pixels)
+    });
+    assert_eq!((whole.0, &whole.1[..]), (280, &[1120, 768][..]));
+    assert_eq!(whole, alone);
+}
+
 fn nano_spec() -> NemotronVlSpec {
     let spec = common::nemotron_vl_spec(&nano_omni_fixture()["vllm_spec"]);
     match serde_json::from_value(spec).unwrap() {
@@ -1224,6 +1246,7 @@ fn strict_budget_gives_dynamos_in_tree_counts() {
     }
     // Three 1080p images in 4096 tokens, with no text and with 10 text tokens.
     assert_eq!(tokens(4096, &[(1920, 1080); 3]), [1323; 3]);
+    assert_eq!(tokens(4096, &[(1920, 1080)]), [2040]);
     assert_eq!(tokens(4086, &[(1920, 1080); 3]), [1344; 3]);
 }
 

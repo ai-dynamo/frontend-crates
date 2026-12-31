@@ -5,10 +5,11 @@
 //! alone, so a spec from a model directory and the same spec as JSON give
 //! the same facts.
 
-use super::ProcessorSpec;
+use super::{Marker, ProcessorSpec};
 use crate::models::gemma4::Gemma4FramePick;
 use crate::models::glm5_next::Glm5NextImageSpec;
 use crate::models::qwen_vl::{QWEN3_VL_FRAMES, Resampler};
+use crate::processor::Modality;
 use crate::video::sample::{
     FrameRule, GlmWalk, LinspaceFrames, Midpoints, SparseClip, StrideFrames,
 };
@@ -21,6 +22,11 @@ pub struct ModelFacts {
     pub positions: PositionKind,
     pub token_ids: MediaTokenIds,
     pub resize: ResizeOwner,
+    /// How the prompt marks each image: [`ProcessorSpec::marker`] for an
+    /// image, which the spec's image entry ([`ProcessorSpec::entry`]) reads
+    /// too. It is `Marker::Id(token_ids.image)` for every family but Llama 4
+    /// and Phi-3 Vision.
+    pub image_marker: Marker,
 }
 
 /// The position scheme that the family's processor returns.
@@ -187,15 +193,28 @@ impl ProcessorSpec {
                     ..ids(spec.patch_id)
                 },
             ),
+            ProcessorSpec::MiniMaxM3(spec) => (
+                Rope1D,
+                Family,
+                MediaTokenIds {
+                    image_start: Some(spec.image_start_token_id),
+                    image_end: Some(spec.image_end_token_id),
+                    ..ids(spec.image_token_id)
+                },
+            ),
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(_) => {
                 return Err(MmError::unsupported("qwen3_asr has no image facts"));
             }
         };
+        // No default: each family that takes images names its marker.
+        let image_marker = (self.marker(Modality::Image))
+            .ok_or_else(|| MmError::unsupported("this spec marks no image"))?;
         Ok(ModelFacts {
             positions,
             token_ids,
             resize,
+            image_marker,
         })
     }
 
@@ -218,6 +237,7 @@ impl ProcessorSpec {
             | ProcessorSpec::Llava(_)
             | ProcessorSpec::LlavaNext(_)
             | ProcessorSpec::Llama4(_)
+            | ProcessorSpec::MiniMaxM3(_)
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Step3Vl(_) => true,
             _ => false,
@@ -289,7 +309,8 @@ impl ProcessorSpec {
             | ProcessorSpec::Phi3V(_)
             | ProcessorSpec::Step3Vl(_)
             | ProcessorSpec::LlavaNext(_)
-            | ProcessorSpec::Llama4(_) => return Err(no_video()),
+            | ProcessorSpec::Llama4(_)
+            | ProcessorSpec::MiniMaxM3(_) => return Err(no_video()),
             #[cfg(feature = "audio")]
             ProcessorSpec::Qwen3Asr(_) => return Err(no_video()),
         })
@@ -326,6 +347,7 @@ fn resampler(spec: &mut ProcessorSpec) -> Option<&mut Resampler> {
         | ProcessorSpec::MuseSparkOmni(_)
         | ProcessorSpec::Inkling(_)
         | ProcessorSpec::Inkling2(_)
+        | ProcessorSpec::MiniMaxM3(_)
         | ProcessorSpec::Phi3V(_)
         | ProcessorSpec::Step3Vl(_) => None,
         #[cfg(feature = "audio")]

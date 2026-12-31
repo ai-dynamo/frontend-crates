@@ -35,7 +35,9 @@
 //!
 //! The crate reads one environment variable, `DYN_MM_BUFFER_POOL_MB` (see
 //! [`buffers::set_idle_limit`]), and owns no threads until a consumer arms the
-//! rayon pool; see [`execution`].
+//! rayon pool; see [`execution`]. It reads no other environment variable,
+//! unless a consumer of the `fetch` module asks for the proxy variables
+//! (`FetchPolicy::env_proxy`).
 
 #[cfg(feature = "audio")]
 pub mod audio;
@@ -45,6 +47,8 @@ pub mod execution;
 #[cfg(any(feature = "fetch", feature = "fetch-native-tls"))]
 pub mod fetch;
 pub mod frames;
+#[cfg(feature = "audio-decode")]
+mod host_codec;
 pub mod image;
 pub mod models;
 pub mod processor;
