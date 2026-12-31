@@ -4191,7 +4191,9 @@ def _native_quoted_control_cases():
             # only the text before the opener survives. The unmatched-quote
             # specimen contains no opener until its following complete call.
             visible = prose
-            if scenario != "native_unmatched_quote_then_call":
+            if family == "glm47" and state == "Reasoning":
+                visible = prose.replace(marker, "", 1)
+            elif scenario != "native_unmatched_quote_then_call":
                 visible = ("The literal `" if scenario == "native_quoted_incomplete_header"
                            else prose.split(marker, 1)[0])
             golden = [{"kind": prefix_kind, "text": visible}]

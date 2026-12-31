@@ -16,8 +16,8 @@
 
 use crate::tool_calling::scan::{
     BareRecoveryLatch, GuidedInvokePrefix, GuidedInvokePrefixContext, InvokeBoundary,
-    InvokeBoundaryFactory, InvokeEmitter, InvokeLatch, WrappedBlockScanner, WrappedBlockSpec,
-    marker_prefix_suffix_len, reorder_arguments,
+    InvokeBoundaryFactory, InvokeEmitter, InvokeLatch, ReasoningBlockOpen, WrappedBlockScanner,
+    WrappedBlockSpec, marker_prefix_suffix_len, reorder_arguments,
 };
 use crate::tool_calling::traits::{Tool, ToolCallDelta, ToolParseResult, ToolParser};
 use crate::tool_calling::v1core::response::ToolCallResponse;
@@ -37,7 +37,7 @@ pub(crate) const ARG_VALUE_END: &str = "</arg_value>";
 
 const ORPHAN_ANCHORS: [&str; 4] = [BLOCK_END, ARG_KEY_START, ARG_KEY_END, ARG_VALUE_START];
 
-fn spec() -> WrappedBlockSpec {
+fn spec(token_input: bool) -> WrappedBlockSpec {
     WrappedBlockSpec {
         family: "glm47",
         block_starts: vec![BLOCK_START.to_string()],
@@ -62,7 +62,11 @@ fn spec() -> WrappedBlockSpec {
         .collect(),
         bare_recovery_latch: BareRecoveryLatch::Clear,
         invoke_latch: InvokeLatch::IfEmitted,
-        invoke_boundary_factory: Some(InvokeBoundaryFactory::custom(glm47_boundary)),
+        invoke_boundary_factory: Some(InvokeBoundaryFactory::custom(if token_input {
+            glm47_boundary::<true>
+        } else {
+            glm47_boundary::<false>
+        })),
         preserve_special_tokens: true,
         ..Default::default()
     }
@@ -598,9 +602,66 @@ impl Glm47BoundaryProgress {
 struct Glm47Boundary {
     native: Glm47BoundaryProgress,
     guided: Glm47BoundaryProgress,
+    token_input: bool,
 }
 
 impl InvokeBoundary for Glm47Boundary {
+    fn quoted_invoke_strays(&self) -> &'static [&'static str] {
+        &[ARG_VALUE_END]
+    }
+
+    fn reasoning_block_open(&self, after_opener: &str, flush: bool) -> ReasoningBlockOpen {
+        const MAX_HEADER_PREFIX: usize = 256;
+        // Decoded pieces use the private-use escapes from `shield_guided_literals`.
+        const GUIDED_LITERAL_ESCAPE: char = '\u{e000}';
+        const GUIDED_LITERAL_LT: char = '\u{e001}';
+        let mut has_name = false;
+        let mut after_name = false;
+        let mut prefix_len = 0;
+        let mut decoded_len = 0;
+        let mut chars = after_opener.char_indices().peekable();
+        while let Some((at, ch)) = chars.next() {
+            if ch.is_whitespace() {
+                after_name = has_name;
+            } else if !after_name
+                && !ch.is_control()
+                && !matches!(ch, '<' | '"' | '\'' | '`' | '{' | '}')
+            {
+                has_name = true;
+            } else {
+                break;
+            }
+            prefix_len = at + ch.len_utf8();
+            decoded_len += match ch {
+                GUIDED_LITERAL_LT if self.token_input => '<'.len_utf8(),
+                GUIDED_LITERAL_ESCAPE if self.token_input => {
+                    if let Some((at, escaped)) = chars.next_if(|&(_, next)| {
+                        matches!(next, GUIDED_LITERAL_ESCAPE | GUIDED_LITERAL_LT)
+                    }) {
+                        prefix_len = at + escaped.len_utf8();
+                    }
+                    ch.len_utf8()
+                }
+                _ => ch.len_utf8(),
+            };
+            if decoded_len > MAX_HEADER_PREFIX {
+                return ReasoningBlockOpen::Quotation;
+            }
+        }
+        let tail = &after_opener[prefix_len..];
+        let markers = [ARG_KEY_START, BLOCK_END];
+        if has_name && markers.iter().any(|marker| tail.starts_with(marker)) {
+            ReasoningBlockOpen::Opens
+        } else if !flush
+            && (tail.is_empty()
+                || has_name && markers.iter().any(|marker| marker.starts_with(tail)))
+        {
+            ReasoningBlockOpen::NeedMore
+        } else {
+            ReasoningBlockOpen::Quotation
+        }
+    }
+
     fn block_is_invoke(&self) -> bool {
         true
     }
@@ -695,12 +756,16 @@ impl InvokeBoundary for Glm47Boundary {
     }
 
     fn reset(&mut self) {
-        *self = Self::default();
+        self.native = Glm47BoundaryProgress::default();
+        self.guided = Glm47BoundaryProgress::default();
     }
 }
 
-fn glm47_boundary() -> Box<dyn InvokeBoundary> {
-    Box::new(Glm47Boundary::default())
+fn glm47_boundary<const TOKEN_INPUT: bool>() -> Box<dyn InvokeBoundary> {
+    Box::new(Glm47Boundary {
+        token_input: TOKEN_INPUT,
+        ..Glm47Boundary::default()
+    })
 }
 
 /// The one GLM scanner construction site shared by native UnifiedParser and
@@ -714,7 +779,7 @@ pub(crate) fn glm47_scanner_for_input(
     token_input: bool,
 ) -> WrappedBlockScanner<Glm47Emitter> {
     let scanner = WrappedBlockScanner::new(
-        spec(),
+        spec(token_input),
         Glm47Emitter {
             config: Glm47ParserConfig::default(),
             tools: tools.iter().map(ToolDefinition::from).collect(),

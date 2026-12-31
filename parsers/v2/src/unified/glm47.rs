@@ -238,17 +238,45 @@ mod tests {
     }
 
     fn parse(tools: &[Tool], input: &str, split: Option<usize>) -> Vec<UnifiedEvent> {
+        match split {
+            Some(at) => parse_chunks(tools, [&input[..at], &input[at..]]),
+            None => parse_chunks(tools, [input]),
+        }
+    }
+
+    fn parse_chunks<'a>(
+        tools: &[Tool],
+        chunks: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<UnifiedEvent> {
         let mut parser = create_unified_parser_for_family("glm47", tools).expect("registry");
         let mut deltas = Vec::new();
-        match split {
-            Some(at) => {
-                deltas.extend(parser.push(&input[..at]).expect("prefix"));
-                deltas.extend(parser.push(&input[at..]).expect("suffix"));
-            }
-            None => deltas.extend(parser.push(input).expect("whole input")),
+        for chunk in chunks {
+            deltas.extend(parser.push(chunk).expect("chunk"));
         }
         deltas.extend(parser.finish().expect("finish").events);
         assemble(&deltas)
+    }
+
+    fn character_chunks(input: &str) -> impl Iterator<Item = &str> {
+        input
+            .char_indices()
+            .map(|(at, ch)| &input[at..at + ch.len_utf8()])
+    }
+
+    fn assert_native_chunkings(tools: &[Tool], input: &str, want: &[UnifiedEvent]) {
+        assert_eq!(parse(tools, input, None), want, "whole input: {input}");
+        assert_eq!(
+            parse_chunks(tools, character_chunks(input)),
+            want,
+            "one character per chunk: {input}"
+        );
+        for at in input.char_indices().map(|(at, _)| at).chain([input.len()]) {
+            assert_eq!(
+                parse(tools, input, Some(at)),
+                want,
+                "split at {at}: {input}"
+            );
+        }
     }
 
     #[test]
@@ -412,6 +440,359 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unicode_tool_call_inside_reasoning_streams_arguments() {
+        use crate::UnifiedParserEvent;
+        let name = "外部.lookup-v2";
+        let tools = [Tool {
+            name: name.into(),
+            description: None,
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"content": {"type": "string"}}
+            }),
+            strict: None,
+        }];
+        let before_value =
+            "<think>before <tool_call>外部.lookup-v2<arg_key>content</arg_key><arg_value>";
+        let after_value = "</arg_value></tool_call> after</think>done";
+        let want = [
+            UnifiedEvent::Reasoning {
+                text: "before ".into(),
+            },
+            UnifiedEvent::ToolCall {
+                name: name.into(),
+                arguments: serde_json::json!({"content": "x"}),
+            },
+            UnifiedEvent::Reasoning {
+                text: " after".into(),
+            },
+            UnifiedEvent::Text {
+                text: "done".into(),
+            },
+        ];
+        assert_native_chunkings(&tools, &format!("{before_value}x{after_value}"), &want);
+
+        let mut parser = glm47_unified(&tools);
+        let mut events = parser.push(before_value).unwrap();
+        let increment = parser.push("x").unwrap();
+        assert!(matches!(
+            increment.as_slice(),
+            [UnifiedParserEvent::ToolCall(delta)]
+                if delta.tool_index == 0 && !delta.complete && delta.arguments == "x"
+        ));
+        events.extend(increment);
+        events.extend(parser.push(after_value).unwrap());
+        events.extend(parser.finish().unwrap().events);
+        assert_eq!(assemble(&events), want);
+    }
+
+    #[test]
+    fn quoted_reasoning_openers_preserve_thought_answer_and_real_call() {
+        let tools = tools();
+        let run = "<tool_call>run<arg_key>cmd</arg_key><arg_value>ls</arg_value></tool_call>";
+        let run_ls = UnifiedEvent::ToolCall {
+            name: "run".into(),
+            arguments: serde_json::json!({"cmd": "ls"}),
+        };
+        if !crate::quote_aware_parsing() {
+            assert_native_chunkings(
+                &tools,
+                &format!("<think>Run ls, then write the literal text \"<tool_call>run and stop.\n\n1. Call run.\n2. Write \"<tool_call>run\".</think>{run}"),
+                &[
+                    UnifiedEvent::Reasoning {
+                        text: "Run ls, then write the literal text \"run and stop.\n\n1. Call run.\n2. Write \"run\".".into(),
+                    },
+                    run_ls.clone(),
+                ],
+            );
+        }
+        assert_native_chunkings(
+            &tools,
+            "<think>The tag <tool_call> would start a call, so I only answer.</think>done",
+            &[
+                UnifiedEvent::Reasoning {
+                    text: "The tag  would start a call, so I only answer.".into(),
+                },
+                UnifiedEvent::Text {
+                    text: "done".into(),
+                },
+            ],
+        );
+        assert_native_chunkings(
+            &tools,
+            &format!(
+                "<think>The format is <tool_call>{{function-name}}<arg_key>{{arg-key-1}}</arg_key><arg_value>{{arg-value-1}}</arg_value>...</tool_call> so I use it.</think>{run}"
+            ),
+            &[
+                UnifiedEvent::Reasoning {
+                    text: "The format is {function-name}{arg-key-1}{arg-value-1}... so I use it."
+                        .into(),
+                },
+                run_ls,
+            ],
+        );
+    }
+
+    #[test]
+    fn rejected_opener_preserves_quote_aware_markers_while_suppressing_bare_calls() {
+        let tools = tools();
+        for (input, structural, quote_aware) in [
+            (
+                r#"<think>mention <tool_call>{fn}</tool_call> then "</think>" is literal.</think>done"#,
+                ("mention {fn} then \"", "\" is literal.done"),
+                ("mention {fn} then \"</think>\" is literal.", "done"),
+            ),
+            (
+                r#"<think>mention <tool_call>{fn}</tool_call> then "<tool_call>" and "</arg_value>" </arg_value>run<arg_key>cmd</arg_key><arg_value>bogus</arg_value></tool_call></think>done"#,
+                (r#"mention {fn} then "" and "" runcmdbogus"#, "done"),
+                (
+                    r#"mention {fn} then "<tool_call>" and "</arg_value>" runcmdbogus"#,
+                    "done",
+                ),
+            ),
+        ] {
+            let (reasoning, answer) = if crate::quote_aware_parsing() {
+                quote_aware
+            } else {
+                structural
+            };
+            assert_native_chunkings(
+                &tools,
+                input,
+                &[
+                    UnifiedEvent::Reasoning {
+                        text: reasoning.into(),
+                    },
+                    UnifiedEvent::Text {
+                        text: answer.into(),
+                    },
+                ],
+            );
+        }
+        assert_native_chunkings(
+            &tools,
+            r#"<think>mention <tool_call>{fn}</tool_call> then "</arg_value>run<arg_key>cmd</arg_key><arg_value>bogus</arg_value></tool_call>"#,
+            &[UnifiedEvent::Reasoning {
+                text: "mention {fn} then \"runcmdbogus".into(),
+            }],
+        );
+        assert_native_chunkings(
+            &tools,
+            r#"<think>mention <tool_call>{fn}</tool_call> then "<tool_call>run<arg_key>cmd</arg_key><arg_value>say "hello"</arg_value></tool_call></think>done"#,
+            &[
+                UnifiedEvent::Reasoning {
+                    text: "mention {fn} then \"".into(),
+                },
+                UnifiedEvent::ToolCall {
+                    name: "run".into(),
+                    arguments: serde_json::json!({"cmd": "say \"hello\""}),
+                },
+                UnifiedEvent::Text {
+                    text: "done".into(),
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn quotation_disables_bare_calls_until_the_same_thought_closes() {
+        let input = "<think>mention <tool_call>{fn} then <tool_call>run<arg_key>cmd</arg_key><arg_value>ls</arg_value></tool_call> run<arg_key>cmd</arg_key><arg_value>bogus</arg_value></tool_call></think><think>get_time</tool_call></think>done";
+        assert_native_chunkings(
+            &tools(),
+            input,
+            &[
+                UnifiedEvent::Reasoning {
+                    text: "mention {fn} then ".into(),
+                },
+                UnifiedEvent::ToolCall {
+                    name: "run".into(),
+                    arguments: serde_json::json!({"cmd": "ls"}),
+                },
+                UnifiedEvent::Reasoning {
+                    text: " runcmdbogus".into(),
+                },
+                UnifiedEvent::ToolCall {
+                    name: "get_time".into(),
+                    arguments: serde_json::json!({}),
+                },
+                UnifiedEvent::Text {
+                    text: "done".into(),
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn incomplete_reasoning_header_stays_reasoning_at_eof() {
+        let tools = tools();
+        for (input, text) in [
+            ("<think><tool_call>run", "run"),
+            (
+                "<think><tool_call>外部.lookup-v2<arg_",
+                "外部.lookup-v2<arg_",
+            ),
+        ] {
+            assert_native_chunkings(
+                &tools,
+                input,
+                &[UnifiedEvent::Reasoning { text: text.into() }],
+            );
+        }
+    }
+
+    #[test]
+    fn reasoning_header_requires_a_name_and_enforces_the_byte_limit() {
+        let tools = tools();
+        let ascii_at_limit = format!("{}\trun_2.-\r\n", " ".repeat(246));
+        let unicode_at_limit = format!("{}界", "a".repeat(253));
+        for (header, name) in [
+            (ascii_at_limit.as_str(), "run_2.-"),
+            ("runé", "runé"),
+            ("\u{a0}run", "run"),
+            ("ns::run", "ns::run"),
+            (unicode_at_limit.as_str(), unicode_at_limit.as_str()),
+        ] {
+            assert_native_chunkings(
+                &tools,
+                &format!("<think><tool_call>{header}</tool_call></think>done"),
+                &[
+                    UnifiedEvent::ToolCall {
+                        name: name.into(),
+                        arguments: serde_json::json!({}),
+                    },
+                    UnifiedEvent::Text {
+                        text: "done".into(),
+                    },
+                ],
+            );
+        }
+        for header in [
+            "".into(),
+            " \t".into(),
+            format!("{}run", " ".repeat(257)),
+            "x".repeat(257),
+            format!("run{}", " ".repeat(254)),
+            "run later".into(),
+            "run\u{a0}later".into(),
+            format!("{}界", "a".repeat(254)),
+            format!("{}\u{e001}", "a".repeat(254)),
+        ] {
+            let input = format!("<think><tool_call>{header}</tool_call></think>done");
+            let mut want = Vec::new();
+            if !header.is_empty() {
+                want.push(UnifiedEvent::Reasoning { text: header });
+            }
+            want.push(UnifiedEvent::Text {
+                text: "done".into(),
+            });
+            assert_native_chunkings(&tools, &input, &want);
+        }
+        assert_native_chunkings(
+            &tools,
+            "<think><tool_call><arg_key>cmd</arg_key><arg_value>ls</arg_value></tool_call></think>done",
+            &[
+                UnifiedEvent::Reasoning {
+                    text: "cmdls".into(),
+                },
+                UnifiedEvent::Text {
+                    text: "done".into(),
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn reset_releases_pending_header_and_clears_quotation() {
+        for (input, reasoning, held) in [
+            (
+                "<think>before <tool_call>run<arg_",
+                "before ",
+                "<tool_call>run<arg_",
+            ),
+            (
+                "<think>before <tool_call>{fn} identifier",
+                "before {fn} identifier",
+                "",
+            ),
+        ] {
+            let mut parser = glm47_unified(&tools());
+            assert_eq!(
+                assemble(&parser.push(input).unwrap()),
+                [UnifiedEvent::Reasoning {
+                    text: reasoning.into()
+                }],
+            );
+            assert_eq!(parser.reset(), held);
+            let mut events = parser
+                .push("<think>get_time</tool_call></think>done")
+                .unwrap();
+            events.extend(parser.finish().unwrap().events);
+            assert_eq!(
+                assemble(&events),
+                [
+                    UnifiedEvent::ToolCall {
+                        name: "get_time".into(),
+                        arguments: serde_json::json!({}),
+                    },
+                    UnifiedEvent::Text {
+                        text: "done".into()
+                    },
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_reasoning_scan_work_scales_linearly() {
+        use crate::tool_calling::kimi_progress::{reset_work, shifted_bytes, work};
+        let quote_aware = crate::quote_aware_parsing();
+        for (specimen, expected) in [
+            (
+                "mention <tool_call>{fn}<arg_value>value</arg_value>; ",
+                "mention {fn}value; ",
+            ),
+            (
+                r#"mention <tool_call>{fn} "<tool_call>" and "</arg_value>" </arg_value>; "#,
+                if quote_aware {
+                    r#"mention {fn} "<tool_call>" and "</arg_value>" ; "#
+                } else {
+                    r#"mention {fn} "" and "" ; "#
+                },
+            ),
+        ] {
+            for fragmented in [false, true] {
+                let measure = |n: usize| {
+                    let thought = specimen.repeat(n);
+                    let input = format!("<think>{thought}</think>done");
+                    reset_work();
+                    let actual = if fragmented {
+                        parse_chunks(&[], character_chunks(&input))
+                    } else {
+                        parse(&[], &input, None)
+                    };
+                    assert!(
+                        matches!(&actual[..], [UnifiedEvent::Reasoning { text }, UnifiedEvent::Text { text: answer }]
+                        if text == &expected.repeat(n) && answer == "done")
+                    );
+                    let shifted = shifted_bytes();
+                    assert!(
+                        shifted <= 4 * input.len(),
+                        "fragmented={fragmented}, {specimen:?}: shifted {shifted} bytes for {} input bytes",
+                        input.len()
+                    );
+                    work()[0] + shifted
+                };
+                let small = measure(128);
+                let large = measure(512);
+                assert!(
+                    small > 0 && large <= 5 * small,
+                    "fragmented={fragmented}, {specimen:?}: {small} -> {large}"
+                );
+            }
+        }
+    }
+
     fn in_reasoning() -> UnifiedParserInit {
         UnifiedParserInit {
             starting_state: UnifiedParserStartingState::Reasoning,
@@ -490,6 +871,158 @@ mod tests {
                     "split at {at}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn decoded_reasoning_distinguishes_tool_opener_text_from_control() {
+        use DecodedPiece::{Control, Text};
+        for (opener, thought) in [
+            (Text("<tool_call>"), "quote <tool_call> literally"),
+            (Control(154843), "quote  literally"),
+        ] {
+            assert_eq!(
+                parse_pieces(
+                    in_reasoning(),
+                    &[
+                        &[Text("quote "), opener],
+                        &[Text(" literally"), control(REASONING_END), Text("answer")],
+                    ],
+                ),
+                [
+                    UnifiedEvent::Reasoning {
+                        text: thought.into()
+                    },
+                    UnifiedEvent::Text {
+                        text: "answer".into()
+                    },
+                ],
+            );
+        }
+        assert_eq!(
+            parse_pieces(
+                UnifiedParserInit::default(),
+                &[
+                    &[
+                        control(REASONING_START),
+                        Text("before "),
+                        control(BLOCK_START)
+                    ],
+                    &[Text("a<b"), control(BLOCK_END)],
+                    &[Text(" after"), control(REASONING_END), Text("done")],
+                ],
+            ),
+            [
+                UnifiedEvent::Reasoning {
+                    text: "before ".into(),
+                },
+                UnifiedEvent::ToolCall {
+                    name: "a<b".into(),
+                    arguments: serde_json::json!({}),
+                },
+                UnifiedEvent::Reasoning {
+                    text: " after".into(),
+                },
+                UnifiedEvent::Text {
+                    text: "done".into(),
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn decoded_reasoning_headers_are_limited_by_original_bytes() {
+        use DecodedPiece::Text;
+        for (ascii_len, suffix) in [
+            (253, "<b"),
+            (254, "<b"),
+            (255, "<b"),
+            (253, "\u{e000}"),
+            (254, "\u{e000}"),
+            (253, "\u{e001}"),
+            (254, "\u{e001}"),
+        ] {
+            let prefix = "a".repeat(ascii_len);
+            let name = format!("{prefix}{suffix}");
+            let want = if name.len() <= 256 {
+                UnifiedEvent::ToolCall {
+                    name,
+                    arguments: serde_json::json!({}),
+                }
+            } else {
+                UnifiedEvent::Reasoning { text: name }
+            };
+            assert_eq!(
+                parse_pieces(
+                    in_reasoning(),
+                    &[
+                        &[control(BLOCK_START), Text(&prefix)],
+                        &[Text(suffix), control(BLOCK_END), control(REASONING_END)],
+                        &[Text("done")],
+                    ],
+                ),
+                [
+                    want,
+                    UnifiedEvent::Text {
+                        text: "done".into()
+                    }
+                ],
+                "header with {ascii_len} ASCII bytes before {suffix:?}"
+            );
+        }
+
+        let name = format!("{}<b", "a".repeat(254));
+        assert_eq!(
+            parse_pieces(
+                in_reasoning(),
+                &[
+                    &[control(BLOCK_START), Text("get_time"), control(BLOCK_END)],
+                    &[control(BLOCK_START), Text(&name), control(ARG_KEY_START)],
+                    &[
+                        Text("cmd"),
+                        control(ARG_KEY_END),
+                        control(ARG_VALUE_START),
+                        Text("ls"),
+                        control(ARG_VALUE_END),
+                        control(BLOCK_END),
+                        control(REASONING_END),
+                    ],
+                ],
+            ),
+            [
+                UnifiedEvent::ToolCall {
+                    name: "get_time".into(),
+                    arguments: serde_json::json!({}),
+                },
+                UnifiedEvent::ToolCall {
+                    name,
+                    arguments: serde_json::json!({"cmd": "ls"}),
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn decoded_literal_delimiters_do_not_open_calls_in_reasoning() {
+        use DecodedPiece::Text;
+        for delimiter in [BLOCK_END, ARG_KEY_START] {
+            assert_eq!(
+                parse_pieces(
+                    UnifiedParserInit::default(),
+                    &[
+                        &[control(REASONING_START), control(BLOCK_START), Text("run")],
+                        &[Text(delimiter), control(REASONING_END), Text("done")],
+                    ],
+                ),
+                [
+                    UnifiedEvent::Reasoning {
+                        text: format!("run{delimiter}"),
+                    },
+                    UnifiedEvent::Text {
+                        text: "done".into(),
+                    },
+                ],
+            );
         }
     }
 
@@ -713,32 +1246,53 @@ mod tests {
             }),
             strict: None,
         }];
-        let mut parser = with_decoded_pieces(&tools);
-        let mut out = UnifiedParserOutput::default();
-        parser
-            .parse_decoded_pieces_into(
-                &[
-                    control(BLOCK_START),
-                    Text("a<b"),
-                    control(ARG_KEY_START),
-                    Text("n"),
-                    control(ARG_KEY_END),
-                    control(ARG_VALUE_START),
-                    Text("12"),
-                    control(ARG_VALUE_END),
-                    control(BLOCK_END),
+        let call = [
+            control(BLOCK_START),
+            Text("a<b"),
+            control(ARG_KEY_START),
+            Text("n"),
+            control(ARG_KEY_END),
+            control(ARG_VALUE_START),
+            Text("12"),
+            control(ARG_VALUE_END),
+            control(BLOCK_END),
+        ];
+        let want_call = UnifiedEvent::ToolCall {
+            name: "a<b".into(),
+            arguments: serde_json::json!({"n": 12}),
+        };
+        for (chunks, want) in [
+            (vec![&call[..]], vec![want_call.clone()]),
+            (
+                vec![
+                    &[control(REASONING_START), Text("before ")],
+                    &call[..],
+                    &[Text(" after"), control(REASONING_END), Text("done")],
                 ],
-                &mut out,
-            )
-            .expect("pieces");
-        out.append(&mut parser.finish().expect("finish"));
-        assert_eq!(
-            out.assembled(),
-            [UnifiedEvent::ToolCall {
-                name: "a<b".into(),
-                arguments: serde_json::json!({"n": 12}),
-            }]
-        );
+                vec![
+                    UnifiedEvent::Reasoning {
+                        text: "before ".into(),
+                    },
+                    want_call,
+                    UnifiedEvent::Reasoning {
+                        text: " after".into(),
+                    },
+                    UnifiedEvent::Text {
+                        text: "done".into(),
+                    },
+                ],
+            ),
+        ] {
+            let mut parser = with_decoded_pieces(&tools);
+            let mut out = UnifiedParserOutput::default();
+            for chunk in chunks {
+                parser
+                    .parse_decoded_pieces_into(chunk, &mut out)
+                    .expect("pieces");
+            }
+            out.append(&mut parser.finish().expect("finish"));
+            assert_eq!(out.assembled(), want);
+        }
     }
 
     #[test]

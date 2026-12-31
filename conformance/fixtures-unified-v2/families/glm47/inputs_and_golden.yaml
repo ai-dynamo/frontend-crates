@@ -8133,7 +8133,7 @@ cases:
     request: 18dfbc13e6ea1cd3555406f8da79e056f9a762307dd9db14ba58ed632e117231
     golden:
     - kind: reasoning
-      text: The literal "
+      text: The literal "" marker is part of the explanation.
   native_quoted_incomplete_header:
     policy:
     - I7
@@ -8247,7 +8247,7 @@ cases:
     request: 82bab31940c9db4cf83a712e31651565d68619bb8373b83e98caa4dce49a7a8a
     golden:
     - kind: reasoning
-      text: 'The literal ''doesn''t '
+      text: The literal 'doesn't  marker' stays quoted.
   native_single_quote_contraction_response:
     policy:
     - I7

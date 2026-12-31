@@ -147,6 +147,7 @@ impl KimiProgress {
 #[cfg(test)]
 std::thread_local! {
     static WORK: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+    static SHIFTED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -161,6 +162,17 @@ pub(crate) fn count_work(category: usize, bytes: usize) {
 #[cfg(test)]
 pub(crate) fn reset_work() {
     WORK.with(|work| work.set([0; 3]));
+    SHIFTED_BYTES.with(|shifted| shifted.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn count_shifted_bytes(bytes: usize) {
+    SHIFTED_BYTES.with(|shifted| shifted.set(shifted.get() + bytes));
+}
+
+#[cfg(test)]
+pub(crate) fn shifted_bytes() -> usize {
+    SHIFTED_BYTES.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
