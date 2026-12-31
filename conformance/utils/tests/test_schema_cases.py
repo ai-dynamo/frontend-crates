@@ -97,10 +97,13 @@ def _json_first(case: dict) -> object:
 
 
 @pytest.mark.parametrize("case", SCHEMA_CASES, ids=lambda case: case["name"])
-def test_text_and_v1_values_record_only_real_differences(case):
-    for key in ("text_value", "v1_value"):
-        if key in case:
-            assert case[key] != case["value"] or type(case[key]) is not type(case["value"]), key
+def test_text_values_record_only_real_differences(case):
+    assert "v1_value" not in case
+    if "text_value" in case:
+        assert (
+            case["text_value"] != case["value"]
+            or type(case["text_value"]) is not type(case["value"])
+        )
     # Rust-only controls such as unresolved references are outside the validator.
     if case.get("conformance", True):
         assert case.get("text_value", case["value"]) == _json_first(case)
