@@ -591,6 +591,17 @@ mod tests {
     }
 
     #[test]
+    fn ergo_reads_only_an_assistant_refusal_from_the_json_override() {
+        for (role, content) in [("assistant", "no"), ("user", "")] {
+            let render = |message| prompt(json!({"messages": [message]}));
+            assert_eq!(
+                render(json!({"role": role, "content": "", "refusal": "no"})),
+                render(json!({"role": role, "content": content})),
+            );
+        }
+    }
+
+    #[test]
     fn ergo_generation_state_tracks_the_rendered_thinking_channel() {
         use crate::GenerationState;
 

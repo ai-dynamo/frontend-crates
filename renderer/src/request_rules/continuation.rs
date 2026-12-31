@@ -33,6 +33,8 @@ impl<'a> Continuation<'a> {
 
     /// Mark the last text part before rendering.
     pub fn prepare(&self, messages: &mut serde_json::Value) -> Result<()> {
+        // A refusal must be in `content` before the marker is added to it.
+        crate::normalize_refusals(messages);
         append_continue_final_message_tag(
             messages,
             &self.marker,
@@ -390,6 +392,34 @@ mod tests {
             messages[0]["content"][1]["text"].as_str().unwrap(),
             format!("Design{}", TEST_MARKER)
         );
+    }
+
+    #[test]
+    fn continue_final_message_treats_refusal_like_content() {
+        for (refused, content) in [
+            (
+                serde_json::json!({"role": "assistant", "content": null, "refusal": "I can't"}),
+                serde_json::json!("I can't"),
+            ),
+            (
+                serde_json::json!({"role": "assistant", "content": [
+                    {"type": "text", "text": "Sorry. "},
+                    {"type": "refusal", "refusal": "I can't", "lang": "en"},
+                ]}),
+                // Extension fields stay on the part.
+                serde_json::json!([
+                    {"type": "text", "text": "Sorry. "},
+                    {"type": "text", "text": "I can't", "lang": "en"},
+                ]),
+            ),
+        ] {
+            let continuation = Continuation::track_header("HEADER", "test");
+            let mut refused = serde_json::json!([refused]);
+            let mut expected = serde_json::json!([{"role": "assistant", "content": content}]);
+            continuation.prepare(&mut refused).unwrap();
+            continuation.prepare(&mut expected).unwrap();
+            assert_eq!(refused, expected);
+        }
     }
 
     #[test]
