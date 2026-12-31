@@ -44,6 +44,9 @@ Clips:
 * vp9_odd.webm is one 130x129 frame of the quadrants (NVDEC must decode an
   odd height one row taller and crop it); vp9_odd.rgb is its exact RGB,
   computed like h264_quad.rgb;
+* vp9_size_change.webm is six frames of `testsrc2` whose middle two are
+  16x16 in a 32x32 container (see `write_size_change`): no engine's loader
+  returns the frames as they are, so a decode that reaches them is refused;
 * vp9_odd_width.webm is two 17x16 frames of FFmpeg's `testsrc2` (see
   `write_odd_width`): FFmpeg converts a frame of odd width as one of even
   width, and one of odd height (vp9_odd.webm) with its scaler;
@@ -290,6 +293,33 @@ def write_container_counts(here: Path) -> None:
         subprocess.run(
             [*source, "-frames:v", "40", "-vf", times, "-fps_mode", "passthrough", *vp9,
              "-g", "5", "-keyint_min", "5", str(here / name)],
+            check=True,
+        )
+
+
+def write_size_change(here: Path) -> None:
+    """vp9_size_change.webm: six frames of FFmpeg's `testsrc2` at 10 fps in
+    three parts of two frames (32x32, then 16x16, then 32x32), each part
+    behind its own key frame, joined by the ffmpeg CLI without re-encoding.
+    The container declares 32x32, the size of the first part."""
+    vp9 = ["-c:v", "libvpx-vp9", "-lag-in-frames", "0", "-auto-alt-ref", "0",
+           "-pix_fmt", "yuv420p", "-an", "-fflags", "+bitexact"]
+    with tempfile.TemporaryDirectory() as tmp:
+        parts = []
+        for i, size in enumerate([32, 16, 32]):
+            part = Path(tmp) / f"part{i}.webm"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-f", "lavfi",
+                 "-i", f"testsrc2=size={size}x{size}:rate={FPS}",
+                 "-frames:v", "2", *vp9, "-g", "2", str(part)],
+                check=True,
+            )
+            parts.append(part)
+        listing = Path(tmp) / "parts.txt"
+        listing.write_text("".join(f"file '{part}'\n" for part in parts))
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
+             "-c", "copy", "-fflags", "+bitexact", str(here / "vp9_size_change.webm")],
             check=True,
         )
 
@@ -607,6 +637,7 @@ def main() -> None:
     write_edit_lists(here)
     write_container_counts(here)
     write_odd_width(here)
+    write_size_change(here)
     write_gops(here)
     for path in sorted(here.glob("*.*")):
         if path.suffix in (".mp4", ".webm"):

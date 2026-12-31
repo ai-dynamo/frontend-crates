@@ -74,6 +74,8 @@ vp9_sar.mp4 opencv 10 10.0 1.0
 vp9_sar.mp4 torchcodec 10 10.0 1.0
 vp9_short_duration.webm opencv 5 10.0 0.5
 vp9_short_duration.webm torchcodec 6 10.0 0.6
+vp9_size_change.webm opencv 6 10.0 0.6
+vp9_size_change.webm torchcodec 6 10.0 0.6
 vp9_texture.webm opencv 10 10.0 1.0
 vp9_texture.webm torchcodec 10 10.0 1.0
 vp9_uneven_early.webm opencv 75 10.0 7.5

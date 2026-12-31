@@ -956,7 +956,8 @@ impl<'a> Video<'a> {
     /// missing decoder, what `fit` returns. During the decode, only data that
     /// does not decode ([`MmError::InvalidInput`]) drops frames. A frame over
     /// a limit or larger than the container declares
-    /// ([`MmError::LimitExceeded`]), a stream the decoder does not support
+    /// ([`MmError::LimitExceeded`]), a stream the decoder does not support or
+    /// a frame of another size than the container declares
     /// ([`MmError::Unsupported`]) and a failure that is not the video's
     /// ([`MmError::Internal`]: the source's reads, memory, the driver) fail
     /// the decode. When no frame at all decodes, the error is the first
@@ -1041,8 +1042,11 @@ pub enum RgbConversion {
 /// them with damaged pixels; what libvpx does with such a packet decides
 /// here. A frame of another size than the container declares is not a frame
 /// that fails to decode: OpenCV scales it to the declared size and
-/// torchcodec fails. Scaling is not reproduced, so it fails the decode here
-/// in either mode.
+/// torchcodec fails. Scaling is not reproduced, so a decode that reaches
+/// such a frame fails here in either mode and on either decoder:
+/// [`MmError::LimitExceeded`] for a larger frame, [`MmError::Unsupported`]
+/// for any other. Frames of the declared size in another group of pictures
+/// still decode when they are asked for alone.
 ///
 /// This is how a CPU (libvpx) decode behaves. A decode on NVDEC stops at its
 /// first failure: it keeps the frames delivered before it and drops the rest.
@@ -1070,13 +1074,14 @@ pub struct LenientFrames {
 /// Errors: [`MmError::Unsupported`] for a codec `limits.codecs` leaves out,
 /// for a stream neither NVDEC (no usable GPU, or a GPU without the codec) nor,
 /// for VP8 and VP9, libvpx (not installed) can decode here, or the one
-/// decoder `limits.backend` allows cannot, and for anything other than 8-bit
-/// 4:2:0 in a supported colour
-/// matrix; [`MmError::LimitExceeded`] when a source or resized frame, or the
-/// output, exceeds `limits`; [`MmError::InvalidInput`] for an unreadable
-/// container or bitstream, no indices, an index past the last frame or out of
-/// order, an empty resize, or a resolution change mid-stream; and whatever
-/// `fit` returns.
+/// decoder `limits.backend` allows cannot, for anything other than 8-bit
+/// 4:2:0 in a supported colour matrix, and for a frame of another size than
+/// the container declares (a video that changes its resolution);
+/// [`MmError::LimitExceeded`] when a source or resized frame, or the output,
+/// exceeds `limits`, and for a frame larger than the container declares;
+/// [`MmError::InvalidInput`] for an unreadable container or bitstream, no
+/// indices, an index past the last frame or out of order, or an empty resize;
+/// and whatever `fit` returns.
 pub fn decode_frames(
     bytes: &[u8],
     indices: &[u64],
@@ -4655,6 +4660,40 @@ mod tests {
             };
             let r = video.decode_lenient(&[0, 1], None, &tight, RgbConversion::Float);
             assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
+        }
+
+        #[test]
+        fn a_frame_smaller_than_the_container_declares_fails_either_decode() {
+            // Two 32x32 frames, two of 16x16 and two of 32x32, each pair
+            // behind its own key frame, in a container that declares 32x32.
+            // vLLM's OpenCV reader returns six 32x32 frames (the smaller ones
+            // scaled up) and torchcodec fails. Scaling is not reproduced, and
+            // the smaller frames are not dropped as if they were damaged: a
+            // decode that reaches them fails, lenient or not.
+            let bytes = fixture("vp9_size_change.webm");
+            let track = demux(&bytes).unwrap();
+            assert_eq!(track.info().frame_count, 6);
+            for targets in [&[0, 1, 2, 3, 4, 5][..], &[2], &[1, 3]] {
+                let r = strict(&track, targets);
+                assert!(
+                    matches!(r, Err(MmError::Unsupported { .. })),
+                    "{targets:?}: {r:?}"
+                );
+                let r = lenient(&track, targets);
+                assert!(
+                    matches!(r, Err(MmError::Unsupported { .. })),
+                    "{targets:?}: {r:?}"
+                );
+            }
+            // The frames of the declared size decode when the decode does not
+            // pass a frame of another size: each pair starts at a key frame.
+            for targets in [&[0, 1][..], &[4, 5]] {
+                let got = lenient(&track, targets).unwrap();
+                assert_eq!((got.indices.as_slice(), got.dropped), (targets, 0));
+                assert_eq!((got.frames.width(), got.frames.height()), (32, 32));
+                let want = strict(&track, targets).unwrap();
+                assert!(got.frames.rgb() == want.rgb(), "{targets:?}");
+            }
         }
 
         #[test]

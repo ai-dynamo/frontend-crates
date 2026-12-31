@@ -755,8 +755,10 @@ impl State<'_, '_, '_, '_> {
                 coded.0, coded.1, self.sampler.width, self.sampler.height
             )));
         }
+        // Not `InvalidInput`, as on libvpx: a lenient decode must not drop
+        // such frames as if they were damaged.
         if (width, height) != (self.sampler.width, self.sampler.height) {
-            return Err(MmError::invalid_input(format!(
+            return Err(MmError::unsupported(format!(
                 "{width}x{height} frames do not match the {}x{} the container declares",
                 self.sampler.width, self.sampler.height
             )));

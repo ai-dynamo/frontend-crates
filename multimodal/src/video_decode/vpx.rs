@@ -422,8 +422,10 @@ fn check_image(image: &Image, width: u32, height: u32) -> Result<()> {
     if image.fmt != IMG_FMT_I420 || image.bit_depth != 8 {
         return Err(MmError::unsupported("only 8-bit 4:2:0 video is supported"));
     }
+    // Not `InvalidInput`: a lenient decode must not drop such frames as if
+    // they were damaged (the engines' loaders scale them or fail).
     if (image.d_w, image.d_h) != (width, height) {
-        return Err(MmError::invalid_input(format!(
+        return Err(MmError::unsupported(format!(
             "{}x{} frames do not match the {width}x{height} the container declares",
             image.d_w, image.d_h
         )));

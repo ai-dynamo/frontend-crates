@@ -94,7 +94,7 @@ fn loader_facts_are_what_the_engines_libraries_report() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(table.lines().count(), 82);
+    assert_eq!(table.lines().count(), 84);
 }
 
 /// The frame rate is FFmpeg's reduced `avg_frame_rate`, the ticks are the
