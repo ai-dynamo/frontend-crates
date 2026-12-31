@@ -867,6 +867,15 @@ impl<'a> Video<'a> {
     /// libraries then count one frame more, with damaged pixels (25 for a
     /// cut that leaves 24 whole); that frame is not reproduced.
     ///
+    /// It also opens a VP8 or VP9 video, in either container, with a packet
+    /// whose header does not parse. That packet counts as one shown frame,
+    /// and a lenient decode drops it with the frames that follow up to the
+    /// next key frame; a strict decode that reaches it fails. vLLM's loader,
+    /// run on `gop_vp9.mp4` and `gop_vp9.webm` with the last byte of packet
+    /// 11 set to `0xdf` (a superframe index that does not fit the packet),
+    /// returned frames 0 to 10 and 16 to 39 of the 40, as a lenient decode of
+    /// this video does.
+    ///
     /// Everything else is refused as by `open`: an MP4 cut inside its `moov`
     /// box, or with the `moov` box after media data that is cut (it is
     /// gone), a sample that lies anywhere else outside the media data, a file
@@ -1788,8 +1797,8 @@ fn demux(source: &dyn ByteSource) -> Result<Track<'_>> {
 
 /// Read the container's video track. A WebM / Matroska file, whose packets
 /// are held in memory, must be at most `max_input_bytes`; MP4 holds none.
-/// `cut_short` also reads an MP4 whose media data ends early (see
-/// [`Video::open_lenient`]).
+/// `cut_short` also reads an MP4 whose media data ends early, and a VP8 or
+/// VP9 packet whose header does not parse (see [`Video::open_lenient`]).
 fn demux_with(
     source: &dyn ByteSource,
     max_input_bytes: usize,
@@ -1803,7 +1812,7 @@ fn demux_with(
     let track = if magic.get(4..8) == Some(b"ftyp") {
         demux_mp4(source, cut_short)?
     } else if magic.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
-        demux_matroska(source, max_input_bytes)?
+        demux_matroska(source, max_input_bytes, cut_short)?
     } else {
         return Err(MmError::invalid_input(
             "unrecognised video container: expected MP4, WebM or Matroska",
@@ -1854,7 +1863,14 @@ fn demux_mp4(source: &dyn ByteSource, cut_short: bool) -> Result<Track<'_>> {
             source
                 .read_at(sample.offset, &mut scratch)
                 .map_err(|e| read_error(e, "a video packet"))?;
-            sample.displays = packet_displays(codec, &scratch, &mut vp9_colour)?;
+            let displays = packet_displays(codec, &scratch, &mut vp9_colour);
+            // A lenient open keeps a packet that does not parse as a frame,
+            // which the decode then drops.
+            sample.displays = if cut_short {
+                displays.unwrap_or(true)
+            } else {
+                displays?
+            };
         }
     }
     let video = movie.finish()?;
@@ -1910,7 +1926,11 @@ fn demux_mp4(source: &dyn ByteSource, cut_short: bool) -> Result<Track<'_>> {
     })
 }
 
-fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Track<'_>> {
+fn demux_matroska(
+    source: &dyn ByteSource,
+    max_input_bytes: usize,
+    lenient: bool,
+) -> Result<Track<'_>> {
     use matroska_demuxer::{DemuxError, Frame, MatroskaFile, TrackType};
     let (reader, failure) = SourceReader::new(source);
     // The demuxer's own failures are bad input. A failure of the source under
@@ -2020,7 +2040,13 @@ fn demux_matroska(source: &dyn ByteSource, max_input_bytes: usize) -> Result<Tra
         let pts = frame.timestamp as f64 * scale;
         let ticks = i64::try_from(frame.timestamp)
             .map_err(|_| MmError::invalid_input("video timestamp out of range"))?;
-        let displays = packet_displays(codec, &frame.data, &mut vp9_colour)?;
+        let displays = packet_displays(codec, &frame.data, &mut vp9_colour);
+        // As for MP4: a lenient open keeps a packet that does not parse.
+        let displays = if lenient {
+            displays.unwrap_or(true)
+        } else {
+            displays?
+        };
         let packet = Packet::new(
             Payload::Owned(std::mem::take(&mut frame.data)),
             (pts, ticks),
@@ -4512,6 +4538,57 @@ mod tests {
             let kept: Vec<u64> = (0..11).chain(16..40).collect();
             assert_kept(&got, &whole, &kept, "sample 11 zeroed");
             assert_eq!(got.dropped, 5);
+        }
+
+        #[test]
+        fn a_packet_that_does_not_parse_opens_leniently_and_drops_its_frames() {
+            // The last byte of packet 11 set to 0xdf: a VP9 superframe index
+            // that does not fit the packet. vLLM v0.35.0's loader (OpenCV
+            // 5.1.0) returned frames 0 to 10 and 16 to 39 of both files.
+            let limits = VideoDecodeLimits {
+                backend: VideoBackend::Cpu,
+                ..VideoDecodeLimits::default()
+            };
+            let all: Vec<u64> = (0..40).collect();
+            let kept: Vec<u64> = (0..11).chain(16..40).collect();
+            for name in ["gop_vp9.mp4", "gop_vp9.webm"] {
+                let mut bytes = fixture(name);
+                let (whole, end) = {
+                    let source = bytes.as_slice();
+                    let track = demux(&source).unwrap();
+                    // Where packet 11 ends in the file.
+                    let end = match &track.packets[11].payload {
+                        Payload::Source { offset, len } => *offset as usize + len,
+                        Payload::Owned(data) => {
+                            let at = bytes.windows(data.len()).position(|w| w == data);
+                            at.unwrap() + data.len()
+                        }
+                    };
+                    (strict(&track, &all).unwrap(), end)
+                };
+                bytes[end - 1] = 0xdf;
+                let r = Video::open(&bytes, &limits).map(|video| video.info());
+                assert!(
+                    matches!(r, Err(MmError::InvalidInput { .. })),
+                    "{name}: {r:?}"
+                );
+                let video = Video::open_lenient(&bytes, &limits).unwrap();
+                assert_eq!(video.info().frame_count, 40, "{name}");
+                let got = video
+                    .decode_lenient(&all, None, &limits, RgbConversion::Float)
+                    .unwrap();
+                assert_kept(&got, &whole, &kept, name);
+                assert_eq!(got.dropped, 5, "{name}");
+                // A strict decode that reaches the packet fails, and one of
+                // another group of pictures does not.
+                let r = video.decode(&all, None, &limits);
+                assert!(
+                    matches!(r, Err(MmError::InvalidInput { .. })),
+                    "{name}: {r:?}"
+                );
+                let later = video.decode(&[16, 39], None, &limits).unwrap();
+                assert!(later.frame(1) == whole.frame(39), "{name}");
+            }
         }
 
         #[test]
