@@ -2678,6 +2678,9 @@ requests:
   478f10c21645a2c1502cc6676c4698866445f7f0ef77917bc13d451bbec00844:
     input: <|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value":"{\"x\":1}"}<|call|>
     tools: tools_b2265271b5a9f3a1
+  47f1b64d816cb925dc85a604454adf7262c933fa7c3da46eec24d2d3420bc728:
+    input: <|channel|>analysis to=functions.lookup {"q":"private"}
+    tools: tools_eadda4709f8bddfd
   489177477cbea4bedae23d91d09403ac58f06da04ba7d4a937bb188537520c95:
     input: <|start|>assistant<|channel|>commentary<|message|>"<|start|>assistant to=functions.lookup<|channel|>commentary<|message|>{}<|call|>" trailing<|return|>
     tools: tools_eadda4709f8bddfd
@@ -2752,6 +2755,9 @@ requests:
   4f95d0ef101507447c92b0412106c7e49d8ce4c1f3eed189f9edf208fc03e594:
     input: <|channel|>commentary to=functions.get_weather <|constrain|>json<|message|>{"value":9007199254740992.5}<|call|>
     tools: tools_be922244cdee705c
+  4fbb0b9306a34818c9e426a80546b91fed8092781fc5f218b0e1c52a6d65970a:
+    input: '<|channel|>analysis: first<|end|><|start|>assistant<|channel|>final<|message|>Done.<|return|>'
+    tools: tools_9db8284c68087826
   500af4ffbf29b37e1847b7fdaddc18338f8d9d6566ec56c1b7e18e0c31904653:
     input: <|channel|>commentary to=functions.capture_payload <|constrain|>json<|message|>{"count":42,"ratio":3.5,"flag":true,"narrowed":42}<|call|>
     tools: tools_e3ff7e072a11e815
@@ -4015,6 +4021,9 @@ requests:
   d0fedcceb10ceaec2b1a0ceb52712e617412a3981fe852c7d5949ac4d361cb5d:
     input: <|channel|>commentary to=functions.schema_probe <|constrain|>json<|message|>{"value":"auto"}<|call|>
     tools: tools_def252fc833e1bdc
+  d18511c1b00e70e9da682d7ea6dd8a74ae70ae4b7d6157d64d7b19107ef5d808:
+    input: '<|start|>assistant<|channel|>analysis}: checking hé🙂<|return|>'
+    tools: tools_9db8284c68087826
   d2b48083a6b82df241eb127849989fb638a6f65a134a237a606aa32d54e53a24:
     input: assistant <|channel|>final<|message|>Done<|return|>
     tools: tools_9db8284c68087826
@@ -9045,3 +9054,36 @@ cases:
     - kind: text
       text: '".'
     display_id: UNIFIED.8-native_quoted_complete_call_default
+  gpt_oss_unfinished_analysis_before_final:
+    description: A new assistant message interrupts an unfinished analysis header. Preserve the held reasoning before the final answer.
+    policy:
+    - I3
+    - I5
+    - I7
+    display_id: UNIFIED.gpt_oss-unfinished_analysis_before_final
+    request: 4fbb0b9306a34818c9e426a80546b91fed8092781fc5f218b0e1c52a6d65970a
+    golden:
+    - kind: reasoning
+      text: ': first'
+    - kind: text
+      text: Done.
+  gpt_oss_unfinished_analysis_eof:
+    description: An undirected assistant analysis header lacks the message delimiter. Recover its punctuated suffix as reasoning at EOF, never response text.
+    policy:
+    - I3
+    - I5
+    - I7
+    display_id: UNIFIED.gpt_oss-unfinished_analysis_eof
+    request: d18511c1b00e70e9da682d7ea6dd8a74ae70ae4b7d6157d64d7b19107ef5d808
+    golden:
+    - kind: reasoning
+      text: '}: checking hé🙂'
+  gpt_oss_unfinished_analysis_recipient:
+    description: An unfinished analysis header names a function recipient. Do not expose its incomplete tool-routing payload as reasoning or text. The turn emits nothing.
+    policy:
+    - I3
+    - I5
+    - I7
+    display_id: UNIFIED.gpt_oss-unfinished_analysis_recipient
+    request: 47f1b64d816cb925dc85a604454adf7262c933fa7c3da46eec24d2d3420bc728
+    golden: []

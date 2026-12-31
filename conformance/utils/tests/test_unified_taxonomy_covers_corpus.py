@@ -2970,7 +2970,18 @@ def _assert_input_carries_events(family: str, scenario: str, case: dict) -> None
                 assert "null" in raw, (family, scenario, "input null argument value", key)
     reasons = [event for event in case["golden"] if event["kind"] == "reasoning"]
     if reasons and case["init"]["starting_state"] == "None" and not default_reasoning:
-        if family == "gpt_oss" or (family == "beam" and scenario in G.STRUCTURED_RESPONSE_SCENARIOS):
+        if family == "gpt_oss" and scenario in {
+            "gpt_oss_unfinished_analysis_eof", "gpt_oss_unfinished_analysis_before_final",
+        }:
+            # These recovery probes deliberately omit the body delimiter. Still
+            # require the exact undirected analysis header and its authored text.
+            header = re.search(
+                r"(?:^|<\|start\|>assistant)<\|channel\|>analysis(?P<text>[^<]+)(?:<\|end\|>|<\|return\|>)",
+                raw,
+            )
+            assert header, (family, scenario, "missing reasoning channel")
+            assert reasons == [{"kind": "reasoning", "text": header["text"]}]
+        elif family == "gpt_oss" or (family == "beam" and scenario in G.STRUCTURED_RESPONSE_SCENARIOS):
             assert re.search(r"<\|channel\|>(?:analysis|redacted)<\|message\|>", raw), (
                 family, scenario, "missing reasoning channel",
             )
