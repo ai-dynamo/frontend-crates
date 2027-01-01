@@ -67,6 +67,16 @@ pub(crate) fn heap_byte_pair_split<'a>(
         .collect()
 }
 
+/// The split pattern of Mistral Large 4. It splits a run of digits into groups of three,
+/// counted from its end. Each match looks ahead over the rest of the run, so a long run
+/// takes quadratic time.
+const DIGIT_GROUPS_PATTERN: &str = concat!(
+    r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|",
+    r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|",
+    r"\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))|\p{N}{1,2}|",
+    r" ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+",
+);
+
 fn thread_slot() -> usize {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     thread_local! {
@@ -80,12 +90,14 @@ fn thread_slot() -> usize {
 /// split regex fails.
 pub(crate) struct OrdinaryEncoder {
     split_regexes: Box<[Regex]>,
+    groups_digits: bool,
     pub(crate) token_ids: FxHashMap<Vec<u8>, TokenIdType>,
 }
 
 impl OrdinaryEncoder {
     pub(crate) fn new(pattern: Regex, token_ids: FxHashMap<Vec<u8>, TokenIdType>) -> Self {
         Self {
+            groups_digits: pattern.as_str() == DIGIT_GROUPS_PATTERN,
             split_regexes: vec![pattern; SPLIT_REGEX_COPY_COUNT].into(),
             token_ids,
         }
@@ -93,9 +105,29 @@ impl OrdinaryEncoder {
 
     pub(crate) fn encode_into(&self, input: &str, token_ids: &mut Vec<TokenIdType>) -> Result<()> {
         let split_regex = &self.split_regexes[thread_slot() % self.split_regexes.len()];
-        for piece in split_regex.find_iter(input) {
-            let piece = piece.context("Failed to match the split regex")?;
-            let bytes = piece.as_str().as_bytes();
+        let mut matches = split_regex.find_iter(input);
+        let mut groups = "";
+        loop {
+            let bytes = if groups.is_empty() {
+                let Some(piece) = matches.next() else { break };
+                let piece = piece.context("Failed to match the split regex")?;
+                if self.groups_digits && piece.as_str().as_bytes()[0].is_ascii_digit() {
+                    // The match left a multiple of three digits, so the next ones are groups of
+                    // three. The pattern never looks behind, so matching can restart after them.
+                    let rest = &matches.text()[piece.end()..];
+                    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+                    if digits >= 3 {
+                        let (run, rest) = rest.split_at(digits - digits % 3);
+                        groups = run;
+                        matches = split_regex.find_iter(rest);
+                    }
+                }
+                piece.as_str().as_bytes()
+            } else {
+                let (group, rest) = groups.split_at(3);
+                groups = rest;
+                group.as_bytes()
+            };
             if let Some(&id) = self.token_ids.get(bytes) {
                 token_ids.push(id);
                 continue;
@@ -115,5 +147,41 @@ impl OrdinaryEncoder {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn encoder(pattern: &str) -> OrdinaryEncoder {
+        let tokens = (0..=255u8).map(|byte| vec![byte]);
+        let tokens = tokens.chain([b"77".to_vec(), b"777".to_vec()]);
+        OrdinaryEncoder::new(Regex::new(pattern).unwrap(), tokens.zip(0..).collect())
+    }
+
+    fn encode(encoder: &OrdinaryEncoder, text: &str) -> Vec<TokenIdType> {
+        let mut ids = Vec::new();
+        encoder.encode_into(text, &mut ids).unwrap();
+        ids
+    }
+
+    #[test]
+    fn digit_groups_match_the_split_regex() {
+        let fast = encoder(DIGIT_GROUPS_PATTERN);
+        let mut plain = encoder(DIGIT_GROUPS_PATTERN);
+        plain.groups_digits = false;
+        for len in 1..40 {
+            let run = "7".repeat(len);
+            for text in [format!("a{run} {run}b"), format!("{run}٣{run}²{run}")] {
+                assert_eq!(encode(&fast, &text), encode(&plain, &text), "{text}");
+            }
+        }
+        // Matching every group with the regex takes minutes here.
+        assert_eq!(encode(&fast, &"7".repeat(300_000)), vec![257; 100_000]);
+
+        // In another pattern the digits after a match need not be groups of three.
+        let other = encoder(&format!("7|{DIGIT_GROUPS_PATTERN}"));
+        assert_eq!(encode(&other, "7777"), [55; 4]);
     }
 }
