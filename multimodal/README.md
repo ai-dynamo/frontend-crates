@@ -1178,7 +1178,10 @@ These return an error, never an approximation:
   shared decoders, which refuse what they cannot read: an OS/2 v2 BMP, a
   32-bit BITFIELDS BMP with all-zero masks, a lossless grayscale JPEG, a JPEG
   that makes libjpeg warn, and a WebP whose VP8X flags announce an EXIF or XMP
-  chunk that it lacks. Pillow decodes each of these.
+  chunk that it lacks. Pillow decodes each of these. One libjpeg warning
+  keeps the decode, as in Pillow: stray bytes between the pixel data and the
+  end marker of a JPEG. The list is `JPEG_WARNINGS_KEPT` in
+  `src/image/decode.rs`.
 - Size: `LimitExceeded` for a WebP whose decode needs more than 512 MiB, such
   as an animated canvas over 44.7 M pixels (Pillow decodes up to 179 M).
   More than 2^53 patch cells, where f64 no longer plans exactly, and a

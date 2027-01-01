@@ -278,6 +278,20 @@ def jpeg(mode="RGB", segments=(), seed=1, **options):
     return data[:2] + app1 + data[2:]
 
 
+def jpeg_stray(data, marker=b"\xff\xd9", stray=bytes(16)):
+    """The JPEG `data` with `stray` before the last `marker` of its pixel data."""
+    at = data.rindex(marker)
+    assert at > data.index(b"\xff\xda")
+    return data[:at] + stray + data[at:]
+
+
+def jpeg_cut(data, keep):
+    """The JPEG `data` with only the part `keep` of its pixel data, then its end marker."""
+    start = data.index(b"\xff\xda")
+    assert data[-2:] == b"\xff\xd9"
+    return data[: start + int((len(data) - 2 - start) * keep)] + data[-2:]
+
+
 def exif_segment(orientation, big_endian=False):
     return b"Exif\x00\x00" + tiff_exif(orientation, big_endian)
 
@@ -678,6 +692,16 @@ FILES = {
     ),
     "exif_byte6_13x9.jpg": lambda: jpeg(segments=[b"Exif\x00\x00" + exif_entries((1, 1, b"\x06"))]),
     "exif6_gray_13x9.jpg": lambda: jpeg("L", segments=[exif_segment(6)]),
+    # libjpeg warnings. Pillow keeps the pixels of each but the last.
+    "stray16_before_eoi_13x9.jpg": lambda: jpeg_stray(jpeg()),
+    "stray16_before_eoi_progressive_13x9.jpg": lambda: jpeg_stray(jpeg(progressive=True)),
+    "stray16_before_eoi_gray_13x9.jpg": lambda: jpeg_stray(jpeg("L")),
+    "stray16_before_eoi_exif6_13x9.jpg": lambda: jpeg_stray(jpeg(segments=[exif_segment(6)])),
+    "stray16_before_restart_13x9.jpg": lambda: jpeg_stray(
+        jpeg(subsampling=0, restart_marker_blocks=1), b"\xff\xd0"
+    ),
+    "cut_scan_13x9.jpg": lambda: jpeg_cut(jpeg(subsampling=0), 0.5),
+    "no_end_marker_13x9.jpg": lambda: jpeg()[:-2],
     "exif6_cmyk_13x9.jpg": lambda: (
         lambda data: data[:2] + b"\xff\xe1" + struct.pack(">H", len(exif_segment(6)) + 2) + exif_segment(6) + data[2:]
     )(encode(picture("RGB", 13, 9, 2).convert("CMYK"), "JPEG", quality=90)),
@@ -803,6 +827,8 @@ REJECTED = {
     "decode_channels/gray_palette4_12x8.bmp": "Unsupported",
     # Pillow fails to load a palette whose tRNS chunk names entry 257.
     "decode_channels/palette_trns_257_12x8.png": "InvalidInput",
+    # Pillow fails to load a JPEG that ends before its end marker.
+    "decode_channels/no_end_marker_13x9.jpg": "InvalidInput",
     # Formats that the first bytes name and Pillow does not open.
     "decode_channels/rgba_4x3.ff": "Unsupported",
     "decode_channels/rgbe_2x1.hdr": "Unsupported",
@@ -818,6 +844,15 @@ BOTH = [PLAIN, EXIF]
 # Pillow decodes and the crate refuses: file -> (error kind, reason), or
 # (error kind, reason, [columns]) for a refusal in a part of the columns.
 KNOWN_GAPS = {
+    "decode_channels/stray16_before_restart_13x9.jpg": (
+        "InvalidInput",
+        "libjpeg warns of stray bytes before a restart marker, and the crate keeps that warning "
+        "before the end marker only",
+    ),
+    "decode_channels/cut_scan_13x9.jpg": (
+        "InvalidInput",
+        "libjpeg warns that the pixel data ends early, which is not a warning that the crate keeps",
+    ),
     "decode_channels/float_12x8.tiff": (
         "Unsupported",
         "the image crate's TIFF decoder refuses 32-bit float gray, which Pillow opens as mode F",

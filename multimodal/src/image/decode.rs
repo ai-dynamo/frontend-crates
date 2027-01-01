@@ -546,6 +546,36 @@ fn jpeg_app1_segments<'a>(data: &'a [u8], prefix: &[u8]) -> (Vec<&'a [u8]>, bool
     (segments, complete)
 }
 
+/// The libjpeg warnings with which a JPEG decode is kept, as Pillow keeps
+/// it. Each entry is the text of a warning before and after its number. A
+/// decode with any other warning fails.
+///
+/// libjpeg-turbo reports the first warning of a decode only, and a fatal
+/// error that follows a warning under the text of that error. So an entry
+/// stands for a decode that ran to its end and whose first warning is this
+/// one. Add an entry when a row of
+/// `tests/fixtures/mm_parity/decode_channels.json` shows that Pillow gives
+/// the pixels of libjpeg-turbo for a file of that form.
+///
+/// - `extraneous bytes before marker 0xd9`: bytes between the pixel data and
+///   the end marker, which libjpeg skips. The pixels are what libjpeg decoded
+///   from the data before those bytes, as for a file without them.
+const JPEG_WARNINGS_KEPT: &[(&str, &str)] = &[(
+    "Corrupt JPEG data: ",
+    " extraneous bytes before marker 0xd9",
+)];
+
+/// Whether `text`, the text of a libjpeg-turbo error, is a warning of
+/// [`JPEG_WARNINGS_KEPT`].
+fn jpeg_warning_is_kept(text: &str) -> bool {
+    JPEG_WARNINGS_KEPT.iter().any(|(before, after)| {
+        let count = text
+            .strip_prefix(before)
+            .and_then(|rest| rest.strip_suffix(after));
+        count.is_some_and(|count| !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
     jpeg_pixels(data, false, None, None)
 }
@@ -554,7 +584,8 @@ fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
 /// when `keep_gray`. `LimitExceeded` when the buffer that libjpeg-turbo
 /// decodes into, with the RGB copy of a CMYK file, is over `budget` bytes,
 /// or the file has more than `scan_limit` scans, and when the allocator
-/// refuses a buffer.
+/// refuses a buffer. `InvalidInput` for a file that makes libjpeg warn, but
+/// for the warnings of [`JPEG_WARNINGS_KEPT`].
 fn jpeg_pixels(
     data: &[u8],
     keep_gray: bool,
@@ -604,20 +635,25 @@ fn jpeg_pixels(
         height: header.height,
         format,
     };
-    decompressor
-        .decompress(data, image)
-        .map_err(|error| match (&error, scan_limit) {
-            // libjpeg-turbo names its scan limit only in the text of the error.
-            (turbojpeg::Error::TurboJpegError(text), Some(limit))
-                if text.contains("has more than") =>
-            {
-                MmError::LimitExceeded {
-                    message: format!("jpeg: more than {limit} scans"),
-                    source: Some(Box::new(error)),
+    match decompressor.decompress(data, image) {
+        Ok(()) => {}
+        // libjpeg-turbo wrote every row before it returned the warning.
+        Err(turbojpeg::Error::TurboJpegError(text)) if jpeg_warning_is_kept(&text) => {}
+        Err(error) => {
+            return Err(match (&error, scan_limit) {
+                // libjpeg-turbo names its scan limit only in the text of the error.
+                (turbojpeg::Error::TurboJpegError(text), Some(limit))
+                    if text.contains("has more than") =>
+                {
+                    MmError::LimitExceeded {
+                        message: format!("jpeg: more than {limit} scans"),
+                        source: Some(Box::new(error)),
+                    }
                 }
-            }
-            _ => invalid("jpeg decode failed")(error),
-        })?;
+                _ => invalid("jpeg decode failed")(error),
+            });
+        }
+    }
     if skip > 0 {
         pixels.copy_within(skip..skip + len, 0);
     }
@@ -988,6 +1024,51 @@ mod tests {
     const JPEG: &[u8] = include_bytes!("../../tests/fixtures/decode/pillow_noise_13x9.jpg");
     /// `PIL.Image.open(JPEG).convert("RGB")`, Pillow 12 on libjpeg-turbo.
     const PILLOW_RGB: &[u8] = include_bytes!("../../tests/fixtures/decode/pillow_noise_13x9.rgb");
+
+    /// `JPEG` with `stray` between its pixel data and its end marker.
+    fn stray_before_end(stray: &[u8]) -> Vec<u8> {
+        let (body, end) = JPEG.split_at(JPEG.len() - 2);
+        assert_eq!(end, [0xff, 0xd9]);
+        [body, stray, end].concat()
+    }
+
+    #[test]
+    fn stray_bytes_before_the_end_marker_keep_the_decode() {
+        // libjpeg warns of these bytes and decodes every pixel, as Pillow
+        // does (rows `stray16_*` of the decode_channels table).
+        let limits = DecodeLimits::default();
+        for stray in [&[0u8; 16][..], &[0x12; 300]] {
+            let (rgb, height, width) = decode_rgb(&stray_before_end(stray), &limits).unwrap();
+            assert_eq!((height, width), (9, 13));
+            assert!(rgb == PILLOW_RGB, "{} stray bytes", stray.len());
+        }
+    }
+
+    #[test]
+    fn a_jpeg_without_its_end_marker_is_refused() {
+        // libjpeg warns `Premature end of JPEG file`, which is not on the
+        // list, and Pillow refuses the file too.
+        let r = decode_rgb(&JPEG[..JPEG.len() - 2], &DecodeLimits::default());
+        assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn only_the_listed_jpeg_warnings_are_kept() {
+        assert!(jpeg_warning_is_kept(
+            "Corrupt JPEG data: 15 extraneous bytes before marker 0xd9"
+        ));
+        for text in [
+            // Before a restart marker, inside the pixel data.
+            "Corrupt JPEG data: 16 extraneous bytes before marker 0xd1",
+            "Corrupt JPEG data: premature end of data segment",
+            "Premature end of JPEG file",
+            "Corrupt JPEG data:  extraneous bytes before marker 0xd9",
+            "Corrupt JPEG data: 1x extraneous bytes before marker 0xd9",
+            "Progressive JPEG image has more than 500 scans",
+        ] {
+            assert!(!jpeg_warning_is_kept(text), "{text}");
+        }
+    }
 
     fn encode(img: &image::DynamicImage, fmt: ImageFormat) -> Vec<u8> {
         let mut buf = std::io::Cursor::new(Vec::new());
