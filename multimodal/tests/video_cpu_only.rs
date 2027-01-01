@@ -14,8 +14,8 @@
 
 use dynamo_multimodal::MmError;
 use dynamo_multimodal::video_decode::{
-    Video, VideoBackend, VideoCodec, VideoCodecs, VideoDecodeLimits, cpu_decoder_unavailable,
-    decode_sampled,
+    RgbConversion, Video, VideoBackend, VideoCodec, VideoCodecs, VideoDecodeLimits,
+    cpu_decoder_unavailable, decode_frames_from, decode_sampled,
 };
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -59,6 +59,18 @@ fn a_cpu_only_decode_never_loads_the_nvidia_driver() {
         let video = Video::open(&bytes, &limits).unwrap();
         let again = video.decode(&[0, 9], None, &limits).unwrap();
         assert!(again.frame(1) == frames.frame(9), "{name}");
+        // The other entry points take the decoder from the limits too: one
+        // that used `VideoBackend::Auto` would load the driver for VP9 on a
+        // host that has it, which the check below catches.
+        let from = decode_frames_from(&bytes, &[0, 9], None, &limits).unwrap();
+        assert!(from.frame(1) == frames.frame(9), "{name}");
+        let sampled = video.decode_sampled(10, &limits).unwrap();
+        assert!(sampled.frame(9) == frames.frame(9), "{name}");
+        let lenient = video
+            .decode_lenient(&[0, 9], None, &limits, RgbConversion::Float)
+            .unwrap();
+        assert!(lenient.frames.frame(1) == frames.frame(9), "{name}");
+        assert_eq!(lenient.dropped, 0, "{name}");
     }
     // Codecs the set leaves out, and codecs libvpx does not decode when the
     // set lets them in: refused, and still without the driver.
