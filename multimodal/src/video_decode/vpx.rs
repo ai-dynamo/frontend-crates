@@ -181,6 +181,18 @@ fn api() -> Result<&'static Api> {
         .map_err(|reason| MmError::unsupported(format!("CPU decoding is not available: {reason}")))
 }
 
+/// Why libvpx cannot decode here, if it cannot: it is not installed, lacks a
+/// function, or has another decoder ABI than the one transcribed above. Loads
+/// the library and creates a VP8 and a VP9 decoder to find out.
+pub(super) fn unavailable() -> Option<String> {
+    let check = || {
+        let api = api()?;
+        Decoder::new(api, VideoCodec::Vp8)?;
+        Decoder::new(api, VideoCodec::Vp9).map(drop)
+    };
+    check().err().map(|e| e.to_string())
+}
+
 // ---------------------------------------------------------------------------
 // Decoding
 // ---------------------------------------------------------------------------
@@ -256,13 +268,7 @@ impl Decoder {
             (self.api.decode)(&mut *self.ctx, data.as_ptr(), len, std::ptr::null_mut(), 0)
         };
         if code != VPX_CODEC_OK {
-            let message = format!("libvpx: {}", self.error_text());
-            // UNSUP_BITSTREAM is also what a broken frame header gets.
-            return Err(match code {
-                VPX_CODEC_INCAPABLE | VPX_CODEC_UNSUP_FEATURE => MmError::unsupported(message),
-                VPX_CODEC_MEM_ERROR => MmError::internal(message),
-                _ => MmError::invalid_input(message),
-            });
+            return Err(decode_error(code, &self.error_text()));
         }
         // VP8 and VP9 do not reorder: a packet's frame comes out of the call
         // that decoded it, so it has that packet's timestamp.
@@ -312,6 +318,25 @@ impl Decoder {
             (Some(e), None) => e,
             (None, _) => "unknown error".into(),
         }
+    }
+}
+
+/// The error for a packet that libvpx did not decode, from its error `code`
+/// and message `text`.
+///
+/// `UNSUP_BITSTREAM` is also what a broken frame header gets. libvpx also
+/// gives a corrupt partition the code of a failed allocation: its boolean
+/// decoder reads a marker bit at the start of each partition, and a set bit
+/// is reported as `VPX_CODEC_MEM_ERROR` with the detail "Failed to allocate
+/// bool decoder". That is the video's data, not the host's memory, so it is
+/// `InvalidInput`, which a lenient decode drops frames for.
+fn decode_error(code: CodecErr, text: &str) -> MmError {
+    let corrupt = text.contains("Failed to allocate bool decoder");
+    let message = format!("libvpx: {text}");
+    match code {
+        VPX_CODEC_INCAPABLE | VPX_CODEC_UNSUP_FEATURE => MmError::unsupported(message),
+        VPX_CODEC_MEM_ERROR if !corrupt => MmError::internal(message),
+        _ => MmError::invalid_input(message),
     }
 }
 
@@ -397,8 +422,10 @@ fn check_image(image: &Image, width: u32, height: u32) -> Result<()> {
     if image.fmt != IMG_FMT_I420 || image.bit_depth != 8 {
         return Err(MmError::unsupported("only 8-bit 4:2:0 video is supported"));
     }
+    // Not `InvalidInput`: a lenient decode must not drop such frames as if
+    // they were damaged (the engines' loaders scale them or fail).
     if (image.d_w, image.d_h) != (width, height) {
-        return Err(MmError::invalid_input(format!(
+        return Err(MmError::unsupported(format!(
             "{}x{} frames do not match the {width}x{height} the container declares",
             image.d_w, image.d_h
         )));
@@ -418,10 +445,16 @@ pub(super) fn decode(track: &Track<'_>, sampler: &mut Sampler<'_>) -> Result<()>
     // references it replaces, so the skipped packets need no reset.
     let order = Order::new(track);
     let runs = seek::plan(track, &order, sampler.targets)?;
-    if execution::threads() > 1 {
+    // A lenient decode goes on after a failure at the next key frame, so it
+    // decodes part by part even on one thread.
+    if execution::threads() > 1 || sampler.lenient {
         let parts = seek::split_at_keys(track, &runs);
-        if parts.len() > 1 {
+        if parts.len() > 1 && execution::threads() > 1 {
             return decode_parts(track, sampler, &order, &parts, colour);
+        }
+        if sampler.lenient {
+            let parts = parts.iter().map(|part| part.start..part.end);
+            return decode_parts_in_turn(track, sampler, &order, parts, colour);
         }
     }
     let packets = runs.iter().flat_map(|run| run.start..run.end);
@@ -435,9 +468,60 @@ fn decode_packets(
     sampler: &mut Sampler<'_>,
     order: &Order,
     packets: impl Iterator<Item = usize>,
-    (matrix, full_range): (Matrix, bool),
+    colour: (Matrix, bool),
 ) -> Result<()> {
     let mut decoder = Decoder::new(api()?, track.codec)?;
+    decode_packets_on(&mut decoder, track, sampler, order, packets, colour)
+}
+
+/// A lenient decode on the calling thread: each of `parts`, which start at a
+/// key frame, in turn. A part that fails drops its sampled frames from the
+/// failure on (`Sampler::fail`), and the next part starts on a new decoder,
+/// as a key frame lets it: the failed one may not decode what follows as a
+/// decoder that never failed would.
+fn decode_parts_in_turn(
+    track: &Track<'_>,
+    sampler: &mut Sampler<'_>,
+    order: &Order,
+    parts: impl Iterator<Item = Range<usize>>,
+    colour: (Matrix, bool),
+) -> Result<()> {
+    let api = api()?;
+    let mut decoder = None;
+    for part in parts {
+        if sampler.done() {
+            break;
+        }
+        let on = match &mut decoder {
+            Some(decoder) => decoder,
+            None => decoder.insert(Decoder::new(api, track.codec)?),
+        };
+        let through = last_shown(order, &part);
+        if let Err(error) = decode_packets_on(on, track, sampler, order, part, colour) {
+            sampler.fail(error, through)?;
+            decoder = None;
+        }
+    }
+    Ok(())
+}
+
+/// The last shown frame among packets `part`, if it shows any.
+fn last_shown(order: &Order, part: &Range<usize>) -> Option<u64> {
+    order.shown[part.clone()]
+        .iter()
+        .rev()
+        .find_map(|shown| *shown)
+}
+
+/// Decode `packets` in order on `decoder`, reading one packet at a time.
+fn decode_packets_on(
+    decoder: &mut Decoder,
+    track: &Track<'_>,
+    sampler: &mut Sampler<'_>,
+    order: &Order,
+    packets: impl Iterator<Item = usize>,
+    (matrix, full_range): (Matrix, bool),
+) -> Result<()> {
     let (mut raw, mut framed, mut uv) = (Vec::new(), Vec::new(), Vec::new());
     for index in packets {
         let packet = &track.packets[index];
@@ -475,6 +559,11 @@ fn decode_packets(
 /// within the room the output limit leaves; each part in flight also holds a
 /// libvpx decoder, which the room does not count. When fewer than two parts
 /// fit, the packets decode as [`decode`] decodes them on one thread.
+///
+/// In a lenient decode, a part that fails hands over the frames it converted
+/// before the failure, and its later sampled frames are dropped
+/// (`Sampler::fail`), as [`decode_parts_in_turn`] drops them; the other
+/// parts, each on its own decoder, are not affected.
 pub(super) fn decode_parts(
     track: &Track<'_>,
     sampler: &mut Sampler<'_>,
@@ -519,6 +608,9 @@ pub(super) fn decode_parts(
         .unwrap_or(0)
         .saturating_add((width as usize * height as usize).saturating_mul(9) / 2);
     let Some(ahead) = parts_ahead(sampler.room, held, execution::threads()) else {
+        if sampler.lenient {
+            return decode_parts_in_turn(track, sampler, order, parts.into_iter(), colour);
+        }
         let packets = parts.iter().flat_map(|part| part.clone());
         return decode_packets(track, sampler, order, packets, colour);
     };
@@ -535,6 +627,7 @@ pub(super) fn decode_parts(
             }
         })
     };
+    let lenient = sampler.lenient;
     let inputs = parts.iter().map(|part| {
         let mut packets = Vec::new();
         for i in part.clone() {
@@ -545,38 +638,45 @@ pub(super) fn decode_parts(
                 break;
             }
         }
-        packets
+        (packets, last_shown(order, part))
     });
     let (api, packets) = (api()?, &track.packets);
     execution::try_for_each_ordered(
         inputs,
         ahead,
-        |part| {
+        |(part, through)| {
             let mut decoder = Decoder::new(api, codec)?;
             let (mut framed, mut uv, mut full, mut kept) =
                 (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-            for input in part {
+            let mut decode = |input: Result<(usize, Cow<'_, [u8]>)>| -> Result<()> {
                 let (index, bytes) = input?;
                 let packet = &packets[index];
                 let data = libvpx_input(codec, &bytes, width, height, &mut framed)?;
                 let Some(image) = decoder.frame(data, packet.displays, width, height)? else {
-                    continue;
+                    return Ok(());
                 };
                 let Some(shown) = sampled(index) else {
-                    continue;
+                    return Ok(());
                 };
                 let picture = to_nv12(image, matrix, full_range, &mut uv)?;
                 let mut rgb = Vec::new();
                 convert_frame(&picture, resize, conversion, &mut full, &mut rgb)?;
                 kept.push((rgb, packet.pts, shown));
+                Ok(())
+            };
+            // The first failure ends the part. A lenient decode takes it with
+            // the frames converted before it; any other returns it.
+            let failure = part.into_iter().try_for_each(&mut decode).err();
+            match failure {
+                Some(error) if !lenient => Err(error),
+                failure => Ok((kept, failure, through)),
             }
-            Ok(kept)
         },
-        |kept| {
+        |(kept, failure, through)| {
             for (rgb, pts, shown) in kept {
                 sampler.push_rgb(&rgb, pts, shown);
             }
-            Ok(())
+            failure.map_or(Ok(()), |error| sampler.fail(error, through))
         },
     )
 }
@@ -646,6 +746,29 @@ mod tests {
     fn a_missing_library_is_reported_not_fatal() {
         let err = load(&[c"libdynamo-no-such-vpx.so"]).err().unwrap();
         assert!(err.contains("could not be loaded"), "{err}");
+    }
+
+    #[test]
+    fn the_installed_library_creates_both_decoders() {
+        // As every CPU decode test, this needs libvpx on the host.
+        assert_eq!(unavailable(), None);
+    }
+
+    #[test]
+    fn a_corrupt_partition_is_bad_input_and_a_failed_allocation_is_not() {
+        // libvpx 1.14.0's message for a VP9 partition whose marker bit is
+        // set: the code is that of a failed allocation.
+        let corrupt = "Memory allocation error (Failed to allocate bool decoder 1)";
+        let error = decode_error(VPX_CODEC_MEM_ERROR, corrupt);
+        assert!(matches!(error, MmError::InvalidInput { .. }), "{error:?}");
+        // The same code with any other detail, or none, is the host's.
+        let error = decode_error(VPX_CODEC_MEM_ERROR, "Memory allocation error");
+        assert!(matches!(error, MmError::Internal { .. }), "{error:?}");
+        let error = decode_error(VPX_CODEC_UNSUP_FEATURE, "Unsupported feature");
+        assert!(matches!(error, MmError::Unsupported { .. }), "{error:?}");
+        // `VPX_CODEC_CORRUPT_FRAME`.
+        let error = decode_error(7, "Corrupt frame detected");
+        assert!(matches!(error, MmError::InvalidInput { .. }), "{error:?}");
     }
 
     #[test]

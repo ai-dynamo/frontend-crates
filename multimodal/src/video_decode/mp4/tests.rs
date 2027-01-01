@@ -4,7 +4,7 @@
 use super::*;
 
 fn parse(bytes: &[u8]) -> Result<Mp4Video> {
-    read(&bytes)?.finish()
+    read(&bytes, false)?.finish()
 }
 
 fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
@@ -237,7 +237,10 @@ fn position(bytes: &[u8], fourcc: &[u8; 4]) -> usize {
 #[test]
 fn a_plain_table_lists_the_samples_in_decode_order_from_the_first_shown_frame() {
     let (bytes, first) = plain_file(Tables::plain, false, &Extras::default());
-    assert_eq!(read(&bytes.as_slice()).unwrap().codec, VideoCodec::H264);
+    assert_eq!(
+        read(&bytes.as_slice(), false).unwrap().codec,
+        VideoCodec::H264
+    );
     let video = parse(&bytes).unwrap();
     assert_eq!((video.width, video.height), (64, 48));
     assert_eq!(video.config.as_deref(), Some(&[1, 2, 3, 4, 5][..]));
@@ -477,7 +480,7 @@ fn a_file_of_many_tiny_boxes_is_refused_after_a_bounded_number_of_reads() {
             len: (MAX_BOXES + 1) * 8,
             reads: Default::default(),
         };
-        let r = read(&over).map(|_| ());
+        let r = read(&over, false).map(|_| ());
         assert!(matches!(r, Err(MmError::LimitExceeded { .. })), "{r:?}");
         assert_eq!(over.reads.get(), MAX_BOXES);
         // Exactly the cap is walked to the end (and then has no moov box).
@@ -486,7 +489,7 @@ fn a_file_of_many_tiny_boxes_is_refused_after_a_bounded_number_of_reads() {
             len: MAX_BOXES * 8,
             reads: Default::default(),
         };
-        let r = read(&at).map(|_| ());
+        let r = read(&at, false).map(|_| ());
         assert!(matches!(r, Err(MmError::InvalidInput { .. })), "{r:?}");
         assert_eq!(at.reads.get(), MAX_BOXES);
     }
@@ -515,7 +518,7 @@ fn what_is_valid_but_not_handled_is_unsupported() {
     assert_unsupported(&with(|t| t.stsz = v1), "stsz version 1");
     // VP8 parses, so probing reports it; only decoding refuses it.
     let vp8 = with(|t| t.stsd = entry(b"vp08", None));
-    assert_eq!(read(&vp8.as_slice()).unwrap().codec, VideoCodec::Vp8);
+    assert_eq!(read(&vp8.as_slice(), false).unwrap().codec, VideoCodec::Vp8);
     parse(&vp8).unwrap();
     // A codec that needs its configuration record, without one.
     assert_invalid(
@@ -667,27 +670,46 @@ fn an_edit_hides_the_frames_outside_it_and_times_start_at_its_start() {
 }
 
 #[test]
-fn a_frame_cut_by_the_edge_shows_unless_only_a_sliver_is_left() {
-    // From 1500: the first frame shows for its last 500 units, moved to 0.
+fn a_frame_that_starts_before_the_window_does_not_show() {
+    // From 1500: the first frame starts at 1000, so it does not show, though
+    // half of it lies in the window. FFmpeg drops a sample whose time is
+    // before the edit. Time starts at the next frame, 500 units into the
+    // window.
     let video = edited(&[(80, 1500, ONE)]).unwrap();
     let want = [
+        (-1000, false),
+        (1000, true),
         (0, true),
-        (1500, true),
-        (500, true),
-        (3500, true),
-        (2500, true),
+        (3000, true),
+        (2000, true),
     ];
     assert_eq!(times(&video), want);
-    assert_eq!(video.duration, 4000.0 / 30000.0);
-    // From 1990: 10 units of it are left, less than a movie tick, so time
-    // starts at the next frame, 10 units into the window.
+    assert_eq!(video.start_time, 500.0 / 30000.0);
+    assert_eq!(video.duration, 3500.0 / 30000.0);
+    // From 1990: the same, 10 units into the window.
     let video = edited(&[(100, 1990, ONE)]).unwrap();
     assert_eq!(times(&video)[0], (-1000, false));
     assert_eq!(video.start_time, 10.0 / 30000.0);
-    // A window of one tick inside a frame shows that frame.
+    // A window inside one frame shows nothing (the demuxer then refuses the
+    // clip): vLLM's loader reads no frame of such a file.
     let video = edited(&[(1, 1500, ONE)]).unwrap();
-    assert_eq!(times(&video)[0], (0, true));
-    assert_eq!(video.duration, 50.0 / 30000.0);
+    assert!(video.samples.iter().all(|s| !s.shown));
+}
+
+#[test]
+fn a_frame_cut_by_the_end_shows_unless_only_a_sliver_is_left() {
+    // From 1000 for 1500 units (30 ticks): the second frame in display
+    // order, at 2000, shows for its first 500 units.
+    let video = edited(&[(30, 1000, ONE)]).unwrap();
+    let shown: Vec<bool> = video.samples.iter().map(|s| s.shown).collect();
+    assert_eq!(shown, [true, false, true, false, false]);
+    assert_eq!(video.duration, 1500.0 / 30000.0);
+    // For 1050 units (21 ticks): 50 units of it are left, one movie tick,
+    // so it does not show.
+    let video = edited(&[(21, 1000, ONE)]).unwrap();
+    let shown: Vec<bool> = video.samples.iter().map(|s| s.shown).collect();
+    assert_eq!(shown, [true, false, false, false, false]);
+    assert_eq!(video.duration, 1000.0 / 30000.0);
 }
 
 #[test]
@@ -987,7 +1009,7 @@ fn framing_after_the_last_box_or_entry_is_checked() {
 fn a_frame_that_displays_nothing_does_not_set_the_start() {
     // As a hidden VP9 frame: the first sample (raw time 1000) outputs nothing,
     // so time starts at the next frame to display (2000).
-    let mut movie = read(&plain().as_slice()).unwrap();
+    let mut movie = read(&plain().as_slice(), false).unwrap();
     movie.samples[0].displays = false;
     let video = movie.finish().unwrap();
     // Four frames from 2000: 4000 units, not what mdhd says.
@@ -1300,4 +1322,23 @@ fn fragment_keyframes_come_from_sample_flags_as_ffmpeg_reads_them() {
         ),
         [true, false, false, true, false]
     );
+}
+
+#[test]
+fn a_frame_rate_is_declared_by_an_stts_of_one_sample_duration() {
+    let runs = |runs: &[(u32, u32)]| -> Vec<u8> {
+        runs.iter().flat_map(|&(n, d)| words(&[n, d])).collect()
+    };
+    let rate = |table: &[(u32, u32)]| constant_rate(&runs(table), 10240);
+    assert_eq!(rate(&[(10, 1024)]), Some(10.0));
+    // A last sample with its own duration, as muxers write it.
+    assert_eq!(rate(&[(9, 1024), (1, 2048)]), Some(10.0));
+    assert_eq!(rate(&[(5, 1024), (5, 2048)]), None);
+    assert_eq!(rate(&[(5, 1024), (1, 2048), (4, 1024)]), None);
+    assert_eq!(rate(&[(10, 0)]), None);
+    assert_eq!(rate(&[]), None);
+    // The parsed tables: one run of 1000 units at 30000 per second, and a
+    // fragmented file, whose `stts` is empty.
+    assert_eq!(parse(&plain()).unwrap().declared_fps, Some(30.0));
+    assert_eq!(parse(&fragmented().0).unwrap().declared_fps, None);
 }
