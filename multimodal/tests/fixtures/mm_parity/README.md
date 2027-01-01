@@ -149,9 +149,10 @@ table.
 The rows are the files of `images/`, the `.jpg`, `.png` and `.gif` files of
 `../decode/`, and the files of `decode_channels/`, which `FILES` of the
 script builds: one file per form that the other two lack (interlaced PNG and
-GIF, the low PNG depths, keys at the edges of Pillow's rule, the gray ramp in
-a GIF and a BMP, EXIF in each container and position, XMP, and TIFF, ICO, PNM
-and QOI files).
+GIF, the low PNG depths, keys at the edges of Pillow's rule, the forms of a
+palette's `tRNS` chunk, the gray ramp in a GIF and a BMP, EXIF in each
+container and position and with each form of the Orientation entry, XMP, an
+animated PNG, and TIFF, ICO, PNM and QOI files).
 
 A cell is one of:
 

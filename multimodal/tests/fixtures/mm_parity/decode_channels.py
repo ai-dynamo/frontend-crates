@@ -549,8 +549,22 @@ FILES = {
     "palette_trns_before_and_after_idat_12x8.png": lambda: late_trns_png([[0, 255]], [[255, 0, 90]]),
     "palette_trns_twice_before_idat_12x8.png": lambda: late_trns_png([[0, 255], [255, 0, 90]]),
     "palette_trns_then_empty_after_idat_12x8.png": lambda: late_trns_png([[255, 0, 90]], [[]]),
-    # Five alpha values for a palette of four entries.
+    # Five alpha values for a palette of four entries, after the pixel data
+    # and before it; an empty table before it; the table before the palette;
+    # a palette of three entries under indices of two bits; and 257 alpha
+    # values, which Pillow fails to load.
     "palette_trns_long_after_idat_12x8.png": lambda: late_trns_png(after=[[255, 0, 90, 7, 3]]),
+    "palette_trns_long_12x8.png": lambda: late_trns_png([[255, 0, 90, 7, 3]]),
+    "palette_trns_empty_12x8.png": lambda: late_trns_png([[]]),
+    "palette_trns_before_plte_12x8.png": lambda: png(
+        low_depth(12, 8, 2, 59), 2, 3, before=[(b"tRNS", bytes([255, 0, 90])), (b"PLTE", gradient(4, 1, 59).tobytes())]
+    ),
+    "palette_short_12x8.png": lambda: png(
+        low_depth(12, 8, 2, 59), 2, 3, before=[(b"PLTE", gradient(4, 1, 59).tobytes()[:9])]
+    ),
+    "palette_trns_257_12x8.png": lambda: png(
+        low_depth(12, 8, 8, 69), 8, 3, before=[(b"PLTE", gradient(256, 1, 69).tobytes()), (b"tRNS", bytes([7] * 257))]
+    ),
     # Palette alpha FF* 00 FF* 0A, which Pillow reads as one transparent entry:
     # 00 0A before the pixel data and FF 00 FF 0A after it. 00 0A 0A is not
     # that form.
@@ -787,6 +801,8 @@ REJECTED = {
     # Pillow opens a 4-bit BMP with the gray ramp in mode L and sets up a
     # decoder that takes a byte per pixel, which the rows are too short for.
     "decode_channels/gray_palette4_12x8.bmp": "Unsupported",
+    # Pillow fails to load a palette whose tRNS chunk names entry 257.
+    "decode_channels/palette_trns_257_12x8.png": "InvalidInput",
     # Formats that the first bytes name and Pillow does not open.
     "decode_channels/rgba_4x3.ff": "Unsupported",
     "decode_channels/rgbe_2x1.hdr": "Unsupported",
@@ -877,12 +893,6 @@ KNOWN_GAPS = {
         "Unsupported",
         "the crate does not inflate a compressed XMP text chunk, from which Pillow takes tiff:Orientation",
         [EXIF],
-    ),
-    "decode_channels/palette_trns_long_after_idat_12x8.png": (
-        "Unsupported",
-        "Pillow uses the alpha values of a tRNS chunk with more entries than the palette, and the png "
-        "crate drops such a chunk; the crate refuses the file when the chunk is the last of several or "
-        "follows IDAT",
     ),
 }
 

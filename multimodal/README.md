@@ -597,16 +597,16 @@ where the crate gives something else have a row and a reason
 - Refused: a 4-bit BMP whose palette is the gray ramp. Pillow opens it in
   mode `L` with a decoder that takes a byte per pixel, so its `load()` fails,
   or, for a file up to four pixels wide, gives other pixels.
-- Refused where Pillow decodes: a GIF frame with no color table; a palette
-  PNG whose last `tRNS` chunk follows IDAT or another `tRNS` chunk and has
-  more entries than the palette; a PNG with a text chunk named `interlace`
-  before IDAT; TIFF with float gray, gray and alpha, or a palette; DDS, AVIF
-  and TGA.
+- Refused where Pillow decodes: a GIF frame with no color table; a PNG with
+  a text chunk named `interlace` before IDAT; TIFF with float gray, gray and
+  alpha, or a palette; DDS, AVIF and TGA.
 
-A palette PNG takes its alpha from the last `tRNS` chunk of the file, before
-or after IDAT, as Pillow does. In an animated PNG, Pillow reads the chunks up
-to the second frame, so a `tRNS`, `eXIf` or XMP chunk after the frames does
-not count.
+A palette PNG goes through the table of 256 entries that Pillow builds: the
+colors of `PLTE`, black past its end, and the alpha of the last `tRNS` chunk
+of the file, before or after IDAT, before or after `PLTE`. A file with such
+a chunk is `Rgba8`, also when the chunk is empty. In an animated PNG, Pillow
+reads the chunks up to the second frame, so a `tRNS`, `eXIf` or XMP chunk
+after the frames does not count.
 
 Two PNG forms that Pillow reads otherwise than the file says:
 

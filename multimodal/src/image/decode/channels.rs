@@ -8,7 +8,7 @@
 
 use super::native::{gray_ramp, refuse_interlace_text};
 use super::transparency::{
-    gif_transparent_index, png_last_read, png_palette_trns_as_pillow, png_without_trns,
+    gif_transparent_index, png_last_read, png_palette_alpha, png_without_trns,
 };
 use super::{
     DEFAULT_DECODE_BUDGET, DecodeLimits, ExifOptions, GifImage, dimensions, exif, format,
@@ -229,13 +229,15 @@ pub struct DecodedImage {
 /// A PNG `tRNS` chunk counts wherever it is in the file, before or after the
 /// pixel data, and the last one wins, as in Pillow. In an animated PNG,
 /// Pillow reads the chunks up to the second frame, and a chunk after the
-/// frames does not count. For a palette whose last `tRNS` chunk is not the
-/// only one before the pixel data, the decoder reads a copy of the file with
-/// that chunk moved there: the copy has the size of the encoded file, and
-/// `decode_budget` does not count it. Such a chunk with more entries than
-/// the palette is `Unsupported`. JPEG, WebP and GIF use the decoders of
-/// `decode_rgb` (libjpeg-turbo, libwebp, the gif crate), and PNG and BMP
-/// pixels come from `image::ImageReader::decode`.
+/// frames does not count. A palette PNG decodes to its rows of palette
+/// indices (the png crate), and each index goes through a table of 256
+/// entries: the colors of `PLTE`, black past its end, and the alpha of the
+/// last `tRNS` chunk, with full alpha for the entries that the chunk does
+/// not name. A file with such a chunk is `Rgba8`, also when the chunk is
+/// empty. A chunk that names an entry past 256 is `InvalidInput`: Pillow
+/// fails to load such a file. JPEG, WebP and GIF use the decoders of
+/// `decode_rgb` (libjpeg-turbo, libwebp, the gif crate), and the pixels of
+/// the other PNG files and of BMP come from `image::ImageReader::decode`.
 ///
 /// Two PNG forms that Pillow reads otherwise than the file says:
 ///
@@ -300,12 +302,6 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
         _ => None,
     };
     let data = opaque.as_deref().unwrap_or(data);
-    // Pillow reads the last `tRNS` chunk of a palette PNG, wherever it is.
-    let moved = match format {
-        ImageFormat::Png => png_palette_trns_as_pillow(data)?,
-        _ => None,
-    };
-    let data = moved.as_deref().unwrap_or(data);
     let budget = options.decode_budget;
     let (stored_height, stored_width, pixel_format) = probe(data, format, budget)?;
     let orientation = match &options.exif {
@@ -350,6 +346,7 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
         ImageFormat::WebP => {
             webp::decode_within(data, stored_height, stored_width, true, budget)?.into_bytes()
         }
+        ImageFormat::Png if data[25] == 3 => palette_png_pixels(data, pixel_format, budget)?,
         format => {
             let image = image_reader(data, format, budget)
                 .decode()
@@ -490,7 +487,7 @@ fn probe(
             let (width, height) = decoder.dimensions();
             let color = decoder.color_type();
             let pixel_format = match format {
-                ImageFormat::Png => png_format(data, color),
+                ImageFormat::Png => png_format(data, color)?,
                 // Pillow opens a 4-bit file with the gray ramp in mode `L`,
                 // and reads it with a decoder that takes a byte per pixel.
                 ImageFormat::Bmp if bmp_gray_palette(data) == Some(4) => {
@@ -537,12 +534,12 @@ fn pillow_gif(data: &[u8]) -> Result<(GifImage<'_>, PixelFormat)> {
 }
 
 /// The pixel format of a PNG by Pillow's mode table, from its color type
-/// (byte 25), its bit depth (byte 24) and the color that the image crate
-/// decodes it to. The image crate's decoder read the header, so both bytes
-/// are there.
-fn png_format(data: &[u8], decoded: ColorType) -> PixelFormat {
+/// (byte 25) and its bit depth (byte 24). The image crate's decoder read the
+/// header, so both bytes are there. A `tRNS` chunk gives gray, RGB and a
+/// palette an alpha channel.
+fn png_format(data: &[u8], decoded: ColorType) -> Result<PixelFormat> {
     let key = || png_last_read(data, b"tRNS").is_some();
-    match (data[25], data[24]) {
+    Ok(match (data[25], data[24]) {
         (0, _) if key() => PixelFormat::La8,
         (0, _) => PixelFormat::L8,
         (2, _) if key() => PixelFormat::Rgba8,
@@ -550,10 +547,66 @@ fn png_format(data: &[u8], decoded: ColorType) -> PixelFormat {
         // Pillow has no 16-bit gray and alpha mode, and opens it as RGBA.
         (4, 16) | (6, _) => PixelFormat::Rgba8,
         (4, _) => PixelFormat::La8,
-        // A palette, with alpha when the png crate read a `tRNS` chunk.
-        _ if decoded.has_alpha() => PixelFormat::Rgba8,
-        _ => PixelFormat::Rgb8,
+        (3, _) if png_palette_alpha(data)?.is_some() => PixelFormat::Rgba8,
+        (3, _) => PixelFormat::Rgb8,
+        // A color type that the image crate knows and this table does not.
+        _ => PixelFormat::of_channels(decoded.channel_count())?,
+    })
+}
+
+/// The pixels of a palette PNG as Pillow's `convert` gives them, `Rgba8` or
+/// `Rgb8`. The png crate gives the rows of palette indices as the file packs
+/// them, and each index goes through a table of 256 entries: the colors of
+/// `PLTE`, black past its end, and the alpha of [`png_palette_alpha`].
+fn palette_png_pixels(
+    data: &[u8],
+    pixel_format: PixelFormat,
+    budget: Option<u64>,
+) -> Result<Vec<u8>> {
+    let failed = |error: png::DecodingError| match error {
+        png::DecodingError::LimitsExceeded => MmError::LimitExceeded {
+            message: "image decode failed".into(),
+            source: Some(Box::new(error)),
+        },
+        error => MmError::invalid_input_with_source("image decode failed", error),
+    };
+    let bytes = budget.map_or(usize::MAX, |budget| {
+        usize::try_from(budget).unwrap_or(usize::MAX)
+    });
+    let limits = png::Limits { bytes };
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(data), limits);
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    decoder.set_transformations(png::Transformations::IDENTITY);
+    let mut reader = decoder.read_info().map_err(failed)?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| MmError::limit_exceeded("png: the rows are over the address space"))?;
+    let mut rows = vec![0; size];
+    let frame = reader.next_frame(&mut rows).map_err(failed)?;
+    let info = reader.info();
+    let mut table = [[0, 0, 0, u8::MAX]; 256];
+    let palette = info.palette.as_deref().unwrap_or_default();
+    for (entry, color) in table.iter_mut().zip(palette.chunks_exact(3)) {
+        entry[..3].copy_from_slice(color);
     }
+    if let Some(alpha) = png_palette_alpha(data)? {
+        for (entry, alpha) in table.iter_mut().zip(alpha) {
+            entry[3] = alpha;
+        }
+    }
+    let (width, depth) = (frame.width as usize, info.bit_depth as usize);
+    let channels = pixel_format.channels();
+    let mut pixels = Vec::with_capacity(frame.height as usize * width * channels);
+    for row in rows.chunks_exact(frame.line_size.max(1)) {
+        for x in 0..width {
+            // An index is `depth` bits, from the high bits of a byte on.
+            let shift = 8 - depth - x * depth % 8;
+            let index = (row[x * depth / 8] >> shift) & (u8::MAX >> (8 - depth));
+            pixels.extend_from_slice(&table[usize::from(index)][..channels]);
+        }
+    }
+    Ok(pixels)
 }
 
 /// The pixels of a PNG that the image crate decoded to `image`, in the
@@ -1067,12 +1120,43 @@ mod tests {
         );
         assert!(pairs.clone().all(|(opaque, _)| opaque[3] == 255));
         assert!(pairs.clone().any(|(_, after)| after[3] != 255));
-        // Five alpha values for a palette of four entries: Pillow uses them,
-        // and the png crate drops such a chunk.
+        // Five alpha values for a palette of four entries: Pillow uses them.
+        // The fourth, 7, is the alpha of palette index 3.
+        let long = decode(&form("palette_trns_long_after_idat_12x8.png")).unwrap();
+        assert_eq!(
+            long.pixels[..24],
+            [
+                255, 1, 43, 7, 190, 9, 34, 90, 190, 9, 34, 90, 255, 1, 43, 7, 190, 9, 34, 90, 19,
+                14, 18, 255
+            ]
+        );
+    }
+
+    /// The forms of a palette that the png crate reads otherwise than
+    /// Pillow, or not at all. The table holds Pillow's pixels for each file.
+    #[test]
+    fn a_palette_goes_through_pillows_table_of_256_entries() {
+        // An empty `tRNS` chunk: alpha, and every entry opaque.
+        let empty = decode(&form("palette_trns_empty_12x8.png")).unwrap();
+        assert_eq!(empty.pixel_format, PixelFormat::Rgba8);
+        assert!(empty.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        // The chunk before `PLTE`, and with more entries than the palette.
+        for name in [
+            "palette_trns_before_plte_12x8.png",
+            "palette_trns_long_12x8.png",
+        ] {
+            let image = decode(&form(name)).unwrap();
+            assert_eq!(image.pixel_format, PixelFormat::Rgba8, "{name}");
+            assert!(image.pixels.chunks_exact(4).any(|pixel| pixel[3] != 255));
+        }
+        // A palette of three entries under 2-bit indices: index 3 is black.
+        let short = decode(&form("palette_short_12x8.png")).unwrap();
+        assert_eq!(short.pixel_format, PixelFormat::Rgb8);
+        assert!(short.pixels.chunks_exact(3).any(|pixel| pixel == [0; 3]));
+        // An entry past 256, which Pillow fails to load.
         assert!(matches!(
-            decode(&form("palette_trns_long_after_idat_12x8.png")),
-            Err(MmError::Unsupported { message, .. })
-                if message.contains("more entries than the palette")
+            decode(&form("palette_trns_257_12x8.png")),
+            Err(MmError::InvalidInput { message, .. }) if message.contains("past 256")
         ));
     }
 
