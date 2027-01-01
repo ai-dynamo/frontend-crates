@@ -354,7 +354,8 @@ MAX_RUN_CHARS = 400_000
 
 def run_pieces(text):
     pieces, start, run, space = [], 0, 0, text[:1].isspace()
-    for index, char in enumerate(text):
+    # The split regex does not count U+001C..U+001F as whitespace, but Python does.
+    for index, char in enumerate(text.translate(dict.fromkeys(range(0x1C, 0x20), "x"))):
         if char.isspace() != space:
             space, run = not space, 1
         else:
