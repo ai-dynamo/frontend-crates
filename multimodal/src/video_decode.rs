@@ -321,7 +321,9 @@ pub struct LoaderFacts {
 pub struct VideoInfo {
     pub codec: VideoCodec,
     /// Coded frame size, from the codec's sample entry or track header (not
-    /// the display size, which differs for non-square pixels).
+    /// the display size, which differs for non-square pixels). A rotation in
+    /// an MP4 track's matrix is not applied: the frames decode as coded,
+    /// where vLLM's loader and torchcodec return them turned.
     pub width: u32,
     pub height: u32,
     /// Player time of the first shown frame, in seconds: the delay an MP4 edit
