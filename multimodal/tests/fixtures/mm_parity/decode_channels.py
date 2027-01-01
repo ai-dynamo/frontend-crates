@@ -236,6 +236,20 @@ def tiff_exif(orientation, big_endian=False, tag=0x0112):
     return head + entry + struct.pack(order + "I", 0)
 
 
+def exif_entries(*entries):
+    """Little-endian TIFF data whose one directory holds an Orientation entry
+    per item: its type, its count and the bytes of its values. Values of more
+    than four bytes follow the directory."""
+    table, extra = struct.pack("<H", len(entries)), b""
+    after = 8 + 2 + 12 * len(entries) + 4
+    for kind, count, values in entries:
+        field = values.ljust(4, b"\x00")
+        if len(values) > 4:
+            field, extra = struct.pack("<I", after + len(extra)), extra + values
+        table += struct.pack("<HHI", 0x0112, kind, count) + field
+    return b"II*\x00" + struct.pack("<I", 8) + table + struct.pack("<I", 0) + extra
+
+
 def xmp(orientation):
     return (
         '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
@@ -594,6 +608,20 @@ FILES = {
     "xmp6_exif_not_tiff_13x9.jpg": lambda: jpeg(
         segments=[b"Exif\x00\x00not TIFF data", XMP_SEGMENT + xmp(6)]
     ),
+    # The Orientation entry as Pillow reads its value: a LONG, the first of
+    # two SHORT values, a rational, the last of two entries, and a BYTE,
+    # which is no number for Pillow.
+    "exif_long6_13x9.jpg": lambda: jpeg(segments=[b"Exif\x00\x00" + exif_entries((4, 1, struct.pack("<I", 6)))]),
+    "exif_two_values_6_3_13x9.jpg": lambda: jpeg(
+        segments=[b"Exif\x00\x00" + exif_entries((3, 2, struct.pack("<HH", 6, 3)))]
+    ),
+    "exif_rational6_13x9.jpg": lambda: jpeg(
+        segments=[b"Exif\x00\x00" + exif_entries((5, 1, struct.pack("<II", 12, 2)))]
+    ),
+    "exif_entries_3_then_6_13x9.jpg": lambda: jpeg(
+        segments=[b"Exif\x00\x00" + exif_entries((3, 1, struct.pack("<H", 3)), (3, 1, struct.pack("<H", 6)))]
+    ),
+    "exif_byte6_13x9.jpg": lambda: jpeg(segments=[b"Exif\x00\x00" + exif_entries((1, 1, b"\x06"))]),
     "exif6_gray_13x9.jpg": lambda: jpeg("L", segments=[exif_segment(6)]),
     "exif6_cmyk_13x9.jpg": lambda: (
         lambda data: data[:2] + b"\xff\xe1" + struct.pack(">H", len(exif_segment(6)) + 2) + exif_segment(6) + data[2:]

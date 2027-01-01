@@ -33,6 +33,11 @@ pub enum ExifSources {
     ///
     /// A PNG or WebP block may start with the `Exif\0\0` of a JPEG segment.
     ///
+    /// The orientation is the first value of the last Orientation entry of
+    /// the first directory, when that value is a whole number from 1 to 8:
+    /// an integer of any size, a float, or a rational that equals one. A
+    /// value of bytes or text (BYTE, ASCII, UNDEFINED) is no orientation.
+    ///
     /// When that EXIF data is missing or empty, or is TIFF data whose first
     /// directory holds no Orientation entry, the orientation is the digit
     /// after the first `tiff:Orientation="` or `tiff:Orientation>` of the
@@ -212,20 +217,25 @@ pub(super) fn read(data: &[u8], format: ImageFormat, options: &ExifOptions) -> R
         let tiff = exif.strip_prefix(b"Exif\0\0").filter(|_| prefixed);
         tiff.unwrap_or(exif)
     });
-    if let Some(orientation) = tiff.and_then(Orientation::from_exif_chunk) {
-        return Ok(ExifRead {
-            orientation,
-            ..none
-        });
+    let turned = |orientation: Option<Orientation>| ExifRead {
+        orientation: orientation.unwrap_or(Orientation::NoTransforms),
+        ..none
+    };
+    // The image crate reads the first Orientation entry, when it holds one
+    // SHORT.
+    if !pillow {
+        return Ok(turned(tiff.and_then(Orientation::from_exif_chunk)));
     }
     // Pillow takes the orientation of an XMP packet when its EXIF data holds
     // no Orientation entry: no data, or data that it loads without one.
     let entry = match tiff {
-        Some([]) | None => Some(false),
+        Some([]) | None => ExifEntry::Missing,
         Some(tiff) => exif_orientation_entry(tiff),
     };
-    if !pillow || entry != Some(false) {
-        return Ok(none);
+    match entry {
+        ExifEntry::Held(value) => return Ok(turned(value.and_then(Orientation::from_exif))),
+        ExifEntry::Unreadable => return Ok(none),
+        ExifEntry::Missing => {}
     }
     let packet = match format {
         ImageFormat::Jpeg => (jpeg_app1_segments(data, JPEG_XMP).0.last()).copied(),
@@ -249,29 +259,38 @@ pub(super) fn read(data: &[u8], format: ImageFormat, options: &ExifOptions) -> R
         },
         _ => None,
     };
-    let orientation = (packet.and_then(xmp_orientation)).and_then(Orientation::from_exif);
-    Ok(ExifRead {
-        orientation: orientation.unwrap_or(Orientation::NoTransforms),
-        ..none
-    })
+    Ok(turned(
+        (packet.and_then(xmp_orientation)).and_then(Orientation::from_exif),
+    ))
 }
 
 /// The start of the APP1 segment of a JPEG that holds an XMP packet.
 const JPEG_XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 
-/// Whether the first directory of EXIF data holds an Orientation entry, as
-/// Pillow's `Exif.load` keeps one (`ImageFileDirectory_v2.load` of Pillow
-/// 12.3): an entry of a type that Pillow knows, with a count above zero,
-/// whose values are within the data. A directory that the data cuts off
-/// holds the entries before the cut. `None` for data that Pillow does not
-/// load: fewer than 8 bytes, or no TIFF header. BigTIFF data, which Pillow
-/// loads, is `None` too.
-fn exif_orientation_entry(tiff: &[u8]) -> Option<bool> {
+/// What the first directory of EXIF data holds for the Orientation tag, as
+/// Pillow reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExifEntry {
+    /// Data that Pillow does not load: fewer than 8 bytes, or no TIFF
+    /// header. BigTIFF data, which Pillow loads, is this too.
+    Unreadable,
+    /// No Orientation entry.
+    Missing,
+    /// An Orientation entry, and its orientation when it holds one.
+    Held(Option<u8>),
+}
+
+/// The Orientation entry of the first directory of EXIF data, as Pillow's
+/// `Exif.load` keeps it (`ImageFileDirectory_v2.load` of Pillow 12.3): an
+/// entry of a type that Pillow knows, with a count above zero, whose values
+/// are within the data. The last such entry replaces the ones before it. A
+/// directory that the data cuts off holds the entries before the cut.
+fn exif_orientation_entry(tiff: &[u8]) -> ExifEntry {
     // Pillow takes these four headers, two of which no TIFF writer makes.
-    let big_endian = match tiff.get(..4)? {
-        b"II*\0" | b"II\0*" => false,
-        b"MM\0*" | b"MM*\0" => true,
-        _ => return None,
+    let big_endian = match tiff.get(..4) {
+        Some(b"II*\0" | b"II\0*") => false,
+        Some(b"MM\0*" | b"MM*\0") => true,
+        _ => return ExifEntry::Unreadable,
     };
     let bytes = |at: u64, len: u64| {
         let start = usize::try_from(at).ok()?;
@@ -291,12 +310,15 @@ fn exif_orientation_entry(tiff: &[u8]) -> Option<bool> {
             false => u32::from_le_bytes(bytes),
         })
     };
-    let directory = u64::from(u32_at(4)?);
-    let Some(entries) = u16_at(directory) else {
-        return Some(false);
+    let Some(directory) = u32_at(4).map(u64::from) else {
+        return ExifEntry::Unreadable;
     };
-    for entry in 0..u64::from(entries) {
-        let at = directory + 2 + 12 * entry;
+    let mut entry = ExifEntry::Missing;
+    let Some(entries) = u16_at(directory) else {
+        return entry;
+    };
+    for index in 0..u64::from(entries) {
+        let at = directory + 2 + 12 * index;
         let (Some(tag), Some(kind), Some(count), Some(offset)) =
             (u16_at(at), u16_at(at + 2), u32_at(at + 4), u32_at(at + 8))
         else {
@@ -312,15 +334,58 @@ fn exif_orientation_entry(tiff: &[u8]) -> Option<bool> {
             _ => continue,
         };
         let size = u64::from(count) * unit;
-        // Pillow stops at an entry whose values are outside the data.
-        if size > 4 && bytes(u64::from(offset), size).is_none() {
+        // Up to four bytes of values are in the entry itself. Pillow stops
+        // at an entry whose values are outside the data.
+        let first = if size > 4 { u64::from(offset) } else { at + 8 };
+        let Some(values) = bytes(first, size) else {
             break;
-        }
+        };
         if tag == 0x0112 && size > 0 {
-            return Some(true);
+            // Pillow takes the first value of an entry that holds several.
+            let value = &values[..unit as usize];
+            entry = ExifEntry::Held(exif_orientation_value(kind, value, big_endian));
         }
     }
-    Some(false)
+    entry
+}
+
+/// The orientation that Pillow's `exif_transpose` takes from one `value` of
+/// the TIFF type `kind`: a whole number from 1 to 8. Pillow looks the value
+/// up among the numbers 2 to 8, and a float or a rational that equals one
+/// of them is found too. A BYTE, ASCII or UNDEFINED value is bytes or text
+/// to Pillow, which is never found.
+fn exif_orientation_value(kind: u16, value: &[u8], big_endian: bool) -> Option<u8> {
+    // A field of up to eight bytes as an unsigned and as a signed number.
+    let unsigned = |field: &[u8]| {
+        let mut bytes = [0; 8];
+        bytes[8 - field.len()..].copy_from_slice(field);
+        if !big_endian {
+            bytes[8 - field.len()..].reverse();
+        }
+        u64::from_be_bytes(bytes)
+    };
+    let signed = |field: &[u8]| {
+        let unused = 64 - 8 * field.len() as u32;
+        ((unsigned(field) << unused) as i64) >> unused
+    };
+    let ratio = |numerator: i128, denominator: i128| {
+        (denominator != 0 && numerator % denominator == 0).then(|| numerator / denominator)
+    };
+    let float = |number: f64| (number.fract() == 0.0).then_some(number as i128);
+    let whole = match kind {
+        3 | 4 | 13 | 16 => Some(unsigned(value).into()),
+        6 | 8 | 9 => Some(signed(value).into()),
+        5 => ratio(unsigned(&value[..4]).into(), unsigned(&value[4..]).into()),
+        10 => ratio(signed(&value[..4]).into(), signed(&value[4..]).into()),
+        11 => float(f32::from_bits(unsigned(value) as u32).into()),
+        12 => float(f64::from_bits(unsigned(value))),
+        _ => None,
+    };
+    whole.and_then(|whole| {
+        u8::try_from(whole)
+            .ok()
+            .filter(|whole| (1..=8).contains(whole))
+    })
 }
 
 /// The digit that Pillow takes for the orientation from an XMP packet
@@ -833,43 +898,167 @@ mod tests {
     /// count above zero, and values within the data.
     #[test]
     fn the_orientation_entry_of_exif_data_is_found_as_pillow_keeps_it() {
+        use ExifEntry::{Held, Missing, Unreadable};
         for (tiff, entry) in [
-            (tiff_entry(0x0112, 3, 1, 6), Some(true)),
-            // No valid orientation, and types that the image crate does
-            // not read as one: the entry is still there.
-            (tiff_entry(0x0112, 3, 1, 9), Some(true)),
-            (tiff_entry(0x0112, 4, 1, 6), Some(true)),
-            (tiff_entry(0x0112, 1, 1, 6), Some(true)),
-            (tiff_entry(0x0112, 3, 2, 6), Some(true)),
+            (tiff_entry(0x0112, 3, 1, 6), Held(Some(6))),
+            // A LONG, and the first of two SHORT values: the image crate
+            // reads neither as an orientation.
+            (tiff_entry(0x0112, 4, 1, 6), Held(Some(6))),
+            (tiff_entry(0x0112, 3, 2, 6), Held(Some(6))),
+            // No orientation: the entry is still there.
+            (tiff_entry(0x0112, 3, 1, 9), Held(None)),
+            (tiff_entry(0x0112, 3, 1, 0), Held(None)),
+            (tiff_entry(0x0112, 1, 1, 6), Held(None)),
             // Another tag, an unknown type, no values, and values at an
             // offset outside the data.
-            (tiff_entry(0x0100, 3, 1, 6), Some(false)),
-            (tiff_entry(0x0112, 99, 1, 6), Some(false)),
-            (tiff_entry(0x0112, 3, 0, 6), Some(false)),
-            (tiff_entry(0x0112, 3, 3, 9999), Some(false)),
+            (tiff_entry(0x0100, 3, 1, 6), Missing),
+            (tiff_entry(0x0112, 99, 1, 6), Missing),
+            (tiff_entry(0x0112, 3, 0, 6), Missing),
+            (tiff_entry(0x0112, 3, 3, 9999), Missing),
             // The data ends inside the entry, and before the directory.
-            (tiff_entry(0x0112, 3, 1, 6)[..14].to_vec(), Some(false)),
-            (b"II*\0\xa0\x0f\0\0".to_vec(), Some(false)),
+            (tiff_entry(0x0112, 3, 1, 6)[..14].to_vec(), Missing),
+            (b"II*\0\xa0\x0f\0\0".to_vec(), Missing),
             // Pillow does not load these: no TIFF header, a short one.
-            (b"not TIFF".to_vec(), None),
-            (b"II*\0".to_vec(), None),
-            (b"II+\0\x08\0\0\0\0\0\0\0".to_vec(), None),
+            (b"not TIFF".to_vec(), Unreadable),
+            (b"II*\0".to_vec(), Unreadable),
+            (b"II+\0\x08\0\0\0\0\0\0\0".to_vec(), Unreadable),
         ] {
             assert_eq!(exif_orientation_entry(&tiff), entry, "{tiff:?}");
         }
         // The header that Pillow takes with its magic bytes swapped.
         let mut swapped = tiff_entry(0x0112, 3, 1, 6);
         swapped[2..4].copy_from_slice(b"\0*");
-        assert_eq!(exif_orientation_entry(&swapped), Some(true));
+        assert_eq!(exif_orientation_entry(&swapped), Held(Some(6)));
         // Pillow stops at an entry whose values are outside the data, so it
         // does not see the entry after it.
         let mut two = tiff_entry(0x0100, 3, 3, 9999);
         two[8] = 2;
         two.truncate(22);
         two.extend(&tiff_entry(0x0112, 3, 1, 6)[10..]);
-        assert_eq!(exif_orientation_entry(&two), Some(false));
+        assert_eq!(exif_orientation_entry(&two), Missing);
         two[14..18].copy_from_slice(&1u32.to_le_bytes());
-        assert_eq!(exif_orientation_entry(&two), Some(true));
+        assert_eq!(exif_orientation_entry(&two), Held(Some(6)));
+    }
+
+    /// Little-endian TIFF data with one directory of `entries`: the tag,
+    /// the type, the count and the bytes of the values, which follow the
+    /// directory when they are more than four.
+    fn tiff_directory(entries: &[(u16, u16, u32, &[u8])]) -> Vec<u8> {
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        tiff.extend((entries.len() as u16).to_le_bytes());
+        let mut values: Vec<u8> = Vec::new();
+        let after = 8 + 2 + 12 * entries.len() + 4;
+        for (tag, kind, count, value) in entries {
+            tiff.extend(tag.to_le_bytes());
+            tiff.extend(kind.to_le_bytes());
+            tiff.extend(count.to_le_bytes());
+            if value.len() > 4 {
+                tiff.extend(((after + values.len()) as u32).to_le_bytes());
+                values.extend(*value);
+            } else {
+                tiff.extend(*value);
+                tiff.extend(&[0; 4][value.len()..]);
+            }
+        }
+        tiff.extend([0; 4]);
+        tiff.extend(values);
+        tiff
+    }
+
+    /// The value of the Orientation entry by Pillow's rule. Pillow 12.3.0
+    /// turns a 13x9 JPEG with each of these entries as stated here.
+    #[test]
+    fn the_orientation_is_a_whole_number_of_any_number_type() {
+        let pair = |a: i32, b: i32| [a.to_le_bytes(), b.to_le_bytes()].concat();
+        for (kind, value, orientation) in [
+            (3, 6u16.to_le_bytes().to_vec(), Some(6)),
+            (4, 6u32.to_le_bytes().to_vec(), Some(6)),
+            (6, vec![6], Some(6)),
+            (8, 6i16.to_le_bytes().to_vec(), Some(6)),
+            (9, 6i32.to_le_bytes().to_vec(), Some(6)),
+            (13, 6u32.to_le_bytes().to_vec(), Some(6)),
+            (16, 6u64.to_le_bytes().to_vec(), Some(6)),
+            // A rational and a float that equal a whole number.
+            (5, pair(6, 1), Some(6)),
+            (5, pair(12, 2), Some(6)),
+            (10, pair(-6, -1), Some(6)),
+            (11, 6f32.to_le_bytes().to_vec(), Some(6)),
+            (12, 6f64.to_le_bytes().to_vec(), Some(6)),
+            // Not whole, no number, or not from 1 to 8.
+            (5, pair(13, 2), None),
+            (5, pair(6, 0), None),
+            (11, 6.5f32.to_le_bytes().to_vec(), None),
+            (8, (-6i16).to_le_bytes().to_vec(), None),
+            (4, 65542u32.to_le_bytes().to_vec(), None),
+            (3, 0u16.to_le_bytes().to_vec(), None),
+            (3, 9u16.to_le_bytes().to_vec(), None),
+            // Bytes and text.
+            (1, vec![6], None),
+            (2, b"6".to_vec(), None),
+            (7, vec![6], None),
+        ] {
+            let found = exif_orientation_value(kind, &value, false);
+            assert_eq!(found, orientation, "type {kind} {value:?}");
+            let mut reversed = value.clone();
+            match kind {
+                5 | 10 => reversed.chunks_exact_mut(4).for_each(<[u8]>::reverse),
+                _ => reversed.reverse(),
+            }
+            let found = exif_orientation_value(kind, &reversed, true);
+            assert_eq!(found, orientation, "type {kind} {value:?}, big-endian");
+        }
+        // Through the directory: the values of a count above one, inside
+        // the entry and after the directory.
+        let shorts = |values: &[u16]| -> Vec<u8> {
+            values
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect()
+        };
+        for (count, values) in [(2, shorts(&[6, 3])), (3, shorts(&[6, 3, 8]))] {
+            let tiff = tiff_directory(&[(0x0112, 3, count, &values)]);
+            assert_eq!(exif_orientation_entry(&tiff), ExifEntry::Held(Some(6)));
+        }
+        let double = tiff_directory(&[(0x0112, 12, 1, &6f64.to_le_bytes())]);
+        assert_eq!(exif_orientation_entry(&double), ExifEntry::Held(Some(6)));
+    }
+
+    /// Pillow keeps the last Orientation entry of the directory, and the
+    /// image crate reads the first. The JPEG fixture is 13 wide and 9 high.
+    /// Pillow 12.3.0 gives each size for a 13x9 JPEG with the same entries.
+    #[test]
+    fn the_last_orientation_entry_decides_for_pillow() {
+        let (stored, turned) = ((9, 13), (13, 9));
+        let short = |value: u16| (0x0112, 3, 1, value.to_le_bytes());
+        for (first, last, pillow, vllm_rs) in [
+            (3, 6, turned, stored),
+            (6, 3, stored, turned),
+            // The last entry decides also when it is no orientation.
+            (6, 9, stored, turned),
+            (9, 6, turned, stored),
+        ] {
+            let (first, last) = (short(first), short(last));
+            let tiff = tiff_directory(&[
+                (first.0, first.1, first.2, &first.3),
+                (last.0, last.1, last.2, &last.3),
+            ]);
+            let jpeg = jpeg_with_app1(&[&[b"Exif\0\0".as_slice(), &tiff].concat()]);
+            assert_eq!(size(&jpeg, &STRICT), pillow, "{tiff:?}");
+            assert_eq!(size(&jpeg, &VLLM_RS), vllm_rs, "{tiff:?}");
+        }
+        // An entry that Pillow skips does not replace the one before it.
+        let skipped = tiff_directory(&[
+            (0x0112, 3, 1, &6u16.to_le_bytes()),
+            (0x0112, 99, 1, &3u16.to_le_bytes()),
+            (0x0112, 3, 0, &3u16.to_le_bytes()),
+        ]);
+        let jpeg = jpeg_with_app1(&[&[b"Exif\0\0".as_slice(), &skipped].concat()]);
+        assert_eq!(size(&jpeg, &STRICT), turned);
+        // A LONG turns for Pillow, and not for vllm-rs.
+        let long = tiff_directory(&[(0x0112, 4, 1, &6u32.to_le_bytes())]);
+        let jpeg = jpeg_with_app1(&[&[b"Exif\0\0".as_slice(), &long].concat()]);
+        assert_eq!(size(&jpeg, &STRICT), turned);
+        assert_eq!(size(&jpeg, &VLLM_RS), stored);
     }
 
     /// The EXIF data decides whether Pillow looks at the XMP packet. The

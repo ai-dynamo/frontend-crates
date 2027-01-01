@@ -675,7 +675,7 @@ and for `dimensions_exif_transposed_with`:
   (`encoded_image_size` and `decode_frame_bytes` in
   `crates/multimodal/src/media.rs` of smg-project/smg `f23bf087be27`). A unit
   test compares the set with the `image` crate's decoders; llm-multimodal
-  itself was not run. The sets differ in five places:
+  itself was not run. The sets differ in six places:
 
   | | `Pillow` | `VllmRs` |
   | --- | --- | --- |
@@ -684,6 +684,7 @@ and for `dimensions_exif_transposed_with`:
   | PNG legacy `Raw profile type exif` text | read, before or after the pixel data | not read |
   | PNG or WebP block that starts with `Exif\0\0` | read | no orientation |
   | XMP packet with `tiff:Orientation` | read, when the EXIF data holds no Orientation entry | not read |
+  | the Orientation entry | the last one of the first directory; its first value, of any number type, when it is a whole number from 1 to 8 | the first one, when it holds one SHORT |
 
   Both turn a TIFF by its Orientation tag.
 
