@@ -54,6 +54,21 @@ pub struct ChatTemplateValue(
     #[serde(with = "either::serde_untagged")] pub Either<String, Vec<HashMap<String, String>>>,
 );
 
+/// Hugging Face saves list entries as `{"name": "default", "template": "..."}`;
+/// Dynamo also accepts name-to-source maps.
+pub(super) fn named_templates(
+    entries: &[HashMap<String, String>],
+) -> impl Iterator<Item = (&String, &String)> {
+    entries
+        .iter()
+        .flat_map(|entry| match (entry.get("name"), entry.get("template")) {
+            (Some(name), Some(source)) if entry.len() == 2 => {
+                Either::Left(std::iter::once((name, source)))
+            }
+            _ => Either::Right(entry.iter()),
+        })
+}
+
 /// If present, pad_token is usually a single value. Deepseek R1 and it's distill's use a map.
 #[allow(dead_code)]
 #[derive(Debug, Deserialize)]
@@ -102,6 +117,12 @@ pub struct ChatTemplate {
 }
 
 impl ChatTemplate {
+    pub(super) fn required_chat_template(&self) -> anyhow::Result<&ChatTemplateValue> {
+        self.chat_template.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("chat_template field is required in the tokenizer_config.json file")
+        })
+    }
+
     pub fn eos_tok(&self) -> Option<String> {
         match self.eos_token.as_ref()?.0 {
             Either::Left(ref lit) => Some(lit.clone()),
@@ -544,9 +565,17 @@ pub fn fromjson(value: Value) -> Result<Value, Error> {
 
 pub fn strftime_now(format_str: &str) -> Result<Value, Error> {
     let local: DateTime<Local> = Local::now();
-    Ok(Value::from_safe_string(
-        local.format(format_str).to_string(),
-    ))
+    let mut formatted = String::new();
+    local
+        .format(format_str)
+        .write_to(&mut formatted)
+        .map_err(|_| {
+            Error::new(
+                ErrorKind::InvalidOperation,
+                format!("invalid strftime_now format: {format_str:?}"),
+            )
+        })?;
+    Ok(Value::from_safe_string(formatted))
 }
 
 #[cfg(test)]
@@ -748,5 +777,28 @@ mod tojson_tests {
             ),
             r#"{"lr":1e-06,"n":1e+16}"#
         );
+    }
+}
+
+#[cfg(test)]
+mod strftime_now_tests {
+    use super::*;
+
+    #[test]
+    fn returns_error_on_malformed_format() {
+        let year = strftime_now("%Y").unwrap();
+        assert!(year.is_safe());
+        let year_str = year.as_str().unwrap();
+        assert_eq!(year_str.len(), 4);
+        assert!(year_str.bytes().all(|b| b.is_ascii_digit()));
+        for bad in ["%", "%Y-%", "%Q"] {
+            let err = strftime_now(bad).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidOperation, "{bad:?}");
+            assert_eq!(
+                err.detail(),
+                Some(format!("invalid strftime_now format: {bad:?}").as_str()),
+                "unexpected error for {bad:?}: {err:?}"
+            );
+        }
     }
 }

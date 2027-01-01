@@ -12,6 +12,8 @@
 //! the ready-made impl for `dynamo-protocols`' OpenAI chat request) and render
 //! with a [`PromptFormatter`] built from a HuggingFace `tokenizer_config.json`
 //! ([`ChatTemplate`]).
+//! Callers that supply their own JSON template context can render it directly
+//! with [`HfJinjaRenderer`].
 //!
 //! This crate is a *bridge* between OpenAI request types ([`dynamo_protocols`])
 //! and prompt rendering. Most formatters return text; segment-sensitive
@@ -52,9 +54,9 @@ mod template;
 pub mod thinking;
 
 pub use template::{
-    ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, MediaPlaceholders,
-    deepseek_formatter_for, kimi_k3_formatter_for, may_be_fix_tool_schema, native_formatter_for,
-    native_formatter_for_with, qwen4_formatter_for,
+    ChatTemplate, ChatTemplateContentFormat, ChatTemplateValue, ContextMixins, HfJinjaRenderer,
+    MediaPlaceholders, deepseek_formatter_for, kimi_k3_formatter_for, may_be_fix_tool_schema,
+    native_formatter_for, native_formatter_for_with, qwen4_formatter_for,
 };
 
 /// Selects which context-mixin behaviors a template renders with.

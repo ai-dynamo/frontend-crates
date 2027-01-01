@@ -321,6 +321,7 @@ workspace_crate(
         "deepseek_v41": [":parsers_v2"],
         "deferred_tools": [":parsers_v2"],
         "generation_tags": [":parsers_v2"],
+        "hf_jinja_renderer": [":parsers_v2"],
         "inkling_tml": [":parsers_v2"],
         "message_paths": [":parsers_v2"],
         "qwen4_reference": [":parsers_v2"],
