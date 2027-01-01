@@ -90,25 +90,16 @@ fn try_template_number(value: &serde_json::Number) -> Result<minijinja::Value, S
             value.as_f64().expect("checked finite f64"),
         ))
     } else {
-        parse_finite_float_or_reject_number(&value.to_string())
+        Err(reject_unsupported_number(&value.to_string()))
     }
 }
 
-fn parse_finite_float_or_reject_number(repr: &str) -> Result<minijinja::Value, String> {
+fn reject_unsupported_number(repr: &str) -> String {
     if !repr.contains(['.', 'e', 'E']) {
-        return Err(format!(
-            "JSON integer {repr} is outside MiniJinja's supported integer range (i128..=u128)"
-        ));
+        format!("JSON integer {repr} is outside MiniJinja's supported integer range (i128..=u128)")
+    } else {
+        format!("JSON float {repr} is outside MiniJinja's finite f64 range")
     }
-    let float = repr
-        .parse::<f64>()
-        .map_err(|err| format!("invalid JSON number {repr}: {err}"))?;
-    if !float.is_finite() {
-        return Err(format!(
-            "JSON float {repr} is outside MiniJinja's finite f64 range"
-        ));
-    }
-    Ok(minijinja::Value::from(float))
 }
 
 /// Python's `repr(float)`, which `json.dumps` and `str` use: the shortest round-trip
@@ -776,24 +767,22 @@ mod tests {
     }
 
     #[test]
-    fn parse_finite_float_or_reject_number_bounds() {
-        for (repr, needle) in [
-            ("340282366920938463463374607431768211456", "i128..=u128"),
-            ("-170141183460469231731687303715884105729", "i128..=u128"),
-            ("1e400", "finite f64"),
-            ("-1e400", "finite f64"),
-        ] {
-            let err = parse_finite_float_or_reject_number(repr).unwrap_err();
-            assert!(
-                err.contains(needle) && err.contains(repr),
-                "unexpected error for {repr}: {err}"
-            );
-        }
-        let neg_zero = parse_finite_float_or_reject_number("-0.0").unwrap();
+    fn try_template_value_preserves_neg_zero_and_formats_unsupported_numbers() {
+        let neg_zero = try_template_value(&serde_json::json!(-0.0)).unwrap();
         assert!(!neg_zero.is_integer());
         assert_eq!(
             f64::try_from(neg_zero).unwrap().to_bits(),
             (-0.0_f64).to_bits()
         );
+        for (repr, needle) in [
+            ("340282366920938463463374607431768211456", "i128..=u128"),
+            ("1e+400", "finite f64"),
+        ] {
+            let err = reject_unsupported_number(repr);
+            assert!(
+                err.contains(needle) && err.contains(repr),
+                "unexpected error for {repr}: {err}"
+            );
+        }
     }
 }

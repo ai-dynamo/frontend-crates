@@ -786,13 +786,17 @@ mod strftime_now_tests {
 
     #[test]
     fn returns_error_on_malformed_format() {
-        assert_eq!(strftime_now("%Y").unwrap().as_str().unwrap().len(), 4);
+        let year = strftime_now("%Y").unwrap();
+        assert!(year.is_safe());
+        let year_str = year.as_str().unwrap();
+        assert_eq!(year_str.len(), 4);
+        assert!(year_str.bytes().all(|b| b.is_ascii_digit()));
         for bad in ["%", "%Y-%", "%Q"] {
             let err = strftime_now(bad).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::InvalidOperation, "{bad:?}");
-            assert!(
-                err.detail()
-                    .is_some_and(|detail| detail.contains("invalid strftime_now format")),
+            assert_eq!(
+                err.detail(),
+                Some(format!("invalid strftime_now format: {bad:?}").as_str()),
                 "unexpected error for {bad:?}: {err:?}"
             );
         }

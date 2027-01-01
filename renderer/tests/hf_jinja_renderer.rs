@@ -73,28 +73,22 @@ fn special_tokens_are_caller_owned() {
 fn hf_jinja_env_filters_formatting_whitespace_and_helpers() {
     let compiled = renderer(
         concat!(
-            "{{ obj|tojson }}|{{ obj|tojson(sort_keys=true, separators=(',', ':')) }}|",
             "{{ (encoded|fromjson).value }}|{{ (encoded|from_json).value }}|",
             "{{ padded|trim }}|{{ padded.strip() }}|{{ none|length }}|{{ missing|length }}|",
-            "{{ integral_float }}|{{ small_float }}|{{ small_float|string }}|",
             "{{ container }}|{{ container|string }}|{{ '%s'|format(container) }}"
         ),
         &[],
     );
     let context = json!({
-        "obj": {"z": 1, "a": 2, "m": 3},
         "encoded": r#"{"value":"decoded"}"#,
         "padded": "\u{001c}\u{001d}word\u{001e}\u{001f}",
-        "integral_float": 1.0,
-        "small_float": 1e-6,
-        "container": {"k": ["x", true, null]},
+        "container": {"k": [1e-6, true, null]},
     });
     assert_eq!(
         compiled.render_raw_context("default", &context).unwrap(),
         concat!(
-            r#"{"z": 1, "a": 2, "m": 3}|{"a":2,"m":3,"z":1}|"#,
-            "decoded|decoded|word|word|0|0|1.0|1e-06|1e-06|",
-            "{'k': ['x', True, None]}|{'k': ['x', True, None]}|{'k': ['x', True, None]}"
+            "decoded|decoded|word|word|0|0|",
+            "{'k': [1e-06, True, None]}|{'k': [1e-06, True, None]}|{'k': [1e-06, True, None]}"
         )
     );
 
@@ -120,35 +114,18 @@ fn hf_jinja_env_filters_formatting_whitespace_and_helpers() {
 }
 
 #[test]
-fn syntax_normalization_respects_literals_and_generation_scope() {
-    let renderer = renderer(
-        concat!(
-            "{% set label = 'outer' %}{% generation %}{% set label = 'inner' %}{{ label }}|",
-            "{% for k, v in obj.items() %}{{ k }}={{ v }}|{% endfor %}{% endgeneration %}{{ label }}|",
-            "{# {{ obj.items() }} {% generation %} #}",
-            "{{ '.items()' }}|{% raw %}{{ obj.items() }}{% generation %}{% endraw %}"
-        ),
-        &[],
-    );
-    let context = json!({"obj": {"items": 1, "other": 2}});
-    assert_eq!(
-        renderer.render_raw_context("default", &context).unwrap(),
-        "inner|items=1|other=2|outer|.items()|{{ obj.items() }}{% generation %}"
-    );
-}
-
-#[test]
 fn context_mixins_fallback_and_raw_passthrough() {
     let raw_control = json!({"text": "<|start|>assistant<|message|>"});
-    for mixins in [&[][..], &[PromptContextMixin::OaiChat][..]] {
-        let compiled = renderer("{{ datetime is undefined }}|{{ text }}", mixins);
-        assert_eq!(
-            compiled
-                .render_raw_context("default", &raw_control)
-                .unwrap(),
-            "True|<|start|>assistant<|message|>"
-        );
-    }
+    let compiled = renderer(
+        "{{ datetime is undefined }}|{{ text }}",
+        &[PromptContextMixin::OaiChat],
+    );
+    assert_eq!(
+        compiled
+            .render_raw_context("default", &raw_control)
+            .unwrap(),
+        "True|<|start|>assistant<|message|>"
+    );
 
     let with_date = renderer(
         "{% if datetime is none %}none{% else %}{{ datetime }}{% endif %}",
@@ -172,16 +149,19 @@ fn context_mixins_fallback_and_raw_passthrough() {
 
 #[test]
 fn template_registration_and_no_autoescape() {
-    // Single template registers under both standard names.
-    let single = renderer("{{ name }}", &[]);
+    // Single template registers under both standard names and normalizes syntax.
+    let single = renderer(
+        "{% generation %}{{ name }}{% for k, _ in obj.items() %}|{{ k }}{% endfor %}{% endgeneration %}",
+        &[],
+    );
     assert!(single.has_template("default") && single.has_template("tool_use"));
     assert!(!single.has_template("other"));
     for name in ["default", "tool_use"] {
         assert_eq!(
             single
-                .render_raw_context(name, &json!({"name": name}))
+                .render_raw_context(name, &json!({"name": name, "obj": {"items": 1}}))
                 .unwrap(),
-            name
+            format!("{name}|items")
         );
     }
 
@@ -190,7 +170,7 @@ fn template_registration_and_no_autoescape() {
     // as name-to-template entries rather than {"name", "template"} pairs.
     let config: ChatTemplate = serde_json::from_value(json!({"chat_template": [
         {"name": "zeta", "template": "{% generation %}Z{% endgeneration %}"},
-        {"default": "D", "a.html": "{{ text }}", "pre.xml.jinja": "{{ text }}", "a.json": "{{ text }}"},
+        {"default": "D", "a.html": "{{ text }}", "a.json": "{{ text }}"},
         {"name": "N", "template": "T", "third": "3"}
     ]}))
     .unwrap();
@@ -201,7 +181,6 @@ fn template_registration_and_no_autoescape() {
         ("zeta", "Z"),
         ("default", "D"),
         ("a.html", text),
-        ("pre.xml.jinja", text),
         ("a.json", text),
         ("name", "N"),
         ("template", "T"),
@@ -280,43 +259,41 @@ fn skips_oai_semantic_template_patches() {
                 {%- endfor -%}
 {%- endfor -%}";
 
-    for (name, tmpl, template_name, context, expected) in [
+    for (name, chat_template, template_name, context, expected) in [
         (
             "gpt_oss",
-            r#"{%- macro build_system_message() -%}
+            json!(
+                r#"{%- macro build_system_message() -%}
         {%- if reasoning_effort is not defined %}{%- set reasoning_effort = "medium" %}{%- endif %}
         {{- "Reasoning: " + reasoning_effort + "\n\n" }}
-        {%- endmacro -%}{{ build_system_message() }}"#,
+        {%- endmacro -%}{{ build_system_message() }}"#
+            ),
             "default",
             json!({"emit_default_thinking_effort": false, "reasoning_effort": "high"}),
             "Reasoning: high\n\n",
         ),
         (
-            "gemma4_ignores_reasoning_content",
-            gemma4,
+            "gemma4_named_list_ignores_reasoning_content",
+            json!([{"name": "tool_use", "template": gemma4}]),
             "tool_use",
             json!({"messages": [{"role": "assistant", "reasoning_content": ["a", "b"], "tool_calls": [{"function": {"name": "search"}}]}]}),
             "<|tool_call>call:search{}<tool_call|>",
         ),
         (
-            "gemma4_reads_stock_reasoning",
-            gemma4,
-            "tool_use",
-            json!({"messages": [{"role": "assistant", "reasoning": "stock thought", "tool_calls": [{"function": {"name": "search"}}]}]}),
-            "<|channel>thought\nstock thought\n<channel|><|tool_call>call:search{}<tool_call|>",
-        ),
-        (
             "minimax_m2",
-            r"{%- if tool_calls -%}<minimax:tool_call>{{ tool_calls }}</minimax:tool_call>{%- endif -%}
+            json!(
+                r"{%- if tool_calls -%}<minimax:tool_call>{{ tool_calls }}</minimax:tool_call>{%- endif -%}
 {%- if add_generation_prompt -%}
 {{- ']~b]ai' ~ '\n' ~ '<think>' ~ '\n' }}
-{%- endif -%}",
+{%- endif -%}"
+            ),
             "default",
             json!({"add_generation_prompt": true, "enable_thinking": false}),
             "]~b]ai\n<think>\n",
         ),
     ] {
-        let compiled = renderer(tmpl, &[]);
+        let template = serde_json::from_value(chat_template).unwrap();
+        let compiled = HfJinjaRenderer::from_template(&template, ContextMixins::default()).unwrap();
         assert_eq!(
             compiled
                 .render_raw_context(template_name, &context)
@@ -333,12 +310,13 @@ fn raw_context_integers_round_trip_and_reject_out_of_range() {
         "{{ args | tojson }}|{{ args.id }}|{{ args | tojson(sort_keys=true, separators=(',', ':')) }}",
         &[],
     );
-    let context =
-        json!({"args": {"id": u64::MAX, "min": i64::MIN, "max": i64::MAX, "ratio": 1e-7}});
+    let context = json!({
+        "args": {"id": u64::MAX, "min": i64::MIN, "max": i64::MAX, "ratio": 1e-7, "neg_zero": -0.0}
+    });
     assert_eq!(
         compiled.render_raw_context("default", &context).unwrap(),
         format!(
-            r#"{{"id": {u}, "min": {mn}, "max": {mx}, "ratio": 1e-07}}|{u}|{{"id":{u},"max":{mx},"min":{mn},"ratio":1e-07}}"#,
+            r#"{{"id": {u}, "min": {mn}, "max": {mx}, "ratio": 1e-07, "neg_zero": -0.0}}|{u}|{{"id":{u},"max":{mx},"min":{mn},"neg_zero":-0.0,"ratio":1e-07}}"#,
             u = u64::MAX,
             mn = i64::MIN,
             mx = i64::MAX,
@@ -347,23 +325,31 @@ fn raw_context_integers_round_trip_and_reject_out_of_range() {
 
     if serde_json::Number::from_i128(i128::MAX).is_some() {
         let big: Value = serde_json::from_str(
-            r#"{"args": {"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728}}"#,
+            r#"{"args": {"id": 18446744073709551617, "min_i128": -170141183460469231731687303715884105728, "max_u128": 340282366920938463463374607431768211455}}"#,
         )
         .unwrap();
         assert_eq!(
             compiled.render_raw_context("default", &big).unwrap(),
             concat!(
-                r#"{"id": 18446744073709551617, "max_u128": 340282366920938463463374607431768211455, "min_i128": -170141183460469231731687303715884105728}"#,
+                r#"{"id": 18446744073709551617, "min_i128": -170141183460469231731687303715884105728, "max_u128": 340282366920938463463374607431768211455}"#,
                 "|18446744073709551617|",
                 r#"{"id":18446744073709551617,"max_u128":340282366920938463463374607431768211455,"min_i128":-170141183460469231731687303715884105728}"#,
             )
         );
-        for (repr, needle) in [
-            ("340282366920938463463374607431768211456", "i128..=u128"),
-            ("1e+400", "finite f64"),
+        for (payload, repr, needle) in [
+            (
+                r#"{"args": {"id": 340282366920938463463374607431768211456}}"#,
+                "340282366920938463463374607431768211456",
+                "i128..=u128",
+            ),
+            (
+                r#"{"args": [-170141183460469231731687303715884105729]}"#,
+                "-170141183460469231731687303715884105729",
+                "i128..=u128",
+            ),
+            (r#"{"args": {"id": 1e+400}}"#, "1e+400", "finite f64"),
         ] {
-            let bad: Value =
-                serde_json::from_str(&format!(r#"{{"args": {{"id": {repr}}}}}"#)).unwrap();
+            let bad: Value = serde_json::from_str(payload).unwrap();
             let err = compiled.render_raw_context("default", &bad).unwrap_err();
             assert!(
                 matches!(

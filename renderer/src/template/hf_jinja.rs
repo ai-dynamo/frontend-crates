@@ -20,16 +20,17 @@ use crate::PromptRenderError;
 /// (for example, [`Llama3DateTime`](crate::PromptContextMixin::Llama3DateTime)
 /// supplies `datetime`). Explicit JSON values, including `null` and `""`, win.
 ///
-/// The MiniJinja environment uses Python `str` formatting for floats, lists,
-/// and dictionaries during template interpolation and `|string`, and for list
-/// and dict arguments in `|format`. It provides the `format`, `string`, `trim`,
-/// `length`, `tojson`, and `fromjson` / `from_json` filters, `minijinja-contrib`'s
-/// `pycompat` methods with Python whitespace/line-break semantics, and the
-/// `raise_exception` and `strftime_now` functions. It translates
-/// executable `{% generation %}` / `{% endgeneration %}` to `{% with %}` /
-/// `{% endwith %}` and `.items()` to `|items`. It skips Dynamo's OpenAI request
-/// rewrites, load-time capability probes, and semantic patches for
-/// `EffortTemplate`, Gemma4, and MiniMax-M2.
+/// The MiniJinja environment uses `lstrip_blocks`/`trim_blocks` with
+/// auto-escaping disabled (`AutoEscape::None`), Python `str` formatting for
+/// floats, lists, and dictionaries during template interpolation and `|string`,
+/// and for list and dict arguments in `|format`. It provides the `format`,
+/// `string`, `trim`, `length`, `tojson`, and `fromjson` / `from_json` filters,
+/// `minijinja-contrib`'s `pycompat` methods with Python whitespace/line-break
+/// semantics, and the `raise_exception` and `strftime_now` functions. It
+/// translates executable `{% generation %}` / `{% endgeneration %}` to
+/// `{% with %}` / `{% endwith %}` and `.items()` to `|items`. It skips Dynamo's
+/// OpenAI request rewrites, load-time capability probes, and semantic patches
+/// for `EffortTemplate`, Gemma4, and MiniMax-M2.
 ///
 /// # Trust boundary
 ///

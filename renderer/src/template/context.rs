@@ -72,11 +72,12 @@ mod tests {
     #[test]
     fn root_iteration_appends_missing_fallbacks_in_caller_key_order() {
         let mixins = ContextMixins::new(&[PromptContextMixin::Llama3DateTime]);
-        for (input, expected) in [
-            (json!({"z": 1, "a": 2}), ["z", "a", "datetime"]),
+        for (input, expected, expect_none) in [
+            (json!({"z": 1, "a": 2}), ["z", "a", "datetime"], false),
             (
                 json!({"z": 1, "datetime": null, "a": 2}),
                 ["z", "datetime", "a"],
+                true,
             ),
         ] {
             let root = mixins
@@ -88,6 +89,12 @@ mod tests {
                 .map(|key| key.to_string())
                 .collect();
             assert_eq!(keys, expected);
+            let dt = root.get_attr("datetime").unwrap();
+            if expect_none {
+                assert!(dt.is_none(), "explicit null must not be overwritten: {dt}");
+            } else {
+                assert!(dt.as_str().is_some(), "missing datetime must use fallback");
+            }
         }
     }
 }
