@@ -76,8 +76,7 @@ pub enum ExifSources {
     ///
     /// A PNG or WebP block that starts with `Exif\0\0` gives no orientation.
     /// vllm-rs takes an orientation that its decoder cannot read as none,
-    /// which is [`ExifOptions::ignore_unreadable`]. For an ICO file it reads
-    /// the `eXIf` chunk of a PNG entry; this set reads none there.
+    /// which is [`ExifOptions::ignore_unreadable`].
     ///
     /// PNG and TIFF go through the same `image` call here. JPEG and WebP are
     /// read in place, by the rule of zune-jpeg and of image-webp; a test
@@ -129,9 +128,10 @@ pub struct OrientedDimensions {
 /// fetch. When the prefix ends inside the EXIF block, the result has
 /// `exif_cut_off` set and holds the stored size, whatever `ignore_unreadable`
 /// is, so that the caller can fetch more or settle for the stored size. A
-/// prefix that ends before a block starts gives the stored size with no
-/// sign: a PNG chunk after the pixel data, and the `EXIF` and `XMP ` chunks
-/// of a WebP, which follow the pixel data.
+/// prefix that ends before or inside a PNG chunk after the pixel data gives
+/// the stored size with no sign. A prefix that ends before the `EXIF` or
+/// `XMP ` chunk that a WebP header flags is an error, also with
+/// `ignore_unreadable`.
 ///
 /// A WebP `EXIF` chunk is read in place: a chunk that declares 4 GiB costs no
 /// allocation.
@@ -1352,6 +1352,28 @@ mod tests {
             Err(MmError::InvalidInput { .. })
         ));
         assert_eq!(orientation(&TOLERANT).unwrap(), Orientation::NoTransforms);
+    }
+
+    /// A WebP whose header flags an `EXIF` or `XMP ` chunk, cut before that
+    /// chunk: the image crate gives no size for it, so this is an error and
+    /// not the stored size, with every option set.
+    #[test]
+    fn a_webp_cut_before_its_flagged_chunk_is_an_error() {
+        for (flag, name, block) in [(0x08, b"EXIF", exif(6, false)), (0x04, b"XMP ", xmp(6))] {
+            let webp = webp_extended(flag, &[(name, &block)]);
+            let chunk = webp.windows(4).position(|w| w == name).unwrap();
+            assert_eq!(size(&webp, &STRICT), (2, 1));
+            for options in [STRICT, VLLM_RS, TOLERANT] {
+                assert!(matches!(
+                    dimensions_exif_transposed_with(&webp[..chunk], &options),
+                    Err(MmError::InvalidInput { .. })
+                ));
+            }
+            // Without the flag, the same prefix has the stored size.
+            let mut plain = webp[..chunk].to_vec();
+            plain[20] = 0;
+            assert_eq!(size(&plain, &STRICT), (1, 2));
+        }
     }
 
     /// A JPEG or a PNG cut before its pixel data has no size: an error, with

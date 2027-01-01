@@ -591,7 +591,6 @@ where the crate gives something else have a row and a reason
 - BMP: 16-bit fields, which the `image` crate rounds where Pillow truncates,
   and whose alpha mask Pillow ignores; gaps in RLE data; an 8-bit file with a
   black and white palette, which Pillow reads one bit per pixel.
-- PNM: RGB samples over 8 bits, which Pillow scales by `255 / maxval`.
 - TIFF: a file with no Orientation tag whose XMP tag names an orientation,
   which Pillow turns by.
 - Refused: a 4-bit BMP whose palette is the gray ramp. Pillow opens it in
@@ -725,8 +724,11 @@ image-webp, which allocates the declared size first.
 first 4 KiB of a ranged fetch. When the prefix ends inside a WebP `EXIF`
 chunk, it returns the stored size with `exif_cut_off` set, so a router can
 fetch more or settle for the stored size. `dimensions_exif_transposed`
-returns an error there that looks like a broken file. A JPEG or a PNG that
-ends before its pixel data has no size, which is an error from both.
+returns an error there that looks like a broken file. A prefix that ends
+before the `EXIF` or `XMP ` chunk that the header of a WebP flags is an error
+from both, also with `ignore_unreadable`: the `image` crate gives no size for
+it. A JPEG or a PNG that ends before its pixel data has no size, which is an
+error from both.
 
 ## 3. Python-parity map
 
@@ -751,7 +753,7 @@ Each item reproduces a specific Python behavior, most of them **bit-exactly**:
 | `image::decode::dimensions` | lazy `PIL.Image.open(...).size` | header-only probe |
 | `image::decode::decode_rgb_exif_transposed` | `PIL.ImageOps.exif_transpose(Image.open(...)).convert("RGB")` | opt-in EXIF orientation; caps checked against transposed dimensions before pixel decoding |
 | `image::decode::dimensions_exif_transposed` | EXIF-oriented `PIL.ImageOps.exif_transpose(Image.open(...)).size` | metadata-only oriented geometry for JPEG, PNG and WebP, without pixel decoding |
-| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.6) |
+| `image::decode::dimensions_exif_transposed_with` | `PIL.ImageOps.exif_transpose(Image.open(...)).size` with `ExifOptions::default()`; with `ExifSources::VllmRs`, the orientation that vllm-rs (vLLM 0.35.0) takes from the `image` crate's decoders | header-only, on a prefix too: it reports an EXIF block that the prefix cuts off (§2.7) |
 | `fetch::fetch_bytes` *(signatures only so far)* | `transformers.image_utils.load_image` (`requests` proxy + `NO_PROXY` semantics, source precedence) | optional trusted-source compatibility behavior, plus streaming byte caps; the protected untrusted-URL path is `fetch::MediaFetcher` |
 | `content_hash_bytes` | SGLang Rust tokenizer fallback | BLAKE3 over encoded bytes |
 | `content_hash_canonical_image` | Dynamo decoded-image identity | XXH3-64 over rank, dimensions, dtype, and contiguous RGB bytes |
