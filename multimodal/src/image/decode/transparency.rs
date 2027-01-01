@@ -236,6 +236,21 @@ pub(super) fn png_last_read<'a>(data: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8
     chunks.last().map(|chunk| chunk.data)
 }
 
+/// A PNG with `tRNS` chunks, written again without them, and `None` for a
+/// file with none. Pillow's ICO reader keeps no `transparency` entry of a
+/// PNG, so the PNG entry of an icon decodes as this file.
+pub(super) fn png_without_trns(data: &[u8]) -> Option<Vec<u8>> {
+    let (mut png, mut kept) = (Vec::new(), 0);
+    for chunk in png_chunks(data).filter(|chunk| chunk.name == b"tRNS") {
+        png.extend(&data[kept..chunk.span.start]);
+        kept = chunk.span.end;
+    }
+    (kept > 0).then(|| {
+        png.extend(&data[kept..]);
+        png
+    })
+}
+
 /// A palette PNG whose `tRNS` chunk the png crate does not read as Pillow
 /// reads it, written again so that it does. `None` for a file that needs no
 /// change: a file of another color type, and a file with one such chunk
@@ -594,6 +609,26 @@ mod tests {
             png_palette_trns_as_pillow(&file(3, &[&plte, &idat, &long, &iend])),
             Err(MmError::Unsupported { .. })
         ));
+    }
+
+    /// The PNG entry of an icon decodes without its `tRNS` chunks.
+    #[test]
+    fn a_png_is_written_again_without_its_trns_chunks() {
+        let plte = chunk(b"PLTE", &[1, 2, 3, 4, 5, 6]);
+        let (idat, iend) = (chunk(b"IDAT", b"pixels"), chunk(b"IEND", b""));
+        let (first, last) = (chunk(b"tRNS", &[0]), chunk(b"tRNS", &[255, 7]));
+        let text = chunk(b"tEXt", b"key\0text");
+        let plain = file(3, &[&plte, &text, &idat, &text, &iend]);
+        for chunks in [
+            [&plte, &first, &text, &idat, &text, &iend].as_slice(),
+            &[&first, &plte, &text, &idat, &last, &text, &iend],
+            &[&plte, &text, &idat, &text, &last, &iend],
+        ] {
+            let chunks: Vec<&[u8]> = chunks.iter().map(|chunk| chunk.as_slice()).collect();
+            let png = png_without_trns(&file(3, &chunks));
+            assert_eq!(png.as_deref(), Some(plain.as_slice()));
+        }
+        assert_eq!(png_without_trns(&plain), None);
     }
 
     /// In an animated PNG, Pillow reads the chunks up to the second frame.

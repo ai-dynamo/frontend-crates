@@ -7,7 +7,9 @@
 //! EXIF orientation. See [`decode_channels`] for the rule of each Pillow mode.
 
 use super::native::{gray_ramp, refuse_interlace_text};
-use super::transparency::{gif_transparent_index, png_last_read, png_palette_trns_as_pillow};
+use super::transparency::{
+    gif_transparent_index, png_last_read, png_palette_trns_as_pillow, png_without_trns,
+};
 use super::{
     DEFAULT_DECODE_BUDGET, DecodeLimits, ExifOptions, GifImage, dimensions, exif, format,
     ico_entry, invalid, jpeg_pixels, oriented_dimensions, refuse_pnm_forms, refuse_tiff_forms,
@@ -16,6 +18,7 @@ use super::{
 use crate::{MmError, Result};
 use image::metadata::Orientation;
 use image::{ColorType, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader};
+use std::borrow::Cow;
 use std::io::Cursor;
 use std::num::NonZeroU32;
 
@@ -251,8 +254,12 @@ pub struct DecodedImage {
 /// A TIFF, an ICO and a PNM are admitted as the `decode_rgb` functions admit
 /// them. An ICO gives the entry that Pillow opens: the largest, then the
 /// one of the lowest color depth. A PNG entry decodes by the PNG rules
-/// above, and an EXIF chunk inside it is not read, because Pillow keeps no
-/// EXIF of an icon. The TIFF and PNM forms that those functions refuse are
+/// above, but for two things that Pillow's ICO reader does not keep: its
+/// `tRNS` chunks, so a key or palette alpha gives no alpha channel, and
+/// its EXIF chunk, which is not read. A 32-bit bitmap entry has alpha in
+/// its pixels and in its 1-bit mask. Pillow takes the pixels when the
+/// directory entry says 32 bits, and the mask otherwise, and so does this
+/// function. The TIFF and PNM forms that those functions refuse are
 /// `Unsupported` here too: a TIFF with premultiplied alpha, a reversed fill
 /// order, planar layout, JPEG compression, CMYK or 16-bit `WhiteIsZero`, a
 /// PAM, and a PNM whose maxval is not 255. The pixels come from
@@ -271,7 +278,10 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
     let source_format = SourceFormat::of(format(data)?)?;
     // An ICO decodes as the entry that Pillow opens: a PNG, or an ICO that
     // holds that entry alone.
-    let entry = ico_entry(data)?;
+    let mut entry = ico_entry(data)?;
+    if let Cow::Owned(icon) = &mut entry {
+        ico_alpha_as_pillow(icon);
+    }
     let data = &*entry;
     let format = format(data)?;
     match format {
@@ -284,6 +294,12 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
     if format == ImageFormat::Png {
         refuse_interlace_text(data)?;
     }
+    // Pillow's ICO reader keeps no `transparency` entry of a PNG.
+    let opaque = match format {
+        ImageFormat::Png if source_format == SourceFormat::Ico => png_without_trns(data),
+        _ => None,
+    };
+    let data = opaque.as_deref().unwrap_or(data);
     // Pillow reads the last `tRNS` chunk of a palette PNG, wherever it is.
     let moved = match format {
         ImageFormat::Png => png_palette_trns_as_pillow(data)?,
@@ -397,6 +413,32 @@ fn transpose(
     let mut image: DynamicImage = image.ok_or_else(disagree)?;
     image.apply_orientation(orientation);
     Ok(image.into_bytes())
+}
+
+/// Leaves one source of alpha in the 32-bit bitmap of a one-entry icon
+/// (what `ico_entry` builds). Such a bitmap has alpha in its pixels and in
+/// the 1-bit mask after them. Pillow takes the pixels when the directory
+/// entry says 32 bits per pixel, and the mask otherwise (`IcoFile.frame` of
+/// Pillow 12.3). The image crate applies both, so this clears the one that
+/// Pillow does not read: the mask, or the alpha of the pixels.
+fn ico_alpha_as_pillow(icon: &mut [u8]) -> Option<()> {
+    // The bitmap header starts at byte 22: 32 bits per pixel, not compressed.
+    if icon.get(36..42)? != [32, 0, 0, 0, 0, 0] {
+        return None;
+    }
+    let field = |at: usize| Some(u32::from_le_bytes(*icon.get(at..)?.first_chunk()?) as usize);
+    // The height of the bitmap counts the rows of the mask too.
+    let (header, width, height) = (field(22)?, field(26)?, field(30)? / 2);
+    let pixels = 22usize.checked_add(header)?;
+    let mask = pixels.checked_add(width.checked_mul(height)?.checked_mul(4)?)?;
+    // Bytes 12 and 13 are the bits per pixel of the directory entry.
+    if icon[12..14] == [32, 0] {
+        icon.get_mut(mask..)?.fill(0);
+    } else {
+        let pixels = icon.get_mut(pixels..mask)?.chunks_exact_mut(4);
+        pixels.for_each(|pixel| pixel[3] = u8::MAX);
+    }
+    Some(())
 }
 
 /// The image crate's reader of `data` with `budget` as its allocation limit
@@ -1032,6 +1074,38 @@ mod tests {
             Err(MmError::Unsupported { message, .. })
                 if message.contains("more entries than the palette")
         ));
+    }
+
+    /// Pillow's ICO reader keeps no `transparency` entry of a PNG, and
+    /// reads the alpha of a 32-bit bitmap from one place. The table holds
+    /// Pillow's pixels for each file.
+    #[test]
+    fn an_icon_has_the_alpha_that_pillows_ico_reader_keeps() {
+        for (name, pixel_format) in [
+            ("png_entry_palette_trns_12x8.ico", PixelFormat::Rgb8),
+            ("png_entry_rgb_key_12x8.ico", PixelFormat::Rgb8),
+            ("png_entry_gray_key_12x8.ico", PixelFormat::L8),
+        ] {
+            let image = decode(&form(name)).unwrap();
+            assert_eq!(image.pixel_format, pixel_format, "{name}");
+        }
+        // Both bitmaps hold the alpha values 0, 60, 100, 127, 128, 200, 254
+        // and 255 in their pixels, and a mask that clears alpha up to 127.
+        let alpha = |name: &str| -> Vec<u8> {
+            let image = decode(&form(name)).unwrap();
+            assert_eq!(image.pixel_format, PixelFormat::Rgba8, "{name}");
+            image.pixels.chunks_exact(4).map(|p| p[3]).take(8).collect()
+        };
+        // The directory says 32 bits: the alpha of the pixels.
+        assert_eq!(
+            alpha("bmp32_entry_mask_16x16.ico"),
+            [0, 60, 100, 127, 128, 200, 254, 255]
+        );
+        // It says 24 bits: the mask.
+        assert_eq!(
+            alpha("bmp32_entry_mask_24_bits_16x16.ico"),
+            [0, 0, 0, 0, 255, 255, 255, 255]
+        );
     }
 
     /// Pillow reads palette alpha `FF* 00 FF* 0A` as one transparent entry,

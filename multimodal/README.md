@@ -647,8 +647,12 @@ abort.
 
 TIFF, ICO and PNM. `decode_channels` admits them as the `decode_rgb*`
 functions do. An ICO gives the entry that Pillow opens (the largest, then the
-one of the lowest color depth), and a PNG entry decodes by the PNG rules; an
-EXIF chunk inside it is not read, because Pillow keeps no EXIF of an icon.
+one of the lowest color depth), and a PNG entry decodes by the PNG rules, but
+for its `tRNS` and EXIF chunks: Pillow's ICO reader keeps neither, so a key
+or palette alpha gives no alpha channel and the image is not turned. A 32-bit
+bitmap entry has alpha in its pixels and in its 1-bit mask: Pillow takes the
+pixels when the directory entry says 32 bits and the mask otherwise, and so
+does `decode_channels`.
 The forms that those functions refuse are `Unsupported` here too: a TIFF with
 premultiplied alpha, a reversed fill order, planar layout, JPEG compression,
 CMYK or 16-bit `WhiteIsZero`, a PAM, and a PNM whose maxval is not 255. The

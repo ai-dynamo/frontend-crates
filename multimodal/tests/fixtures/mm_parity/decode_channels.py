@@ -300,6 +300,23 @@ def ico_of_png(data, width, height):
     return struct.pack("<HHH", 0, 1, 1) + entry + data
 
 
+def ico_of_bmp32(bits):
+    """An ICO with one 16x16 bitmap of 32 bits per pixel, whose directory
+    entry names `bits` per pixel. The alpha of the pixels runs through 0, 60,
+    100, 127, 128, 200, 254 and 255, and the 1-bit mask after the pixels
+    clears the pixels whose alpha is up to 127, as `icotool` writes it.
+    Pillow reads the alpha of the pixels when the entry says 32 bits, and the
+    mask otherwise."""
+    px = gradient(16, 16, 71, channels=4)
+    px[..., 3] = np.array([0, 60, 100, 127, 128, 200, 254, 255], dtype=np.uint8)[np.arange(256) % 8].reshape(16, 16)
+    header = struct.pack("<IiiHHIIiiII", 40, 16, 32, 1, 32, 0, 0, 0, 0, 0, 0)
+    rows = px[::-1, :, [2, 1, 0, 3]].tobytes()
+    mask = b"".join(np.packbits(row).tobytes() + bytes(2) for row in (px[::-1, :, 3] <= 127))
+    data = header + rows + mask
+    entry = struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, bits, len(data), 22)
+    return struct.pack("<HHH", 0, 1, 1) + entry + data
+
+
 def animated_png(between=(), after=()):
     """An animated PNG of two frames, with the chunks `between` the pixel
     data and the second frame, and the chunks `after` the frames. Pillow
@@ -712,6 +729,20 @@ FILES = {
     ),
     # Pillow keeps no EXIF of an icon: the entry is a PNG with an eXIf chunk.
     "png_entry_exif6_12x8.ico": lambda: ico_of_png(exif_png(6), 12, 8),
+    # It keeps no transparency entry either: a PNG entry with palette alpha,
+    # with an RGB key and with a gray key.
+    "png_entry_palette_trns_12x8.ico": lambda: ico_of_png(palette_png(4, 72, trns=[0, 128, 255, 7]), 12, 8),
+    "png_entry_rgb_key_12x8.ico": lambda: ico_of_png(
+        png(gradient(12, 8, 34) // 128 * 128, 8, 2, before=[(b"tRNS", struct.pack(">3H", 128, 0, 128))]), 12, 8
+    ),
+    "png_entry_gray_key_12x8.ico": lambda: ico_of_png(
+        png(np.full((8, 12, 1), 7) + (np.arange(12)[None, :, None] % 2) * 40, 8, 0, before=[(b"tRNS", b"\x00\x07")]),
+        12,
+        8,
+    ),
+    # A 32-bit bitmap entry with alpha in its pixels and in its mask.
+    "bmp32_entry_mask_16x16.ico": lambda: ico_of_bmp32(32),
+    "bmp32_entry_mask_24_bits_16x16.ico": lambda: ico_of_bmp32(24),
     "bilevel_12x8.pbm": pbm,
     "gray_12x8.pgm": lambda: pnm("P5", 12, 8, 255, gradient(12, 8, 48)[..., 0].tobytes()),
     "gray16_12x8.pgm": lambda: pnm("P5", 12, 8, 65535, noise16(12, 8, 1, 49).astype(">u2").tobytes()),
