@@ -34,10 +34,10 @@ Clips:
   as references. Frame i is solid grey `edit_grey(i)`. Both come from the
   ffmpeg CLI, whose MP4 muxer writes the edit lists;
 * vp9_late_start.webm, vp9_short_duration.webm, vp9_cut_one.mp4,
-  vp9_uneven_early.webm and vp9_uneven_gap.webm are 32x32 clips of FFmpeg's
-  `testsrc2` whose container counts other frames than the video shows (see
-  `write_container_counts`): vLLM's loader takes the container's count
-  unless OpenCV can present fewer frames by two or more;
+  vp9_cut_inside.mp4, vp9_uneven_early.webm and vp9_uneven_gap.webm are 32x32
+  clips of FFmpeg's `testsrc2` whose container counts other frames than the
+  video shows (see `write_container_counts`): vLLM's loader takes the
+  container's count unless OpenCV can present fewer frames by two or more;
 * vp9_709.webm and h264_709.mp4 are two frames of `COLOR_709` encoded with the
   BT.709 matrix (limited range) and tagged BT.709, which the decoder must
   honour (read as BT.601 the colour shifts visibly);
@@ -250,7 +250,11 @@ def write_container_counts(here: Path) -> None:
       rewritten to 0.5 s, so the count is 5;
     * vp9_cut_one.mp4: seven frames behind one key frame, cut at 0.1 s
       without re-encoding. The edit list hides the first sample, and the
-      sample tables still list 7.
+      sample tables still list 7;
+    * vp9_cut_inside.mp4: twelve frames behind one key frame, cut at 0.35 s
+      without re-encoding. The edit list starts inside the fourth frame.
+      FFmpeg drops a frame that starts before the edit, so eight frames
+      show, and the sample tables still list 12.
 
     Two clips have forty frames at uneven times, with a key frame every five
     and a declared rate of 10 fps. OpenCV numbers the frames it can present
@@ -283,6 +287,16 @@ def write_container_counts(here: Path) -> None:
         subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-ss", "0.1", "-i", str(full), "-c", "copy",
              "-fflags", "+bitexact", str(here / "vp9_cut_one.mp4")],
+            check=True,
+        )
+        longer = Path(tmp) / "longer.mp4"
+        subprocess.run(
+            [*source, "-frames:v", "12", *vp9, "-g", "100", "-strict", "-2", str(longer)],
+            check=True,
+        )
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-ss", "0.35", "-i", str(longer), "-c", "copy",
+             "-fflags", "+bitexact", str(here / "vp9_cut_inside.mp4")],
             check=True,
         )
     uneven = [

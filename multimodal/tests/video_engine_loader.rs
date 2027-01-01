@@ -94,7 +94,7 @@ fn loader_facts_are_what_the_engines_libraries_report() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(table.lines().count(), 84);
+    assert_eq!(table.lines().count(), 86);
 }
 
 /// The frame rate is FFmpeg's reduced `avg_frame_rate`, the ticks are the
@@ -246,6 +246,10 @@ fn the_vllm_loader_keeps_the_frames_vllm_keeps() {
 ///   `Duration` counts from 0, so OpenCV counts 0.7 s x 10 = 7.
 /// * `vp9_cut_one.mp4`: seven samples, of which the edit list cuts one.
 ///   OpenCV counts the samples.
+/// * `vp9_cut_inside.mp4`: twelve samples behind an edit list that starts
+///   0.35 s in, inside the fourth frame. FFmpeg drops a frame that starts
+///   before the edit, so eight frames show, the first of them the fifth
+///   sample. OpenCV can present 8 of the 12 it counts, so vLLM takes 8.
 /// * `vp9_short_duration.webm`: six frames in a Segment `Duration` of 0.5 s.
 ///   OpenCV counts 5, and vLLM never asks for the sixth.
 ///
@@ -275,7 +279,7 @@ fn the_frame_count_and_the_frames_kept_are_vllms() {
         &'static [u64],
         u64,
     );
-    let cases: [Case; 15] = [
+    let cases: [Case; 18] = [
         (
             "vp9_late_start.webm",
             6,
@@ -323,6 +327,30 @@ fn the_frame_count_and_the_frames_kept_are_vllms() {
             (7, 0.7),
             &[0, 3],
             13_451_369_579_490_228_220,
+        ),
+        (
+            "vp9_cut_inside.mp4",
+            8,
+            none,
+            (8, 0.8),
+            &[0, 1, 2, 3, 4, 5, 6, 7],
+            18_439_226_559_616_184_012,
+        ),
+        (
+            "vp9_cut_inside.mp4",
+            8,
+            three,
+            (8, 0.8),
+            &[0, 3, 7],
+            1_877_584_146_788_991_102,
+        ),
+        (
+            "vp9_cut_inside.mp4",
+            8,
+            five_fps,
+            (8, 0.8),
+            &[0, 2, 4, 7],
+            6_030_852_238_683_056_083,
         ),
         (
             "vp9_short_duration.webm",

@@ -50,6 +50,8 @@ vp9_709.webm opencv 2 10.0 0.2
 vp9_709.webm torchcodec 2 10.0 0.2
 vp9_altref.webm opencv 20 10.0 2.0
 vp9_altref.webm torchcodec 20 10.0 2.0
+vp9_cut_inside.mp4 opencv 8 10.0 0.8
+vp9_cut_inside.mp4 torchcodec 8 10.0 0.8
 vp9_cut_one.mp4 opencv 7 10.0 0.7
 vp9_cut_one.mp4 torchcodec 6 10.0 0.6
 vp9_duration_after.webm opencv 10 10.0 1.0

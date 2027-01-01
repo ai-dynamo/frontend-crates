@@ -54,8 +54,10 @@
 //! Times are player times: the first shown frame is at
 //! [`VideoInfo::start_time`], which an MP4 edit list's delay or a WebM /
 //! Matroska clip's first timestamp sets. An MP4 edit list also hides the
-//! frames it cuts; one that a player would have to seek within (rows that go
-//! back, repeat or skip media, or a rate other than 1) is refused.
+//! frames it cuts, a frame that starts before the edit among them, as
+//! FFmpeg's demuxer drops it; one that a player would have to seek within
+//! (rows that go back, repeat or skip media, or a rate other than 1) is
+//! refused.
 //!
 //! A host that decodes for an engine's worker keeps the frames the engine's
 //! own video loader would keep. [`VideoInfo::loader_facts`] gives the frame

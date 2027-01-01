@@ -1120,23 +1120,22 @@ impl Movie {
                 |&j| i128::from(self.samples[j].cts),
             );
             let (start, end) = (i128::from(sample.cts) * movie, next * movie);
-            // Durations in the movie timescale are rounded, so a sliver of a
-            // frame (one movie tick or less) at an edge does not show it,
-            // unless it is the whole frame or the whole window.
+            // A frame that starts before the window does not show, however
+            // much of it lies inside: FFmpeg's demuxer drops a sample whose
+            // time is before the edit's media time, so no engine's loader
+            // returns it. A frame that starts inside shows. Durations in the
+            // movie timescale are rounded, so a sliver of it (one movie tick
+            // or less) before the window's end does not show it, unless it
+            // is the whole frame or the whole window.
             let overlap = end.min(until) - start.max(from);
             let whole = overlap == end - start || overlap == until - from;
-            let shown = overlap > 0 && (overlap > media || whole);
+            let shown = start >= from && overlap > 0 && (overlap > media || whole);
             if shown {
                 end_shown = end_shown.max(end.min(until));
             }
             let sample = &mut self.samples[i];
             sample.shown = shown;
-            let cts = if shown {
-                sample.cts.max(window.start)
-            } else {
-                sample.cts
-            };
-            sample.cts = cts.checked_sub(window.start).ok_or_else(overflow)?;
+            sample.cts = sample.cts.checked_sub(window.start).ok_or_else(overflow)?;
         }
         // Time starts at the first shown frame: at the window's start, unless
         // the window starts before the media does.
