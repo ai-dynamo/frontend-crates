@@ -4,7 +4,7 @@
 //! The EXIF orientation of an image under [`ExifOptions`]: which EXIF data
 //! counts, what an unreadable one means, and whether the input cut it off.
 
-use super::transparency::{png_chunks, png_last_chunk};
+use super::transparency::{png_chunks, png_last_read};
 use super::{
     format, invalid, jpeg_app1_segments, jpeg_exif_segments, oriented_dimensions, png_exif,
     stored_dimensions,
@@ -28,7 +28,9 @@ pub enum ExifSources {
     ///   joined in file order.
     /// - PNG: the last `eXIf` chunk of the file, before or after the pixel
     ///   data. Without one, the legacy `Raw profile type exif` text chunk
-    ///   (tEXt or zTXt), before or after the pixel data.
+    ///   (tEXt or zTXt), before or after the pixel data. In an animated PNG,
+    ///   Pillow stops at the second frame, so an `eXIf` chunk or an XMP
+    ///   packet after the frames does not count.
     /// - WebP: the first `EXIF` chunk.
     ///
     /// A PNG or WebP block may start with the `Exif\0\0` of a JPEG segment.
@@ -179,8 +181,8 @@ pub(super) fn read(data: &[u8], format: ImageFormat, options: &ExifOptions) -> R
         }
         // Pillow reads the chunks after the pixel data too, and the last
         // `eXIf` chunk of the file wins.
-        ImageFormat::Png if pillow => match png_last_chunk(data, b"eXIf") {
-            Some((exif, _)) => Ok(Some(Cow::Borrowed(exif))),
+        ImageFormat::Png if pillow => match png_last_read(data, b"eXIf") {
+            Some(exif) => Ok(Some(Cow::Borrowed(exif))),
             None => png_exif(data).map(|exif| exif.map(Cow::Owned)),
         },
         ImageFormat::Png => image_crate_exif(data, format).map(|exif| exif.map(Cow::Owned)),

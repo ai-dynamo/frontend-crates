@@ -592,6 +592,8 @@ where the crate gives something else have a row and a reason
   and whose alpha mask Pillow ignores; gaps in RLE data; an 8-bit file with a
   black and white palette, which Pillow reads one bit per pixel.
 - PNM: RGB samples over 8 bits, which Pillow scales by `255 / maxval`.
+- TIFF: a file with no Orientation tag whose XMP tag names an orientation,
+  which Pillow turns by.
 - Refused: a 4-bit BMP whose palette is the gray ramp. Pillow opens it in
   mode `L` with a decoder that takes a byte per pixel, so its `load()` fails,
   or, for a file up to four pixels wide, gives other pixels.
@@ -602,7 +604,9 @@ where the crate gives something else have a row and a reason
   and TGA.
 
 A palette PNG takes its alpha from the last `tRNS` chunk of the file, before
-or after IDAT, as Pillow does.
+or after IDAT, as Pillow does. In an animated PNG, Pillow reads the chunks up
+to the second frame, so a `tRNS`, `eXIf` or XMP chunk after the frames does
+not count.
 
 Two PNG forms that Pillow reads otherwise than the file says:
 

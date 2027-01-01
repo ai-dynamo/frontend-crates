@@ -7,7 +7,7 @@
 //! EXIF orientation. See [`decode_channels`] for the rule of each Pillow mode.
 
 use super::native::{gray_ramp, refuse_interlace_text};
-use super::transparency::{gif_transparent_index, png_last_chunk, png_palette_trns_as_pillow};
+use super::transparency::{gif_transparent_index, png_last_read, png_palette_trns_as_pillow};
 use super::{
     DEFAULT_DECODE_BUDGET, DecodeLimits, ExifOptions, GifImage, dimensions, exif, format,
     ico_entry, invalid, jpeg_pixels, oriented_dimensions, refuse_pnm_forms, refuse_tiff_forms,
@@ -224,13 +224,15 @@ pub struct DecodedImage {
 /// | BMP | `RGBA` with an alpha mask; `1` or `L` when the palette is black and white or the gray ramp, else `P`; else `RGB`. A 4-bit file with the gray ramp is `Unsupported`: Pillow opens it in mode `L` and then fails to load it, or misreads it |
 ///
 /// A PNG `tRNS` chunk counts wherever it is in the file, before or after the
-/// pixel data, and the last one wins, as in Pillow. For a palette whose last
-/// `tRNS` chunk is not the only one before the pixel data, the decoder reads
-/// a copy of the file with that chunk moved there: the copy has the size of
-/// the encoded file, and `decode_budget` does not count it. Such a chunk with
-/// more entries than the palette is `Unsupported`. JPEG, WebP and GIF use the
-/// decoders of `decode_rgb` (libjpeg-turbo, libwebp, the gif crate), and PNG
-/// and BMP pixels come from `image::ImageReader::decode`.
+/// pixel data, and the last one wins, as in Pillow. In an animated PNG,
+/// Pillow reads the chunks up to the second frame, and a chunk after the
+/// frames does not count. For a palette whose last `tRNS` chunk is not the
+/// only one before the pixel data, the decoder reads a copy of the file with
+/// that chunk moved there: the copy has the size of the encoded file, and
+/// `decode_budget` does not count it. Such a chunk with more entries than
+/// the palette is `Unsupported`. JPEG, WebP and GIF use the decoders of
+/// `decode_rgb` (libjpeg-turbo, libwebp, the gif crate), and PNG and BMP
+/// pixels come from `image::ImageReader::decode`.
 ///
 /// Two PNG forms that Pillow reads otherwise than the file says:
 ///
@@ -497,7 +499,7 @@ fn pillow_gif(data: &[u8]) -> Result<(GifImage<'_>, PixelFormat)> {
 /// decodes it to. The image crate's decoder read the header, so both bytes
 /// are there.
 fn png_format(data: &[u8], decoded: ColorType) -> PixelFormat {
-    let key = || png_last_chunk(data, b"tRNS").is_some();
+    let key = || png_last_read(data, b"tRNS").is_some();
     match (data[25], data[24]) {
         (0, _) if key() => PixelFormat::La8,
         (0, _) => PixelFormat::L8,
@@ -528,7 +530,7 @@ fn png_pixels(image: DynamicImage, data: &[u8], pixel_format: PixelFormat) -> Re
         None => image.into_bytes(),
     };
     let key = match color_type {
-        0 | 2 => png_last_chunk(data, b"tRNS").map(|(key, _)| key),
+        0 | 2 => png_last_read(data, b"tRNS"),
         _ => None,
     };
     if let Some(key) = key {

@@ -300,6 +300,30 @@ def ico_of_png(data, width, height):
     return struct.pack("<HHH", 0, 1, 1) + entry + data
 
 
+def animated_png(between=(), after=()):
+    """An animated PNG of two frames, with the chunks `between` the pixel
+    data and the second frame, and the chunks `after` the frames. Pillow
+    reads the chunks of the first frame up to the second frame."""
+    def frame(sequence):
+        return png_chunk(b"fcTL", struct.pack(">IIIIIHHBB", sequence, 12, 8, 0, 0, 1, 10, 0, 0))
+
+    def rows(seed):
+        return zlib.compress(b"".join(b"\x00" + row.tobytes() for row in gradient(12, 8, seed)))
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 12, 8, 8, 2, 0, 0, 0))
+        + png_chunk(b"acTL", struct.pack(">II", 2, 0))
+        + frame(0)
+        + png_chunk(b"IDAT", rows(81))
+        + b"".join(png_chunk(tag, data) for tag, data in between)
+        + frame(1)
+        + png_chunk(b"fdAT", struct.pack(">I", 2) + rows(82))
+        + b"".join(png_chunk(tag, data) for tag, data in after)
+        + png_chunk(b"IEND", b"")
+    )
+
+
 def riff_chunk(tag, data):
     return tag + struct.pack("<I", len(data)) + data + bytes(len(data) & 1)
 
@@ -659,6 +683,12 @@ FILES = {
     "xmp6_compressed_12x8.png": lambda: png(
         gradient(12, 8, 66), 8, 2, before=[(b"iTXt", xmp_text(xmp(6), compress=True))]
     ),
+    # An animated PNG: an eXIf chunk between the pixel data and the second
+    # frame, which Pillow reads, and an eXIf chunk and an XMP packet after
+    # the frames, which it does not read.
+    "animated_exif6_before_second_frame_12x8.png": lambda: animated_png(between=[(b"eXIf", tiff_exif(6))]),
+    "animated_exif6_after_frames_12x8.png": lambda: animated_png(after=[(b"eXIf", tiff_exif(6))]),
+    "animated_xmp8_after_frames_12x8.png": lambda: animated_png(after=[(b"iTXt", xmp_text(xmp(8)))]),
     # TIFF, ICO and PNM, which the crate decodes as its `decode_rgb` functions
     # do, and QOI, which it does not decode.
     "gray_12x8.tiff": lambda: tiff("L"),
@@ -674,6 +704,8 @@ FILES = {
     "deflate_12x8.tiff": lambda: tiff("RGB", compression="tiff_adobe_deflate"),
     "orientation6_12x8.tiff": lambda: tiff("RGB", tiffinfo={274: 6}),
     "orientation3_gray_12x8.tiff": lambda: tiff("L", tiffinfo={274: 3}),
+    # No Orientation tag, and an XMP tag whose packet names an orientation.
+    "xmp6_12x8.tiff": lambda: tiff("RGB", tiffinfo={700: xmp(6)}),
     "png_entry_16x16.ico": lambda: encode(picture("RGBA", 16, 16, 46), "ICO", sizes=[(16, 16)]),
     "bmp_entry_16x16.ico": lambda: encode(
         picture("RGBA", 16, 16, 47), "ICO", sizes=[(16, 16)], bitmap_format="bmp"
@@ -839,6 +871,11 @@ DIVERGES = {
     "images/two_color_8bit_40x30.bmp": (
         BOTH,
         "Pillow reads an 8-bit BMP with a black and white palette as mode 1, one bit per pixel",
+    ),
+    "decode_channels/xmp6_12x8.tiff": (
+        BOTH,
+        "Pillow turns a TIFF with no Orientation tag by the tiff:Orientation of its XMP tag; the crate reads "
+        "the Orientation tag alone, as its decode_rgb functions do",
     ),
 }
 

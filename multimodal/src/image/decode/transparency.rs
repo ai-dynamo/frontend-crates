@@ -187,10 +187,18 @@ pub(super) struct PngChunk<'a> {
     span: std::ops::Range<usize>,
 }
 
-/// The chunks of a PNG in file order, up to IEND or to the first chunk that
-/// the file cuts off.
+/// The chunks of a PNG in file order, as far as Pillow reads them for the
+/// first frame (`PngImageFile.load_end` of Pillow 12.3): up to IEND, to the
+/// first chunk that the file cuts off, or, in an animated PNG, to the frame
+/// control chunk of the second frame. A PNG is animated for Pillow when one
+/// `acTL` chunk before the pixel data names its frames, and they are more
+/// than one, or the pixel data is no frame of the animation (no `fcTL`
+/// chunk before it).
 pub(super) fn png_chunks(data: &[u8]) -> impl Iterator<Item = PngChunk<'_>> {
     let mut at = Some(8usize);
+    // The frames that `acTL` names, whether a frame came before the pixel
+    // data, and whether the pixel data came.
+    let (mut frames, mut frame, mut pixels) = (None, false, false);
     std::iter::from_fn(move || {
         let start = at.take()?;
         let head = data.get(start..start.checked_add(8)?)?;
@@ -201,12 +209,31 @@ pub(super) fn png_chunks(data: &[u8]) -> impl Iterator<Item = PngChunk<'_>> {
             data: data.get(start + 8..end)?.get(..size)?,
             span: start..end,
         };
-        if chunk.name == b"IEND" {
-            return None;
+        match chunk.name {
+            b"IEND" => return None,
+            b"IDAT" => pixels = true,
+            // A second chunk, or a count of zero or above 2^31, is no
+            // animation for Pillow.
+            b"acTL" if !pixels => {
+                let named = chunk
+                    .data
+                    .first_chunk()
+                    .map(|count| u32::from_be_bytes(*count));
+                frames = named.filter(|count| frames.is_none() && (1..=1 << 31).contains(count));
+            }
+            b"fcTL" if !pixels => frame = true,
+            b"fcTL" if frames.is_some_and(|count| count > 1 || !frame) => return None,
+            _ => {}
         }
         at = Some(end);
         Some(chunk)
     })
+}
+
+/// The data of the last `tag` chunk among [`png_chunks`].
+pub(super) fn png_last_read<'a>(data: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
+    let chunks = png_chunks(data).filter(|chunk| chunk.name == tag);
+    chunks.last().map(|chunk| chunk.data)
 }
 
 /// A palette PNG whose `tRNS` chunk the png crate does not read as Pillow
@@ -475,6 +502,21 @@ mod tests {
         }
     }
 
+    /// A chunk of a PNG. No reader of these tests checks the CRC.
+    fn chunk(name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+        chunk.extend(name);
+        chunk.extend(data);
+        chunk.extend([0; 4]);
+        chunk
+    }
+
+    /// A PNG header of color type `color`, then the chunks.
+    fn file(color: u8, chunks: &[&[u8]]) -> Vec<u8> {
+        let header = chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, color, 0, 0, 0]);
+        [b"\x89PNG\r\n\x1a\n".as_slice(), &header, &chunks.concat()].concat()
+    }
+
     /// Only a palette PNG whose last `tRNS` chunk is not the one chunk before
     /// IDAT is written again, with that chunk alone before IDAT.
     #[test]
@@ -552,6 +594,42 @@ mod tests {
             png_palette_trns_as_pillow(&file(3, &[&plte, &idat, &long, &iend])),
             Err(MmError::Unsupported { .. })
         ));
+    }
+
+    /// In an animated PNG, Pillow reads the chunks up to the second frame.
+    /// Pillow 12.3.0 turns an image by an `eXIf` chunk in the places that
+    /// are read here, and not by one in the other places.
+    #[test]
+    fn the_chunks_of_an_animated_png_end_at_its_second_frame() {
+        let actl = |frames: u32| chunk(b"acTL", &[frames.to_be_bytes(), [0; 4]].concat());
+        let (fctl, fdat) = (chunk(b"fcTL", &[0; 26]), chunk(b"fdAT", b"frame"));
+        let (idat, iend) = (chunk(b"IDAT", b"pixels"), chunk(b"IEND", b""));
+        let exif = chunk(b"eXIf", b"exif");
+        let read = |chunks: &[&Vec<u8>]| {
+            let chunks: Vec<&[u8]> = chunks.iter().map(|chunk| chunk.as_slice()).collect();
+            png_last_read(&file(2, &chunks), b"eXIf").is_some()
+        };
+        let two = actl(2);
+        // Before the pixel data, and between it and the second frame.
+        assert!(read(&[&two, &exif, &fctl, &idat, &fctl, &fdat, &iend]));
+        assert!(read(&[&two, &fctl, &idat, &exif, &fctl, &fdat, &iend]));
+        // After the frames.
+        assert!(!read(&[&two, &fctl, &idat, &fctl, &fdat, &exif, &iend]));
+        // The pixel data is no frame: the first `fcTL` after it ends the read,
+        // also when the animation has one frame.
+        assert!(!read(&[&two, &idat, &fctl, &fdat, &exif, &iend]));
+        assert!(!read(&[&actl(1), &idat, &fctl, &fdat, &exif, &iend]));
+        // No animation for Pillow: one frame that is the pixel data, no
+        // frames, too many, two `acTL` chunks, and one after the pixel data.
+        assert!(read(&[&actl(1), &fctl, &idat, &fctl, &fdat, &exif, &iend]));
+        assert!(read(&[&actl(0), &fctl, &idat, &fctl, &fdat, &exif, &iend]));
+        let many = actl(0x8000_0001);
+        assert!(read(&[&many, &fctl, &idat, &fctl, &fdat, &exif, &iend]));
+        assert!(read(&[
+            &two, &two, &fctl, &idat, &fctl, &fdat, &exif, &iend
+        ]));
+        assert!(read(&[&fctl, &idat, &two, &fctl, &fdat, &exif, &iend]));
+        assert!(read(&[&idat, &fctl, &fdat, &exif, &iend]));
     }
 
     fn png(
