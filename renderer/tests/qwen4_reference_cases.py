@@ -310,7 +310,7 @@ def chat_cases():
         "def merge(a, b):\n    if a is None:\n        return b\n\n    # 合并\n"
         "    return {'k': [1, 2, 3], \"s\": f\"{a!r}\"}\n\n\n```rust\nfn main() {}\n```\n"
     )])  # fmt: skip
-    # Longer than the 25,000-character run limit (see `run_pieces`).
+    # Longer than the 25,000-character run limit of the Kimi tokenizer.
     add("long_runs", [user("a" * 30001), user("x" + " " * 30001 + "y"), user("\n" * 26000)])
     return cases
 
@@ -346,10 +346,10 @@ def text_cases():
 
 
 # The Rust tokenizer encodes a whitespace or non-whitespace run in pieces of at most this
-# many characters, because tiktoken's time grows with the square of one long piece. The
+# many characters, because the split regex fails on a match of about 1,000,000. The
 # reference tokenizer has no such limit, so its ids are taken piece by piece: they differ
 # from encoding a segment whole only where a run is longer than the limit.
-MAX_RUN_CHARS = 25_000
+MAX_RUN_CHARS = 400_000
 
 
 def run_pieces(text):
