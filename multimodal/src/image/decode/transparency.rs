@@ -100,7 +100,7 @@ fn png_key(data: &[u8]) -> Result<Option<Option<[u8; 3]>>> {
     decoder.set_ignore_iccp_chunk(true);
     let reader = decoder.read_info().map_err(invalid("png probe failed"))?;
     let info = reader.info();
-    let Some((trns, before_idat)) = png_trns_chunk(data) else {
+    let Some((trns, before_idat)) = png_last_chunk(data, b"tRNS") else {
         return Ok(None);
     };
     // The png crate reads only a tRNS chunk before IDAT, and Pillow the last one.
@@ -157,8 +157,9 @@ fn png_key(data: &[u8]) -> Result<Option<Option<[u8; 3]>>> {
     })
 }
 
-/// The data of the last tRNS chunk, and whether it comes before IDAT.
-fn png_trns_chunk(data: &[u8]) -> Option<(&[u8], bool)> {
+/// The data of the last `tag` chunk of a PNG, and whether it comes before
+/// IDAT. Pillow reads the chunks after IDAT too, and the last one wins.
+pub(super) fn png_last_chunk<'a>(data: &'a [u8], tag: &[u8; 4]) -> Option<(&'a [u8], bool)> {
     let mut rest = data.get(8..)?;
     let (mut before_idat, mut last) = (true, None);
     while let Some((head, body)) = rest.split_at_checked(8) {
@@ -166,8 +167,8 @@ fn png_trns_chunk(data: &[u8]) -> Option<(&[u8], bool)> {
         let Some(chunk) = body.get(..size) else { break };
         match &head[4..] {
             b"IDAT" => before_idat = false,
-            b"tRNS" => last = Some((chunk, before_idat)),
             b"IEND" => break,
+            name if name == tag => last = Some((chunk, before_idat)),
             _ => {}
         }
         let Some(next) = body.get(size.saturating_add(4)..) else {
@@ -176,6 +177,113 @@ fn png_trns_chunk(data: &[u8]) -> Option<(&[u8], bool)> {
         rest = next;
     }
     last
+}
+
+/// A chunk of a PNG: its name, its data, and where the whole chunk (length,
+/// name, data and CRC) is in the file.
+pub(super) struct PngChunk<'a> {
+    pub(super) name: &'a [u8],
+    pub(super) data: &'a [u8],
+    span: std::ops::Range<usize>,
+}
+
+/// The chunks of a PNG in file order, as far as Pillow reads them for the
+/// first frame (`PngImageFile.load_end` of Pillow 12.3): up to IEND, to the
+/// first chunk that the file cuts off, or, in an animated PNG, to the frame
+/// control chunk of the second frame. A PNG is animated for Pillow when one
+/// `acTL` chunk before the pixel data names its frames, and they are more
+/// than one, or the pixel data is no frame of the animation (no `fcTL`
+/// chunk before it).
+pub(super) fn png_chunks(data: &[u8]) -> impl Iterator<Item = PngChunk<'_>> {
+    let mut at = Some(8usize);
+    // The frames that `acTL` names, whether a frame came before the pixel
+    // data, and whether the pixel data came.
+    let (mut frames, mut frame, mut pixels) = (None, false, false);
+    std::iter::from_fn(move || {
+        let start = at.take()?;
+        let head = data.get(start..start.checked_add(8)?)?;
+        let size = u32::from_be_bytes(*head.first_chunk()?) as usize;
+        let end = start.checked_add(12)?.checked_add(size)?;
+        let chunk = PngChunk {
+            name: &head[4..],
+            data: data.get(start + 8..end)?.get(..size)?,
+            span: start..end,
+        };
+        match chunk.name {
+            b"IEND" => return None,
+            b"IDAT" => pixels = true,
+            // A second chunk, or a count of zero or above 2^31, is no
+            // animation for Pillow.
+            b"acTL" if !pixels => {
+                let named = chunk
+                    .data
+                    .first_chunk()
+                    .map(|count| u32::from_be_bytes(*count));
+                frames = named.filter(|count| frames.is_none() && (1..=1 << 31).contains(count));
+            }
+            b"fcTL" if !pixels => frame = true,
+            b"fcTL" if frames.is_some_and(|count| count > 1 || !frame) => return None,
+            _ => {}
+        }
+        at = Some(end);
+        Some(chunk)
+    })
+}
+
+/// The data of the last `tag` chunk among [`png_chunks`].
+pub(super) fn png_last_read<'a>(data: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
+    let chunks = png_chunks(data).filter(|chunk| chunk.name == tag);
+    chunks.last().map(|chunk| chunk.data)
+}
+
+/// The alpha of the 256 palette entries as Pillow reads the `tRNS` chunks
+/// of a palette PNG (`PngImagePlugin.chunk_tRNS` of Pillow 12.3), and `None`
+/// for a file with no such chunk. The last chunk counts, before or after
+/// the pixel data, and before or after `PLTE`. Its bytes are the alpha of
+/// the entries from the first on, and the other entries are opaque, also
+/// the ones past the end of `PLTE`. An empty chunk leaves every entry
+/// opaque, and the image still has alpha.
+///
+/// The bytes `FF* 00 FF*` are one transparent entry for Pillow. Its pattern
+/// for that form, `^\xff*\x00\xff*$`, also matches before a final newline
+/// byte, so `FF* 00 FF* 0A` is that one entry too, and the entry whose
+/// alpha byte is 10 is opaque.
+///
+/// `InvalidInput` for a chunk that names an entry past 256, which Pillow
+/// fails to load.
+pub(super) fn png_palette_alpha(data: &[u8]) -> Result<Option<[u8; 256]>> {
+    let Some(trns) = png_last_read(data, b"tRNS") else {
+        return Ok(None);
+    };
+    let mut alpha = [u8::MAX; 256];
+    let past = || MmError::invalid_input("png: a tRNS chunk names a palette entry past 256");
+    // `FF* 00 FF*`, with or without the final newline byte.
+    let one = trns.strip_suffix(b"\n").unwrap_or(trns);
+    let others = one.iter().filter(|&&alpha| alpha != u8::MAX).count();
+    match one
+        .iter()
+        .position(|&alpha| alpha == 0)
+        .filter(|_| others == 1)
+    {
+        Some(transparent) => *alpha.get_mut(transparent).ok_or_else(past)? = 0,
+        None => (alpha.get_mut(..trns.len()).ok_or_else(past)?).copy_from_slice(trns),
+    }
+    Ok(Some(alpha))
+}
+
+/// A PNG with `tRNS` chunks, written again without them, and `None` for a
+/// file with none. Pillow's ICO reader keeps no `transparency` entry of a
+/// PNG, so the PNG entry of an icon decodes as this file.
+pub(super) fn png_without_trns(data: &[u8]) -> Option<Vec<u8>> {
+    let (mut png, mut kept) = (Vec::new(), 0);
+    for chunk in png_chunks(data).filter(|chunk| chunk.name == b"tRNS") {
+        png.extend(&data[kept..chunk.span.start]);
+        kept = chunk.span.end;
+    }
+    (kept > 0).then(|| {
+        png.extend(&data[kept..]);
+        png
+    })
 }
 
 fn gif_transparency_color(data: &[u8]) -> Result<Option<[u8; 3]>> {
@@ -205,7 +313,7 @@ fn gif_transparency_color(data: &[u8]) -> Result<Option<[u8; 3]>> {
 
 /// The index of the last Graphic Control Extension before the image that
 /// sets one: Pillow keeps it when a later extension sets none.
-fn gif_transparent_index(data: &[u8]) -> Option<u8> {
+pub(super) fn gif_transparent_index(data: &[u8]) -> Option<u8> {
     let table = |flags: &u8| usize::from(flags >> 7) * (3 << ((flags & 7) + 1));
     let mut at = 13 + data.get(10).map_or(0, table);
     let mut index = None;
@@ -354,6 +462,149 @@ mod tests {
                 Err(MmError::Unsupported { .. })
             ));
         }
+    }
+
+    /// A chunk of a PNG. No reader of these tests checks the CRC.
+    fn chunk(name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+        chunk.extend(name);
+        chunk.extend(data);
+        chunk.extend([0; 4]);
+        chunk
+    }
+
+    /// A PNG header of color type `color`, then the chunks.
+    fn file(color: u8, chunks: &[&[u8]]) -> Vec<u8> {
+        let header = chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, color, 0, 0, 0]);
+        [b"\x89PNG\r\n\x1a\n".as_slice(), &header, &chunks.concat()].concat()
+    }
+
+    /// The alpha table of a palette is the last `tRNS` chunk, wherever it
+    /// is. Pillow 12.3.0 gives the same alpha for files with these chunks.
+    #[test]
+    fn palette_alpha_is_the_last_trns_chunk_as_pillow_reads_it() {
+        let plte = chunk(b"PLTE", &[1, 2, 3, 4, 5, 6]);
+        let (idat, iend) = (chunk(b"IDAT", b"pixels"), chunk(b"IEND", b""));
+        let (first, last) = (chunk(b"tRNS", &[0]), chunk(b"tRNS", &[255, 7]));
+        let alpha = |chunks: &[&Vec<u8>]| {
+            let chunks: Vec<&[u8]> = chunks.iter().map(|chunk| chunk.as_slice()).collect();
+            png_palette_alpha(&file(3, &chunks)).unwrap()
+        };
+        let table = |head: &[u8]| {
+            let mut table = [u8::MAX; 256];
+            table[..head.len()].copy_from_slice(head);
+            Some(table)
+        };
+        for chunks in [
+            [&plte, &last, &idat, &iend].as_slice(),
+            &[&plte, &idat, &last, &iend],
+            &[&plte, &first, &idat, &last, &iend],
+            &[&first, &plte, &last, &idat, &iend],
+            &[&last, &plte, &idat, &iend],
+            // The file ends after the chunk.
+            &[&plte, &idat, &last],
+        ] {
+            assert_eq!(alpha(chunks), table(&[255, 7]));
+        }
+        // No chunk, and a file that ends inside the chunk.
+        assert_eq!(alpha(&[&plte, &idat, &iend]), None);
+        let cut = file(3, &[&plte, &idat, &last[..last.len() - 5]]);
+        assert_eq!(png_palette_alpha(&cut).unwrap(), None);
+        // An empty chunk: every entry is opaque, and the image has alpha.
+        let empty = chunk(b"tRNS", &[]);
+        assert_eq!(alpha(&[&plte, &first, &idat, &empty, &iend]), table(&[]));
+        // More alpha values than the palette has entries: Pillow keeps them.
+        let long = chunk(b"tRNS", &[255, 7, 9]);
+        assert_eq!(alpha(&[&plte, &idat, &long, &iend]), table(&[255, 7, 9]));
+        // `FF* 00 FF*`, with or without a final newline byte: one entry.
+        for (bytes, expected) in [
+            ([0].as_slice(), [0].as_slice()),
+            (&[0, 10], &[0]),
+            (&[255, 0, 255], &[255, 0]),
+            (&[255, 0, 255, 10], &[255, 0]),
+            // Not that form: the bytes are the alpha values.
+            (&[10], &[10]),
+            (&[0, 0, 10], &[0, 0, 10]),
+            (&[255, 10], &[255, 10]),
+            (&[0, 7, 10], &[0, 7, 10]),
+            (&[0, 10, 10], &[0, 10, 10]),
+            (&[0, 0], &[0, 0]),
+        ] {
+            let trns = chunk(b"tRNS", bytes);
+            assert_eq!(
+                alpha(&[&plte, &trns, &idat, &iend]),
+                table(expected),
+                "{bytes:?}"
+            );
+        }
+        // 256 entries are the most. Pillow fails to load entry 257, as alpha
+        // bytes and as the one transparent entry.
+        let mut bytes = vec![7; 256];
+        assert!(alpha(&[&plte, &chunk(b"tRNS", &bytes), &idat, &iend]).is_some());
+        bytes.push(7);
+        for bytes in [bytes, [vec![255; 256], vec![0]].concat()] {
+            let png = file(3, &[&plte, &chunk(b"tRNS", &bytes), &idat, &iend]);
+            assert!(matches!(
+                png_palette_alpha(&png),
+                Err(MmError::InvalidInput { .. })
+            ));
+        }
+    }
+
+    /// The PNG entry of an icon decodes without its `tRNS` chunks.
+    #[test]
+    fn a_png_is_written_again_without_its_trns_chunks() {
+        let plte = chunk(b"PLTE", &[1, 2, 3, 4, 5, 6]);
+        let (idat, iend) = (chunk(b"IDAT", b"pixels"), chunk(b"IEND", b""));
+        let (first, last) = (chunk(b"tRNS", &[0]), chunk(b"tRNS", &[255, 7]));
+        let text = chunk(b"tEXt", b"key\0text");
+        let plain = file(3, &[&plte, &text, &idat, &text, &iend]);
+        for chunks in [
+            [&plte, &first, &text, &idat, &text, &iend].as_slice(),
+            &[&first, &plte, &text, &idat, &last, &text, &iend],
+            &[&plte, &text, &idat, &text, &last, &iend],
+        ] {
+            let chunks: Vec<&[u8]> = chunks.iter().map(|chunk| chunk.as_slice()).collect();
+            let png = png_without_trns(&file(3, &chunks));
+            assert_eq!(png.as_deref(), Some(plain.as_slice()));
+        }
+        assert_eq!(png_without_trns(&plain), None);
+    }
+
+    /// In an animated PNG, Pillow reads the chunks up to the second frame.
+    /// Pillow 12.3.0 turns an image by an `eXIf` chunk in the places that
+    /// are read here, and not by one in the other places.
+    #[test]
+    fn the_chunks_of_an_animated_png_end_at_its_second_frame() {
+        let actl = |frames: u32| chunk(b"acTL", &[frames.to_be_bytes(), [0; 4]].concat());
+        let (fctl, fdat) = (chunk(b"fcTL", &[0; 26]), chunk(b"fdAT", b"frame"));
+        let (idat, iend) = (chunk(b"IDAT", b"pixels"), chunk(b"IEND", b""));
+        let exif = chunk(b"eXIf", b"exif");
+        let read = |chunks: &[&Vec<u8>]| {
+            let chunks: Vec<&[u8]> = chunks.iter().map(|chunk| chunk.as_slice()).collect();
+            png_last_read(&file(2, &chunks), b"eXIf").is_some()
+        };
+        let two = actl(2);
+        // Before the pixel data, and between it and the second frame.
+        assert!(read(&[&two, &exif, &fctl, &idat, &fctl, &fdat, &iend]));
+        assert!(read(&[&two, &fctl, &idat, &exif, &fctl, &fdat, &iend]));
+        // After the frames.
+        assert!(!read(&[&two, &fctl, &idat, &fctl, &fdat, &exif, &iend]));
+        // The pixel data is no frame: the first `fcTL` after it ends the read,
+        // also when the animation has one frame.
+        assert!(!read(&[&two, &idat, &fctl, &fdat, &exif, &iend]));
+        assert!(!read(&[&actl(1), &idat, &fctl, &fdat, &exif, &iend]));
+        // No animation for Pillow: one frame that is the pixel data, no
+        // frames, too many, two `acTL` chunks, and one after the pixel data.
+        assert!(read(&[&actl(1), &fctl, &idat, &fctl, &fdat, &exif, &iend]));
+        assert!(read(&[&actl(0), &fctl, &idat, &fctl, &fdat, &exif, &iend]));
+        let many = actl(0x8000_0001);
+        assert!(read(&[&many, &fctl, &idat, &fctl, &fdat, &exif, &iend]));
+        assert!(read(&[
+            &two, &two, &fctl, &idat, &fctl, &fdat, &exif, &iend
+        ]));
+        assert!(read(&[&fctl, &idat, &two, &fctl, &fdat, &exif, &iend]));
+        assert!(read(&[&idat, &fctl, &fdat, &exif, &iend]));
     }
 
     fn png(
