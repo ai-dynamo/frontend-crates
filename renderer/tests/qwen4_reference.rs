@@ -16,7 +16,7 @@
 //! reference rejects, and the tiktoken backend must turn those segments, and a set of
 //! plain texts, into the reference's token ids; a text in which special tokens are
 //! recognized must get the same ids from plain `encode`. The fastokens backend is held to the same
-//! ids when it can load the vocabulary. The Rust tokenizer cuts a run longer than 25,000
+//! ids when it can load the vocabulary. The Rust tokenizer cuts a run longer than 400,000
 //! characters, so the reference ids of such a run are taken piece by piece (`run_pieces`
 //! in the generator).
 

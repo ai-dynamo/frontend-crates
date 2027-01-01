@@ -68,9 +68,9 @@ pub(crate) enum SegmentCut {
     /// segmented encoding. Plain [`Encoder::encode`] hands its input to tiktoken whole.
     KimiReference,
     /// Only the run cut of [`split_long_runs`], in segmented and in plain encoding. The
-    /// Qwen4 reference tokenizer hands each text to tiktoken whole, and tiktoken's time
-    /// grows with the square of the length of one piece its pattern matches, such as a
-    /// run of letters. The ids differ from the reference only where this cut applies.
+    /// Qwen4 reference tokenizer hands each text to tiktoken whole, but the split regex
+    /// fails on a match of about 1,000,000 characters, so runs are cut at [`QWEN4_MAX_RUN`].
+    /// The ids differ from the reference only where this cut applies.
     LongRuns,
 }
 
@@ -279,7 +279,9 @@ impl Encoder for TikTokenTokenizer {
                     self.special_token_matcher.as_ref(),
                     &mut encode_piece,
                 ),
-                (SegmentCut::LongRuns, false) => split_long_runs(segment.text, &mut encode_piece),
+                (SegmentCut::LongRuns, false) => {
+                    split_long_runs(segment.text, QWEN4_RUNS, &mut encode_piece)
+                }
             }
             result?;
             if !segment.allow_special {
@@ -297,9 +299,12 @@ impl Encoder for TikTokenTokenizer {
 const MAX_ENCODE_CHARS: usize = 400_000;
 
 /// Longest run of whitespace or non-whitespace characters encoded in one piece: the limit
-/// of the reference Kimi tokenizer (<https://github.com/openai/tiktoken/issues/195>),
-/// which the Qwen4 profile applies as well.
+/// of the reference Kimi tokenizer (<https://github.com/openai/tiktoken/issues/195>).
 const MAX_RUN_CHARS: usize = 25_000;
+
+/// The same limit for the Qwen4 profile. `fancy_regex` fails on a match of about 1,000,000
+/// characters, and one match can span two long runs: punctuation and the newlines after it.
+const QWEN4_MAX_RUN: usize = 400_000;
 
 /// Python's `str.isspace`: Unicode `White_Space` plus the ASCII information separators
 /// U+001C..U+001F, which Rust's [`char::is_whitespace`] does not include. It contains
@@ -308,6 +313,12 @@ const MAX_RUN_CHARS: usize = 25_000;
 pub(crate) fn is_python_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
+
+/// The longest run [`split_long_runs`] leaves whole, and what it counts as whitespace: Python's
+/// for Kimi, as in its reference, and the split regex's for Qwen4, whose cut protects that regex.
+type RunCut = (usize, fn(char) -> bool);
+const KIMI_RUNS: RunCut = (MAX_RUN_CHARS, is_python_space);
+const QWEN4_RUNS: RunCut = (QWEN4_MAX_RUN, char::is_whitespace);
 
 /// Calls `f`, in order, on the pieces the reference Kimi tokenizer
 /// (`TikTokenTokenizer._encode_text_piece` in the checkpoint's `tokenization_kimi.py`)
@@ -325,29 +336,30 @@ fn for_each_reference_piece<'a>(text: &'a str, mut f: impl FnMut(&'a str)) {
     let mut chunk_chars = 0;
     for (index, _) in text.char_indices() {
         if chunk_chars == MAX_ENCODE_CHARS {
-            split_long_runs(&text[chunk_start..index], &mut f);
+            split_long_runs(&text[chunk_start..index], KIMI_RUNS, &mut f);
             chunk_start = index;
             chunk_chars = 0;
         }
         chunk_chars += 1;
     }
-    split_long_runs(&text[chunk_start..], &mut f);
+    split_long_runs(&text[chunk_start..], KIMI_RUNS, &mut f);
 }
 
 /// Calls `f` on `chunk` split before any whitespace or non-whitespace run would exceed
-/// [`MAX_RUN_CHARS`] characters.
-fn split_long_runs<'a>(chunk: &'a str, f: &mut impl FnMut(&'a str)) {
-    let mut run_is_space = chunk.chars().next().is_some_and(is_python_space);
+/// the limit in `cut`.
+fn split_long_runs<'a>(chunk: &'a str, cut: RunCut, f: &mut impl FnMut(&'a str)) {
+    let (max_run_chars, is_space) = cut;
+    let mut run_is_space = chunk.chars().next().is_some_and(is_space);
     let mut run_len = 0;
     let mut piece_start = 0;
     for (index, c) in chunk.char_indices() {
-        let is_space = is_python_space(c);
+        let is_space = is_space(c);
         if is_space != run_is_space {
             run_is_space = is_space;
             run_len = 1;
         } else {
             run_len += 1;
-            if run_len > MAX_RUN_CHARS {
+            if run_len > max_run_chars {
                 f(&chunk[piece_start..index]);
                 piece_start = index;
                 run_len = 1;
@@ -359,18 +371,18 @@ fn split_long_runs<'a>(chunk: &'a str, f: &mut impl FnMut(&'a str)) {
 
 /// Whether [`split_long_runs`] cuts `text`.
 fn has_long_run(text: &str) -> bool {
-    // At most MAX_RUN_CHARS bytes means at most that many characters: no cut applies.
-    if text.len() <= MAX_RUN_CHARS {
+    // At most QWEN4_MAX_RUN bytes means at most that many characters: no cut applies.
+    if text.len() <= QWEN4_MAX_RUN {
         return false;
     }
     let mut pieces = 0;
-    split_long_runs(text, &mut |_| pieces += 1);
+    split_long_runs(text, QWEN4_RUNS, &mut |_| pieces += 1);
     pieces > 1
 }
 
 /// [`split_long_runs`] for text in which special tokens are recognized: calls `f` on
 /// `text` cut inside the ordinary text between two special tokens, where a run of that
-/// text would exceed [`MAX_RUN_CHARS`] characters.
+/// text would exceed [`QWEN4_MAX_RUN`] characters.
 ///
 /// A run is counted from the end of the special token before it. A cut therefore never
 /// falls inside a special token, and text split right after a special token gets the
@@ -396,7 +408,8 @@ fn split_long_runs_between_special_tokens<'a>(
         .chain(std::iter::once((text.len(), text.len())));
     for (span_end, next_span_start) in spans {
         let mut cut = span_start;
-        split_long_runs(&text[span_start..span_end], &mut |piece: &'a str| {
+        let span = &text[span_start..span_end];
+        split_long_runs(span, QWEN4_RUNS, &mut |piece: &'a str| {
             cut += piece.len();
             if cut < span_end {
                 f(&text[piece_start..cut]);
@@ -1005,15 +1018,18 @@ mod tests {
             tokenizer.encode_segments(&segments).unwrap()
         };
 
-        // One run longer than the limit: the cut ends a piece after MAX_RUN_CHARS
-        // characters, which leaves a lone `a`. Whole, the run would end in the `aaa` merge.
-        let run = "a".repeat(MAX_RUN_CHARS + 1);
-        let mut cut = vec![6; MAX_RUN_CHARS / 2];
-        cut.push(0);
-        assert_eq!(encode(&run).token_ids(), cut.as_slice());
-        let mut whole = vec![6; MAX_RUN_CHARS / 2 - 1];
-        whole.push(7);
-        assert_eq!(tokenizer.bpe.encode_ordinary(&run), whole);
+        // One run longer than the limit: the cut splits the `aaa` at its end.
+        let run = run_one_past_the_limit();
+        assert_eq!(encode(&run).token_ids(), run_ids(&[6, 0]));
+        assert_eq!(tokenizer.bpe.encode_ordinary(&run), run_ids(&[7]));
+        // A run past the Kimi run limit is not cut.
+        let run = "t".repeat(MAX_RUN_CHARS - 2) + "aaa";
+        assert_eq!(encode(&run).token_ids().last(), Some(&7));
+        // The split regex matches these runs as one piece.
+        let runs = " ".to_owned() + &"<".repeat(QWEN4_MAX_RUN) + &"\n".repeat(QWEN4_MAX_RUN);
+        assert_eq!(encode(&runs).token_ids().len(), 2 * QWEN4_MAX_RUN + 1);
+        // U+001C is a Python space, but the split regex matches it as punctuation.
+        assert!(has_long_run(&"<\u{1c}".repeat(QWEN4_MAX_RUN)));
 
         // Short runs past the Kimi chunk limit: character MAX_ENCODE_CHARS is the third
         // `a` of an `aaa`, where the Kimi chunk cut would split the merge.
@@ -1031,22 +1047,22 @@ mod tests {
     /// special tokens in it.
     fn encode_cut_through_special_tokens(tokenizer: &TikTokenTokenizer, text: &str) -> Vec<u32> {
         let mut ids = Vec::new();
-        split_long_runs(text, &mut |piece| {
+        split_long_runs(text, QWEN4_RUNS, &mut |piece| {
             ids.extend(tokenizer.bpe.encode_with_special_tokens(piece))
         });
         ids
     }
 
-    /// One run of MAX_RUN_CHARS + 1 letters whose last three are `aaa`: cut after
-    /// MAX_RUN_CHARS characters it ends in `aa` and a lone `a` (ids 6, 0), whole in the
+    /// One run of QWEN4_MAX_RUN + 1 letters whose last three are `aaa`: cut after
+    /// QWEN4_MAX_RUN characters it ends in `aa` and a lone `a` (ids 6, 0), whole in the
     /// `aaa` merge (id 7). The `t` before them never merges, which keeps BPE fast.
     fn run_one_past_the_limit() -> String {
-        "t".repeat(MAX_RUN_CHARS - 2) + "aaa"
+        "t".repeat(QWEN4_MAX_RUN - 2) + "aaa"
     }
 
     /// The ids of the `t` of [`run_one_past_the_limit`] followed by `tail`.
     fn run_ids(tail: &[u32]) -> Vec<u32> {
-        let mut ids = vec![5; MAX_RUN_CHARS - 2];
+        let mut ids = vec![5; QWEN4_MAX_RUN - 2];
         ids.extend_from_slice(tail);
         ids
     }
@@ -1070,7 +1086,7 @@ mod tests {
         assert_eq!(batch[1].token_ids(), &[0]);
 
         // Text without a long run is not cut, however long it is.
-        let words = "aaa ".repeat(MAX_RUN_CHARS);
+        let words = "a ".to_owned() + &"aaa ".repeat(QWEN4_MAX_RUN);
         assert_eq!(
             tokenizer.encode(&words).unwrap().token_ids(),
             tokenizer.bpe.encode_with_special_tokens(&words).as_slice()
@@ -1082,9 +1098,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tokenizer = create_qwen4_tokenizer(dir.path());
 
-        // Character MAX_RUN_CHARS of this text is the `t` of the control token `<t>`.
+        // Character QWEN4_MAX_RUN of this text is the `t` of the control token `<t>`.
         // Counted through the token, the run would be cut there and the token lost.
-        let text = format!("{}<t>{}", "t".repeat(MAX_RUN_CHARS - 1), "t".repeat(10));
+        let text = format!("{}<t>{}", "t".repeat(QWEN4_MAX_RUN - 1), "t".repeat(10));
         let whole = tokenizer.bpe.encode_with_special_tokens(&text);
         assert!(whole.contains(&9));
         assert!(!encode_cut_through_special_tokens(&tokenizer, &text).contains(&9));
