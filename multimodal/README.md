@@ -631,7 +631,7 @@ size and byte caps are checked from the header, before any pixel is decoded:
 | --- | --- | --- |
 | `limits` (`DecodeLimits`) | none | the width, the height and the pixel count of the returned image |
 | `max_output_bytes` | 128 MiB | the returned buffer: `height * width * channels` bytes |
-| `decode_budget` | 512 MiB | the pixel memory of the decode: the `image::ImageReader` budget for PNG and BMP (two bytes per sample of a 16-bit PNG), three RGBA canvases for an animated WebP, four bytes per pixel for a CMYK JPEG and for a gray GIF, else the returned buffer |
+| `decode_budget` | 512 MiB | the pixel memory that the decode holds at one time: the `image::ImageReader` budget for PNG, BMP, TIFF, ICO and PNM (two bytes per sample for 16-bit samples); the index rows and the returned buffer for a palette PNG; three RGBA canvases for an animated WebP; four bytes per pixel for a gray GIF; else the returned buffer. A copy counts beside what it is made from: the returned buffer of 16-bit samples, of a CMYK JPEG (beside its four bytes per pixel), and of a quarter turn (twice the returned buffer) |
 | `exif` (`ExifOptions`) | off | not a cap: turns the image by its EXIF orientation. The caps of `limits` apply to the turned image |
 | `jpeg_scan_limit` | 500 | the scans of a JPEG, read while libjpeg-turbo decodes: a small progressive file with many scans costs one pass over the image per scan. 500 is the limit of libjpeg-turbo's `TJFLAG_LIMITSCANS`. The `decode_rgb*` functions set no limit |
 

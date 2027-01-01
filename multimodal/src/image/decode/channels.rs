@@ -117,19 +117,36 @@ pub struct DecodeOptions {
     /// The most bytes of the returned buffer: `height * width * channels`.
     /// `None` is unbounded.
     pub max_output_bytes: Option<u64>,
-    /// The most bytes of pixel memory that the decode may allocate. `None` is
-    /// unbounded. What counts depends on the decoder:
+    /// The most bytes of pixel memory that the decode may hold at one time.
+    /// `None` is unbounded. What counts depends on the decoder:
     ///
-    /// - PNG and BMP: the budget of `image::ImageReader` (`Limits::max_alloc`):
-    ///   the image in the sample depth of the file, so two bytes per sample
-    ///   for a 16-bit PNG, and what the PNG reader holds for one row and for
-    ///   the chunks before the pixels.
+    /// - PNG, BMP, TIFF, ICO and PNM: the budget of `image::ImageReader`
+    ///   (`Limits::max_alloc`): the image in the sample depth of the file,
+    ///   so two bytes per sample for 16-bit samples, and what the PNG reader
+    ///   holds for one row and for the chunks before the pixels. 16-bit
+    ///   samples narrow into the returned buffer, which is a copy and counts
+    ///   beside that image. So does a buffer with more channels than the
+    ///   decoder gives: a PNG of gray and alpha at 16 bits, and a PNG whose
+    ///   `tRNS` key follows the pixel data.
+    /// - A palette PNG: the rows of palette indices as the file packs them,
+    ///   and the returned buffer.
     /// - WebP: the returned buffer, or three RGBA canvases for an animation.
     /// - JPEG: the buffer libjpeg-turbo decodes into, which is the returned
-    ///   buffer, or four bytes per pixel for a CMYK or YCCK file. The memory
+    ///   buffer. A CMYK or YCCK file decodes into four bytes per pixel, and
+    ///   the returned buffer is a copy that counts beside them. The memory
     ///   that libjpeg-turbo allocates for itself is not counted.
     /// - GIF: the returned buffer, or an RGBA canvas (four bytes per pixel)
-    ///   for a gray frame. The index buffer of the frame is not counted.
+    ///   for a gray frame, which narrows in place. The index buffer of the
+    ///   frame is not counted.
+    ///
+    /// A quarter turn makes a copy, so an image that turns by 90 or 270
+    /// degrees (by [`exif`](Self::exif), or a TIFF by its own tag) counts
+    /// the returned buffer twice.
+    ///
+    /// Every count is known from the header, and the check comes before any
+    /// pixel is decoded. Encoded bytes are not pixel memory: an ICO decodes
+    /// from a copy of the entry that Pillow opens, which is as large as that
+    /// entry and is not counted.
     pub decode_budget: Option<u64>,
     /// The most scans of a JPEG. A progressive JPEG can hold a few bytes per
     /// scan, and each scan costs a pass over the whole image, so a small file
@@ -303,7 +320,12 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
     };
     let data = opaque.as_deref().unwrap_or(data);
     let budget = options.decode_budget;
-    let (stored_height, stored_width, pixel_format) = probe(data, format, budget)?;
+    let Probe {
+        height: stored_height,
+        width: stored_width,
+        pixel_format,
+        held,
+    } = probe(data, format, budget)?;
     let orientation = match &options.exif {
         // Pillow keeps no EXIF of an icon, also when its entry is a PNG.
         _ if source_format == SourceFormat::Ico => Orientation::NoTransforms,
@@ -323,6 +345,15 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
             "image {width}x{height} decodes to {bytes} bytes, over the output limit of {limit}"
         )));
     }
+    // The pixels that the decode copies: what `probe` found, and the image
+    // crate turns an image by a quarter into a new buffer.
+    let quarter_turn = oriented_dimensions(1, 2, orientation) == (2, 1);
+    let turned = if quarter_turn {
+        bytes.saturating_mul(2)
+    } else {
+        0
+    };
+    within_budget("image", held.max(turned), budget)?;
     let pixels = match format {
         ImageFormat::Jpeg => jpeg_pixels(data, true, budget, options.jpeg_scan_limit)?,
         ImageFormat::Gif => {
@@ -335,12 +366,8 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
                 PixelFormat::Rgb8 => gif.decode_rgb()?,
                 PixelFormat::Rgba8 => gif.decode_rgba()?,
                 // On the gray ramp, the red of an entry is its index.
-                PixelFormat::L8 => (gif.decode_rgba()?.chunks_exact(4))
-                    .map(|pixel| pixel[0])
-                    .collect(),
-                PixelFormat::La8 => (gif.decode_rgba()?.chunks_exact(4))
-                    .flat_map(|pixel| [pixel[0], pixel[3]])
-                    .collect(),
+                PixelFormat::L8 => keep_channels(gif.decode_rgba()?, 4, &[0]),
+                PixelFormat::La8 => keep_channels(gif.decode_rgba()?, 4, &[0, 3]),
             }
         }
         ImageFormat::WebP => {
@@ -357,9 +384,7 @@ pub fn decode_channels(data: &[u8], options: &DecodeOptions) -> Result<DecodedIm
             };
             match (decoded, pixel_format) {
                 // A BMP palette of grays: its red is the gray.
-                (PixelFormat::Rgb8, PixelFormat::L8) => {
-                    pixels.chunks_exact(3).map(|pixel| pixel[0]).collect()
-                }
+                (PixelFormat::Rgb8, PixelFormat::L8) => keep_channels(pixels, 3, &[0]),
                 _ if decoded == pixel_format => pixels,
                 _ => {
                     return Err(MmError::internal(
@@ -412,6 +437,20 @@ fn transpose(
     Ok(image.into_bytes())
 }
 
+/// `pixels` of `stored` channels with the channels `kept` alone, narrowed in
+/// place: no second buffer.
+fn keep_channels(mut pixels: Vec<u8>, stored: usize, kept: &[usize]) -> Vec<u8> {
+    let count = pixels.len() / stored;
+    for pixel in 0..count {
+        for (at, channel) in kept.iter().enumerate() {
+            pixels[pixel * kept.len() + at] = pixels[pixel * stored + channel];
+        }
+    }
+    pixels.truncate(count * kept.len());
+    pixels.shrink_to_fit();
+    pixels
+}
+
 /// Leaves one source of alpha in the 32-bit bitmap of a one-entry icon
 /// (what `ico_entry` builds). Such a bitmap has alpha in its pixels and in
 /// the 1-bit mask after them. Pillow takes the pixels when the directory
@@ -452,25 +491,31 @@ fn image_reader(
     reader
 }
 
-/// `(height, width, channels)` from the header, before any pixel is decoded.
-fn probe(
-    data: &[u8],
-    format: ImageFormat,
-    budget: Option<u64>,
-) -> Result<(usize, usize, PixelFormat)> {
-    Ok(match format {
+/// What the header says of an image, before any pixel is decoded.
+struct Probe {
+    height: usize,
+    width: usize,
+    pixel_format: PixelFormat,
+    /// The bytes of pixel memory that the decode holds at one time where it
+    /// copies the pixels into the returned buffer, and 0 where it does not
+    /// or where the decoder checks the budget itself.
+    held: u64,
+}
+
+fn probe(data: &[u8], format: ImageFormat, budget: Option<u64>) -> Result<Probe> {
+    let (height, width, pixel_format, held) = match format {
         ImageFormat::Jpeg => {
             let header = turbojpeg::read_header(data).map_err(invalid("jpeg probe failed"))?;
             let pixel_format = match header.colorspace {
                 turbojpeg::Colorspace::Gray => PixelFormat::L8,
                 _ => PixelFormat::Rgb8,
             };
-            (header.height, header.width, pixel_format)
+            (header.height, header.width, pixel_format, 0)
         }
         ImageFormat::Gif => {
             let (gif, pixel_format) = pillow_gif(data)?;
             let (height, width) = gif.dimensions();
-            (height, width, pixel_format)
+            (height, width, pixel_format, 0)
         }
         ImageFormat::WebP => {
             let (height, width) = dimensions(data)?;
@@ -478,13 +523,14 @@ fn probe(
                 true => PixelFormat::Rgba8,
                 false => PixelFormat::Rgb8,
             };
-            (height, width, pixel_format)
+            (height, width, pixel_format, 0)
         }
         format => {
             let decoder = image_reader(data, format, budget)
                 .into_decoder()
                 .map_err(image_error("image probe failed"))?;
             let (width, height) = decoder.dimensions();
+            let (height, width) = (height as usize, width as usize);
             let color = decoder.color_type();
             let pixel_format = match format {
                 ImageFormat::Png => png_format(data, color)?,
@@ -498,8 +544,31 @@ fn probe(
                 ImageFormat::Bmp if bmp_gray_palette(data).is_some() => PixelFormat::L8,
                 _ => PixelFormat::of_channels(color.channel_count())?,
             };
-            (height as usize, width as usize, pixel_format)
+            let returned = (height as u64 * width as u64) * pixel_format.channels() as u64;
+            let held = match format {
+                // The rows of palette indices, as the file packs them.
+                ImageFormat::Png if data[25] == 3 => {
+                    let row = (width as u64 * u64::from(data[24])).div_ceil(8);
+                    (height as u64 * row).saturating_add(returned)
+                }
+                // 16-bit samples narrow into the returned buffer, and a
+                // buffer of more channels than the decoder gives is a copy
+                // too: both are held beside the decoded image.
+                _ if color.bytes_per_pixel() > color.channel_count()
+                    || pixel_format.channels() > usize::from(color.channel_count()) =>
+                {
+                    decoder.total_bytes().saturating_add(returned)
+                }
+                _ => 0,
+            };
+            (height, width, pixel_format, held)
         }
+    };
+    Ok(Probe {
+        height,
+        width,
+        pixel_format,
+        held,
     })
 }
 
@@ -612,28 +681,37 @@ fn palette_png_pixels(
 /// The pixels of a PNG that the image crate decoded to `image`, in the
 /// `pixel_format` of [`png_format`]: narrowed to 8 bits as Pillow's modes
 /// narrow them, and with the alpha of Pillow's `convert` where the file has
-/// a `tRNS` key.
+/// a `tRNS` key. Not for a palette.
 fn png_pixels(image: DynamicImage, data: &[u8], pixel_format: PixelFormat) -> Result<Vec<u8>> {
     let (color_type, depth) = (data[25], data[24]);
     let stored = usize::from(image.color().channel_count());
     let colors = stored - usize::from(image.color().has_alpha());
     // Mode `I;16` (16-bit gray) clips at 255. The other 16-bit color types
     // open in 8-bit modes, which keep the high byte.
-    let samples: Vec<u8> = match image.as_flat_samples_u16() {
-        Some(wide) if color_type == 0 => wide.samples.iter().map(|&v| v.min(255) as u8).collect(),
-        Some(wide) => wide.samples.iter().map(|&v| (v >> 8) as u8).collect(),
+    let narrowed: Option<Vec<u8>> = image.as_flat_samples_u16().map(|wide| {
+        let samples = wide.samples.iter();
+        match color_type {
+            0 => samples.map(|&sample| sample.min(255) as u8).collect(),
+            _ => samples.map(|&sample| (sample >> 8) as u8).collect(),
+        }
+    });
+    let mut pixels = match narrowed {
+        Some(pixels) => {
+            drop(image);
+            pixels
+        }
         None => image.into_bytes(),
     };
+    // Pillow keeps the key samples in `info` as 16-bit numbers, and its
+    // `convert` compares the low byte of each with the 8-bit pixel. For mode
+    // `1` it keeps 255 for any key but 0. The image crate matches whole
+    // samples, so its alpha is not used.
     let key = match color_type {
         0 | 2 => png_last_read(data, b"tRNS"),
         _ => None,
     };
+    let mut low = [0; 3];
     if let Some(key) = key {
-        // Pillow keeps the key samples in `info` as 16-bit numbers, and its
-        // `convert` compares the low byte of each with the 8-bit pixel. For
-        // mode `1` it keeps 255 for any key but 0. The image crate matches
-        // whole samples, so its alpha is not used.
-        let mut low = [0; 3];
         for (at, low) in low[..colors].iter_mut().enumerate() {
             let sample = key.get(2 * at..2 * at + 2).ok_or_else(|| {
                 MmError::invalid_input("png: tRNS chunk shorter than its samples")
@@ -643,22 +721,39 @@ fn png_pixels(image: DynamicImage, data: &[u8], pixel_format: PixelFormat) -> Re
                 _ => sample[1],
             };
         }
-        let mut pixels = Vec::with_capacity(samples.len() / stored * (colors + 1));
-        for pixel in samples.chunks_exact(stored) {
-            pixels.extend_from_slice(&pixel[..colors]);
-            pixels.push(if pixel[..colors] == low[..colors] {
-                0
-            } else {
-                u8::MAX
-            });
+    }
+    let alpha = |pixel: &[u8]| match pixel[..colors] == low[..colors] {
+        true => 0,
+        false => u8::MAX,
+    };
+    let returned = pixel_format.channels();
+    match (key, stored, returned) {
+        // The key is the alpha channel that the image crate made.
+        (Some(_), ..) if stored == colors + 1 && stored == returned => {
+            for pixel in pixels.chunks_exact_mut(stored) {
+                pixel[colors] = alpha(pixel);
+            }
+            Ok(pixels)
         }
-        return Ok(pixels);
+        (None, ..) if stored == returned => Ok(pixels),
+        // A key after the pixel data, which the png crate did not read.
+        (Some(_), ..) if stored == colors && returned == colors + 1 => {
+            let mut keyed = Vec::with_capacity(pixels.len() / stored * returned);
+            for pixel in pixels.chunks_exact(stored) {
+                keyed.extend_from_slice(pixel);
+                keyed.push(alpha(pixel));
+            }
+            Ok(keyed)
+        }
+        // Gray and alpha at 16 bits, which Pillow opens as RGBA.
+        (None, 2, 4) => {
+            let rgba = |pixel: &[u8]| [pixel[0], pixel[0], pixel[0], pixel[1]];
+            Ok(pixels.chunks_exact(2).flat_map(rgba).collect())
+        }
+        _ => Err(MmError::internal(
+            "image decode: the header and the pixels disagree on the channels",
+        )),
     }
-    if stored == 2 && pixel_format == PixelFormat::Rgba8 {
-        let rgba = |pixel: &[u8]| [pixel[0], pixel[0], pixel[0], pixel[1]];
-        return Ok(samples.chunks_exact(2).flat_map(rgba).collect());
-    }
-    Ok(samples)
 }
 
 /// Pillow's test of a BMP palette (`BmpImagePlugin`): every entry is the
@@ -1366,16 +1461,17 @@ mod tests {
         for (name, bytes) in [
             ("rgb_333x251.jpg", 251 * 333 * 3),
             ("gray_90x70.jpg", 70 * 90),
-            // Four bytes per pixel, which convert to three.
-            ("cmyk_80x64.jpg", 64 * 80 * 4),
+            // Four bytes per pixel, and the copy of three that comes back.
+            ("cmyk_80x64.jpg", 64 * 80 * 7),
             ("transparent_56x56.gif", 56 * 56 * 4),
             ("lossy_90x70.webp", 70 * 90 * 3),
             // An animation: three RGBA canvases for an RGB output.
             ("animated_48x40.webp", 40 * 48 * 4 * 3),
             ("rgb_50x40.bmp", 40 * 50 * 3),
             ("rgba_80x60.png", 60 * 80 * 4),
-            // 16-bit samples: twice the bytes that come back.
-            ("gray16_40x30.png", 30 * 40 * 2),
+            // 16-bit samples: twice the bytes that come back, and the copy
+            // that comes back.
+            ("gray16_40x30.png", 30 * 40 * 3),
         ] {
             let data = corpus_image(name);
             assert!(
@@ -1408,6 +1504,45 @@ mod tests {
             decode(&huge),
             Err(MmError::LimitExceeded { message, .. }) if message.contains("output limit")
         ));
+    }
+
+    /// The budget counts the copies that the decode makes of the pixels.
+    #[test]
+    fn the_budget_counts_the_copies_of_the_decode() {
+        let least =
+            |data: &[u8], options: &dyn Fn(u64) -> DecodeOptions, bytes: u64, what: &str| {
+                assert!(decode_channels(data, &options(bytes)).is_ok(), "{what}");
+                assert!(
+                    matches!(
+                        decode_channels(data, &options(bytes - 1)),
+                        Err(MmError::LimitExceeded { .. })
+                    ),
+                    "{what}"
+                );
+            };
+        let plain = |budget| options(None, Some(budget));
+        // A key after the pixel data: RGB decoded, RGBA returned.
+        let key = form("rgb_trns_after_idat_12x8.png");
+        least(&key, &plain, 8 * 12 * (3 + 4), "key");
+        // Gray and alpha at 16 bits: four bytes decoded, RGBA returned.
+        let gray_alpha = form("la16_edges_3x1.png");
+        least(&gray_alpha, &plain, 3 * (4 + 4), "gray and alpha");
+        // A palette of 4-bit indices: six bytes a row, and RGB returned.
+        let palette = form("palette4_12x8.png");
+        least(&palette, &plain, 8 * 6 + 8 * 12 * 3, "palette");
+        // A quarter turn: the returned buffer twice. A half turn is in place.
+        let turned = |budget| DecodeOptions {
+            exif: Some(ExifOptions::default()),
+            ..options(None, Some(budget))
+        };
+        least(
+            &form("exif6_13x9.jpg"),
+            &turned,
+            2 * 9 * 13 * 3,
+            "quarter turn",
+        );
+        least(&form("exif3_13x9.jpg"), &turned, 9 * 13 * 3, "half turn");
+        least(&form("exif6_13x9.jpg"), &plain, 9 * 13 * 3, "no turn");
     }
 
     fn scan_limit(limit: u32) -> DecodeOptions {

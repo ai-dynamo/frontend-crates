@@ -552,8 +552,9 @@ fn decode_jpeg(data: &[u8]) -> Result<Vec<u8>> {
 
 /// The pixels of a JPEG: RGB, or one gray byte per pixel for a grayscale file
 /// when `keep_gray`. `LimitExceeded` when the buffer that libjpeg-turbo
-/// decodes into is over `budget` bytes, or the file has more than
-/// `scan_limit` scans, and when the allocator refuses a buffer.
+/// decodes into, with the RGB copy of a CMYK file, is over `budget` bytes,
+/// or the file has more than `scan_limit` scans, and when the allocator
+/// refuses a buffer.
 fn jpeg_pixels(
     data: &[u8],
     keep_gray: bool,
@@ -573,7 +574,13 @@ fn jpeg_pixels(
     let pitch = header.width * format.size();
     let len = (header.height.checked_mul(pitch))
         .ok_or_else(|| MmError::limit_exceeded("jpeg: pixel buffer allocation failed"))?;
-    within_budget("jpeg", len as u64, budget)?;
+    // A CMYK file decodes into four bytes per pixel, and the RGB copy is
+    // held beside them.
+    let held = match format {
+        PixelFormat::CMYK => len as u64 / 4 * 7,
+        _ => len as u64,
+    };
+    within_budget("jpeg", held, budget)?;
     if let Some(limit) = scan_limit {
         decompressor
             .set_scan_limit(limit.get())
